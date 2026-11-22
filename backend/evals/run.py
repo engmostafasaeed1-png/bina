@@ -120,6 +120,7 @@ def _build_backend(name: str, cases: list[Case]) -> ModelBackend:
             raise CaseError("--backend claude requires BINA_ANTHROPIC_API_KEY to be set")
         settings = Settings(
             database_url="unused",
+            database_owner_url="unused",
             s3_secret_key=SecretStr("unused"),
             ai_backend="claude",
             anthropic_api_key=SecretStr(api_key),

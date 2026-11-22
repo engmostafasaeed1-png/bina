@@ -12,6 +12,7 @@ from app.config import Settings
 def _settings(backend: str) -> Settings:
     return Settings(
         database_url="postgresql://x",
+        database_owner_url="postgresql://x",
         s3_secret_key=SecretStr("s"),
         anthropic_api_key=SecretStr("key"),
         ai_backend=backend,  # type: ignore[arg-type]

@@ -1,16 +1,24 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_REPO_ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
+
 
 class Settings(BaseSettings):
     """Backend settings, read from BINA_* environment variables."""
 
-    model_config = SettingsConfigDict(env_prefix="BINA_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="BINA_", env_file=(_REPO_ROOT_ENV, ".env"), extra="ignore"
+    )
 
+    # Runtime connection as the non-owner role bina_app, so row-level security applies.
     database_url: str = Field(repr=False)
+    # Table owner (superuser in dev): used only by Alembic migrations and test fixtures.
+    database_owner_url: str = Field(repr=False)
     s3_endpoint: str = "http://localhost:9000"
     s3_bucket: str = "bina-documents"
     s3_access_key: str = "minioadmin"
