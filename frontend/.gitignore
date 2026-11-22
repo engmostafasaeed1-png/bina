@@ -5,3 +5,4 @@ playwright-report/
 test-results/
 e2e/*.png
 .env.local
+next-env.d.ts
