@@ -1,0 +1,177 @@
+import base64
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import anthropic
+import httpx2
+import pytest
+
+from app.ai.claude_backend import ClaudeBackend
+from app.ai.types import AskRequest, SourceDocument
+
+UNAVAILABLE = "The AI service is unavailable. Try again in a few minutes."
+
+
+def _message(content: list[Any], stop_reason: str = "end_turn") -> SimpleNamespace:
+    return SimpleNamespace(
+        content=content,
+        stop_reason=stop_reason,
+        model="claude-opus-5-5",
+        usage=SimpleNamespace(input_tokens=11, output_tokens=7),
+    )
+
+
+def _text(text: str, citations: list[Any] | None = None) -> SimpleNamespace:
+    return SimpleNamespace(type="text", text=text, citations=citations)
+
+
+def _page_citation(start: int, end: int, doc_index: int = 0) -> SimpleNamespace:
+    return SimpleNamespace(
+        type="page_location",
+        cited_text="365 days",
+        document_index=doc_index,
+        document_title="Contract",
+        start_page_number=start,
+        end_page_number=end,
+    )
+
+
+class _Stream:
+    def __init__(self, message: SimpleNamespace | Exception) -> None:
+        self._message = message
+
+    async def __aenter__(self) -> "_Stream":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def get_final_message(self) -> SimpleNamespace:
+        if isinstance(self._message, Exception):
+            raise self._message
+        return self._message
+
+
+class _StubClient:
+    last_kwargs: dict[str, Any] = {}
+    message: SimpleNamespace | Exception = _message([])
+
+    def __init__(self, **_: Any) -> None:
+        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._stream))
+
+    def _stream(self, **kwargs: Any) -> _Stream:
+        type(self).last_kwargs = kwargs
+        return _Stream(type(self).message)
+
+
+@pytest.fixture
+def stub(monkeypatch: pytest.MonkeyPatch) -> type[_StubClient]:
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", _StubClient)
+    return _StubClient
+
+
+def _request() -> AskRequest:
+    doc = SourceDocument(document_id=uuid4(), title="Contract", pdf_bytes=b"%PDF-1.7 hello" * 100)
+    return AskRequest(question="What is the period?", documents=[doc], instructions="Be precise.")
+
+
+async def test_request_shape(stub: type[_StubClient]) -> None:
+    stub.message = _message([_text("ok")])
+    req = _request()
+    await ClaudeBackend(api_key="k").ask(req)
+    kw = stub.last_kwargs
+    assert kw["model"] == "claude-opus-5-5"
+    assert kw["max_tokens"] == 64000
+    assert kw["output_config"] == {"effort": "high"}
+    assert kw["betas"] == ["server-side-fallback-2026-07-01"]
+    assert kw["fallbacks"] == "default"
+    assert kw["system"] == "Be precise."
+    for banned in ("thinking", "temperature", "top_p", "top_k"):
+        assert banned not in kw
+    (message,) = kw["messages"]
+    assert message["role"] == "user"
+    doc_block, question_block = message["content"]
+    assert doc_block["type"] == "document"
+    assert doc_block["title"] == "Contract"
+    assert doc_block["citations"] == {"enabled": True}
+    assert doc_block["source"]["type"] == "base64"
+    assert doc_block["source"]["media_type"] == "application/pdf"
+    assert "\n" not in doc_block["source"]["data"]
+    assert base64.b64decode(doc_block["source"]["data"]) == req.documents[0].pdf_bytes
+    assert question_block == {"type": "text", "text": "What is the period?"}
+
+
+async def test_maps_page_citations(stub: type[_StubClient]) -> None:
+    # The API's end_page_number is exclusive: a citation on page 2 alone is 2 -> 3.
+    stub.message = _message(
+        [
+            SimpleNamespace(type="thinking", thinking="hmm"),
+            _text("The period is ", None),
+            _text("365 days.", [_page_citation(2, 3)]),
+            _text("See also.", [_page_citation(1, 3)]),
+        ]
+    )
+    req = _request()
+    result = await ClaudeBackend(api_key="k").ask(req)
+    assert result.status == "answered"
+    assert (result.model, result.input_tokens, result.output_tokens) == ("claude-opus-5-5", 11, 7)
+    assert [p.text for p in result.parts] == ["The period is ", "365 days.", "See also."]
+    assert result.parts[0].citations == []
+    cit = result.parts[1].citations[0]
+    assert (cit.start_page, cit.end_page, cit.document_title) == (2, 2, "Contract")
+    assert cit.document_id == req.documents[0].document_id
+    assert cit.cited_text == "365 days"
+    assert (result.parts[2].citations[0].start_page, result.parts[2].citations[0].end_page) == (
+        1,
+        2,
+    )
+
+
+async def test_refusal_maps_to_refused_status(stub: type[_StubClient]) -> None:
+    stub.message = _message([], stop_reason="refusal")
+    result = await ClaudeBackend(api_key="k").ask(_request())
+    assert result.status == "refused"
+    assert result.parts == []
+
+
+async def test_api_error_maps_to_friendly_error(
+    stub: type[_StubClient], caplog: pytest.LogCaptureFixture
+) -> None:
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx2.Response(500, request=request)
+    stub.message = anthropic.InternalServerError(
+        "secret internal detail", response=response, body=None
+    )
+    result = await ClaudeBackend(api_key="k").ask(_request())
+    assert result.status == "error"
+    assert result.error_message == UNAVAILABLE
+    assert "secret internal detail" not in (result.error_message or "")
+    assert "secret internal detail" in caplog.text
+
+
+async def test_connection_error_maps_to_friendly_error(stub: type[_StubClient]) -> None:
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    stub.message = anthropic.APIConnectionError(request=request)
+    result = await ClaudeBackend(api_key="k").ask(_request())
+    assert result.status == "error"
+    assert result.error_message == UNAVAILABLE
+
+
+@pytest.mark.live
+@pytest.mark.skipif(
+    not os.environ.get("BINA_ANTHROPIC_API_KEY"), reason="BINA_ANTHROPIC_API_KEY not set"
+)
+async def test_live_answer_cites_page() -> None:
+    pdf = Path(__file__).parent.parent / "fixtures" / "contract_en.pdf"
+    doc = SourceDocument(document_id=uuid4(), title="Contract", pdf_bytes=pdf.read_bytes())
+    req = AskRequest(
+        question="What is the defects notification period?",
+        documents=[doc],
+        instructions="Answer only from the documents.",
+    )
+    result = await ClaudeBackend(api_key=os.environ["BINA_ANTHROPIC_API_KEY"]).ask(req)
+    assert result.status == "answered"
+    assert sum(len(p.citations) for p in result.parts) >= 1

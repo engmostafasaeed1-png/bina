@@ -3,6 +3,7 @@ name = "bina-backend"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "anthropic>=2.12.0",
     "fastapi>=0.115",
     "httpx>=0.28.1",
     "pydantic-settings>=2.16.3",
@@ -18,12 +19,14 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "pip-audit>=2.7",
+    "fpdf2>=2.9.0",
 ]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+markers = ["live: hits the real Anthropic API; needs BINA_ANTHROPIC_API_KEY"]
 
 [tool.ruff]
 line-length = 100
