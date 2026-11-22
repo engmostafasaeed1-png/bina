@@ -9,7 +9,7 @@ cp .env.example .env
 docker compose up -d
 ```
 
-- Postgres (pgvector) on 5432, MinIO on 9000/9001, Keycloak on 8080 (realm `bina`, imported from `keycloak/realm-bina.json`).
+- Postgres (pgvector) on 5432, S3-compatible storage (SeaweedFS) on 9000, Keycloak on 8080 (realm `bina`, imported from `keycloak/realm-bina.json`).
 - Dev users: `ali@tenant-a.test` and `sara@tenant-b.test` (passwords in `.env.example`).
 
 ## Backend
