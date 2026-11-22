@@ -228,3 +228,25 @@ async def test_database_failure_deletes_the_stored_object(
             await ingest_pdf(session, store, make_user(tenant), "x", "contract", data)
 
     await assert_nothing_written(owner_engine, store, tenant)
+
+
+async def test_failed_cleanup_does_not_mask_the_original_error(
+    tenants: list[uuid.UUID],
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = tenants[0]
+
+    async def broken_record_event(*args: object, **kwargs: object) -> None:
+        raise AuditBroke
+
+    async def broken_delete(key: str) -> None:
+        raise RuntimeError("s3 down")
+
+    monkeypatch.setattr(intake, "record_event", broken_record_event)
+    monkeypatch.setattr(store, "delete", broken_delete)
+    data = (FIXTURES / "contract_en.pdf").read_bytes()
+
+    with pytest.raises(AuditBroke):
+        async with tenant_session(tenant) as session:
+            await ingest_pdf(session, store, make_user(tenant), "x", "contract", data)

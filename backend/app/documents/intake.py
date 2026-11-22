@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import io
+import logging
 import uuid
 from dataclasses import dataclass
 from typing import Literal
@@ -14,6 +15,8 @@ from app.audit import record_event
 from app.auth import CurrentUser
 from app.documents.models import Document
 from app.documents.storage import ObjectStore
+
+logger = logging.getLogger(__name__)
 
 MAX_BYTES = 32 * 1024 * 1024
 MAX_PAGES = 600
@@ -108,7 +111,7 @@ async def ingest_pdf(
                 await session.flush()
         except IntegrityError:
             # A concurrent upload of the same file won the unique (tenant_id, sha256) race.
-            await store.delete(key)
+            await discard_object(store, key)
             await _raise_if_duplicate(session, sha256)
             raise
         await record_event(
@@ -122,9 +125,18 @@ async def ingest_pdf(
     except IntakeError:
         raise
     except BaseException:
-        await store.delete(key)
+        await discard_object(store, key)
         raise
     return document
+
+
+async def discard_object(store: ObjectStore, key: str) -> None:
+    """Best-effort compensating delete: a failure is logged, never raised, so it cannot mask
+    the error that made the cleanup necessary."""
+    try:
+        await store.delete(key)
+    except Exception:
+        logger.exception("could not delete orphaned object %s", key)
 
 
 async def _raise_if_duplicate(session: AsyncSession, sha256: str) -> None:

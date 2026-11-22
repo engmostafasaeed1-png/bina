@@ -1,19 +1,57 @@
 import uuid
+from collections.abc import Callable, Coroutine
 from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from app.auth import CurrentUser, current_user
 from app.db import tenant_session
-from app.documents.intake import MAX_BYTES, IntakeCode, IntakeError, ingest_pdf
+from app.documents.intake import (
+    MAX_BYTES,
+    MESSAGES,
+    IntakeCode,
+    IntakeError,
+    discard_object,
+    ingest_pdf,
+)
 from app.documents.models import Document
 from app.documents.storage import ObjectStore
 
-router = APIRouter(prefix="/documents", tags=["documents"])
+# Allowance for multipart boundaries, the title field and headers on top of the file itself.
+_MULTIPART_OVERHEAD = 1024 * 1024
+
+
+def _error(code: IntakeCode, message: str, **extra: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=_STATUS[code], content={"detail": message, "code": code, **extra}
+    )
+
+
+class SizeLimitedRoute(APIRoute):
+    """Reject a declared oversize body before Starlette parses (and spools) the form.
+
+    Dependencies run only after the multipart body is parsed, so this wraps the route handler.
+    A missing or lying Content-Length is still caught by the bounded read in the endpoint.
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[None, None, Response]]:
+        original = super().get_route_handler()
+
+        async def handler(request: Request) -> Response:
+            declared = request.headers.get("content-length", "")
+            if declared.isdigit() and int(declared) > MAX_BYTES + _MULTIPART_OVERHEAD:
+                return _error("too_large", MESSAGES["too_large"])
+            return await original(request)
+
+        return handler
+
+
+router = APIRouter(prefix="/documents", tags=["documents"], route_class=SizeLimitedRoute)
 
 _STATUS: dict[IntakeCode, int] = {
     "not_pdf": 422,
@@ -53,15 +91,19 @@ async def upload_document(
     kind: Annotated[Literal["contract", "tender", "correspondence", "other"], Form()],
 ) -> DocumentSummary | JSONResponse:
     data = await file.read(MAX_BYTES + 1)  # one byte past the limit is enough to reject
+    stored_key: str | None = None
     try:
         async with tenant_session(user.tenant_id) as session:
             document = await ingest_pdf(session, store, user, title, kind, data)
+            stored_key = document.storage_key
             summary = DocumentSummary.model_validate(document)
     except IntakeError as exc:
-        content: dict[str, str] = {"detail": exc.message, "code": exc.code}
-        if exc.existing_id is not None:
-            content["id"] = str(exc.existing_id)
-        return JSONResponse(status_code=_STATUS[exc.code], content=content)
+        extra = {"id": str(exc.existing_id)} if exc.existing_id is not None else {}
+        return _error(exc.code, exc.message, **extra)
+    except BaseException:
+        if stored_key is not None:  # the commit failed after ingest_pdf returned
+            await discard_object(store, stored_key)
+        raise
     return summary
 
 

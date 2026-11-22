@@ -2,14 +2,16 @@
 
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.db import tenant_session
 from app.documents.router import get_object_store
 from app.documents.storage import ObjectStore
 from app.main import create_app
@@ -171,3 +173,50 @@ async def test_unknown_kind_is_rejected(
 
 async def test_requires_authentication(client: httpx.AsyncClient) -> None:
     assert (await client.get("/documents")).status_code == 401
+
+
+async def test_oversized_content_length_is_rejected_before_parsing(
+    client: httpx.AsyncClient,
+    tenants: list[uuid.UUID],
+    store: ObjectStore,
+    owner_engine: AsyncEngine,
+) -> None:
+    # Declared 1 GB, tiny actual body: the declared size alone must be rejected.
+    response = await client.post(
+        "/documents",
+        headers={**auth(tenants[0]), "Content-Length": str(1024**3)},
+        data={"title": "x", "kind": "contract"},
+        files={"file": ("a.pdf", b"%PDF-1.7", "application/pdf")},
+    )
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == MSG_TOO_LARGE
+    assert response.json()["code"] == "too_large"
+    await assert_nothing_written(owner_engine, store, tenants[0])
+
+
+class CommitBroke(Exception):
+    pass
+
+
+async def test_commit_failure_deletes_the_stored_object(
+    client: httpx.AsyncClient,
+    tenants: list[uuid.UUID],
+    store: ObjectStore,
+    owner_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = tenant_session
+
+    @asynccontextmanager
+    async def commit_fails(tenant_id: uuid.UUID) -> AsyncIterator[AsyncSession]:
+        async with real(tenant_id) as session:
+            yield session
+            raise CommitBroke  # inside the transaction block: rolls back like a failed commit
+
+    monkeypatch.setattr("app.documents.router.tenant_session", commit_fails)
+
+    with pytest.raises(CommitBroke):
+        await upload(client, tenants[0], CONTRACT.read_bytes())
+
+    await assert_nothing_written(owner_engine, store, tenants[0])
