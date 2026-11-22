@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.audit import record_event
@@ -50,11 +50,29 @@ async def test_record_event_persists_row(tenants: list[uuid.UUID]) -> None:
     assert row["at"] is not None
 
 
+async def test_record_event_without_data_stores_sql_null(tenants: list[uuid.UUID]) -> None:
+    tenant = tenants[0]
+    await _seed(tenant)
+    async with tenant_session(tenant) as session:
+        is_null = (
+            await session.execute(text("select data is null from audit_events"))
+        ).scalar_one()
+    assert is_null is True
+
+
 async def test_record_event_rejects_unknown_outcome(tenants: list[uuid.UUID]) -> None:
     tenant = tenants[0]
-    with pytest.raises(DBAPIError):
+    with pytest.raises(IntegrityError) as exc:
         async with tenant_session(tenant) as session:
-            await record_event(session, make_user(tenant), "a", "t", "1", outcome="bogus")
+            await record_event(
+                session,
+                make_user(tenant),
+                "a",
+                "t",
+                "1",
+                outcome="bogus",  # type: ignore[arg-type]
+            )
+    assert "audit_events_outcome_check" in str(exc.value)
 
 
 async def _seed(tenant: uuid.UUID) -> None:
@@ -93,6 +111,7 @@ async def test_audit_rows_are_tenant_scoped(tenants: list[uuid.UUID]) -> None:
     async with tenant_session(a) as session:
         actions = (await session.execute(text("select action from audit_events"))).scalars().all()
     assert actions == ["x"]
-    with pytest.raises(DBAPIError):  # cannot write an event for another tenant
+    with pytest.raises(DBAPIError) as exc:  # cannot write an event for another tenant
         async with tenant_session(a) as session:
             await record_event(session, make_user(b), "z", "thing", "3")
+    assert "row-level security" in str(exc.value)

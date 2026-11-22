@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -9,7 +9,7 @@ from app.auth import CurrentUser
 _INSERT = text(
     "insert into audit_events (tenant_id, actor_id, action, target_type, target_id, outcome, data) "
     "values (:tenant_id, :actor_id, :action, :target_type, :target_id, :outcome, :data)"
-).bindparams(bindparam("data", type_=JSONB))
+).bindparams(bindparam("data", type_=JSONB(none_as_null=True)))
 
 
 async def record_event(
@@ -18,7 +18,7 @@ async def record_event(
     action: str,
     target_type: str,
     target_id: str,
-    outcome: str = "ok",
+    outcome: Literal["ok", "failed", "refused"] = "ok",
     data: dict[str, Any] | None = None,
 ) -> None:
     """Append one audit row in the caller's tenant transaction (rolls back with it).
