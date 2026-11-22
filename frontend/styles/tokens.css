@@ -1,0 +1,23 @@
+/* Design tokens: construction "site safety" identity. Utilities such as bg-ink and
+   border-s-safety are generated from this theme. Yellow is a fill, never text on light. */
+@theme {
+  --color-ink: #14181b;
+  --color-safety: #f5b301;
+  --color-concrete: #e9e8e4;
+  --color-surface: #ffffff;
+  --color-steel: #1d4e89;
+  --color-urgent: #c62f2f;
+  --color-soon: #e07b24;
+  --color-done: #2f8f5b;
+  --color-text: #14181b;
+  --color-muted: #5b6168;
+  --color-line: #d4d2cb;
+}
+
+[data-theme="dark"] {
+  --color-concrete: #1c1f22;
+  --color-surface: #25292d;
+  --color-text: #eceae4;
+  --color-muted: #a3a8ad;
+  --color-line: #383d42;
+}

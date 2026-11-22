@@ -1,0 +1,31 @@
+{
+  "brand": { "name": "Bina" },
+  "nav": {
+    "label": "Main navigation",
+    "overview": "Overview",
+    "tenders": "Tenders",
+    "contracts": "Contracts",
+    "notices": "Notices and claims",
+    "quotes": "Quotes",
+    "erp": "ERP",
+    "soon": "Soon"
+  },
+  "topbar": {
+    "switcher": "Company and project",
+    "tenant": "Company",
+    "project": "Project",
+    "search": "Search",
+    "searchPlaceholder": "Search contracts and clauses",
+    "notifications": "Notifications",
+    "language": "العربية"
+  },
+  "comingSoon": {
+    "title": "Coming soon",
+    "body": "This area is not available yet. Contracts is the first module."
+  },
+  "documents": {
+    "title": "Contracts",
+    "body": "Your contract documents will appear here."
+  },
+  "auth": { "signingIn": "Signing in" }
+}

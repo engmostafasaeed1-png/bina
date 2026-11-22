@@ -1,0 +1,31 @@
+{
+  "brand": { "name": "بناء" },
+  "nav": {
+    "label": "التنقل الرئيسي",
+    "overview": "نظرة عامة",
+    "tenders": "المناقصات",
+    "contracts": "العقود",
+    "notices": "الإشعارات والمطالبات",
+    "quotes": "العروض",
+    "erp": "ERP",
+    "soon": "قريباً"
+  },
+  "topbar": {
+    "switcher": "الشركة والمشروع",
+    "tenant": "الشركة",
+    "project": "المشروع",
+    "search": "بحث",
+    "searchPlaceholder": "ابحث في العقود والبنود",
+    "notifications": "الإشعارات",
+    "language": "English"
+  },
+  "comingSoon": {
+    "title": "قريباً",
+    "body": "هذا القسم غير متاح بعد. العقود هي الوحدة الأولى."
+  },
+  "documents": {
+    "title": "العقود",
+    "body": "ستظهر مستندات عقودك هنا."
+  },
+  "auth": { "signingIn": "جارٍ تسجيل الدخول" }
+}

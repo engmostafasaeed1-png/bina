@@ -1,0 +1,17 @@
+@import "tailwindcss";
+@import "../styles/tokens.css";
+
+@layer base {
+  html {
+    background: var(--color-concrete);
+    color: var(--color-text);
+  }
+  body {
+    font-family: var(--font-sans), system-ui, sans-serif;
+    min-height: 100dvh;
+  }
+}
+
+@utility font-display {
+  font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;
+}
