@@ -5,10 +5,12 @@ class FakeBackend:
     """Deterministic backend for tests and local development; never touches the network."""
 
     def __init__(self, script: dict[str, AskResult] | None = None) -> None:
-        self._script = script or {}
+        self.script = script or {}
+        self.requests: list[AskRequest] = []  # every request received, for tests to inspect
 
     async def ask(self, req: AskRequest) -> AskResult:
-        scripted = self._script.get(req.question)
+        self.requests.append(req)
+        scripted = self.script.get(req.question)
         if scripted is not None:
             return scripted
         citations: list[Citation] = []

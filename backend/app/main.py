@@ -3,8 +3,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.ai.gateway import get_backend
+from app.config import get_settings
 from app.documents.router import router as documents_router
 from app.documents.storage import ObjectStore
+from app.qa.router import router as qa_router
 
 
 @asynccontextmanager
@@ -12,6 +15,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     store = ObjectStore.from_settings()
     await store.ensure_bucket()
     app.state.object_store = store
+    app.state.model_backend = get_backend(get_settings())  # built once: it owns an HTTP client
     try:
         yield
     finally:
@@ -21,6 +25,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(title="Bina", lifespan=lifespan)
     app.include_router(documents_router)
+    app.include_router(qa_router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

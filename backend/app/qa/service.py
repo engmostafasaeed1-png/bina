@@ -1,0 +1,172 @@
+import dataclasses
+import logging
+import uuid
+from typing import Any, Literal
+
+from pydantic import BaseModel
+from sqlalchemy import select
+
+from app.ai.gateway import ModelBackend
+from app.ai.types import AnswerPart, AskRequest, AskResult, SourceDocument
+from app.audit import record_event
+from app.auth import CurrentUser
+from app.db import tenant_session
+from app.documents.models import Document
+from app.documents.storage import ObjectStore
+from app.qa.models import Question
+from app.qa.prompts import SYSTEM_INSTRUCTIONS
+
+logger = logging.getLogger(__name__)
+
+NO_SOURCE_MESSAGE = "No source found in this document."
+REFUSED_MESSAGE = (
+    "This question can't be answered by the AI. Rephrase it or ask a contracts specialist."
+)
+UNAVAILABLE_MESSAGE = "The AI service is unavailable. Try again in a few minutes."
+
+QuestionStatus = Literal["answered", "no_source", "refused", "error"]
+_AUDIT_OUTCOME: dict[QuestionStatus, Literal["ok", "failed", "refused"]] = {
+    "answered": "ok",
+    "no_source": "ok",
+    "refused": "refused",
+    "error": "failed",
+}
+
+
+class DocumentNotFoundError(Exception):
+    """The document does not exist for this tenant (other tenants' rows look the same)."""
+
+
+class CitationView(BaseModel):
+    document_id: uuid.UUID
+    document_title: str
+    start_page: int
+    end_page: int  # inclusive
+    cited_text: str
+
+
+class PartView(BaseModel):
+    text: str
+    citations: list[CitationView]
+
+
+class QuestionView(BaseModel):
+    id: uuid.UUID
+    status: QuestionStatus
+    parts: list[PartView]
+    message: str | None
+
+
+def _jsonable(parts: list[AnswerPart]) -> list[dict[str, Any]]:
+    return [
+        {
+            "text": part.text,
+            "citations": [
+                {**dataclasses.asdict(c), "document_id": str(c.document_id)} for c in part.citations
+            ],
+        }
+        for part in parts
+    ]
+
+
+def _classify(result: AskResult) -> tuple[QuestionStatus, str | None]:
+    """Map the backend result to the status shown to the user and its message.
+
+    An answer without a single citation is never shown as fact.
+    """
+    if result.status == "refused":
+        return "refused", REFUSED_MESSAGE
+    if result.status == "error":
+        return "error", result.error_message or UNAVAILABLE_MESSAGE
+    if any(part.citations for part in result.parts):
+        return "answered", None
+    return "no_source", NO_SOURCE_MESSAGE
+
+
+async def _call_backend(backend: ModelBackend, request: AskRequest) -> AskResult | None:
+    """The backend's result, or None if it raised (logged; the caller reports an error)."""
+    try:
+        return await backend.ask(request)
+    except Exception:  # a backend bug or network fault must become an error answer, not a 500
+        logger.exception("Model backend raised while answering a document question")
+        return None
+
+
+async def ask_document(
+    store: ObjectStore,
+    backend: ModelBackend,
+    user: CurrentUser,
+    document_id: uuid.UUID,
+    question: str,
+) -> QuestionView:
+    """Ask one document a question and record the outcome.
+
+    Three steps, each holding a database transaction only as long as it needs one: load the
+    document under row-level security, call the model with no connection held (it can take
+    minutes), then store the question and its audit event together. Every outcome is recorded.
+    """
+    async with tenant_session(user.tenant_id) as session:
+        document = (
+            await session.execute(select(Document).where(Document.id == document_id))
+        ).scalar_one_or_none()
+        if document is None:
+            raise DocumentNotFoundError
+        title, storage_key = document.title, document.storage_key
+
+    # Scanned PDFs (no text layer) are sent like any other: the model reads the page images.
+    pdf_bytes = await store.get(storage_key)
+    request = AskRequest(
+        question=question,
+        documents=[SourceDocument(document_id=document_id, title=title, pdf_bytes=pdf_bytes)],
+        instructions=SYSTEM_INSTRUCTIONS,
+    )
+    result = await _call_backend(backend, request)
+
+    if result is None:
+        status: QuestionStatus = "error"
+        message: str | None = UNAVAILABLE_MESSAGE
+        parts: list[AnswerPart] = []
+        model, input_tokens, output_tokens = None, None, None
+    else:
+        status, message = _classify(result)
+        parts = result.parts
+        model, input_tokens, output_tokens = result.model, result.input_tokens, result.output_tokens
+
+    row = Question(
+        id=uuid.uuid4(),
+        tenant_id=user.tenant_id,
+        document_id=document_id,
+        asked_by=user.user_id,
+        question=question,
+        status=status,
+        answer={"parts": _jsonable(parts), "message": message},
+        model=model,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+    )
+    async with tenant_session(user.tenant_id) as session:
+        session.add(row)
+        await session.flush()
+        await record_event(
+            session,
+            user,
+            "document.question",
+            "document",
+            str(document_id),
+            _AUDIT_OUTCOME[status],
+            {
+                "question_id": str(row.id),
+                "status": status,
+                "model": model,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+            },
+        )
+
+    shown = _jsonable(parts) if status == "answered" else []
+    return QuestionView(
+        id=row.id,
+        status=status,
+        parts=[PartView.model_validate(part) for part in shown],
+        message=message,
+    )
