@@ -175,3 +175,6 @@ async def test_live_answer_cites_page() -> None:
     result = await ClaudeBackend(api_key=os.environ["BINA_ANTHROPIC_API_KEY"]).ask(req)
     assert result.status == "answered"
     assert sum(len(p.citations) for p in result.parts) >= 1
+    # The 365-day clause is on page 2 only; this pins the exclusive end_page_number mapping.
+    citations = [c for p in result.parts for c in p.citations]
+    assert any(c.start_page == 2 and c.end_page == 2 for c in citations)
