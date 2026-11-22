@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python .claude/hooks/format.py"
+            "command": "uv run --no-project python \"$CLAUDE_PROJECT_DIR/.claude/hooks/format.py\""
           }
         ]
       }

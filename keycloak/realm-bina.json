@@ -3,20 +3,39 @@
   "enabled": true,
   "sslRequired": "none",
   "registrationAllowed": false,
-  "attributes": {
-    "userProfileEnabled": "true"
-  },
   "roles": {
     "realm": [
-      { "name": "contracts_manager", "description": "Manages contracts and documents" },
-      { "name": "viewer", "description": "Read-only access" }
+      {
+        "name": "contracts_manager",
+        "description": "Manages contracts and documents"
+      },
+      {
+        "name": "viewer",
+        "description": "Read-only access"
+      }
     ]
   },
-  "clientScopes": [
+  "clients": [
     {
-      "name": "tenant",
+      "clientId": "bina-web",
+      "name": "Bina Web",
+      "enabled": true,
+      "publicClient": true,
       "protocol": "openid-connect",
-      "attributes": { "include.in.token.scope": "false", "display.on.consent.screen": "false" },
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:3000/*"
+      ],
+      "webOrigins": [
+        "http://localhost:3000"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:3000/*"
+      },
       "protocolMappers": [
         {
           "name": "tenant_id",
@@ -31,28 +50,19 @@
             "id.token.claim": "true",
             "userinfo.token.claim": "true"
           }
+        },
+        {
+          "name": "audience-bina-web",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "bina-web",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
         }
       ]
-    }
-  ],
-  "clients": [
-    {
-      "clientId": "bina-web",
-      "name": "Bina Web",
-      "enabled": true,
-      "publicClient": true,
-      "protocol": "openid-connect",
-      "standardFlowEnabled": true,
-      "directAccessGrantsEnabled": false,
-      "implicitFlowEnabled": false,
-      "serviceAccountsEnabled": false,
-      "redirectUris": ["http://localhost:3000/*"],
-      "webOrigins": ["http://localhost:3000"],
-      "attributes": {
-        "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "http://localhost:3000/*"
-      },
-      "defaultClientScopes": ["web-origins", "profile", "email", "roles", "tenant"]
     }
   ],
   "users": [
@@ -63,9 +73,21 @@
       "enabled": true,
       "firstName": "Ali",
       "lastName": "TenantA",
-      "attributes": { "tenant_id": ["11111111-1111-1111-1111-111111111111"] },
-      "credentials": [{ "type": "password", "value": "${ALI_PASSWORD}", "temporary": false }],
-      "realmRoles": ["contracts_manager"]
+      "attributes": {
+        "tenant_id": [
+          "11111111-1111-1111-1111-111111111111"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${ALI_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "contracts_manager"
+      ]
     },
     {
       "username": "sara@tenant-b.test",
@@ -74,9 +96,33 @@
       "enabled": true,
       "firstName": "Sara",
       "lastName": "TenantB",
-      "attributes": { "tenant_id": ["22222222-2222-2222-2222-222222222222"] },
-      "credentials": [{ "type": "password", "value": "${SARA_PASSWORD}", "temporary": false }],
-      "realmRoles": ["contracts_manager"]
+      "attributes": {
+        "tenant_id": [
+          "22222222-2222-2222-2222-222222222222"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${SARA_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "contracts_manager"
+      ]
     }
-  ]
+  ],
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\": [{\"name\": \"username\", \"displayName\": \"${username}\", \"validations\": {\"length\": {\"min\": 3, \"max\": 255}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}, {\"name\": \"email\", \"displayName\": \"${email}\", \"validations\": {\"email\": {}, \"length\": {\"max\": 255}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}, {\"name\": \"firstName\", \"displayName\": \"${firstName}\", \"validations\": {\"length\": {\"max\": 255}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}, {\"name\": \"lastName\", \"displayName\": \"${lastName}\", \"validations\": {\"length\": {\"max\": 255}}, \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}, {\"name\": \"tenant_id\", \"displayName\": \"Tenant\", \"permissions\": {\"view\": [\"admin\"], \"edit\": [\"admin\"]}}]}"
+          ]
+        }
+      }
+    ]
+  }
 }
