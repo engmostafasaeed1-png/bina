@@ -1,0 +1,173 @@
+"""Document API tests: real tokens through the real auth dependency, Postgres and S3."""
+
+import uuid
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import httpx
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.documents.router import get_object_store
+from app.documents.storage import ObjectStore
+from app.main import create_app
+from tests.documents.test_intake import (
+    MSG_DUPLICATE,
+    MSG_NOT_PDF,
+    MSG_TOO_LARGE,
+    MSG_TOO_MANY_PAGES,
+    assert_nothing_written,
+    blank_pdf,
+)
+from tests.jwt_helpers import make_token
+
+pytestmark = pytest.mark.usefixtures("oidc_patched")
+
+FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
+CONTRACT = FIXTURES / "contract_en.pdf"
+
+
+def auth(tenant: uuid.UUID) -> dict[str, str]:
+    return {"Authorization": f"Bearer {make_token(tenant, ['admin'])}"}
+
+
+@pytest_asyncio.fixture
+async def client(store: ObjectStore) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app()
+    app.dependency_overrides[get_object_store] = lambda: store
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+
+
+async def upload(
+    client: httpx.AsyncClient,
+    tenant: uuid.UUID,
+    data: bytes,
+    *,
+    title: str = "Main contract",
+    kind: str = "contract",
+    filename: str = "contract.pdf",
+) -> httpx.Response:
+    return await client.post(
+        "/documents",
+        headers=auth(tenant),
+        data={"title": title, "kind": kind},
+        files={"file": (filename, data, "application/pdf")},
+    )
+
+
+async def test_upload_returns_201_with_summary(
+    client: httpx.AsyncClient, tenants: list[uuid.UUID]
+) -> None:
+    # The .png filename shows intake goes by content, not by name.
+    response = await upload(client, tenants[0], CONTRACT.read_bytes(), filename="scan.png")
+
+    assert response.status_code == 201
+    body = response.json()
+    assert set(body) == {"id", "title", "kind", "page_count", "has_text_layer"}
+    assert body["title"] == "Main contract"
+    assert body["kind"] == "contract"
+    assert body["page_count"] == 3
+    assert body["has_text_layer"] is True
+    uuid.UUID(body["id"])
+
+
+async def test_list_returns_newest_first_and_only_own_tenant(
+    client: httpx.AsyncClient, tenants: list[uuid.UUID]
+) -> None:
+    a, b = tenants
+    first = (await upload(client, a, CONTRACT.read_bytes(), title="First")).json()
+    second = (await upload(client, a, blank_pdf(1), title="Second")).json()
+    await upload(client, b, blank_pdf(2), title="Other tenant")
+
+    response = await client.get("/documents", headers=auth(a))
+
+    assert response.status_code == 200
+    assert [d["id"] for d in response.json()] == [second["id"], first["id"]]
+
+
+async def test_get_document(client: httpx.AsyncClient, tenants: list[uuid.UUID]) -> None:
+    created = (await upload(client, tenants[0], CONTRACT.read_bytes())).json()
+
+    response = await client.get(f"/documents/{created['id']}", headers=auth(tenants[0]))
+
+    assert response.status_code == 200
+    assert response.json()["id"] == created["id"]
+    assert response.json()["title"] == "Main contract"
+
+
+async def test_get_other_tenants_document_returns_404(
+    client: httpx.AsyncClient, tenants: list[uuid.UUID]
+) -> None:
+    a, b = tenants
+    created = (await upload(client, a, CONTRACT.read_bytes())).json()
+
+    cross = await client.get(f"/documents/{created['id']}", headers=auth(b))
+    missing = await client.get(f"/documents/{uuid.uuid4()}", headers=auth(b))
+
+    assert cross.status_code == 404
+    assert missing.status_code == 404
+    assert cross.json() == missing.json()  # existence is not leaked
+
+
+async def test_duplicate_upload_returns_409_with_existing_id(
+    client: httpx.AsyncClient, tenants: list[uuid.UUID]
+) -> None:
+    first = (await upload(client, tenants[0], CONTRACT.read_bytes())).json()
+
+    response = await upload(client, tenants[0], CONTRACT.read_bytes(), title="Again")
+
+    assert response.status_code == 409
+    assert response.json()["id"] == first["id"]
+    assert response.json()["detail"] == MSG_DUPLICATE
+
+
+async def test_not_a_pdf_returns_422_and_writes_nothing(
+    client: httpx.AsyncClient,
+    tenants: list[uuid.UUID],
+    store: ObjectStore,
+    owner_engine: AsyncEngine,
+) -> None:
+    response = await upload(client, tenants[0], (FIXTURES / "not_a_pdf.pdf").read_bytes())
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == MSG_NOT_PDF
+    await assert_nothing_written(owner_engine, store, tenants[0])
+
+
+async def test_too_many_pages_returns_422(
+    client: httpx.AsyncClient, tenants: list[uuid.UUID]
+) -> None:
+    response = await upload(client, tenants[0], blank_pdf(601))
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == MSG_TOO_MANY_PAGES
+
+
+async def test_too_large_returns_413_and_writes_nothing(
+    client: httpx.AsyncClient,
+    tenants: list[uuid.UUID],
+    store: ObjectStore,
+    owner_engine: AsyncEngine,
+) -> None:
+    data = b"%PDF-1.7\n" + b"\0" * (32 * 1024 * 1024)
+
+    response = await upload(client, tenants[0], data)
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == MSG_TOO_LARGE
+    await assert_nothing_written(owner_engine, store, tenants[0])
+
+
+async def test_unknown_kind_is_rejected(
+    client: httpx.AsyncClient, tenants: list[uuid.UUID]
+) -> None:
+    response = await upload(client, tenants[0], CONTRACT.read_bytes(), kind="invoice")
+
+    assert response.status_code == 422
+
+
+async def test_requires_authentication(client: httpx.AsyncClient) -> None:
+    assert (await client.get("/documents")).status_code == 401
