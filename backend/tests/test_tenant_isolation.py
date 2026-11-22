@@ -44,9 +44,20 @@ async def test_session_sees_only_own_tenant_rows(probe: None) -> None:
 
 
 async def test_insert_for_other_tenant_is_rejected(probe: None) -> None:
-    with pytest.raises(DBAPIError):
+    with pytest.raises(DBAPIError) as exc:
         async with tenant_session(TENANT_A) as session:
             await session.execute(text("insert into probe values (:t, 'x')"), {"t": TENANT_B})
+    # "permission denied for table" shares SQLSTATE 42501, so match the RLS message itself
+    assert "row-level security" in str(exc.value)
+
+
+async def test_insert_for_own_tenant_succeeds(probe: None) -> None:
+    async with tenant_session(TENANT_A) as session:
+        await session.execute(text("insert into probe values (:t, 'a-new')"), {"t": TENANT_A})
+        rows = (
+            (await session.execute(text("select value from probe order by value"))).scalars().all()
+        )
+    assert rows == ["a-new", "a-row"]
 
 
 async def test_no_tenant_set_returns_nothing(probe: None) -> None:
