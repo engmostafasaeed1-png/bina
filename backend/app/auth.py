@@ -10,6 +10,7 @@ from fastapi import Header, HTTPException
 from app.config import get_settings
 
 JWKS_TTL_SECONDS = 600
+JWKS_MIN_REFRESH_SECONDS = 60
 _SIGN_IN = "Sign in to continue."
 _EXPIRED = "Your session expired. Sign in again."
 
@@ -41,14 +42,25 @@ def clear_jwks_cache() -> None:
     _jwks_cache = None
 
 
-async def _get_jwks(issuer: str, *, refresh: bool = False) -> dict[str, Any]:
+def _now() -> float:
+    return time.monotonic()
+
+
+async def _get_jwks(issuer: str) -> tuple[dict[str, Any], bool]:
+    """Return (keys, freshly_fetched). Cached for JWKS_TTL_SECONDS."""
     global _jwks_cache
-    now = time.monotonic()
-    if not refresh and _jwks_cache is not None and now - _jwks_cache[0] < JWKS_TTL_SECONDS:
-        return _jwks_cache[1]
+    if _jwks_cache is not None and _now() - _jwks_cache[0] < JWKS_TTL_SECONDS:
+        return _jwks_cache[1], False
     jwks = await fetch_jwks(issuer)
-    _jwks_cache = (now, jwks)
-    return jwks
+    _jwks_cache = (_now(), jwks)
+    return jwks, True
+
+
+def _find_key(jwks: dict[str, Any], kid: object) -> Any | None:
+    for jwk in jwks.get("keys", []):
+        if jwk.get("kid") == kid:
+            return jwt.PyJWK(jwk).key
+    return None
 
 
 def _unauthorized(detail: str) -> HTTPException:
@@ -56,13 +68,20 @@ def _unauthorized(detail: str) -> HTTPException:
 
 
 async def _signing_key(token: str, issuer: str) -> Any:
+    global _jwks_cache
     kid = jwt.get_unverified_header(token).get("kid")
-    for refresh in (False, True):  # retry once with fresh keys to survive key rotation
-        jwks = await _get_jwks(issuer, refresh=refresh)
-        for jwk in jwks.get("keys", []):
-            if jwk.get("kid") == kid:
-                return jwt.PyJWK(jwk).key
-    raise jwt.InvalidTokenError("unknown signing key")
+    jwks, fresh = await _get_jwks(issuer)
+    key = _find_key(jwks, kid)
+    if key is None and not fresh and _jwks_cache is not None:
+        # Possible key rotation: refetch, but at most once per JWKS_MIN_REFRESH_SECONDS so
+        # unauthenticated callers cannot make us hammer the identity provider.
+        if _now() - _jwks_cache[0] >= JWKS_MIN_REFRESH_SECONDS:
+            jwks = await fetch_jwks(issuer)
+            _jwks_cache = (_now(), jwks)
+            key = _find_key(jwks, kid)
+    if key is None:
+        raise jwt.InvalidTokenError("unknown signing key")
+    return key
 
 
 async def current_user(authorization: Annotated[str | None, Header()] = None) -> CurrentUser:

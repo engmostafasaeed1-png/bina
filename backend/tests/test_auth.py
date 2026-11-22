@@ -1,13 +1,19 @@
+import json
+import time
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 import httpx
+import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import Depends, FastAPI
 from httpx import ASGITransport
+from jwt.algorithms import RSAAlgorithm
 
+from app import auth
 from app.auth import CurrentUser, current_user
-from tests.jwt_helpers import make_token
+from tests.jwt_helpers import AUDIENCE, ISSUER, JWKS, KID, make_token
 
 pytestmark = pytest.mark.usefixtures("jwks_patched")
 
@@ -86,3 +92,141 @@ async def test_invalid_tenant_claim_401() -> None:
 async def test_missing_or_garbage_header_401() -> None:
     assert (await _get(None)).status_code == 401
     assert (await _get("garbage")).json() == {"detail": "Sign in to continue."}
+
+
+# --- core security behaviours -------------------------------------------------
+
+
+def _other_key_token() -> str:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = int(time.time())
+    claims = {
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "sub": "u",
+        "exp": now + 3600,
+        "tenant_id": str(TENANT),
+    }
+    return jwt.encode(claims, key, algorithm="RS256", headers={"kid": KID})
+
+
+async def test_token_signed_by_different_key_rejected() -> None:
+    response = await _get(_other_key_token())
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Sign in to continue."}
+
+
+async def test_hs256_token_using_public_key_as_secret_rejected() -> None:
+    secret = JWKS["keys"][0]["n"] * 2  # public key material as HMAC secret
+    claims = {
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "sub": "u",
+        "exp": int(time.time()) + 3600,
+        "tenant_id": str(TENANT),
+    }
+    token = jwt.encode(claims, secret, algorithm="HS256", headers={"kid": KID})
+
+    assert (await _get(token)).status_code == 401
+
+
+async def test_alg_none_token_rejected() -> None:
+    claims = {
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "sub": "u",
+        "exp": int(time.time()) + 3600,
+        "tenant_id": str(TENANT),
+    }
+    token = jwt.encode(claims, "", algorithm="none", headers={"kid": KID})
+
+    assert (await _get(token)).status_code == 401
+
+
+async def test_non_bearer_scheme_rejected() -> None:
+    app = FastAPI()
+
+    @app.get("/me")
+    async def me(user: Annotated[CurrentUser, Depends(current_user)]) -> dict[str, str]:
+        return {"user_id": user.user_id}
+
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        response = await c.get("/me", headers={"Authorization": "Basic abc"})
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Sign in to continue."}
+
+
+class _Fetcher:
+    def __init__(self, jwks_seq: list[dict[str, Any]]) -> None:
+        self.seq = jwks_seq
+        self.calls = 0
+
+    async def __call__(self, issuer: str) -> dict[str, Any]:
+        self.calls += 1
+        return self.seq[min(self.calls - 1, len(self.seq) - 1)]
+
+
+def _rotated_jwks() -> tuple[dict[str, Any], str]:
+    new = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk: dict[str, Any] = json.loads(RSAAlgorithm.to_jwk(new.public_key()))
+    jwk.update({"kid": "new-key", "use": "sig", "alg": "RS256"})
+    claims = {
+        "iss": ISSUER,
+        "aud": AUDIENCE,
+        "sub": "u",
+        "exp": int(time.time()) + 3600,
+        "tenant_id": str(TENANT),
+    }
+    token = jwt.encode(claims, new, algorithm="RS256", headers={"kid": "new-key"})
+    return {"keys": [*JWKS["keys"], jwk]}, token
+
+
+async def test_key_rotation_refreshes_once_then_throttles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rotated, new_token = _rotated_jwks()
+    fetcher = _Fetcher([JWKS, rotated])
+    monkeypatch.setattr(auth, "fetch_jwks", fetcher)
+    clock = [1000.0]
+    monkeypatch.setattr(auth, "_now", lambda: clock[0])
+
+    assert (await _get(make_token(TENANT, []))).status_code == 200
+    assert fetcher.calls == 1
+
+    # Unknown kid inside the throttle window: no refetch, rejected.
+    clock[0] += 10
+    assert (await _get(new_token)).status_code == 401
+    assert fetcher.calls == 1
+
+    # After the window, the unknown kid triggers one refresh and succeeds.
+    clock[0] += 60
+    assert (await _get(new_token)).status_code == 200
+    assert fetcher.calls == 2
+
+    # Another unknown kid right after: throttled again.
+    unknown = jwt.encode({"sub": "x"}, "s" * 40, algorithm="HS256", headers={"kid": "nope"})
+    assert (await _get(unknown)).status_code == 401
+    assert fetcher.calls == 2
+
+
+async def test_cold_cache_unknown_kid_fetches_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    fetcher = _Fetcher([JWKS])
+    monkeypatch.setattr(auth, "fetch_jwks", fetcher)
+    unknown = jwt.encode({"sub": "x"}, "s" * 40, algorithm="HS256", headers={"kid": "nope"})
+
+    assert (await _get(unknown)).status_code == 401
+    assert fetcher.calls == 1
+
+
+async def test_jwks_fetch_failure_returns_401(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def boom(issuer: str) -> dict[str, Any]:
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(auth, "fetch_jwks", boom)
+
+    response = await _get(make_token(TENANT, []))
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Sign in to continue."}
