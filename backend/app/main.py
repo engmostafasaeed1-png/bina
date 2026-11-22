@@ -15,10 +15,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     store = ObjectStore.from_settings()
     await store.ensure_bucket()
     app.state.object_store = store
-    app.state.model_backend = get_backend(get_settings())  # built once: it owns an HTTP client
+    backend = get_backend(get_settings())  # built once: it owns an HTTP client
+    app.state.model_backend = backend
     try:
         yield
     finally:
+        close = getattr(backend, "aclose", None)  # optional: not every backend holds a client
+        if close is not None:
+            await close()
         await store.aclose()
 
 

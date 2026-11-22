@@ -8,6 +8,9 @@ class FakeBackend:
         self.script = script or {}
         self.requests: list[AskRequest] = []  # every request received, for tests to inspect
 
+    async def aclose(self) -> None:
+        """Nothing to release; present to satisfy the backend protocol."""
+
     async def ask(self, req: AskRequest) -> AskResult:
         self.requests.append(req)
         scripted = self.script.get(req.question)

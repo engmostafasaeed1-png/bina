@@ -12,6 +12,7 @@ from httpx import ASGITransport
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app import main
 from app.ai.fake_backend import FakeBackend
 from app.ai.types import AnswerPart, AskRequest, AskResult, Citation
 from app.db import get_engine
@@ -30,6 +31,7 @@ MSG_REFUSED = (
     "This question can't be answered by the AI. Rephrase it or ask a contracts specialist."
 )
 MSG_UNAVAILABLE = "The AI service is unavailable. Try again in a few minutes."
+MSG_STORAGE = "This document can't be opened right now. Try again in a few minutes."
 
 
 def auth(tenant: uuid.UUID) -> dict[str, str]:
@@ -388,3 +390,58 @@ async def test_no_database_connection_is_held_during_the_model_call(
 
     assert response.status_code == 200
     assert probe.checked_out == 0
+
+
+class BrokenStore:
+    async def get(self, key: str) -> bytes:
+        raise ConnectionError("s3 is down")
+
+
+async def test_storage_failure_is_a_failed_question_and_backend_is_not_called(
+    store: ObjectStore,
+    backend: FakeBackend,
+    tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+) -> None:
+    tenant = tenants[0]
+    app = create_app()
+    app.dependency_overrides[get_object_store] = lambda: store
+    app.dependency_overrides[get_model_backend] = lambda: backend
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        doc = await upload(c, tenant, "contract_en.pdf")
+        app.dependency_overrides[get_object_store] = lambda: BrokenStore()
+        response = await ask(c, tenant, doc["id"], "Anything?")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "error"
+    assert body["message"] == MSG_STORAGE
+    assert body["parts"] == []
+    assert backend.requests == []
+    [row] = await question_rows(owner_engine, tenant)
+    assert row["status"] == "error"
+    assert row["model"] is None
+    [audit] = await audit_rows(owner_engine, tenant)
+    assert audit["outcome"] == "failed"
+    assert audit["data"]["question_id"] == body["id"]
+
+
+async def test_lifespan_builds_one_backend_and_closes_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed: list[bool] = []
+
+    class Closing(FakeBackend):
+        async def aclose(self) -> None:
+            closed.append(True)
+
+    class StubStore:
+        async def ensure_bucket(self) -> None: ...
+
+        async def aclose(self) -> None: ...
+
+    monkeypatch.setattr(ObjectStore, "from_settings", classmethod(lambda cls: StubStore()))
+    monkeypatch.setattr(main, "get_backend", lambda settings: Closing())
+    app = create_app()
+    async with app.router.lifespan_context(app):
+        assert isinstance(app.state.model_backend, Closing)
+        assert closed == []
+    assert closed == [True]

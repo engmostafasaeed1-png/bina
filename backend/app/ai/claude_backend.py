@@ -30,6 +30,9 @@ class ClaudeBackend:
             error_message=UNAVAILABLE_MESSAGE,
         )
 
+    async def aclose(self) -> None:
+        await self._client.close()
+
     async def ask(self, req: AskRequest) -> AskResult:
         content: list[dict[str, Any]] = [
             {

@@ -23,6 +23,7 @@ REFUSED_MESSAGE = (
     "This question can't be answered by the AI. Rephrase it or ask a contracts specialist."
 )
 UNAVAILABLE_MESSAGE = "The AI service is unavailable. Try again in a few minutes."
+STORAGE_MESSAGE = "This document can't be opened right now. Try again in a few minutes."
 
 QuestionStatus = Literal["answered", "no_source", "refused", "error"]
 _AUDIT_OUTCOME: dict[QuestionStatus, Literal["ok", "failed", "refused"]] = {
@@ -113,18 +114,25 @@ async def ask_document(
             raise DocumentNotFoundError
         title, storage_key = document.title, document.storage_key
 
-    # Scanned PDFs (no text layer) are sent like any other: the model reads the page images.
-    pdf_bytes = await store.get(storage_key)
-    request = AskRequest(
-        question=question,
-        documents=[SourceDocument(document_id=document_id, title=title, pdf_bytes=pdf_bytes)],
-        instructions=SYSTEM_INSTRUCTIONS,
-    )
-    result = await _call_backend(backend, request)
+    result: AskResult | None = None
+    fault_message = STORAGE_MESSAGE
+    try:
+        pdf_bytes = await store.get(storage_key)
+    except Exception:  # S3 down or object missing: record a failed question, do not 500
+        logger.exception("Could not read document %s from the object store", document_id)
+    else:
+        # Scanned PDFs (no text layer) are sent like any other: the model reads the page images.
+        request = AskRequest(
+            question=question,
+            documents=[SourceDocument(document_id=document_id, title=title, pdf_bytes=pdf_bytes)],
+            instructions=SYSTEM_INSTRUCTIONS,
+        )
+        result = await _call_backend(backend, request)
+        fault_message = UNAVAILABLE_MESSAGE
 
     if result is None:
         status: QuestionStatus = "error"
-        message: str | None = UNAVAILABLE_MESSAGE
+        message: str | None = fault_message
         parts: list[AnswerPart] = []
         model, input_tokens, output_tokens = None, None, None
     else:
