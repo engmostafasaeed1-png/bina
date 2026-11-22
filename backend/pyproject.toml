@@ -4,6 +4,9 @@ version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi>=0.115",
+    "httpx>=0.28.1",
+    "pydantic-settings>=2.16.3",
+    "pyjwt[crypto]>=2.15.1",
     "uvicorn[standard]>=0.32",
 ]
 
