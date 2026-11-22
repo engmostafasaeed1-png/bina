@@ -26,6 +26,14 @@ def normalize(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
+def contains_fact(answer: str, fact: str) -> bool:
+    """Normalised containment; purely numeric facts match on digit boundaries."""
+    needle = normalize(fact)
+    if needle.isascii() and needle.isdigit():
+        return re.search(rf"(?<!\d){re.escape(needle)}(?!\d)", answer) is not None
+    return needle in answer
+
+
 @dataclass(frozen=True)
 class Case:
     id: str
@@ -46,7 +54,7 @@ class CaseScore:
 def score_case(case: Case, result: AskResult) -> CaseScore:
     answer = normalize(" ".join(part.text for part in result.parts))
     if case.must_contain:
-        found = sum(normalize(fact) in answer for fact in case.must_contain)
+        found = sum(contains_fact(answer, fact) for fact in case.must_contain)
         fact_hits = found / len(case.must_contain)
     else:
         fact_hits = 1.0

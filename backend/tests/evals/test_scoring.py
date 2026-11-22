@@ -109,3 +109,19 @@ def test_starter_cases_are_well_formed() -> None:
     assert len({c.id for c in cases}) == 10
     with pytest.raises(FileNotFoundError):
         load_cases(DEFAULT_CASES.parent / "missing.yaml")
+
+
+def test_numeric_facts_match_on_digit_boundaries() -> None:
+    case = _case(must_contain=["28"])
+    assert not score_case(case, _result("within 128 days", 2)).passed
+    assert not score_case(case, _result("within 280 days", 2)).passed
+    assert score_case(case, _result("within 28 days", 2)).passed
+    assert score_case(case, _result("خلال ٢٨ يوما", 2)).passed
+    assert not score_case(case, _result("١٢٨", 2)).passed
+
+
+async def test_fake_backend_oracle_passes_all_starter_cases(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert await main(["--backend", "fake", "--min-pass", "1.0"]) == 0
+    assert "10/10" in capsys.readouterr().out

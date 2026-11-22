@@ -4,7 +4,7 @@ Accuracy is the product, so cited answers are scored against known cases.
 
 Run from `backend/`:
 
-    uv run python -m evals.run --backend fake                    # CI; no network, exercises harness plumbing only
+    uv run python -m evals.run --backend fake                    # CI; oracle backend, no network
     uv run python -m evals.run --backend claude --min-pass 0.95  # live; needs BINA_ANTHROPIC_API_KEY
 
 Exit code is 1 when the pass rate is below `--min-pass`.
@@ -19,8 +19,11 @@ in `expected_pages`.
 `must_contain`, `expected_pages` (1-based). Real pilot documents go in `evals/fixtures/` and stay
 out of git unless consent is given.
 
-The default fake backend cites page 1 with a placeholder answer, so most starter cases fail under
-`--backend fake`; that is expected and not a quality signal.
+`--backend fake` uses an oracle backend scripted from the cases themselves (answer text containing
+every `must_contain` string, one citation on the first `expected_pages` page), so it reports 10/10.
+It verifies the harness plumbing (loading cases and PDFs, building requests, scoring, exit codes),
+not model quality. CI runs `--backend fake --min-pass 1.0`. Numeric `must_contain` items match on
+digit boundaries ("28" does not match inside "128").
 
 ## Live pass rate
 
