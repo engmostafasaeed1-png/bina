@@ -1,7 +1,7 @@
 import type { User, UserManager } from "oidc-client-ts";
 import { describe, expect, it, vi } from "vitest";
 
-import { createAuth, getAuthConfig } from "@/lib/auth";
+import { createAuth, getAuthConfig, resolveReturnPath } from "@/lib/auth";
 
 function fakeManager(user: Partial<User> | null) {
   return {
@@ -52,5 +52,77 @@ describe("getAccessToken", () => {
     const auth = createAuth(() => manager);
     await expect(auth.getAccessToken()).rejects.toThrow();
     expect(manager.signinRedirect).toHaveBeenCalled();
+  });
+});
+
+describe("sign-in completion", () => {
+  it("completes the callback only once even when called twice (Strict Mode)", async () => {
+    const manager = fakeManager({ access_token: "t", expired: false });
+    const auth = createAuth(() => manager);
+    const [a, b] = await Promise.all([auth.completeSignIn(), auth.completeSignIn()]);
+    expect(a).toBe(b);
+    expect(
+      (manager as unknown as { signinRedirectCallback: ReturnType<typeof vi.fn> })
+        .signinRedirectCallback,
+    ).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts sign-in carrying locale and return path in state", async () => {
+    const manager = fakeManager(null);
+    await createAuth(() => manager).signIn({ locale: "ar", returnTo: "/documents" });
+    expect(manager.signinRedirect).toHaveBeenCalledWith({
+      state: { locale: "ar", returnTo: "/documents" },
+    });
+  });
+});
+
+describe("resolveReturnPath", () => {
+  it("returns to the page the user started from, in their locale", () => {
+    expect(resolveReturnPath({ locale: "ar", returnTo: "/tenders" })).toBe("/ar/tenders");
+  });
+  it("defaults to the documents page", () => {
+    expect(resolveReturnPath(undefined, "ar")).toBe("/ar/documents");
+  });
+  it("rejects off-site and unknown-locale values", () => {
+    expect(resolveReturnPath({ locale: "xx", returnTo: "//evil.test" })).toBe("/en/documents");
+    expect(resolveReturnPath({ locale: "ar", returnTo: "https://evil.test" })).toBe(
+      "/ar/documents",
+    );
+  });
+});
+
+describe("sign-in completion", () => {
+  it("completes the callback only once even when called twice (Strict Mode)", async () => {
+    const manager = fakeManager({ access_token: "t", expired: false });
+    const auth = createAuth(() => manager);
+    const [a, b] = await Promise.all([auth.completeSignIn(), auth.completeSignIn()]);
+    expect(a).toBe(b);
+    expect(
+      (manager as unknown as { signinRedirectCallback: ReturnType<typeof vi.fn> })
+        .signinRedirectCallback,
+    ).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts sign-in carrying locale and return path in state", async () => {
+    const manager = fakeManager(null);
+    await createAuth(() => manager).signIn({ locale: "ar", returnTo: "/documents" });
+    expect(manager.signinRedirect).toHaveBeenCalledWith({
+      state: { locale: "ar", returnTo: "/documents" },
+    });
+  });
+});
+
+describe("resolveReturnPath", () => {
+  it("returns to the page the user started from, in their locale", () => {
+    expect(resolveReturnPath({ locale: "ar", returnTo: "/tenders" })).toBe("/ar/tenders");
+  });
+  it("defaults to the documents page", () => {
+    expect(resolveReturnPath(undefined, "ar")).toBe("/ar/documents");
+  });
+  it("rejects off-site and unknown-locale values", () => {
+    expect(resolveReturnPath({ locale: "xx", returnTo: "//evil.test" })).toBe("/en/documents");
+    expect(resolveReturnPath({ locale: "ar", returnTo: "https://evil.test" })).toBe(
+      "/ar/documents",
+    );
   });
 });

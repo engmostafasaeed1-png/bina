@@ -1,4 +1,9 @@
-import { UserManager, WebStorageStateStore, type UserManagerSettings } from "oidc-client-ts";
+import {
+  UserManager,
+  WebStorageStateStore,
+  type User,
+  type UserManagerSettings,
+} from "oidc-client-ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -23,13 +28,37 @@ export function getAuthConfig(env?: Env): UserManagerSettings {
   };
 }
 
+/** Where to send the user after sign-in. Travels in the OIDC `state`. */
+export type ReturnState = { locale: string; returnTo: string };
+
+const LOCALES = ["en", "ar"];
+
+/** Locale-preserving return target; ignores anything that is not a same-site path. */
+export function resolveReturnPath(state: unknown, fallbackLocale = "en"): string {
+  const s = (state ?? {}) as Partial<ReturnState>;
+  const locale =
+    typeof s.locale === "string" && LOCALES.includes(s.locale) ? s.locale : fallbackLocale;
+  const to = s.returnTo;
+  const safe =
+    typeof to === "string" && to.startsWith("/") && !to.startsWith("//") ? to : "/documents";
+  return `/${locale}${safe === "/" ? "" : safe}`;
+}
+
 export function createAuth(makeManager: () => UserManager) {
   let manager: UserManager | undefined;
   const get = () => (manager ??= makeManager());
+  let completion: Promise<User | undefined> | undefined;
 
   return {
-    signIn: () => get().signinRedirect(),
-    completeSignIn: () => get().signinRedirectCallback(),
+    signIn: (state?: ReturnState) => get().signinRedirect({ state }),
+    /** Completes the redirect callback exactly once, however often it is called (Strict Mode). */
+    completeSignIn(): Promise<User | undefined> {
+      return (completion ??= get().signinRedirectCallback());
+    },
+    async hasSession(): Promise<boolean> {
+      const user = await get().getUser();
+      return !!user && !user.expired && !!user.access_token;
+    },
     /** Returns the current access token, or starts sign-in and rejects when there is none. */
     async getAccessToken(): Promise<string> {
       const user = await get().getUser();
@@ -52,3 +81,4 @@ const auth = createAuth(defaultManager);
 export const signIn = auth.signIn;
 export const completeSignIn = auth.completeSignIn;
 export const getAccessToken = auth.getAccessToken;
+export const hasSession = auth.hasSession;

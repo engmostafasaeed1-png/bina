@@ -1,6 +1,6 @@
 /* Design tokens: construction "site safety" identity. Utilities such as bg-ink and
    border-s-safety are generated from this theme. Yellow is a fill, never text on light. */
-@theme {
+@theme static {
   --color-ink: #14181b;
   --color-safety: #f5b301;
   --color-concrete: #e9e8e4;
