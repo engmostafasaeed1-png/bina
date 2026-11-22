@@ -1,0 +1,63 @@
+# document paths are relative to backend/. Page numbers are 1-based.
+# Fixture pages: 1 = parties/price/time (18 months); 2 = defects (365 days, make good);
+# 3 = termination (28 days notice) and disputes (Engineer, then arbitration).
+- id: en-defects-period
+  document: tests/fixtures/contract_en.pdf
+  question: How long is the defects notification period?
+  language: en
+  must_contain: ["365 days"]
+  expected_pages: [2]
+- id: en-completion-time
+  document: tests/fixtures/contract_en.pdf
+  question: Within what time must the Works be completed?
+  language: en
+  must_contain: ["18 months"]
+  expected_pages: [1]
+- id: en-termination-remedy
+  document: tests/fixtures/contract_en.pdf
+  question: How long does a party in breach have to remedy it before the other party may terminate?
+  language: en
+  must_contain: ["28 days"]
+  expected_pages: [3]
+- id: en-disputes
+  document: tests/fixtures/contract_en.pdf
+  question: Where are disputes referred first, and what happens if they are unresolved?
+  language: en
+  must_contain: ["Engineer", "arbitration"]
+  expected_pages: [3]
+- id: en-contract-price
+  document: tests/fixtures/contract_en.pdf
+  question: Is the contract price fixed, and how is it paid?
+  language: en
+  must_contain: ["lump sum", "monthly"]
+  expected_pages: [1]
+- id: ar-defects-period
+  document: tests/fixtures/contract_en.pdf
+  question: ما هي مدة إشعار العيوب في العقد؟
+  language: ar
+  must_contain: ["365"]
+  expected_pages: [2]
+- id: ar-completion-time
+  document: tests/fixtures/contract_en.pdf
+  question: خلال كم من الوقت يجب إنجاز الأعمال؟
+  language: ar
+  must_contain: ["18"]
+  expected_pages: [1]
+- id: ar-termination-remedy
+  document: tests/fixtures/contract_en.pdf
+  question: كم يوما يملك الطرف المخل لمعالجة الإخلال قبل أن يحق للطرف الآخر إنهاء العقد؟
+  language: ar
+  must_contain: ["28"]
+  expected_pages: [3]
+- id: ar-disputes
+  document: tests/fixtures/contract_en.pdf
+  question: إلى من تحال النزاعات أولا وماذا يحدث إذا لم تحل؟
+  language: ar
+  must_contain: ["التحكيم"]
+  expected_pages: [3]
+- id: ar-making-good
+  document: tests/fixtures/contract_en.pdf
+  question: على نفقة من يتم إصلاح العيوب المبلغ عنها؟
+  language: ar
+  must_contain: ["المقاول"]
+  expected_pages: [2]

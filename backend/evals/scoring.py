@@ -1,0 +1,60 @@
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Literal
+
+from app.ai.types import AskResult
+
+_DIACRITICS = re.compile("[ً-ٰٟۖ-ۭـ]")  # harakat, dagger alef, tatweel
+_ALEF_FORMS = str.maketrans("أإآٱ", "اااا")
+_ARABIC_DIGITS = str.maketrans(
+    "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹",
+    "01234567890123456789",
+)
+
+
+def normalize(text: str) -> str:
+    """Case-fold and normalise Arabic so spelling variants compare equal.
+
+    Strips diacritics and tatweel; unifies alef forms to bare alef, alef maqsura to ya and
+    ta marbuta to ha; maps Arabic-Indic digits to ASCII; collapses whitespace.
+    """
+    text = unicodedata.normalize("NFKC", text)
+    text = _DIACRITICS.sub("", text)
+    text = text.translate(_ALEF_FORMS).translate(_ARABIC_DIGITS)
+    text = text.replace("ى", "ي").replace("ة", "ه")
+    return " ".join(text.casefold().split())
+
+
+@dataclass(frozen=True)
+class Case:
+    id: str
+    document: str  # path relative to backend/
+    question: str
+    language: Literal["en", "ar"]
+    must_contain: list[str]
+    expected_pages: list[int]
+
+
+@dataclass(frozen=True)
+class CaseScore:
+    passed: bool
+    fact_hits: float
+    page_hit: bool
+
+
+def score_case(case: Case, result: AskResult) -> CaseScore:
+    answer = normalize(" ".join(part.text for part in result.parts))
+    if case.must_contain:
+        found = sum(normalize(fact) in answer for fact in case.must_contain)
+        fact_hits = found / len(case.must_contain)
+    else:
+        fact_hits = 1.0
+    expected = set(case.expected_pages)
+    page_hit = any(
+        expected & set(range(c.start_page, c.end_page + 1))
+        for part in result.parts
+        for c in part.citations
+    )
+    passed = result.status == "answered" and fact_hits == 1.0 and page_hit
+    return CaseScore(passed=passed, fact_hits=fact_hits, page_hit=page_hit)
