@@ -125,3 +125,87 @@ async def test_fake_backend_oracle_passes_all_starter_cases(
 ) -> None:
     assert await main(["--backend", "fake", "--min-pass", "1.0"]) == 0
     assert "10/10" in capsys.readouterr().out
+
+
+def test_digit_boundaries_apply_to_numbers_with_units() -> None:
+    case = _case(must_contain=["28 days"])
+    assert not score_case(case, _result("within 128 days", 2)).passed
+    assert not score_case(case, _result("within 2.28 days", 2)).passed
+    assert not score_case(case, _result("within 2,28 days", 2)).passed
+    assert score_case(case, _result("within 28 days.", 2)).passed
+    assert score_case(case, _result("within ٢٨ days", 2)).passed
+    ar = _case(language="ar", must_contain=["٢٨ يوما"])
+    assert score_case(ar, _result("خلال 28 يوما", 2)).passed
+    assert not score_case(ar, _result("١٢٨ يوما", 2)).passed
+    assert not score_case(_case(must_contain=["28"]), _result("28.5 days", 2)).passed
+
+
+def _write_cases(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "cases.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+_GOOD = (
+    "- id: g1\n  document: tests/fixtures/contract_en.pdf\n  question: q\n  language: en\n"
+    '  must_contain: ["365"]\n  expected_pages: [2]\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", "non-empty list"),
+        ("- id: a\n  document: tests/fixtures/contract_en.pdf\n", "case a: missing field(s)"),
+        (_GOOD + "  extra: 1\n", "case g1: unknown field(s) extra"),
+        (_GOOD.replace('["365"]', '"365"'), "case g1: field 'must_contain'"),
+        (_GOOD.replace("language: en", "language: fr"), "case g1: field 'language'"),
+        (_GOOD.replace("[2]", '["2"]'), "case g1: field 'expected_pages'"),
+        (_GOOD.replace("[2]", "[0]"), "case g1: field 'expected_pages'"),
+        (_GOOD.replace("contract_en.pdf", "nope.pdf"), "case g1: document not found"),
+        (_GOOD + _GOOD, "case g1: duplicate id"),
+    ],
+)
+async def test_invalid_cases_fail_early_with_clear_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, expected: str
+) -> None:
+    path = _write_cases(tmp_path, text)
+    code = await main(["--backend", "fake", "--cases", str(path)])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert expected in captured.err
+    assert "result" not in captured.out  # no table printed, nothing ran
+
+
+class _Boom:
+    async def ask(self, req: object) -> AskResult:
+        raise RuntimeError("network down")
+
+
+async def test_backend_exception_is_a_failed_case_and_run_continues(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write_cases(tmp_path, _GOOD + _GOOD.replace("g1", "g2"))
+    code = await main(["--cases", str(path), "--min-pass", "0.5"], backend=_Boom())
+    out = capsys.readouterr().out
+    assert code == 1
+    assert out.count("FAIL (error: RuntimeError: network down)") == 2
+    assert "0/2" in out
+
+
+async def test_claude_backend_without_api_key_fails_early(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("BINA_ANTHROPIC_API_KEY", raising=False)
+    assert await main(["--backend", "claude"]) == 2
+    captured = capsys.readouterr()
+    assert "BINA_ANTHROPIC_API_KEY" in captured.err
+    assert "result" not in captured.out
+
+
+async def test_claude_backend_is_built_via_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.ai.claude_backend import ClaudeBackend
+    from evals.run import _build_backend
+
+    monkeypatch.setenv("BINA_ANTHROPIC_API_KEY", "sk-test")
+    assert isinstance(_build_backend("claude", []), ClaudeBackend)

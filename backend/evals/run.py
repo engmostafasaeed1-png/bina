@@ -8,10 +8,11 @@ import uuid
 from pathlib import Path
 
 import yaml
+from pydantic import SecretStr
 
-from app.ai.claude_backend import ClaudeBackend
-from app.ai.gateway import ModelBackend
+from app.ai.gateway import ModelBackend, get_backend
 from app.ai.types import AnswerPart, AskRequest, AskResult, Citation, SourceDocument
+from app.config import Settings
 from evals.scoring import Case, CaseScore, score_case
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -23,12 +24,58 @@ EVAL_INSTRUCTIONS = (
     "Cite every statement you make. Answer in the language of the question."
 )
 
+_FIELDS = {"id", "document", "question", "language", "must_contain", "expected_pages"}
+
+
+class CaseError(Exception):
+    """Invalid cases file or configuration; reported without a traceback."""
+
+
+def _validate_case(index: int, item: object, seen: set[str]) -> Case:
+    if not isinstance(item, dict):
+        raise CaseError(f"case #{index}: must be a mapping, got {type(item).__name__}")
+    cid = item.get("id")
+    if not isinstance(cid, str) or not cid:
+        raise CaseError(f"case #{index}: field 'id' must be a non-empty string")
+    if cid in seen:
+        raise CaseError(f"case {cid}: duplicate id")
+    seen.add(cid)
+    missing = sorted(_FIELDS - item.keys())
+    if missing:
+        raise CaseError(f"case {cid}: missing field(s) {', '.join(missing)}")
+    extra = sorted(str(k) for k in set(item) - _FIELDS)
+    if extra:
+        raise CaseError(f"case {cid}: unknown field(s) {', '.join(extra)}")
+    for name in ("document", "question"):
+        if not isinstance(item[name], str) or not item[name].strip():
+            raise CaseError(f"case {cid}: field '{name}' must be a non-empty string")
+    if item["language"] not in ("en", "ar"):
+        raise CaseError(f"case {cid}: field 'language' must be 'en' or 'ar'")
+    facts = item["must_contain"]
+    if not isinstance(facts, list) or not all(isinstance(f, str) and f.strip() for f in facts):
+        raise CaseError(f"case {cid}: field 'must_contain' must be a list of non-empty strings")
+    pages = item["expected_pages"]
+    if (
+        not isinstance(pages, list)
+        or not pages
+        or not all(isinstance(n, int) and not isinstance(n, bool) and n >= 1 for n in pages)
+    ):
+        raise CaseError(
+            f"case {cid}: field 'expected_pages' must be a non-empty list of integers >= 1"
+        )
+    if not (BACKEND_DIR / item["document"]).is_file():
+        raise CaseError(f"case {cid}: document not found: {item['document']}")
+    return Case(**item)
+
 
 def load_cases(path: Path) -> list[Case]:
     if not path.exists():
         raise FileNotFoundError(path)
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return [Case(**item) for item in raw]
+    if not isinstance(raw, list) or not raw:
+        raise CaseError(f"{path}: must contain a non-empty list of cases")
+    seen: set[str] = set()
+    return [_validate_case(i, item, seen) for i, item in enumerate(raw, 1)]
 
 
 async def run_case(case: Case, backend: ModelBackend) -> tuple[CaseScore, AskResult]:
@@ -68,7 +115,16 @@ class OracleBackend:
 
 def _build_backend(name: str, cases: list[Case]) -> ModelBackend:
     if name == "claude":
-        return ClaudeBackend(api_key=os.environ.get("BINA_ANTHROPIC_API_KEY", ""))
+        api_key = os.environ.get("BINA_ANTHROPIC_API_KEY", "").strip()
+        if not api_key:
+            raise CaseError("--backend claude requires BINA_ANTHROPIC_API_KEY to be set")
+        settings = Settings(
+            database_url="unused",
+            s3_secret_key=SecretStr("unused"),
+            ai_backend="claude",
+            anthropic_api_key=SecretStr(api_key),
+        )
+        return get_backend(settings)
     return OracleBackend(cases)
 
 
@@ -86,19 +142,30 @@ async def main(argv: list[str] | None = None, backend: ModelBackend | None = Non
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
     args = parser.parse_args(argv)
 
-    cases = load_cases(args.cases)
-    backend = backend or _build_backend(args.backend, cases)
+    try:
+        cases = load_cases(args.cases)
+        backend = backend or _build_backend(args.backend, cases)
+    except CaseError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
     passed = 0
     print(f"{'case':<28}{'lang':<6}{'facts':>7}{'page':>6}  result")
     for case in cases:
-        score, _ = await run_case(case, backend)
+        try:
+            score, _ = await run_case(case, backend)
+        except Exception as exc:  # a backend failure fails that case; the run continues
+            print(
+                f"{case.id:<28}{case.language:<6}{0.0:>7.2f}{'no':>6}  "
+                f"FAIL (error: {type(exc).__name__}: {exc})"
+            )
+            continue
         passed += score.passed
         print(
             f"{case.id:<28}{case.language:<6}{score.fact_hits:>7.2f}"
             f"{'yes' if score.page_hit else 'no':>6}  {'PASS' if score.passed else 'FAIL'}"
         )
-    rate = passed / len(cases) if cases else 0.0
+    rate = passed / len(cases)
     print(f"\npass rate: {passed}/{len(cases)} = {rate:.0%} (min {args.min_pass:.0%})")
     return 0 if rate >= args.min_pass else 1
 

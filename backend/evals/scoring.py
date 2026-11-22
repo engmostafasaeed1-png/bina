@@ -27,11 +27,21 @@ def normalize(text: str) -> str:
 
 
 def contains_fact(answer: str, fact: str) -> bool:
-    """Normalised containment; purely numeric facts match on digit boundaries."""
+    """Normalised containment that never matches inside a larger number.
+
+    A needle starting with a digit must not be preceded by a digit (or by a "." or "," that is
+    itself attached to a digit); one ending with a digit must not be followed by a digit (or by
+    "." / "," followed by a digit). So "28 days" does not match "128 days" or "2.28 days".
+    """
     needle = normalize(fact)
-    if needle.isascii() and needle.isdigit():
-        return re.search(rf"(?<!\d){re.escape(needle)}(?!\d)", answer) is not None
-    return needle in answer
+    if not needle:
+        return True
+    pattern = re.escape(needle)
+    if needle[0].isdecimal():
+        pattern = r"(?<!\d)(?<!\d[.,])" + pattern
+    if needle[-1].isdecimal():
+        pattern += r"(?![.,]?\d)"
+    return re.search(pattern, answer) is not None
 
 
 @dataclass(frozen=True)
