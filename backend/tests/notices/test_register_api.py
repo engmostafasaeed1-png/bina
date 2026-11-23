@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.ai.fake_backend import FakeBackend
 from app.ai.types import ExtractResult
 from app.db import tenant_session
+from app.directory import FakeDirectory
 from app.documents.storage import ObjectStore
 from app.notices.register import extract_register
 from app.worker.handlers import WorkerContext
@@ -60,7 +61,9 @@ async def extract_via_api(
         attempts=1,
     )
     backend = FakeBackend(extract_script={"notice_register": result(*records)})
-    await extract_register(job, WorkerContext(store=store, backend=backend))
+    await extract_register(
+        job, WorkerContext(store=store, backend=backend, directory=FakeDirectory({}))
+    )
     got = await client.get(
         f"/contracts/{seeded.contract_id}/register", headers=auth(tenant, "viewer")
     )

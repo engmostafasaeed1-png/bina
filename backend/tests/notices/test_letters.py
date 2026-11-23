@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.ai.fake_backend import FakeBackend
 from app.ai.types import ExtractRequest, ExtractResult
 from app.db import tenant_session
+from app.directory import FakeDirectory
 from app.documents.storage import ObjectStore
 from app.notices import letters as letters_module
 from app.notices.calendar import from_hijri
@@ -63,7 +64,10 @@ async def run(
     backend: Any,
     attempts: int = 1,
 ) -> None:
-    await read_letter(job(seeded, letter_id, attempts), WorkerContext(store=store, backend=backend))
+    await read_letter(
+        job(seeded, letter_id, attempts),
+        WorkerContext(store=store, backend=backend, directory=FakeDirectory({})),
+    )
 
 
 async def letter_row(owner_engine: AsyncEngine, letter_id: uuid.UUID) -> Any:

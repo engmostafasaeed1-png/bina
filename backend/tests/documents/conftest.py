@@ -47,6 +47,10 @@ async def tenants(
     yield ids
     async with owner_engine.begin() as conn:  # bina_app cannot delete audit rows; the owner can
         await conn.execute(text("delete from documents where tenant_id = any(:ids)"), {"ids": ids})
+        for table in ("tenant_holidays", "tenant_settings"):
+            await conn.execute(
+                text(f"delete from {table} where tenant_id = any(:ids)"), {"ids": ids}
+            )
         await conn.execute(
             text("delete from audit_events where tenant_id = any(:ids)"), {"ids": ids}
         )

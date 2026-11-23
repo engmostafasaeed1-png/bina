@@ -386,14 +386,14 @@ async def test_viewer_cannot_confirm(
         assert (r.status_code, r.json()) == (200, [])
 
 
-async def test_shown_calculation_is_the_one_stored_when_computed(
+async def test_settings_change_never_recomputes_existing_clocks(
     client: httpx.AsyncClient,
     register_tenants: list[uuid.UUID],
     owner_engine: AsyncEngine,
     store: ObjectStore,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A later calendar change (Task 9 settings) never rewrites a clock's shown calculation."""
+    """A weekend or holiday change applies to new calculations only: an existing clock keeps
+    its stored due date, calculation, flag and schedule."""
     tenant = register_tenants[0]
     seeded, notice, _ = await chained(owner_engine, store, tenant)
     async with owner_engine.begin() as conn:
@@ -410,17 +410,22 @@ async def test_shown_calculation_is_the_one_stored_when_computed(
     clock_id = r.json()["id"]
     keys = ("due_date", "explanation_en", "explanation_ar", "falls_on_non_working_day")
     before = {k: r.json()[k] for k in keys}
+    steps_before = r.json()["steps"]
     assert "+ 20 working days = " in before["explanation_en"]
 
-    # The tenant's weekend becomes Sunday-Monday, and the due day becomes a holiday.
+    # The admin makes the weekend Sunday-Monday (0 = Sunday) and the due day a holiday.
+    admin = auth(tenant, "admin")
+    put = await client.put(
+        "/settings", headers=admin, json={"timezone": "Asia/Riyadh", "weekend": [0, 1]}
+    )
+    assert put.status_code == 200, put.text
+    holiday = await client.put(
+        f"/settings/holidays/{before['due_date']}", headers=admin, json={"name": "Holiday"}
+    )
+    assert holiday.status_code == 200, holiday.text
     changed = WorkCalendar(
         weekend=frozenset({7, 1}), holidays=frozenset({date.fromisoformat(before["due_date"])})
     )
-
-    async def new_calendar(session: Any) -> tuple[WorkCalendar, ZoneInfo]:
-        return changed, RIYADH
-
-    monkeypatch.setattr(clocks, "tenant_calendar", new_calendar)
     recomputed = compute_due(date(2027, 3, 3), Period(20, "working_days"), changed)
     assert recomputed.explanation_en != before["explanation_en"]  # the change would show
 
@@ -428,3 +433,11 @@ async def test_shown_calculation_is_the_one_stored_when_computed(
     [listed] = (await client.get("/deadlines", headers=auth(tenant, "viewer"))).json()
     for shown in (detail.json(), listed):
         assert {k: shown[k] for k in keys} == before
+    assert detail.json()["steps"] == steps_before
+
+    # A clock started after the change uses the new calendar.
+    second = await add_event(owner_engine, seeded, notice, date(2027, 3, 3))
+    r = await confirm(client, tenant, second)
+    assert r.status_code == 201, r.text
+    assert r.json()["due_date"] == recomputed.due.isoformat()
+    assert r.json()["explanation_en"] == recomputed.explanation_en

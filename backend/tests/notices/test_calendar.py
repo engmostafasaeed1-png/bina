@@ -8,7 +8,7 @@ spot-checked against published Saudi dates: 1 Ramadan 1446 = 1 Mar 2025, 1 Ramad
 (Eid al-Fitr) = 9 Mar 2027, 1 Muharram 1449 = 6 Jun 2027.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -289,6 +289,18 @@ def test_invalid_weekend_rejected() -> None:
         WorkCalendar(weekend=frozenset({0}))
     with pytest.raises(ValueError):
         WorkCalendar(weekend=frozenset(range(1, 8)))
+    with pytest.raises(ValueError):
+        WorkCalendar(weekend=frozenset({True}))  # a bool is not a weekday number
+
+
+def test_holidays_must_be_dates_not_datetimes() -> None:
+    """A datetime holiday would never match a date and so be silently ignored: refused."""
+    with pytest.raises(TypeError, match="date"):
+        WorkCalendar(holidays=frozenset({datetime(2027, 3, 9, 0, 0)}))
+    with pytest.raises(TypeError, match="date"):
+        WorkCalendar(holidays=frozenset({"2027-03-09"}))  # type: ignore[arg-type]
+    work = WorkCalendar(holidays=frozenset({date(2027, 3, 9)}))
+    assert not work.is_working_day(date(2027, 3, 9))
 
 
 def test_date_outside_umm_al_qura_range_raises_clear_error() -> None:

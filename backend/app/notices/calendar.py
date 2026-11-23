@@ -17,7 +17,7 @@ import calendar as _gregorian
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from hijridate import Gregorian, Hijri
@@ -89,10 +89,17 @@ class WorkCalendar:
     holidays: frozenset[date] = field(default_factory=frozenset)
 
     def __post_init__(self) -> None:
-        if not all(isinstance(d, int) and 1 <= d <= 7 for d in self.weekend):
+        if not all(
+            isinstance(d, int) and not isinstance(d, bool) and 1 <= d <= 7 for d in self.weekend
+        ):
             raise ValueError(f"Weekend days must be ISO weekday numbers 1-7, got {self.weekend}")
         if len(self.weekend) == 7:
             raise ValueError("A work calendar needs at least one working weekday")
+        # A datetime is a date subclass that never equals a date, so as a holiday it would be
+        # silently ignored: refuse it (and anything else that is not a plain date).
+        for day in self.holidays:
+            if not isinstance(day, date) or isinstance(day, datetime):
+                raise TypeError(f"Holidays must be dates, not {type(day).__name__}")
 
     def is_working_day(self, d: date) -> bool:
         return d.isoweekday() not in self.weekend and d not in self.holidays

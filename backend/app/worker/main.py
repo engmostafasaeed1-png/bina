@@ -7,6 +7,7 @@ import signal
 from app.ai.gateway import get_backend
 from app.config import get_settings
 from app.db import check_runtime_role, get_engine
+from app.directory import KeycloakDirectory
 from app.documents.storage import ObjectStore
 from app.worker.handlers import HANDLERS, WorkerContext
 from app.worker.queue import ClaimedJob, claim, complete, fail
@@ -107,12 +108,16 @@ async def main() -> None:
     store = ObjectStore.from_settings()
     await store.ensure_bucket()
     backend = get_backend(settings)
+    directory = KeycloakDirectory.from_settings(settings)
     stop = asyncio.Event()
     _install_stop_signals(stop)
     logger.info("Worker started; handling %s", ", ".join(HANDLERS) or "no job kinds yet")
     try:
-        await run_worker(WorkerContext(store=store, backend=backend), stop=stop)
+        await run_worker(
+            WorkerContext(store=store, backend=backend, directory=directory), stop=stop
+        )
     finally:
+        await directory.aclose()
         close = getattr(backend, "aclose", None)
         if close is not None:
             await close()

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.ai.fake_backend import FakeBackend
 from app.ai.types import ExtractRequest, ExtractResult
 from app.db import tenant_session
+from app.directory import FakeDirectory
 from app.documents.storage import ObjectStore
 from app.notices import register as register_module
 from app.notices.checklists import checklist_for_form
@@ -54,7 +55,9 @@ async def run(
         ref_id=register_id,
         attempts=attempts,
     )
-    await extract_register(job, WorkerContext(store=store, backend=backend))
+    await extract_register(
+        job, WorkerContext(store=store, backend=backend, directory=FakeDirectory({}))
+    )
     return register_id
 
 
@@ -328,7 +331,9 @@ async def test_slow_model_times_out_into_retry_then_fails_on_last_attempt(
         attempts=MAX_ATTEMPTS,
     )
     with pytest.raises(register_module.ExtractionError):
-        await extract_register(job, WorkerContext(store=store, backend=SlowBackend()))
+        await extract_register(
+            job, WorkerContext(store=store, backend=SlowBackend(), directory=FakeDirectory({}))
+        )
     reg = await register_row(owner_engine, register_id)
     assert (reg.status, reg.error_code) == ("failed", "timeout")
 
@@ -347,7 +352,9 @@ async def test_rerun_after_interruption_does_not_duplicate(
         attempts=2,
     )
 
-    await extract_register(job, WorkerContext(store=store, backend=backend))
+    await extract_register(
+        job, WorkerContext(store=store, backend=backend, directory=FakeDirectory({}))
+    )
 
     assert len(await duty_rows(owner_engine, register_id)) == 1
     assert len(backend.extract_requests) == 1  # a finished register is not read again
@@ -365,7 +372,9 @@ async def test_missing_register_ends_cleanly(
         attempts=1,
     )
 
-    await extract_register(job, WorkerContext(store=store, backend=backend))
+    await extract_register(
+        job, WorkerContext(store=store, backend=backend, directory=FakeDirectory({}))
+    )
 
     assert backend.extract_requests == []
 
@@ -389,7 +398,9 @@ async def test_documents_detached_after_start_fail_the_register(
         attempts=1,
     )
 
-    await extract_register(job, WorkerContext(store=store, backend=FakeBackend()))
+    await extract_register(
+        job, WorkerContext(store=store, backend=FakeBackend(), directory=FakeDirectory({}))
+    )
 
     row = await register_row(owner_engine, reg.id)
     assert (row.status, row.error_code) == ("failed", "no_documents")

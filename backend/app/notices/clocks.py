@@ -24,10 +24,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import record_event
 from app.auth import CurrentUser
+from app.directory import Directory, DirectoryUnavailableError
 from app.notices.calendar import DueDate, Period, WorkCalendar, compute_due, format_dual
 from app.notices.letters import confirmed_duties, normalise_ref
 from app.notices.models import Clock, NoticeDuty, PossibleEvent, ReminderStep
 from app.projects.models import Contract, ContractDocument, Letter
+from app.tenants.settings import get_work_settings
 
 StepStatus = Literal["pending", "skipped"]
 Urgency = Literal["overdue", "le7", "le14", "later"]
@@ -41,7 +43,6 @@ SCHEDULE: tuple[tuple[str, int], ...] = (
     ("overdue", 1),
 )
 SEND_TIME = time(8)
-DEFAULT_TIME_ZONE = "Asia/Riyadh"
 SKIPPED_REASON = "clock started after this step"
 START_CHANGED_REASON = "start date changed"
 NOTICE_SENT_REASON = "notice sent"
@@ -74,6 +75,26 @@ def _required(value: str | None, code: str, message: str) -> str:
     if not cleaned:
         raise ClockError(422, code, message)
     return cleaned
+
+
+async def _known_owner(directory: Directory, user: CurrentUser, value: str | None) -> str:
+    """The trimmed owner id if it is a user of the caller's tenant directory.
+
+    Fails closed: when the directory cannot be read, the action is refused (503), never taken
+    with an unchecked owner.
+    """
+    owner = _required(value, "owner_required", "Choose who owns this deadline.")
+    try:
+        known = {u.user_id for u in await directory.users(user.tenant_id)}
+    except DirectoryUnavailableError:
+        raise ClockError(
+            503,
+            "directory_unavailable",
+            "The user directory is unavailable, so the owner can't be checked. Try again soon.",
+        ) from None
+    if owner not in known:
+        raise ClockError(422, "unknown_owner", "Choose an owner from your company's users.")
+    return owner
 
 
 # --- Schedule -----------------------------------------------------------------------------
@@ -115,15 +136,6 @@ def urgency(days_left: int) -> Urgency:
     if days_left <= 14:
         return "le14"
     return "later"
-
-
-async def tenant_calendar(session: AsyncSession) -> tuple[WorkCalendar, ZoneInfo]:
-    """The tenant's work calendar and time zone.
-
-    Tenant settings arrive in a later task; until then every tenant has the defaults: a
-    Friday-Saturday weekend, no holidays, Asia/Riyadh.
-    """
-    return WorkCalendar(), ZoneInfo(DEFAULT_TIME_ZONE)
 
 
 def today(tz: ZoneInfo) -> date:
@@ -269,14 +281,16 @@ async def confirm_event(
     *,
     start_date: date | None,
     owner_user_id: str,
+    directory: Directory,
     duty_id: uuid.UUID | None = None,
 ) -> Clock:
     """Confirm a proposed event and start its clock.
 
     The duty is the event's, or ``duty_id`` (needed when the event has none). The start date is
-    ``start_date``, else the event's date (needed when the event has none).
+    ``start_date``, else the event's date (needed when the event has none). The owner must be
+    a user of the tenant's directory (checked before any row is locked).
     """
-    owner = _required(owner_user_id, "owner_required", "Choose who owns this deadline.")
+    owner = await _known_owner(directory, user, owner_user_id)
     event = (
         await session.execute(
             select(PossibleEvent).where(PossibleEvent.id == event_id).with_for_update()
@@ -293,7 +307,7 @@ async def confirm_event(
     start = start_date or event.event_date
     if start is None:
         raise ClockError(422, "start_date_required", "Enter the date the clock starts from.")
-    work, tz = await tenant_calendar(session)
+    tz, work = await get_work_settings(session, user.tenant_id)
     due = due_for(start, duty, work)
 
     event.status = "confirmed"
@@ -363,7 +377,7 @@ async def edit_start(
     if clock.status not in ("running", "proposed"):
         raise _invalid_state(clock)
     duty = await _duty(session, clock.duty_id)
-    work, tz = await tenant_calendar(session)
+    tz, work = await get_work_settings(session, user.tenant_id)
     due = due_for(start_date, duty, work)
     old_start, old_due = clock.start_date, clock.due_date
     clock.start_date, clock.start_reason = start_date, reason
@@ -426,7 +440,7 @@ async def mark_sent(
     clock = await _locked_clock(session, clock_id)
     if clock.status != "running":
         raise _invalid_state(clock)
-    work, tz = await tenant_calendar(session)
+    tz, work = await get_work_settings(session, user.tenant_id)
     if sent_on > today(tz):
         raise ClockError(422, "sent_in_future", "The sent date cannot be in the future.")
     if not await _in_project(session, signed_copy_document_id, clock.contract_id):
@@ -505,19 +519,21 @@ async def mark_sent(
 
 
 async def confirm_proposed(
-    session: AsyncSession, user: CurrentUser, clock_id: uuid.UUID, owner_user_id: str | None = None
+    session: AsyncSession,
+    user: CurrentUser,
+    clock_id: uuid.UUID,
+    owner_user_id: str | None = None,
+    *,
+    directory: Directory,
 ) -> Clock:
-    """Start a proposed follow-on clock, keeping its owner unless ``owner_user_id`` is given."""
-    owner = (
-        None
-        if owner_user_id is None
-        else _required(owner_user_id, "owner_required", "Choose who owns this deadline.")
-    )
+    """Start a proposed follow-on clock, keeping its owner unless ``owner_user_id`` is given
+    (a new owner must be a user of the tenant's directory)."""
+    owner = None if owner_user_id is None else await _known_owner(directory, user, owner_user_id)
     clock = await _locked_clock(session, clock_id)
     if clock.status != "proposed":
         raise _invalid_state(clock)
     duty = await _current_duty(session, clock.contract_id, clock.duty_id)
-    _, tz = await tenant_calendar(session)
+    tz, _ = await get_work_settings(session, user.tenant_id)
     clock.status = "running"
     if owner is not None:
         clock.owner_user_id = owner
@@ -580,7 +596,7 @@ async def reopen(session: AsyncSession, user: CurrentUser, clock_id: uuid.UUID) 
     await session.flush()
     data: dict[str, Any] = {"status": clock.status}
     if ran:
-        _, tz = await tenant_calendar(session)
+        tz, _ = await get_work_settings(session, user.tenant_id)
         data.update(await _schedule(session, clock, tz))
     await record_event(session, user, "clock.reopened", "clock", str(clock.id), data=data)
     await session.refresh(clock)

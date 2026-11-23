@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.types import Citation, ExtractedRecord
+from app.directory import DirectoryUser, FakeDirectory, get_directory
 from app.documents.storage import ObjectStore
 from app.main import create_app
 from tests.documents.conftest import make_user, oidc_patched, store, tenants
@@ -21,6 +22,7 @@ __all__ = [
     "client",
     "make_user",
     "oidc_patched",
+    "owners",
     "register_tenants",
     "store",
     "tenants",
@@ -44,9 +46,27 @@ async def register_tenants(
         )
 
 
+# Keycloak user ids the clock tests pick as owners; every test tenant's directory has them.
+OWNER_IDS = ("kc-owner-1", "kc-owner-2", "kc", "kc-claims-lead")
+
+
+def owners(*tenant_ids: uuid.UUID) -> FakeDirectory:
+    """A directory in which each of ``tenant_ids`` has the users ``OWNER_IDS``."""
+    return FakeDirectory(
+        {
+            tenant: [
+                DirectoryUser(user_id, user_id, f"{user_id}@example.com", frozenset({"viewer"}))
+                for user_id in OWNER_IDS
+            ]
+            for tenant in tenant_ids
+        }
+    )
+
+
 @pytest_asyncio.fixture
-async def client() -> AsyncIterator[httpx.AsyncClient]:
+async def client(register_tenants: list[uuid.UUID]) -> AsyncIterator[httpx.AsyncClient]:
     app = create_app()
+    app.dependency_overrides[get_directory] = lambda: owners(*register_tenants)
     async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
 

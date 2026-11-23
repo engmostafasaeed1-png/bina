@@ -53,6 +53,8 @@ services:
       SARA_PASSWORD: ${SARA_PASSWORD:-dev-sara-password}
       PAT_PASSWORD: ${PAT_PASSWORD:-dev-pat-password}
       VIC_PASSWORD: ${VIC_PASSWORD:-dev-vic-password}
+      # Secret of the confidential client bina-directory (realm import only; see .env.example).
+      BINA_DIRECTORY_CLIENT_SECRET: ${BINA_DIRECTORY_CLIENT_SECRET:-}
     ports:
       - "8080:8080"
     volumes:

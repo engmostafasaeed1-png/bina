@@ -20,6 +20,7 @@ from tests.notices.conftest import (
     add_register,
     chain_duties,
     make_user,
+    owners,
     seed_contract,
     seed_letter,
 )
@@ -73,7 +74,12 @@ async def started(
     event_id = await add_event(owner_engine, seeded, notice, EVENT_DAY)
     async with tenant_session(tenant) as session:
         clock = await clocks.confirm_event(
-            session, make_user(tenant), event_id, start_date=None, owner_user_id="kc-owner-1"
+            session,
+            make_user(tenant),
+            event_id,
+            start_date=None,
+            owner_user_id="kc-owner-1",
+            directory=owners(tenant),
         )
     return seeded, notice, claim, clock.id
 
@@ -87,7 +93,12 @@ async def test_confirm_event_creates_running_clock_and_steps(
 
     async with tenant_session(tenant) as session:
         clock = await clocks.confirm_event(
-            session, make_user(tenant), event_id, start_date=None, owner_user_id="  kc-owner-1  "
+            session,
+            make_user(tenant),
+            event_id,
+            start_date=None,
+            owner_user_id="  kc-owner-1  ",
+            directory=owners(tenant),
         )
 
     assert clock.status == "running"
@@ -117,7 +128,12 @@ async def test_confirm_event_creates_running_clock_and_steps(
     async with tenant_session(tenant) as session:
         with pytest.raises(ClockError) as exc:
             await clocks.confirm_event(
-                session, make_user(tenant), event_id, start_date=None, owner_user_id="kc-owner-1"
+                session,
+                make_user(tenant),
+                event_id,
+                start_date=None,
+                owner_user_id="kc-owner-1",
+                directory=owners(tenant),
             )
     assert (exc.value.status_code, exc.value.code) == (409, "already_decided")
 
@@ -135,7 +151,12 @@ async def test_confirm_late_clock_skips_passed_steps(
 
     async with tenant_session(tenant) as session:
         clock = await clocks.confirm_event(
-            session, make_user(tenant), event_id, start_date=None, owner_user_id="kc-owner-1"
+            session,
+            make_user(tenant),
+            event_id,
+            start_date=None,
+            owner_user_id="kc-owner-1",
+            directory=owners(tenant),
         )
 
     rows = await steps_of(owner_engine, clock.id)
@@ -170,7 +191,13 @@ async def test_event_duty_rules(
     async def confirm(event_id: uuid.UUID, duty_id: uuid.UUID | None) -> Any:
         async with tenant_session(tenant) as session:
             return await clocks.confirm_event(
-                session, user, event_id, start_date=None, owner_user_id="kc", duty_id=duty_id
+                session,
+                user,
+                event_id,
+                start_date=None,
+                owner_user_id="kc",
+                directory=owners(tenant),
+                duty_id=duty_id,
             )
 
     for event_id, duty_id, expected in (
@@ -426,7 +453,7 @@ async def test_follow_on_not_running_until_confirmed(
     fixed_now.append(datetime(2027, 3, 22, 9, tzinfo=RIYADH))
     async with tenant_session(tenant) as session:
         confirmed = await clocks.confirm_proposed(
-            session, make_user(tenant), follow_on.id, "kc-claims-lead"
+            session, make_user(tenant), follow_on.id, "kc-claims-lead", directory=owners(tenant)
         )
 
     assert (confirmed.status, confirmed.owner_user_id) == ("running", "kc-claims-lead")
@@ -440,7 +467,9 @@ async def test_follow_on_not_running_until_confirmed(
     ]
     async with tenant_session(tenant) as session:
         with pytest.raises(ClockError) as exc:
-            await clocks.confirm_proposed(session, make_user(tenant), follow_on.id, None)
+            await clocks.confirm_proposed(
+                session, make_user(tenant), follow_on.id, None, directory=owners(tenant)
+            )
     assert (exc.value.status_code, exc.value.code) == (409, "invalid_state")
 
 
@@ -498,7 +527,12 @@ async def test_deleting_a_letter_whose_event_has_a_clock_is_refused(
     )
     async with tenant_session(tenant) as session:
         await clocks.confirm_event(
-            session, make_user(tenant), event_id, start_date=None, owner_user_id="kc"
+            session,
+            make_user(tenant),
+            event_id,
+            start_date=None,
+            owner_user_id="kc",
+            directory=owners(tenant),
         )
 
     for statement in (

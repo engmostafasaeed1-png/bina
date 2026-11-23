@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     s3_secret_key: SecretStr
     oidc_issuer: str = "http://localhost:8080/realms/bina"
     oidc_audience: str = "bina-web"
+    # Confidential Keycloak client whose service account may only view and query users
+    # (realm-management view-users, query-users): the read-only user directory.
+    directory_client_id: str = "bina-directory"
+    # Empty means "not configured": the directory then reports itself unavailable (503).
+    directory_client_secret: SecretStr = SecretStr("")
+    # Where people open Bina; links in reminder emails point here.
+    public_app_url: str = "http://localhost:3000"
     anthropic_api_key: SecretStr = SecretStr("")
     # No default: a deployment that forgot it must not silently serve scripted fake answers.
     ai_backend: Literal["claude", "fake"]

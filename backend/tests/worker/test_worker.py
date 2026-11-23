@@ -13,6 +13,7 @@ from sqlalchemy.pool import QueuePool
 
 from app.ai.fake_backend import FakeBackend
 from app.db import get_engine, tenant_session
+from app.directory import FakeDirectory
 from app.documents.storage import ObjectStore
 from app.worker import main as worker_main
 from app.worker.handlers import HANDLERS, WorkerContext
@@ -22,7 +23,9 @@ from app.worker.queue import ClaimedJob, JobKind, claim, enqueue
 
 @pytest.fixture
 def ctx() -> WorkerContext:
-    return WorkerContext(store=ObjectStore.from_settings(), backend=FakeBackend())
+    return WorkerContext(
+        store=ObjectStore.from_settings(), backend=FakeBackend(), directory=FakeDirectory({})
+    )
 
 
 @pytest_asyncio.fixture

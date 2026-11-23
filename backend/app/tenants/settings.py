@@ -1,0 +1,362 @@
+"""Per-tenant work-calendar settings (time zone, weekend, holidays) and the letterhead template.
+
+Every deadline calculation takes its calendar from ``get_work_settings``. A tenant without a
+settings row has the defaults: Asia/Riyadh and a Friday-Saturday weekend, no holidays.
+
+Weekend days are stored and shown as 0-6 with 0 = Sunday (so 5, 6 = Friday, Saturday). They
+become ISO weekday numbers (Sunday = 7) for ``WorkCalendar``.
+
+A change applies to calculations made afterwards only: a clock stores its own due date and
+calculation when computed, and nothing here recomputes it. Every change is audited.
+"""
+
+import io
+import uuid
+import zipfile
+from datetime import date
+from functools import lru_cache
+from typing import Any, Literal
+from zoneinfo import ZoneInfo, available_timezones
+
+from sqlalchemy import ARRAY, Date, Integer, Text, delete, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.audit import record_event
+from app.auth import CurrentUser
+from app.documents.models import Base
+from app.documents.storage import ObjectStore
+from app.notices.calendar import WorkCalendar
+
+DEFAULT_TIME_ZONE = "Asia/Riyadh"
+DEFAULT_WEEKEND: tuple[int, ...] = (5, 6)  # Friday, Saturday (0 = Sunday)
+HOLIDAY_NAME_MAX = 200
+
+LETTERHEAD_MAX_BYTES = 5 * 1024 * 1024
+LETTERHEAD_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+# Zip-bomb guards: the parts may unpack to at most this much, in at most this many entries.
+LETTERHEAD_MAX_UNPACKED_BYTES = 50 * 1024 * 1024
+LETTERHEAD_MAX_ENTRIES = 1000
+_CONTENT_TYPES_PART = "[Content_Types].xml"
+_MAIN_PART = "word/document.xml"
+_CONTENT_TYPES_MAX_BYTES = 1024 * 1024
+
+SettingsCode = Literal[
+    "invalid_timezone",
+    "invalid_weekend",
+    "invalid_holiday",
+    "not_found",
+    "too_large",
+    "not_docx",
+    "macro_not_allowed",
+    "docx_too_large",
+]
+
+MESSAGES: dict[SettingsCode, str] = {
+    "invalid_timezone": "Choose a time zone from the list, such as Asia/Riyadh.",
+    "invalid_weekend": (
+        "Weekend days are numbers 0-6 (0 is Sunday), each listed once, "
+        "and at least one day of the week must be a working day."
+    ),
+    "invalid_holiday": f"Give the holiday a name of at most {HOLIDAY_NAME_MAX} characters.",
+    "not_found": "Not found.",
+    "too_large": "This file is over 5 MB. Upload a smaller letterhead.",
+    "not_docx": "This file isn't a Word document. Upload a .docx file.",
+    "macro_not_allowed": "This Word file contains macros. Save it as a plain .docx and upload it.",
+    "docx_too_large": "This Word file unpacks to too much content. Upload a simpler letterhead.",
+}
+_STATUS: dict[SettingsCode, int] = {"not_found": 404, "too_large": 413}
+
+
+class SettingsError(Exception):
+    """A refused settings change: an HTTP status, a short code and a message for the user."""
+
+    def __init__(self, code: SettingsCode) -> None:
+        super().__init__(code)
+        self.code = code
+        self.message = MESSAGES[code]
+        self.status_code = _STATUS.get(code, 422)
+
+
+class TenantSettings(Base):
+    """A tenant's settings row (absent = defaults). Tenant-scoped by RLS (migration 0011)."""
+
+    __tablename__ = "tenant_settings"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    timezone: Mapped[str] = mapped_column(Text)
+    weekend: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    letterhead_key: Mapped[str | None] = mapped_column(Text)
+
+
+class TenantHoliday(Base):
+    """A non-working day of a tenant. Tenant-scoped by RLS (migration 0011)."""
+
+    __tablename__ = "tenant_holidays"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+
+
+# --- Validation ---------------------------------------------------------------------------
+
+
+@lru_cache(maxsize=1)
+def _zones() -> frozenset[str]:
+    return frozenset(available_timezones())
+
+
+def valid_timezone(value: Any) -> str:
+    """An IANA zone name from the tz database, else ``invalid_timezone``."""
+    if not isinstance(value, str) or value.strip() not in _zones():
+        raise SettingsError("invalid_timezone")
+    return value.strip()
+
+
+def valid_weekend(value: Any) -> list[int]:
+    """Unique whole numbers 0-6 (0 = Sunday) leaving a working day, sorted."""
+    if not isinstance(value, list) or not all(
+        isinstance(d, int) and not isinstance(d, bool) and 0 <= d <= 6 for d in value
+    ):
+        raise SettingsError("invalid_weekend")
+    if len(set(value)) != len(value) or len(value) >= 7:
+        raise SettingsError("invalid_weekend")
+    return sorted(value)
+
+
+def valid_holiday_name(value: Any) -> str:
+    name = value.strip() if isinstance(value, str) else ""
+    if not name or len(name) > HOLIDAY_NAME_MAX:
+        raise SettingsError("invalid_holiday")
+    return name
+
+
+def iso_weekday(day: int) -> int:
+    """0-6 with 0 = Sunday to ISO 1-7 with 7 = Sunday."""
+    return 7 if day == 0 else day
+
+
+# --- Reading ------------------------------------------------------------------------------
+
+
+async def _row(session: AsyncSession, tenant_id: uuid.UUID) -> TenantSettings | None:
+    return (
+        await session.execute(select(TenantSettings).where(TenantSettings.tenant_id == tenant_id))
+    ).scalar_one_or_none()
+
+
+async def holidays(session: AsyncSession, tenant_id: uuid.UUID) -> list[TenantHoliday]:
+    rows = await session.execute(
+        select(TenantHoliday)
+        .where(TenantHoliday.tenant_id == tenant_id)
+        .order_by(TenantHoliday.day)
+    )
+    return list(rows.scalars())
+
+
+async def current(session: AsyncSession, tenant_id: uuid.UUID) -> tuple[str, list[int], str | None]:
+    """(time zone, weekend 0-6, letterhead key) of the tenant, defaults when there is no row."""
+    row = await _row(session, tenant_id)
+    if row is None:
+        return DEFAULT_TIME_ZONE, list(DEFAULT_WEEKEND), None
+    return row.timezone, sorted(row.weekend), row.letterhead_key
+
+
+async def get_work_settings(
+    session: AsyncSession, tenant_id: uuid.UUID
+) -> tuple[ZoneInfo, WorkCalendar]:
+    """The tenant's time zone and work calendar (defaults when it has no settings row).
+
+    ``session`` is a ``tenant_session``; row-level security shows only its tenant's rows.
+    """
+    zone, weekend, _ = await current(session, tenant_id)
+    days = frozenset(h.day for h in await holidays(session, tenant_id))
+    return ZoneInfo(zone), WorkCalendar(
+        weekend=frozenset(iso_weekday(d) for d in weekend), holidays=days
+    )
+
+
+# --- Changes ------------------------------------------------------------------------------
+
+
+async def _upsert(session: AsyncSession, tenant_id: uuid.UUID, **values: Any) -> None:
+    statement = insert(TenantSettings).values(tenant_id=tenant_id, **values)
+    await session.execute(
+        statement.on_conflict_do_update(index_elements=["tenant_id"], set_=values)
+    )
+
+
+async def update_settings(
+    session: AsyncSession, user: CurrentUser, timezone: Any, weekend: Any
+) -> tuple[str, list[int]]:
+    """Validate and store the time zone and weekend; returns them as stored."""
+    zone = valid_timezone(timezone)
+    days = valid_weekend(weekend)
+    # Lock the row (if any) so two concurrent changes audit the right "old" values.
+    locked = (
+        await session.execute(
+            select(TenantSettings)
+            .where(TenantSettings.tenant_id == user.tenant_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    old_zone, old_days = (
+        (locked.timezone, sorted(locked.weekend))
+        if locked is not None
+        else (DEFAULT_TIME_ZONE, list(DEFAULT_WEEKEND))
+    )
+    await _upsert(session, user.tenant_id, timezone=zone, weekend=days)
+    await record_event(
+        session,
+        user,
+        "settings.updated",
+        "tenant_settings",
+        str(user.tenant_id),
+        data={
+            "old": {"timezone": old_zone, "weekend": old_days},
+            "new": {"timezone": zone, "weekend": days},
+        },
+    )
+    return zone, days
+
+
+async def get_holiday(session: AsyncSession, tenant_id: uuid.UUID, day: date) -> TenantHoliday:
+    holiday = (
+        await session.execute(
+            select(TenantHoliday).where(
+                TenantHoliday.tenant_id == tenant_id, TenantHoliday.day == day
+            )
+        )
+    ).scalar_one_or_none()
+    if holiday is None:
+        raise SettingsError("not_found")
+    return holiday
+
+
+async def put_holiday(session: AsyncSession, user: CurrentUser, day: date, name: Any) -> str:
+    """Add the holiday, or rename it; returns the stored (trimmed) name."""
+    cleaned = valid_holiday_name(name)
+    old = (
+        await session.execute(
+            select(TenantHoliday.name)
+            .where(TenantHoliday.tenant_id == user.tenant_id, TenantHoliday.day == day)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    statement = insert(TenantHoliday).values(tenant_id=user.tenant_id, day=day, name=cleaned)
+    await session.execute(
+        statement.on_conflict_do_update(index_elements=["tenant_id", "day"], set_={"name": cleaned})
+    )
+    await record_event(
+        session,
+        user,
+        "settings.holiday_set",
+        "tenant_holiday",
+        day.isoformat(),
+        data={"name": cleaned, "old_name": old},
+    )
+    return cleaned
+
+
+async def delete_holiday(session: AsyncSession, user: CurrentUser, day: date) -> None:
+    removed = (
+        await session.execute(
+            delete(TenantHoliday)
+            .where(TenantHoliday.tenant_id == user.tenant_id, TenantHoliday.day == day)
+            .returning(TenantHoliday.name)
+        )
+    ).scalar_one_or_none()
+    if removed is None:
+        raise SettingsError("not_found")
+    await record_event(
+        session,
+        user,
+        "settings.holiday_deleted",
+        "tenant_holiday",
+        day.isoformat(),
+        data={"name": removed},
+    )
+
+
+# --- Letterhead ---------------------------------------------------------------------------
+
+
+def letterhead_key(tenant_id: uuid.UUID) -> str:
+    return f"tenants/{tenant_id}/letterhead.docx"
+
+
+def check_letterhead(data: bytes) -> None:
+    """Refuse anything but a plain, macro-free ``.docx`` of bounded unpacked size.
+
+    Only the zip directory and ``[Content_Types].xml`` (bounded) are read; no part is unpacked
+    otherwise. The content is never logged.
+    """
+    if len(data) > LETTERHEAD_MAX_BYTES:
+        raise SettingsError("too_large")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if len(entries) > LETTERHEAD_MAX_ENTRIES:
+                raise SettingsError("docx_too_large")
+            # A part never unpacks past its declared size (zipfile stops there), so the sum of
+            # declared sizes bounds what any later reader of this file can be made to unpack.
+            if sum(e.file_size for e in entries) > LETTERHEAD_MAX_UNPACKED_BYTES:
+                raise SettingsError("docx_too_large")
+            names = {e.filename for e in entries}
+            if _CONTENT_TYPES_PART not in names or _MAIN_PART not in names:
+                raise SettingsError("not_docx")
+            if any(n.rsplit("/", 1)[-1].lower() == "vbaproject.bin" for n in names):
+                raise SettingsError("macro_not_allowed")
+            with archive.open(_CONTENT_TYPES_PART) as part:
+                content_types = part.read(_CONTENT_TYPES_MAX_BYTES + 1)
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, EOFError, ValueError):
+        raise SettingsError("not_docx") from None
+    if len(content_types) > _CONTENT_TYPES_MAX_BYTES:
+        raise SettingsError("docx_too_large")
+    lowered = content_types.lower()
+    if b"macroenabled" in lowered or b"vbaproject" in lowered:
+        raise SettingsError("macro_not_allowed")
+
+
+async def set_letterhead(
+    session: AsyncSession, store: ObjectStore, user: CurrentUser, data: bytes
+) -> None:
+    """Check and store the letterhead (object storage, not ``documents``) and record its key.
+
+    The row and audit are written first; the object is written last, so a failed upload rolls
+    the transaction back.
+    """
+    check_letterhead(data)
+    key = letterhead_key(user.tenant_id)
+    await _upsert(session, user.tenant_id, letterhead_key=key)
+    await record_event(
+        session,
+        user,
+        "settings.letterhead_set",
+        "tenant_settings",
+        str(user.tenant_id),
+        data={"size_bytes": len(data)},
+    )
+    await store.put(key, data, LETTERHEAD_CONTENT_TYPE)
+
+
+async def remove_letterhead(session: AsyncSession, user: CurrentUser) -> str:
+    """Forget the letterhead; returns its object key for the caller to delete after commit."""
+    row = (
+        await session.execute(
+            select(TenantSettings)
+            .where(TenantSettings.tenant_id == user.tenant_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is None or row.letterhead_key is None:
+        raise SettingsError("not_found")
+    key = row.letterhead_key
+    row.letterhead_key = None
+    await session.flush()
+    await record_event(
+        session, user, "settings.letterhead_deleted", "tenant_settings", str(user.tenant_id)
+    )
+    return key

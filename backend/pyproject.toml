@@ -37,7 +37,10 @@ dev = [
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-markers = ["live: hits the real Anthropic API; needs BINA_ANTHROPIC_API_KEY"]
+markers = [
+    "live: hits the real Anthropic API; needs BINA_ANTHROPIC_API_KEY",
+    "keycloak: hits the Compose Keycloak; skipped when it is not reachable",
+]
 
 [tool.ruff]
 line-length = 100

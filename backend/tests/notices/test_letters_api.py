@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
 from app.ai.types import ExtractResult
+from app.directory import FakeDirectory
 from app.documents.router import get_object_store
 from app.documents.storage import ObjectStore
 from app.main import create_app
@@ -132,7 +133,7 @@ async def read_job(
             )
         }
     )
-    await read_letter(job, WorkerContext(store=store, backend=backend))
+    await read_letter(job, WorkerContext(store=store, backend=backend, directory=FakeDirectory({})))
 
 
 async def uploaded_and_read(

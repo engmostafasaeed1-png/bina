@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import record_event
 from app.auth import CurrentUser
 from app.db import tenant_session
+from app.directory import Directory, get_directory
 from app.documents.intake import MAX_BYTES, IntakeCode, IntakeError, discard_object
 from app.documents.models import Document
 from app.documents.router import SizeLimitedRoute, get_object_store
@@ -37,6 +38,7 @@ from app.notices.register import (
 )
 from app.projects.models import Contract, Letter
 from app.roles import CAN_DECIDE, CAN_READ, CAN_UPLOAD, require_roles
+from app.tenants.settings import get_work_settings
 
 router = APIRouter(tags=["notices"])
 
@@ -902,7 +904,7 @@ async def _clock_view(
     if found is None:
         raise HTTPException(status_code=404, detail="Clock not found.")
     clock, duty = found
-    _, tz = await clocks.tenant_calendar(session)
+    tz, _ = await get_work_settings(session, clock.tenant_id)
     steps = await clocks.steps_of(session, clock.id)
     rows = await clocks.history_of(session, clock.id) if history else []
     return ClockView.model_validate(
@@ -919,6 +921,7 @@ async def confirm_event(
     event_id: uuid.UUID,
     body: ConfirmEventIn,
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+    directory: Annotated[Directory, Depends(get_directory)],
 ) -> ClockView | JSONResponse:
     try:
         async with tenant_session(user.tenant_id) as session:
@@ -928,6 +931,7 @@ async def confirm_event(
                 event_id,
                 start_date=body.start_date,
                 owner_user_id=body.owner_user_id,
+                directory=directory,
                 duty_id=body.duty_id,
             )
             return await _clock_view(session, clock.id)
@@ -972,12 +976,13 @@ async def mark_clock_sent(
 async def confirm_clock(
     clock_id: uuid.UUID,
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+    directory: Annotated[Directory, Depends(get_directory)],
     body: ConfirmClockIn | None = None,
 ) -> ClockView | JSONResponse:
     try:
         async with tenant_session(user.tenant_id) as session:
             owner = body.owner_user_id if body is not None else None
-            await clocks.confirm_proposed(session, user, clock_id, owner)
+            await clocks.confirm_proposed(session, user, clock_id, owner, directory=directory)
             return await _clock_view(session, clock_id)
     except clocks.ClockError as exc:
         return _clock_error(exc)
@@ -1023,7 +1028,7 @@ async def list_deadlines(
 ) -> list[DeadlineView]:
     """Running and proposed clocks of the tenant, soonest due first."""
     async with tenant_session(user.tenant_id) as session:
-        _, tz = await clocks.tenant_calendar(session)
+        tz, _ = await get_work_settings(session, user.tenant_id)
         on = clocks.today(tz)
         return [
             DeadlineView.model_validate(_deadline_data(clock, duty, on))

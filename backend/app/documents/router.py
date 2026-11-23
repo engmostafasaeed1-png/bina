@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Callable, Coroutine
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
@@ -43,7 +43,12 @@ class SizeLimitedRoute(APIRoute):
     (401, the same body as ``current_user``), bodies with no Content-Length (411) and a declared
     oversize body (413). The token itself is still verified by ``current_user``, and a lying
     Content-Length is still caught by the bounded read in the endpoint.
+
+    Subclass and set ``max_bytes`` and ``too_large_message`` for another file limit.
     """
+
+    max_bytes: ClassVar[int] = MAX_BYTES
+    too_large_message: ClassVar[str] = MESSAGES["too_large"]
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[None, None, Response]]:
         original = super().get_route_handler()
@@ -59,8 +64,8 @@ class SizeLimitedRoute(APIRoute):
             declared = request.headers.get("content-length", "")
             if request.method in _BODY_METHODS and not declared.isdigit():
                 return JSONResponse(status_code=411, content={"detail": LENGTH_REQUIRED_MESSAGE})
-            if declared.isdigit() and int(declared) > MAX_BYTES + _MULTIPART_OVERHEAD:
-                return _error("too_large", MESSAGES["too_large"])
+            if declared.isdigit() and int(declared) > self.max_bytes + _MULTIPART_OVERHEAD:
+                return _error("too_large", self.too_large_message)
             return await original(request)
 
         return handler

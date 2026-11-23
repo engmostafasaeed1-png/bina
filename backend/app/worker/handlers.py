@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from app.ai.gateway import ModelBackend
+from app.directory import Directory
 from app.documents.storage import ObjectStore
 from app.notices.letters import read_letter
 from app.notices.register import extract_register
@@ -21,6 +22,7 @@ class WorkerContext:
 
     store: ObjectStore
     backend: ModelBackend
+    directory: Directory
 
 
 Handler = Callable[[ClaimedJob, WorkerContext], Awaitable[None]]
