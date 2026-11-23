@@ -35,7 +35,7 @@ MSG_STORAGE = "This document can't be opened right now. Try again in a few minut
 
 
 def auth(tenant: uuid.UUID) -> dict[str, str]:
-    return {"Authorization": f"Bearer {make_token(tenant, ['admin'])}"}
+    return {"Authorization": f"Bearer {make_token(tenant, ['contracts_manager'])}"}
 
 
 @pytest.fixture

@@ -5,10 +5,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
 
 from app.ai.gateway import ModelBackend
-from app.auth import CurrentUser, current_user
+from app.auth import CurrentUser
 from app.documents.router import get_object_store
 from app.documents.storage import ObjectStore
 from app.qa.service import DocumentNotFoundError, QuestionView, ask_document
+from app.roles import CAN_READ, require_roles
 
 router = APIRouter(tags=["qa"])
 
@@ -29,7 +30,7 @@ class AskBody(BaseModel):
 async def ask_a_document(
     document_id: uuid.UUID,
     body: AskBody,
-    user: Annotated[CurrentUser, Depends(current_user)],
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
     store: Annotated[ObjectStore, Depends(get_object_store)],
     backend: Annotated[ModelBackend, Depends(get_model_backend)],
 ) -> QuestionView:

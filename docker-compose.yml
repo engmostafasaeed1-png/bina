@@ -49,6 +49,8 @@ services:
       KC_HEALTH_ENABLED: "true"
       ALI_PASSWORD: ${ALI_PASSWORD:-dev-ali-password}
       SARA_PASSWORD: ${SARA_PASSWORD:-dev-sara-password}
+      PAT_PASSWORD: ${PAT_PASSWORD:-dev-pat-password}
+      VIC_PASSWORD: ${VIC_PASSWORD:-dev-vic-password}
     ports:
       - "8080:8080"
     volumes:

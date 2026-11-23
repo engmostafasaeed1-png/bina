@@ -9,6 +9,7 @@ from app.db import check_runtime_role, get_engine
 from app.documents.router import router as documents_router
 from app.documents.storage import ObjectStore
 from app.qa.router import router as qa_router
+from app.roles import ForbiddenError, forbidden_handler
 
 
 @asynccontextmanager
@@ -31,6 +32,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Bina", lifespan=lifespan)
+    app.add_exception_handler(ForbiddenError, forbidden_handler)
     app.include_router(documents_router)
     app.include_router(qa_router)
 

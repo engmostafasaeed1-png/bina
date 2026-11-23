@@ -34,7 +34,7 @@ CONTRACT = FIXTURES / "contract_en.pdf"
 
 
 def auth(tenant: uuid.UUID) -> dict[str, str]:
-    return {"Authorization": f"Bearer {make_token(tenant, ['admin'])}"}
+    return {"Authorization": f"Bearer {make_token(tenant, ['contracts_manager'])}"}
 
 
 @pytest_asyncio.fixture

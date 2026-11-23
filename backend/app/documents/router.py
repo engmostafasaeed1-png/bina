@@ -9,7 +9,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
-from app.auth import SIGN_IN_MESSAGE, CurrentUser, current_user
+from app.auth import SIGN_IN_MESSAGE, CurrentUser
 from app.db import tenant_session
 from app.documents.intake import (
     MAX_BYTES,
@@ -21,6 +21,7 @@ from app.documents.intake import (
 )
 from app.documents.models import Document
 from app.documents.storage import ObjectStore
+from app.roles import CAN_READ, CAN_UPLOAD, require_roles
 
 # Allowance for multipart boundaries, the title field and headers on top of the file itself.
 _MULTIPART_OVERHEAD = 1024 * 1024
@@ -98,7 +99,7 @@ class DocumentOut(DocumentSummary):
 
 @router.post("", status_code=201, response_model=DocumentSummary)
 async def upload_document(
-    user: Annotated[CurrentUser, Depends(current_user)],
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_UPLOAD))],
     store: Annotated[ObjectStore, Depends(get_object_store)],
     file: Annotated[UploadFile, File()],
     title: Annotated[str, Form(min_length=1, max_length=200)],
@@ -123,7 +124,7 @@ async def upload_document(
 
 @router.get("")
 async def list_documents(
-    user: Annotated[CurrentUser, Depends(current_user)],
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
 ) -> list[DocumentOut]:
     async with tenant_session(user.tenant_id) as session:
         rows = (
@@ -134,7 +135,7 @@ async def list_documents(
 
 @router.get("/{document_id}")
 async def get_document(
-    document_id: uuid.UUID, user: Annotated[CurrentUser, Depends(current_user)]
+    document_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
 ) -> DocumentOut:
     async with tenant_session(user.tenant_id) as session:
         # Row-level security hides other tenants' rows, so they look exactly like missing ones.

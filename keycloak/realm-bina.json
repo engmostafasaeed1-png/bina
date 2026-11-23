@@ -6,8 +6,16 @@
   "roles": {
     "realm": [
       {
+        "name": "admin",
+        "description": "Full access within the company"
+      },
+      {
         "name": "contracts_manager",
         "description": "Manages contracts and documents"
+      },
+      {
+        "name": "project_user",
+        "description": "Uploads and reads project documents"
       },
       {
         "name": "viewer",
@@ -86,7 +94,54 @@
         }
       ],
       "realmRoles": [
-        "contracts_manager"
+        "contracts_manager",
+        "admin"
+      ]
+    },
+    {
+      "username": "pat@tenant-a.test",
+      "email": "pat@tenant-a.test",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Pat",
+      "lastName": "TenantA",
+      "attributes": {
+        "tenant_id": [
+          "11111111-1111-1111-1111-111111111111"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${PAT_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "project_user"
+      ]
+    },
+    {
+      "username": "vic@tenant-a.test",
+      "email": "vic@tenant-a.test",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Vic",
+      "lastName": "TenantA",
+      "attributes": {
+        "tenant_id": [
+          "11111111-1111-1111-1111-111111111111"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${VIC_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "viewer"
       ]
     },
     {
