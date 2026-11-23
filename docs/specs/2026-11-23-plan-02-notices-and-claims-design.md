@@ -97,7 +97,7 @@ It works from the contractor's side (parent design §8): notices **we must send*
 - Letter reading: one call per letter, with the confirmed register in the prompt.
 - Letter drafting: one call per draft, given the duty, the event and the cited pages; output marked "Draft — not sent".
 - **Letter format (owner decision): Word file.** The draft is edited in Bina, then downloaded as `.docx` with correct right-to-left layout for Arabic. Arabic-governed contracts get an Arabic draft with an optional English version; English-governed contracts the reverse. A per-tenant letterhead template (`.docx` uploaded by an admin) is used when present, otherwise a plain layout with reference, date (both calendars), addressee, subject, clause reference and body. The Word file carries a "Draft" watermark until the letter is marked sent. Bina never sends it.
-- All three run as jobs in the worker, so the user gets a "reading…" status instead of a 10-minute request (this also fixes the parked Plan 01 item "async ask").
+- All three run as jobs in the worker, so the user gets a "reading…" status instead of a 10-minute request (the same worker can later run Plan 01 document questions in the background; moving them is not part of this plan).
 
 **Worker and email**
 - Jobs and reminders are rows; workers claim them with `FOR UPDATE SKIP LOCKED`, retry with backoff, and record each attempt. A unique key (clock, reminder step) makes a second send impossible.
