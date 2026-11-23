@@ -120,6 +120,55 @@ def test_hijri_month_plus_1_from_30th_into_29_day_month_gives_29th() -> None:
     assert result.due == date(2026, 9, 11)  # 29 Rabi al-Awwal 1448
 
 
+def test_hijri_month_end_30_jumada_al_ula_plus_1_month() -> None:
+    # Jumada al-Ula 1448: 12 Oct - 10 Nov 2026 (30 days); Jumada al-Akhirah: 11 Nov - 9 Dec (29).
+    result = compute_due(date(2026, 11, 10), Period(1, "months", "hijri"), SAUDI)
+    assert result == DueDate(
+        due=date(2026, 12, 9),  # Wednesday
+        falls_on_non_working_day=False,
+        explanation_en=(
+            "Event 10 Nov 2026 (30 Jumada al-Ula 1448) + 1 Hijri month"
+            " = 9 Dec 2026 (29 Jumada al-Akhirah 1448)"
+        ),
+        explanation_ar=(
+            "الحدث 10 نوفمبر 2026م (30 جمادى الأولى 1448هـ) + 1 شهر هجري"
+            " = 9 ديسمبر 2026م (29 جمادى الآخرة 1448هـ)"
+        ),
+    )
+
+
+def test_hijri_month_end_30_shaban_plus_1_month_into_ramadan() -> None:
+    # Shaʻban 1448: 9 Jan - 7 Feb 2027 (30 days); Ramadan 1448: 8 Feb - 8 Mar 2027 (29 days).
+    result = compute_due(date(2027, 2, 7), Period(1, "months", "hijri"), SAUDI)
+    assert result == DueDate(
+        due=date(2027, 3, 8),  # Monday
+        falls_on_non_working_day=False,
+        explanation_en=(
+            "Event 7 Feb 2027 (30 Shaʻban 1448) + 1 Hijri month = 8 Mar 2027 (29 Ramadan 1448)"
+        ),
+        explanation_ar=(
+            "الحدث 7 فبراير 2027م (30 شعبان 1448هـ) + 1 شهر هجري = 8 مارس 2027م (29 رمضان 1448هـ)"
+        ),
+    )
+
+
+def test_gregorian_month_end_explanation_shows_both_calendars() -> None:
+    # 31 Jan 2027 = 23 Shaʻban 1448 (Shaʻban from 9 Jan); 28 Feb 2027 = 21 Ramadan (from 8 Feb).
+    result = compute_due(date(2027, 1, 31), Period(1, "months", "gregorian"), SAUDI)
+    assert result == DueDate(
+        due=date(2027, 2, 28),  # Sunday
+        falls_on_non_working_day=False,
+        explanation_en=(
+            "Event 31 Jan 2027 (23 Shaʻban 1448) + 1 Gregorian month"
+            " = 28 Feb 2027 (21 Ramadan 1448)"
+        ),
+        explanation_ar=(
+            "الحدث 31 يناير 2027م (23 شعبان 1448هـ) + 1 شهر ميلادي"
+            " = 28 فبراير 2027م (21 رمضان 1448هـ)"
+        ),
+    )
+
+
 def test_hijri_months_same_day_and_year_rollover() -> None:
     # 24 Ramadan 1448 (3 Mar 2027) + 4 Hijri months = 24 Muharram 1449 = 6 Jun 2027 + 23 days.
     result = compute_due(date(2027, 3, 3), Period(4, "months", "hijri"), SAUDI)
