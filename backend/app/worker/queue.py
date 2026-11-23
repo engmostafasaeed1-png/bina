@@ -1,0 +1,110 @@
+"""Enqueue, claim and finish jobs in the ``jobs`` table (migration 0007).
+
+Claiming is cross-tenant through the ``claim_next_job`` SECURITY DEFINER function, which only
+hands back ids. Everything else runs as ``bina_app`` inside the job's tenant scope.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Literal, cast
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_engine, tenant_session
+
+JobKind = Literal["extract_register", "read_letter", "draft_letter"]
+
+MAX_ATTEMPTS = 5  # also hard-coded in claim_next_job for expired leases
+BACKOFF_BASE = timedelta(seconds=30)  # attempt n waits 30 s * 2^(n-1) before the next try
+MAX_ERROR_LENGTH = 500
+
+
+@dataclass(frozen=True)
+class ClaimedJob:
+    id: UUID
+    tenant_id: UUID
+    kind: JobKind
+    ref_id: UUID
+    attempts: int  # including this run
+
+
+async def enqueue(session: AsyncSession, tenant_id: UUID, kind: JobKind, ref_id: UUID) -> UUID:
+    """Queue a job inside the caller's tenant transaction; it becomes visible on commit."""
+    result = await session.execute(
+        text(
+            "insert into jobs (tenant_id, kind, ref_id) values (:tenant_id, :kind, :ref_id) "
+            "returning id"
+        ),
+        {"tenant_id": tenant_id, "kind": kind, "ref_id": ref_id},
+    )
+    return cast(UUID, result.scalar_one())
+
+
+async def claim(kinds: Sequence[JobKind]) -> ClaimedJob | None:
+    """Take the next due job of one of ``kinds`` (any tenant) and lease it for 15 minutes.
+
+    Runs in its own short transaction, committed at once, so the lease holds while the job runs.
+    """
+    if not kinds:
+        return None
+    async with get_engine().begin() as conn:
+        row = (
+            await conn.execute(
+                text("select id, tenant_id, kind, ref_id, attempts from claim_next_job(:kinds)"),
+                {"kinds": list(kinds)},
+            )
+        ).one_or_none()
+    if row is None:
+        return None
+    return ClaimedJob(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        kind=cast(JobKind, row.kind),
+        ref_id=row.ref_id,
+        attempts=row.attempts,
+    )
+
+
+# Both updates match only the run this worker holds: after a lease expired and another worker
+# reclaimed the job, attempts has moved on and a late result from the first run is ignored.
+_CURRENT_RUN = "id = :id and status = 'running' and attempts = :attempts"
+
+
+async def complete(job: ClaimedJob) -> None:
+    async with tenant_session(job.tenant_id) as session:
+        await session.execute(
+            text(
+                "update jobs set status = 'done', lease_until = null, last_error = null, "
+                f"updated_at = now() where {_CURRENT_RUN}"
+            ),
+            {"id": job.id, "attempts": job.attempts},
+        )
+
+
+async def fail(job: ClaimedJob, error: str) -> None:
+    """Requeue with exponential backoff, or mark ``failed`` after the 5th attempt.
+
+    ``error`` is stored truncated; pass the exception class and a short message only.
+    """
+    final = job.attempts >= MAX_ATTEMPTS
+    delay = BACKOFF_BASE * 2 ** (job.attempts - 1)
+    async with tenant_session(job.tenant_id) as session:
+        await session.execute(
+            text(
+                "update jobs set status = :status, lease_until = null, last_error = :error, "
+                "run_after = case when :final then run_after "
+                "else now() + make_interval(secs => :delay) end, "
+                f"updated_at = now() where {_CURRENT_RUN}"
+            ),
+            {
+                "id": job.id,
+                "attempts": job.attempts,
+                "status": "failed" if final else "queued",
+                "final": final,
+                "error": error[:MAX_ERROR_LENGTH],
+                "delay": delay.total_seconds(),
+            },
+        )

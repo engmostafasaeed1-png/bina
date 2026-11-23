@@ -1,3 +1,5 @@
+# Backing services only. The job worker is not a service here: run it on the host, from
+# backend/, with `uv run python -m app.worker` (Ctrl+C or SIGTERM stops it after the current job).
 services:
   db:
     image: pgvector/pgvector:pg16
