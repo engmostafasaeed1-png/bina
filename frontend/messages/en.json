@@ -340,7 +340,9 @@
     "noEvents": "No possible events were found in this letter.",
     "contractsTitle": "Contracts",
     "dismissedCsv": "Download dismissed events (CSV)",
-    "uploaded": "Uploaded {date}"
+    "uploaded": "Uploaded {date}",
+    "pendingTitle": "Pending events",
+    "pendingEmpty": "No events are waiting for a decision."
   },
   "events": {
     "kinds": {
@@ -414,6 +416,8 @@
       "unknown_owner": "Choose an owner from your company's users.",
       "directory_unavailable": "The user list is unavailable, so the owner can't be checked. Try again.",
       "date_out_of_range": "This date is outside the supported calendar range."
-    }
+    },
+    "nonWorkingDay": "The due date falls on a non-working day. Check what the clause says.",
+    "openLetter": "Open the letter"
   }
 }

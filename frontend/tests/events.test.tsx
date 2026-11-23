@@ -193,6 +193,9 @@ const clock = (over: Partial<ClockView> = {}): ClockView => ({
   days_left: 27,
   due_dual_en: "31 Mar 2027 (22 Shawwal 1448)",
   due_dual_ar: "31 مارس 2027م (22 شوال 1448هـ)",
+  explanation_en: "event 3 Mar 2027 + 28 calendar days = 31 Mar 2027",
+  explanation_ar: "الحدث 3 مارس 2027م + 28 يومًا تقويميًا = 31 مارس 2027م",
+  falls_on_non_working_day: false,
   ...over,
 });
 
@@ -653,13 +656,14 @@ describe("letters page", () => {
     ...over,
   });
 
-  function renderLetters(letters: LetterSummary[] = [summary()]) {
+  function renderLetters(letters: LetterSummary[] = [summary()], pending: EventView[] = []) {
     vi.spyOn(noticesApi, "listProjects").mockResolvedValue([
       { id: "p1", name: "Riyadh Metro", code: "RM-1", created_at: "2027-01-01T00:00:00Z" },
     ]);
     vi.spyOn(noticesApi, "listContracts").mockResolvedValue([contract()]);
     vi.spyOn(noticesApi, "listLetters").mockResolvedValue(letters);
     vi.spyOn(noticesApi, "getRegister").mockResolvedValue(register());
+    vi.spyOn(noticesApi, "listEvents").mockResolvedValue(pending);
     return wrap(
       <Suspense fallback={null}>
         <LettersPage params={thenable({ id: "p1" })} />
@@ -696,6 +700,134 @@ describe("letters page", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: en.events.manual.open })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: en.letters.dismissedCsv })).toBeNull();
+  });
+});
+
+describe("pending events", () => {
+  const pendingSummary: LetterSummary = {
+    id: "l1",
+    contract_id: "c1",
+    document_id: "doc9",
+    title: "Letter 7",
+    reading_status: "done",
+    error_code: null,
+    event_count: 1,
+    proposed_count: 1,
+    created_at: "2027-03-04T09:00:00Z",
+  };
+  const manual = event({
+    id: "m1",
+    letter_id: null,
+    source: "manual",
+    citations: [],
+    confidence: null,
+    what: "Site access was blocked.",
+  });
+
+  function renderPage(pending: EventView[]) {
+    vi.spyOn(noticesApi, "listProjects").mockResolvedValue([
+      { id: "p1", name: "Riyadh Metro", code: "RM-1", created_at: "2027-01-01T00:00:00Z" },
+    ]);
+    vi.spyOn(noticesApi, "listContracts").mockResolvedValue([contract()]);
+    vi.spyOn(noticesApi, "listLetters").mockResolvedValue([pendingSummary]);
+    vi.spyOn(noticesApi, "getRegister").mockResolvedValue(register());
+    const list = vi.spyOn(noticesApi, "listEvents").mockResolvedValue(pending);
+    const view = wrap(
+      <Suspense fallback={null}>
+        <LettersPage params={thenable({ id: "p1" })} />
+      </Suspense>,
+    );
+    return { list, ...view };
+  }
+
+  it("a manual event logged and then reloaded still appears, with its actions", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(noticesApi, "addEvent").mockResolvedValue(manual);
+    const first = renderPage([]);
+    expect(await screen.findByText(en.letters.pendingEmpty)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: en.events.manual.open }));
+    await userEvent.selectOptions(await screen.findByLabelText(en.events.manual.duty), "d1");
+    await userEvent.type(screen.getByLabelText(en.events.manual.what), "Site access was blocked.");
+    await userEvent.type(screen.getByLabelText(en.events.manual.date), "2027-03-03");
+    await userEvent.click(screen.getByRole("button", { name: en.events.manual.submit }));
+    expect(await screen.findByTestId("event-m1")).toBeInTheDocument();
+    first.unmount();
+
+    // A new visit: the event comes back from the API, still undecided.
+    const second = renderPage([manual]);
+    const item = await screen.findByTestId("event-m1");
+    expect(second.list).toHaveBeenCalledWith("c1", "proposed");
+    expect(within(screen.getByTestId("pending-events")).getByTestId("event-m1")).toBe(item);
+    expect(item).toHaveTextContent(en.events.manualSource);
+    expect(
+      await within(item).findByRole("button", { name: en.events.confirm }),
+    ).toBeInTheDocument();
+    expect(within(item).getByRole("button", { name: en.events.dismiss })).toBeInTheDocument();
+  });
+
+  it("lists AI events from letters too, linked to their letter", async () => {
+    signedInAs("viewer");
+    renderPage([event()]);
+    const item = await screen.findByTestId("event-e1");
+    expect(within(item).getByRole("link", { name: en.events.openLetter })).toHaveAttribute(
+      "href",
+      "/letters/l1",
+    );
+    expect(within(item).queryByRole("button", { name: en.events.confirm })).toBeNull();
+  });
+
+  it("hides upload and manual logging when the project has no contracts", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(noticesApi, "listProjects").mockResolvedValue([
+      { id: "p1", name: "Riyadh Metro", code: "RM-1", created_at: "2027-01-01T00:00:00Z" },
+    ]);
+    vi.spyOn(noticesApi, "listContracts").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listLetters").mockResolvedValue([]);
+    wrap(
+      <Suspense fallback={null}>
+        <LettersPage params={thenable({ id: "p1" })} />
+      </Suspense>,
+    );
+    expect(await screen.findByText(en.letters.empty)).toBeInTheDocument();
+    await screen.findByText(en.letters.pendingEmpty);
+    expect(screen.queryByRole("button", { name: en.letters.upload.submit })).toBeNull();
+    expect(screen.queryByRole("button", { name: en.events.manual.open })).toBeNull();
+  });
+});
+
+describe("a started clock", () => {
+  it("shows the due date in both calendars and the stored calculation", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(noticesApi, "getLetter").mockResolvedValue(letter());
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    vi.spyOn(noticesApi, "confirmEvent").mockResolvedValue(clock());
+    renderLetterPage();
+    const item = await screen.findByTestId("event-e1");
+    await userEvent.click(await within(item).findByRole("button", { name: en.events.confirm }));
+    await userEvent.selectOptions(await screen.findByLabelText(en.events.form.owner), "kc-ali");
+    await userEvent.click(screen.getByRole("button", { name: en.events.confirmSubmit }));
+    const started = await within(item).findByTestId("clock-started");
+    expect(started).toHaveTextContent(clock().due_dual_en);
+    expect(started).toHaveTextContent(clock().explanation_en);
+    expect(within(item).queryByTestId("non-working-day")).toBeNull();
+    expect(item).toHaveTextContent(en.events.statuses.confirmed);
+  });
+
+  it("warns when the due date falls on a non-working day, in Arabic too", () => {
+    wrap(
+      <EventCard
+        event={event({ status: "confirmed" })}
+        canDecide={false}
+        onDecided={vi.fn()}
+        clock={clock({ falls_on_non_working_day: true })}
+      />,
+      "ar",
+    );
+    const started = screen.getByTestId("clock-started");
+    expect(started).toHaveTextContent(clock().due_dual_ar);
+    expect(started).toHaveTextContent(clock().explanation_ar);
+    expect(started).not.toHaveTextContent(clock().explanation_en);
+    expect(screen.getByTestId("non-working-day")).toHaveTextContent(ar.events.nonWorkingDay);
   });
 });
 

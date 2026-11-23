@@ -6,6 +6,7 @@ import { useEffect, useId, useState } from "react";
 import { CitationList } from "@/components/documents/CitationList";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { Link } from "@/i18n/navigation";
 import { formatDual, type DualLocale } from "@/lib/hijri";
 import {
   currentConfirmedDuties,
@@ -65,10 +66,12 @@ type CardProps = {
   onDecided: (event: EventView, clock?: ClockView) => void;
   /** The clock this event started in this session, if any. */
   clock?: ClockView;
+  /** Link to the letter the event came from (for lists outside the letter page). */
+  showLetter?: boolean;
 };
 
 /** One possible event: what happened, its date in both calendars, its duty and its source. */
-export function EventCard({ event, canDecide, onDecided, clock }: CardProps) {
+export function EventCard({ event, canDecide, onDecided, clock, showLetter = false }: CardProps) {
   const t = useTranslations("events");
   const locale = useLocale();
   const dual = useDualDate();
@@ -97,6 +100,14 @@ export function EventCard({ event, canDecide, onDecided, clock }: CardProps) {
           </span>
         )}
         {event.source === "manual" && <span className="text-muted">{t("manualSource")}</span>}
+        {showLetter && event.letter_id && (
+          <Link
+            href={`/letters/${event.letter_id}`}
+            className="text-steel underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
+          >
+            {t("openLetter")}
+          </Link>
+        )}
       </p>
       <p dir="auto" className="font-medium">
         {event.what}
@@ -133,12 +144,24 @@ export function EventCard({ event, canDecide, onDecided, clock }: CardProps) {
         event.source === "ai" && <p className="text-xs text-muted">{t("noSource")}</p>
       )}
       {clock && (
-        <p
+        <div
           role="status"
-          className="rounded-sm border-s-4 border-s-done bg-concrete px-2 py-1 text-sm"
+          data-testid="clock-started"
+          className="space-y-1 rounded-sm border-s-4 border-s-done bg-concrete px-2 py-1 text-sm"
         >
-          {t("clockStarted", { date: locale === "ar" ? clock.due_dual_ar : clock.due_dual_en })}
-        </p>
+          <p className="font-medium">
+            {t("clockStarted", { date: locale === "ar" ? clock.due_dual_ar : clock.due_dual_en })}
+          </p>
+          <p className="text-muted">
+            {locale === "ar" ? clock.explanation_ar : clock.explanation_en}
+          </p>
+          {clock.falls_on_non_working_day && (
+            <p data-testid="non-working-day" className="font-medium text-text">
+              <span aria-hidden="true">⚠ </span>
+              {t("nonWorkingDay")}
+            </p>
+          )}
+        </div>
       )}
       {canDecide && event.status === "proposed" && (
         <EventReview event={event} onDecided={onDecided} />

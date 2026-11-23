@@ -57,6 +57,7 @@ export default function LetterPage({ params }: { params: Promise<{ id: string }>
       setError(null);
     } catch (err) {
       const missing = err instanceof ApiError && err.status === 404;
+      if (missing) setLetter(null); // never show a removed letter under "not found"
       setError(missing ? { text: t("notFound"), signInAgain: false } : toNotice(err));
     } finally {
       setLoads((n) => n + 1);

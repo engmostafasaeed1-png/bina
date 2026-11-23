@@ -55,8 +55,9 @@ export default function LettersPage({ params }: { params: Promise<{ id: string }
   const [actionError, setActionError] = useState<ErrorNotice | null>(null);
   const [filed, setFiled] = useState<LetterFiledView | null>(null);
   const [logging, setLogging] = useState(false);
-  // Events logged by hand on this visit, so they can be confirmed or dismissed at once.
-  const [logged, setLogged] = useState<{ event: EventView; clock?: ClockView }[]>([]);
+  const [logged, setLogged] = useState(false);
+  // Events waiting for a decision (from letters or logged by hand), and those decided here.
+  const [pending, setPending] = useState<{ event: EventView; clock?: ClockView }[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -70,6 +71,13 @@ export default function LettersPage({ params }: { params: Promise<{ id: string }
         setProject(projects.find((p) => p.id === id) ?? null);
         setContracts(contractList);
         setLetters(letterList);
+        return Promise.all(contractList.map((c) => noticesApi.listEvents(c.id, "proposed")))
+          .then((lists) => {
+            if (cancelled) return;
+            const events = lists.flat().sort((a, b) => b.created_at.localeCompare(a.created_at));
+            setPending(events.map((event) => ({ event })));
+          })
+          .catch((err) => !cancelled && setActionError(toNotice(err)));
       })
       .catch((err) => {
         if (cancelled) return;
@@ -127,7 +135,7 @@ export default function LettersPage({ params }: { params: Promise<{ id: string }
 
           {actionError && <Alert notice={actionError} />}
 
-          {upload && (
+          {upload && contracts.length > 0 && (
             <LetterUpload
               projectId={id}
               contracts={contracts}
@@ -192,7 +200,7 @@ export default function LettersPage({ params }: { params: Promise<{ id: string }
             </div>
           )}
 
-          {upload && !logging && (
+          {upload && contracts.length > 0 && !logging && (
             <button type="button" className={secondary} onClick={() => setLogging(true)}>
               {te("manual.open")}
             </button>
@@ -200,32 +208,45 @@ export default function LettersPage({ params }: { params: Promise<{ id: string }
           {upload && logging && (
             <ManualEvent
               contracts={contracts}
-              onCreated={(event) => setLogged((list) => [{ event }, ...list])}
+              onCreated={(event) => {
+                setLogged(true);
+                setPending((list) => [{ event }, ...(list ?? [])]);
+              }}
               onCancel={() => setLogging(false)}
             />
           )}
-          {logged.length > 0 && (
-            <div className="space-y-3">
-              <p role="status" className="text-sm text-muted">
-                {te("manual.added")}
-              </p>
-              <ul className="space-y-3">
-                {logged.map(({ event, clock }) => (
-                  <EventCard
-                    key={event.id}
-                    event={event}
-                    canDecide={decide}
-                    clock={clock}
-                    onDecided={(decided, started) =>
-                      setLogged((list) =>
-                        list.map((item) =>
-                          item.event.id === decided.id ? { event: decided, clock: started } : item,
-                        ),
-                      )
-                    }
-                  />
-                ))}
-              </ul>
+          {logged && (
+            <p role="status" className="text-sm text-muted">
+              {te("manual.added")}
+            </p>
+          )}
+          {pending && (
+            <div data-testid="pending-events" className="space-y-3">
+              <h2 className="font-display text-lg font-medium">{t("pendingTitle")}</h2>
+              {pending.length === 0 ? (
+                <p className="text-muted">{t("pendingEmpty")}</p>
+              ) : (
+                <ul className="space-y-3">
+                  {pending.map(({ event, clock }) => (
+                    <EventCard
+                      key={event.id}
+                      event={event}
+                      canDecide={decide}
+                      clock={clock}
+                      showLetter
+                      onDecided={(decided, started) =>
+                        setPending((list) =>
+                          (list ?? []).map((item) =>
+                            item.event.id === decided.id
+                              ? { event: decided, clock: started }
+                              : item,
+                          ),
+                        )
+                      }
+                    />
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 

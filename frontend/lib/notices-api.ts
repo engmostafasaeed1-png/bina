@@ -226,6 +226,11 @@ export type ClockView = {
   days_left: number;
   due_dual_en: string;
   due_dual_ar: string;
+  /** The stored calculation in words, e.g. "event 3 Mar 2027 + 28 calendar days = …". */
+  explanation_en: string;
+  explanation_ar: string;
+  /** The due date is a weekend day or holiday: shown as is, with a warning. */
+  falls_on_non_working_day: boolean;
 };
 
 export type DirectoryUser = { user_id: string; name: string; email: string; roles: string[] };
@@ -302,6 +307,11 @@ export const noticesApi = {
   getLetter(letterId: string): Promise<LetterView> {
     return request(`/letters/${id(letterId)}`);
   },
+  /** The contract's events, newest first; "proposed": those still waiting for a decision. */
+  listEvents(contractId: string, status?: EventStatus): Promise<EventView[]> {
+    const query = status ? `?status=${encodeURIComponent(status)}` : "";
+    return request(`/contracts/${id(contractId)}/events${query}`);
+  },
   addEvent(contractId: string, body: ManualEventIn): Promise<EventView> {
     return request(`/contracts/${id(contractId)}/events`, json("POST", body));
   },
@@ -327,7 +337,7 @@ export const noticesApi = {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000); // revoking at once can cancel it
   },
 };
 

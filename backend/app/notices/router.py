@@ -711,7 +711,8 @@ async def list_letters(
                 func.count().label("events"),
                 func.count().filter(PossibleEvent.status == "proposed").label("proposed"),
             )
-            .where(PossibleEvent.letter_id.is_not(None))
+            .join(Letter, Letter.id == PossibleEvent.letter_id)
+            .where(Letter.project_id == project_id)
             .group_by(PossibleEvent.letter_id)
             .subquery()
         )
@@ -744,6 +745,29 @@ async def list_letters(
                 )
             )
         return views
+
+
+@router.get("/contracts/{contract_id}/events", response_model=list[EventView])
+async def list_events(
+    contract_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    status: Literal["proposed", "confirmed", "dismissed"] | None = None,
+) -> list[EventView]:
+    """The contract's events from letters and logged by hand, newest first; ``status``
+    narrows them (``proposed``: those still waiting for a decision)."""
+    async with tenant_session(user.tenant_id) as session:
+        await _contract_or_404(session, contract_id)
+        query = select(PossibleEvent).where(PossibleEvent.contract_id == contract_id)
+        if status is not None:
+            query = query.where(PossibleEvent.status == status)
+        events = list(
+            (
+                await session.execute(
+                    query.order_by(PossibleEvent.created_at.desc(), PossibleEvent.id)
+                )
+            ).scalars()
+        )
+        return await _event_views(session, events)
 
 
 @router.post("/contracts/{contract_id}/events", status_code=201, response_model=EventView)

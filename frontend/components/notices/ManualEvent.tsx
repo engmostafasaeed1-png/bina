@@ -92,6 +92,7 @@ export function ManualEvent({ contracts, onCreated, onCancel }: Props) {
             value={contractId}
             onChange={(e) => {
               setContractId(e.target.value);
+              setError(null); // an earlier contract's load error no longer applies
               setDuties(null);
               setDutyId("");
             }}

@@ -3,6 +3,8 @@
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 
+import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
+import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { ApiError } from "@/lib/api";
 import { noticesApi, useEventError, type DirectoryUser } from "@/lib/notices-api";
 
@@ -20,7 +22,7 @@ export function OwnerPicker({ id, value, onChange, onAvailable, className }: Pro
   const t = useTranslations("events.form");
   const toNotice = useEventError();
   const [users, setUsers] = useState<DirectoryUser[] | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<ErrorNotice | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -39,7 +41,9 @@ export function OwnerPicker({ id, value, onChange, onAvailable, className }: Pro
         setUsers(null);
         // The directory is down (503) or the call failed: the owner can't be checked.
         const unavailable = err instanceof ApiError && err.code === "directory_unavailable";
-        setProblem(unavailable ? t("usersUnavailable") : toNotice(err).text);
+        setProblem(
+          unavailable ? { text: t("usersUnavailable"), signInAgain: false } : toNotice(err),
+        );
       });
     return () => {
       cancelled = true;
@@ -53,8 +57,9 @@ export function OwnerPicker({ id, value, onChange, onAvailable, className }: Pro
 
   if (problem) {
     return (
-      <p role="status" className="flex flex-wrap items-center gap-2 text-sm text-urgent">
-        <span>{problem}</span>
+      <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-urgent">
+        <span>{problem.text}</span>
+        {problem.signInAgain && <SignInAgainButton />}
         <button
           type="button"
           onClick={retry}

@@ -403,6 +403,60 @@ async def test_manual_event(
     assert missing.status_code == 404
 
 
+async def test_list_contract_events_keeps_undecided_events_reachable(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = register_tenants[0]
+    seeded, [duty_id, _], letter = await uploaded_and_read(client, owner_engine, store, tenant)
+    [ai_event] = letter["events"]
+    url = f"/contracts/{seeded.contract_id}/events"
+    manual = await client.post(
+        url,
+        headers=auth(tenant, "project_user"),
+        json={"duty_id": str(duty_id), "what": "Access refused.", "event_date": "2026-11-05"},
+    )
+    assert manual.status_code == 201, manual.text
+    gone = await client.post(
+        url,
+        headers=auth(tenant, "project_user"),
+        json={"duty_id": str(duty_id), "what": "Not an event.", "event_date": "2026-11-06"},
+    )
+    r = await client.post(
+        f"/events/{gone.json()['id']}/dismiss",
+        headers=auth(tenant, "contracts_manager"),
+        json={"reason": "Logged by mistake."},
+    )
+    assert r.status_code == 200
+
+    pending = await client.get(f"{url}?status=proposed", headers=auth(tenant, "viewer"))
+
+    assert pending.status_code == 200, pending.text
+    newest, oldest = pending.json()  # the dismissed one is left out
+    assert (newest["id"], newest["source"], newest["letter_id"]) == (
+        manual.json()["id"],
+        "manual",
+        None,
+    )
+    assert (oldest["id"], oldest["source"], oldest["letter_id"]) == (
+        ai_event["id"],
+        "ai",
+        letter["id"],
+    )
+    assert oldest == ai_event  # the same view as the letter page's events
+    everything = await client.get(url, headers=auth(tenant, "viewer"))
+    assert len(everything.json()) == 3
+    bad = await client.get(f"{url}?status=nonsense", headers=auth(tenant, "viewer"))
+    assert bad.status_code == 422
+
+    hidden = await client.get(url, headers=auth(register_tenants[1], "viewer"))
+    assert hidden.status_code == 404
+    missing = await client.get(f"/contracts/{uuid.uuid4()}/events", headers=auth(tenant, "viewer"))
+    assert missing.status_code == 404
+
+
 async def test_dismissed_csv_contains_reason_not_letter_text(
     client: httpx.AsyncClient,
     register_tenants: list[uuid.UUID],
