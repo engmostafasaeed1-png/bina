@@ -9,15 +9,12 @@ from app.config import get_settings
 from app.db import check_runtime_role, get_engine
 from app.directory import KeycloakDirectory
 from app.documents.storage import ObjectStore
+from app.mail import SmtpMailer
+from app.notices.reminders import send_due_reminders
 from app.worker.handlers import HANDLERS, WorkerContext
 from app.worker.queue import ClaimedJob, claim, complete, fail
 
 logger = logging.getLogger(__name__)
-
-
-async def send_due_reminders(ctx: WorkerContext) -> int:
-    """Hook for due reminder emails, called every poll. A no-op until Task 10 replaces it."""
-    return 0
 
 
 async def _run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
@@ -114,7 +111,10 @@ async def main() -> None:
     logger.info("Worker started; handling %s", ", ".join(HANDLERS) or "no job kinds yet")
     try:
         await run_worker(
-            WorkerContext(store=store, backend=backend, directory=directory), stop=stop
+            WorkerContext(
+                store=store, backend=backend, directory=directory, mailer=SmtpMailer(settings)
+            ),
+            stop=stop,
         )
     finally:
         await directory.aclose()

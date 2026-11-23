@@ -20,6 +20,7 @@ from app.ai.types import ExtractResult
 from app.directory import FakeDirectory
 from app.documents.router import get_object_store
 from app.documents.storage import ObjectStore
+from app.mail import MemoryMailer
 from app.main import create_app
 from app.notices import letters as letters_module
 from app.notices.letters import read_letter
@@ -133,7 +134,12 @@ async def read_job(
             )
         }
     )
-    await read_letter(job, WorkerContext(store=store, backend=backend, directory=FakeDirectory({})))
+    await read_letter(
+        job,
+        WorkerContext(
+            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+        ),
+    )
 
 
 async def uploaded_and_read(

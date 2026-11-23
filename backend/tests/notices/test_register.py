@@ -13,6 +13,7 @@ from app.ai.types import ExtractRequest, ExtractResult
 from app.db import tenant_session
 from app.directory import FakeDirectory
 from app.documents.storage import ObjectStore
+from app.mail import MemoryMailer
 from app.notices import register as register_module
 from app.notices.checklists import checklist_for_form
 from app.notices.prompts import REGISTER_KEYS
@@ -56,7 +57,10 @@ async def run(
         attempts=attempts,
     )
     await extract_register(
-        job, WorkerContext(store=store, backend=backend, directory=FakeDirectory({}))
+        job,
+        WorkerContext(
+            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+        ),
     )
     return register_id
 
@@ -332,7 +336,13 @@ async def test_slow_model_times_out_into_retry_then_fails_on_last_attempt(
     )
     with pytest.raises(register_module.ExtractionError):
         await extract_register(
-            job, WorkerContext(store=store, backend=SlowBackend(), directory=FakeDirectory({}))
+            job,
+            WorkerContext(
+                store=store,
+                backend=SlowBackend(),
+                directory=FakeDirectory({}),
+                mailer=MemoryMailer(),
+            ),
         )
     reg = await register_row(owner_engine, register_id)
     assert (reg.status, reg.error_code) == ("failed", "timeout")
@@ -353,7 +363,10 @@ async def test_rerun_after_interruption_does_not_duplicate(
     )
 
     await extract_register(
-        job, WorkerContext(store=store, backend=backend, directory=FakeDirectory({}))
+        job,
+        WorkerContext(
+            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+        ),
     )
 
     assert len(await duty_rows(owner_engine, register_id)) == 1
@@ -373,7 +386,10 @@ async def test_missing_register_ends_cleanly(
     )
 
     await extract_register(
-        job, WorkerContext(store=store, backend=backend, directory=FakeDirectory({}))
+        job,
+        WorkerContext(
+            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+        ),
     )
 
     assert backend.extract_requests == []
@@ -399,7 +415,10 @@ async def test_documents_detached_after_start_fail_the_register(
     )
 
     await extract_register(
-        job, WorkerContext(store=store, backend=FakeBackend(), directory=FakeDirectory({}))
+        job,
+        WorkerContext(
+            store=store, backend=FakeBackend(), directory=FakeDirectory({}), mailer=MemoryMailer()
+        ),
     )
 
     row = await register_row(owner_engine, reg.id)

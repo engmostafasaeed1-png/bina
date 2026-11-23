@@ -66,6 +66,14 @@ services:
       retries: 30
       start_period: 30s
 
+  mail:
+    # Local test mailbox for reminder emails (SMTP 1025, web UI and API 8025). Production uses
+    # the customer's or company's mail server through the same SMTP settings.
+    image: axllent/mailpit:v1.34.0
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
 volumes:
   db-data:
   s3-data:

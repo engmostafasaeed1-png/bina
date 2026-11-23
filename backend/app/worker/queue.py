@@ -4,6 +4,7 @@ Claiming is cross-tenant through the ``claim_next_job`` SECURITY DEFINER functio
 hands back ids. Everything else runs as ``bina_app`` inside the job's tenant scope.
 """
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -14,6 +15,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_engine, tenant_session
+
+logger = logging.getLogger(__name__)
 
 JobKind = Literal["extract_register", "read_letter", "draft_letter"]
 
@@ -73,15 +76,27 @@ async def claim(kinds: Sequence[JobKind]) -> ClaimedJob | None:
 _CURRENT_RUN = "id = :id and status = 'running' and attempts = :attempts"
 
 
+def _log_if_stale(job: ClaimedJob, rowcount: int, what: str) -> None:
+    """A result that matched no row came from a run whose lease was reclaimed: ignored."""
+    if rowcount == 0:
+        logger.info(
+            "Job %s attempt %d: %s ignored, the job is no longer this run's (lease reclaimed)",
+            job.id,
+            job.attempts,
+            what,
+        )
+
+
 async def complete(job: ClaimedJob) -> None:
     async with tenant_session(job.tenant_id) as session:
-        await session.execute(
+        result = await session.execute(
             text(
                 "update jobs set status = 'done', lease_until = null, last_error = null, "
                 f"updated_at = now() where {_CURRENT_RUN}"
             ),
             {"id": job.id, "attempts": job.attempts},
         )
+    _log_if_stale(job, result.rowcount, "completion")  # type: ignore[attr-defined]
 
 
 async def fail(job: ClaimedJob, error: str) -> None:
@@ -92,7 +107,7 @@ async def fail(job: ClaimedJob, error: str) -> None:
     final = job.attempts >= MAX_ATTEMPTS
     delay = BACKOFF_BASE * 2 ** (job.attempts - 1)
     async with tenant_session(job.tenant_id) as session:
-        await session.execute(
+        result = await session.execute(
             text(
                 "update jobs set status = :status, lease_until = null, last_error = :error, "
                 "run_after = case when :final then run_after "
@@ -108,3 +123,4 @@ async def fail(job: ClaimedJob, error: str) -> None:
                 "delay": delay.total_seconds(),
             },
         )
+    _log_if_stale(job, result.rowcount, "failure")  # type: ignore[attr-defined]

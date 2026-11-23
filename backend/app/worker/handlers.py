@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from app.ai.gateway import ModelBackend
 from app.directory import Directory
 from app.documents.storage import ObjectStore
+from app.mail import Mailer
 from app.notices.letters import read_letter
 from app.notices.register import extract_register
 from app.worker.queue import ClaimedJob, JobKind
@@ -23,6 +24,7 @@ class WorkerContext:
     store: ObjectStore
     backend: ModelBackend
     directory: Directory
+    mailer: Mailer
 
 
 Handler = Callable[[ClaimedJob, WorkerContext], Awaitable[None]]

@@ -15,6 +15,7 @@ from app.ai.fake_backend import FakeBackend
 from app.db import get_engine, tenant_session
 from app.directory import FakeDirectory
 from app.documents.storage import ObjectStore
+from app.mail import MemoryMailer
 from app.worker import main as worker_main
 from app.worker.handlers import HANDLERS, WorkerContext
 from app.worker.main import run_worker
@@ -24,7 +25,10 @@ from app.worker.queue import ClaimedJob, JobKind, claim, enqueue
 @pytest.fixture
 def ctx() -> WorkerContext:
     return WorkerContext(
-        store=ObjectStore.from_settings(), backend=FakeBackend(), directory=FakeDirectory({})
+        store=ObjectStore.from_settings(),
+        backend=FakeBackend(),
+        directory=FakeDirectory({}),
+        mailer=MemoryMailer(),
     )
 
 
@@ -268,3 +272,10 @@ async def test_cancellation_is_not_swallowed(
 
     with pytest.raises(asyncio.CancelledError):
         await run_worker(ctx, once=True)
+
+
+def test_worker_sends_the_real_reminders() -> None:
+    """The loop's reminder hook is the notices sender (no licence check on this path)."""
+    from app.notices import reminders
+
+    assert vars(worker_main)["send_due_reminders"] is reminders.send_due_reminders

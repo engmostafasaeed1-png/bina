@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     directory_client_secret: SecretStr = SecretStr("")
     # Where people open Bina; links in reminder emails point here.
     public_app_url: str = "http://localhost:3000"
+    # Reminder emails over SMTP (dev: the Compose Mailpit, no auth, no TLS).
+    smtp_host: str = "localhost"
+    smtp_port: int = 1025
+    smtp_from: str = "Bina <reminders@bina.test>"
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_starttls: bool = False
     anthropic_api_key: SecretStr = SecretStr("")
     # No default: a deployment that forgot it must not silently serve scripted fake answers.
     ai_backend: Literal["claude", "fake"]

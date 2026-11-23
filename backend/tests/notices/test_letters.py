@@ -15,6 +15,7 @@ from app.ai.types import ExtractRequest, ExtractResult
 from app.db import tenant_session
 from app.directory import FakeDirectory
 from app.documents.storage import ObjectStore
+from app.mail import MemoryMailer
 from app.notices import letters as letters_module
 from app.notices.calendar import from_hijri
 from app.notices.letters import read_letter
@@ -66,7 +67,9 @@ async def run(
 ) -> None:
     await read_letter(
         job(seeded, letter_id, attempts),
-        WorkerContext(store=store, backend=backend, directory=FakeDirectory({})),
+        WorkerContext(
+            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+        ),
     )
 
 

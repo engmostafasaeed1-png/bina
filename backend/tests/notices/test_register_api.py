@@ -14,6 +14,7 @@ from app.ai.types import ExtractResult
 from app.db import tenant_session
 from app.directory import FakeDirectory
 from app.documents.storage import ObjectStore
+from app.mail import MemoryMailer
 from app.notices.register import extract_register
 from app.worker.handlers import WorkerContext
 from app.worker.queue import ClaimedJob
@@ -62,7 +63,10 @@ async def extract_via_api(
     )
     backend = FakeBackend(extract_script={"notice_register": result(*records)})
     await extract_register(
-        job, WorkerContext(store=store, backend=backend, directory=FakeDirectory({}))
+        job,
+        WorkerContext(
+            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+        ),
     )
     got = await client.get(
         f"/contracts/{seeded.contract_id}/register", headers=auth(tenant, "viewer")
