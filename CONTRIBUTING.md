@@ -48,14 +48,14 @@ uv run python -m evals.run --backend fake --min-pass 1.0      # plumbing check, 
 uv run python -m evals.run --backend claude --min-pass 0.95   # live, needs BINA_ANTHROPIC_API_KEY
 ```
 
-CI runs the fake backend on every change. The live run is the manual `evals-live` workflow (repository secret `BINA_ANTHROPIC_API_KEY`).
+CI runs the fake backend on every change as the `evals-plumbing` job. It is a plumbing check with a scripted backend (the run prints a banner saying so), not a measure of model accuracy; both runs send the production prompt `app.qa.prompts.SYSTEM_INSTRUCTIONS`. The live run is the manual `evals-live` workflow (repository secret `BINA_ANTHROPIC_API_KEY`).
 
 ## Frontend
 
 ```
 cd frontend
 pnpm install
-pnpm lint && pnpm typecheck && pnpm test
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
 pnpm dev                                  # http://localhost:3000/en and /ar
 ```
 
@@ -70,14 +70,21 @@ pnpm e2e
 ```
 
 Playwright starts the backend (fake AI backend, port 8000) and the frontend (port 3000) itself, and signs in as `ali@tenant-a.test` using `ALI_PASSWORD` from the repo-root `.env` (or `E2E_PASSWORD`). Screenshots are written to `frontend/e2e/screenshots/`.
+Locally, a backend or frontend already running on those ports is reused (in CI they are always started fresh). The run refuses to start unless `BINA_AI_BACKEND` is `fake` in both the environment and the repo-root `.env`, so a reused backend can never call the real Claude API.
 `PLAYWRIGHT_BROWSERS_PATH` is optional: set it only if you want the browsers somewhere other than the default cache (for example another drive).
+
+## Runtime requirements
+
+- `BINA_AI_BACKEND` has no default: set `fake` or `claude`. With `claude` the backend refuses to start unless `BINA_ANTHROPIC_API_KEY` is set. `BINA_S3_ACCESS_KEY` and `BINA_S3_SECRET_KEY` are required too.
+- The backend refuses to start if `BINA_DATABASE_URL` connects as a role that is a superuser or has `BYPASSRLS` (tenant isolation relies on row-level security). Use `bina_app`.
+- A question is answered in one request that sends nothing until the model has finished, which can take minutes. The Next.js `/api` proxy waits up to 10 minutes (`experimental.proxyTimeout` in `frontend/next.config.ts`; Next's default is 30 seconds). Any load balancer, ingress or reverse proxy in front of the frontend or backend must allow at least the same idle/read timeout, or long answers fail in the browser while the backend still records them.
 
 ## Security checks
 
 ```
 cd backend  && uv run pip-audit
 cd frontend && pnpm audit --audit-level high
-docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest git /repo --config /repo/.gitleaks.toml --redact
+docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --config /repo/.gitleaks.toml --redact
 ```
 
 On Windows PowerShell use `${PWD}` in place of `"$PWD"`; add `dir` instead of `git` to scan the working tree rather than history.
@@ -85,4 +92,5 @@ On Windows PowerShell use `${PWD}` in place of `"$PWD"`; add `dir` instead of `g
 
 ## CI
 
-Pull requests and pushes to `main` run `backend`, `evals`, `frontend`, `e2e` and `security`; all must pass to merge.
+Pull requests and pushes to `main` run `backend`, `evals-plumbing`, `frontend`, `e2e` and `security`. A new push to a pull request cancels that pull request's previous run; runs on `main` always finish.
+Requiring all five to pass before merging takes effect once branch protection is enabled for `main` on GitHub, after the first push; until then a red run does not block a merge.
