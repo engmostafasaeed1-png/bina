@@ -80,7 +80,7 @@ Bina is sold per customer agreement. Each agreement names the modules the custom
 **Seats**
 - Seats are stored in Bina's database per tenant: `(user_id, module_key)` in `per_module` mode, `(user_id, 'pooled')` in `pooled` mode. Users come from the Keycloak directory (Plan 02 Task 9).
 - Who needs a seat: anyone who uses a licensed module with a role other than `viewer`. A `viewer` can read licensed modules without a seat. An `admin` needs a seat to work in a module but never needs one to manage settings, users' seats or the licence.
-- Switching mode at renewal: pooled → per_module gives every seated user a seat in each licensed module up to that module's limit, in order of seat assignment date, and lists who couldn't be placed; per_module → pooled gives one pooled seat to every user who held any seat, up to the limit, same rule.
+- Switching mode at renewal: see "Settled after the builder check" — everyone who held a seat keeps access in the new mode; the over-limit rule applies.
 - **New licence with fewer seats or fewer modules:** accepted; nobody is unseated; the module shows "over limit — free N seats" to admins and no new seats can be assigned there until it is back under the limit. A module removed from the licence becomes hidden; its data is kept and comes back if it is licensed again.
 
 **Enforcement**
