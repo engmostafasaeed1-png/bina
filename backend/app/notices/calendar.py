@@ -327,7 +327,8 @@ _FILLERS = _HIJRI_MARKERS | {
     "من",
     "في",
 }
-# Words a letter puts before the date: a weekday, "بتاريخ"/"وتاريخ" (dated), "يوم" (day).
+# Words a letter puts before the date: a weekday, "بتاريخ"/"وتاريخ" (dated), "يوم" (day),
+# the header label "التاريخ:" (date:). A colon after a leading word is dropped with it.
 # Only leading words are dropped, and "thu" is left out: "Thul Qadah 12, 1447" starts a month.
 _LEADING_WORDS = frozenset(
     {
@@ -372,11 +373,12 @@ _LEADING_WORDS = frozenset(
             "بتاريخ",
             "وتاريخ",
             "تاريخ",
+            "التاريخ",
             "في",
         )
     }
 )
-_LEADING_RE = re.compile(r"^\s*([^\s\d,،]+)[\s,،]*")
+_LEADING_RE = re.compile(r"^\s*([^\s\d,،:]+)[\s,،:]*")
 # "... هـ الموافق ...م": the Hijri date, then the same day in the Gregorian calendar.
 _DUAL_RE = re.compile(r"\s*(?:و?الموافق|corresponding\s+to)\s*", re.I)
 _ORDINAL_RE = re.compile(r"(\d+)\s*(?:st|nd|rd|th)\b", re.I)

@@ -1,17 +1,18 @@
 """Render the synthetic cases' ``build:`` text to PDF with fpdf2.
 
 English pages use fpdf2's core Helvetica font (Latin-1 text only). Arabic pages use an
-Arabic TrueType font with HarfBuzz text shaping (``uharfbuzz``, eval-only dependency group),
-right to left. The font comes from ``--font``, else ``BINA_EVAL_FONT``, else
-``evals/notices/fonts/IBMPlexSansArabic-Regular.ttf``; without it an Arabic document cannot be
-built and its case is skipped.
+Arabic TrueType font with HarfBuzz text shaping, right to left (``uharfbuzz``, in the
+``evals`` dependency group: ``uv sync --group evals``). The font comes from ``--font``, else
+``BINA_EVAL_FONT``, else ``evals/notices/fonts/IBMPlexSansArabic-Regular.ttf``. Without the
+font or uharfbuzz an Arabic document cannot be built and its case is skipped.
 
 Write the built PDFs out to look at them:
 
-    uv run python -m evals.notices.build_pdfs --out D:/dev/tmp/notice-pdfs [--font PATH]
+    uv run python -m evals.notices.build_pdfs --out evals/notices/out [--font PATH]
 """
 
 import argparse
+import importlib.util
 import os
 import sys
 from datetime import UTC, datetime
@@ -26,8 +27,16 @@ FONT_ENV = "BINA_EVAL_FONT"
 _CREATED = datetime(2026, 11, 24, tzinfo=UTC)
 
 
-class FontMissingError(Exception):
+class ArabicUnavailableError(Exception):
+    """An Arabic document cannot be built here; its case is skipped."""
+
+
+class FontMissingError(ArabicUnavailableError):
     """An Arabic document needs the Arabic font, which is not there."""
+
+
+class ShapingMissingError(ArabicUnavailableError):
+    """Arabic text shaping needs uharfbuzz (the ``evals`` dependency group)."""
 
 
 def resolve_font(font: Path | None) -> Path:
@@ -49,6 +58,10 @@ def render_pdf(pages: list[str], language: str, font: Path | None) -> bytes:
         if font is None or not font.is_file():
             raise FontMissingError(
                 f"Arabic font not found at {font}; add it, or pass --font or set {FONT_ENV}"
+            )
+        if importlib.util.find_spec("uharfbuzz") is None:
+            raise ShapingMissingError(
+                "Arabic text shaping needs uharfbuzz; install it with: uv sync --group evals"
             )
         pdf.add_font("arabic", fname=str(font))
         pdf.set_font("arabic", size=13)
@@ -91,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     for name, pages, language in documents:
         try:
             data = render_pdf(pages, language, font)
-        except FontMissingError as exc:
+        except ArabicUnavailableError as exc:
             print(f"skipped {name}: {exc}")
             continue
         (args.out / f"{name}.pdf").write_bytes(data)

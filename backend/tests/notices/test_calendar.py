@@ -431,3 +431,28 @@ def test_parse_hijri_text_dual_form_trusts_a_disagreeing_gregorian_date() -> Non
 
 def test_parse_hijri_text_month_named_like_a_weekday_abbreviation() -> None:
     assert parse_hijri_text("Thul Qadah 20, 1447") == from_hijri(1447, 11, 20)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # The letter header form "التاريخ:" (the date), with or without a space after the colon.
+        "التاريخ: ١٤٤٨/٥/١٢هـ",
+        "التاريخ:١٤٤٨/٥/١٢هـ",
+        "التاريخ : ١٤٤٨/٥/١٢هـ",
+        "التاريخ: ١٤٤٨/٥/١٢ه",
+        "التاريخ: ١٤٤٨/٥/١٢ هـ",
+        "التاريخ: 1448/5/12هـ",
+        "التاريخ:1448/05/12ه",
+        "التاريخ: 12/5/1448 هـ",
+        "التاريخ: ١٢ جمادى الأولى ١٤٤٨هـ",
+        "التاريخ: ١٤٤٨/٥/١٢هـ الموافق ٢٠٢٦/١٠/٢٣م",
+    ],
+)
+def test_parse_hijri_text_letter_header_form(value: str) -> None:
+    assert parse_hijri_text(value) == JUMADA_I_12_1448
+
+
+def test_parse_hijri_text_header_form_still_needs_a_hijri_marker() -> None:
+    assert parse_hijri_text("التاريخ: 1448/5/12") is None
+    assert parse_hijri_text("التاريخ: 2026/10/23م") is None

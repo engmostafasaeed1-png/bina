@@ -14,6 +14,7 @@ import asyncio
 import logging
 import re
 import uuid
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Any
@@ -217,7 +218,9 @@ async def effective_status(session: AsyncSession, letter: Letter) -> tuple[str, 
 
 
 @dataclass(frozen=True)
-class _Duty:
+class LetterDuty:
+    """A confirmed duty as the letter reading sees it."""
+
     id: uuid.UUID
     clause_ref: str
     title: str
@@ -226,13 +229,65 @@ class _Duty:
     period: str | None
 
 
+def letter_duty(duty: NoticeDuty) -> LetterDuty:
+    return LetterDuty(
+        duty.id, duty.clause_ref, duty.title, duty.kind, duty.trigger_text, period_text(duty)
+    )
+
+
 @dataclass
-class _Loaded:
+class LetterInput:
+    """What one letter reading reads: the letter and the contract's confirmed duties."""
+
     contract_id: uuid.UUID
     document_id: uuid.UUID
     title: str
     storage_key: str
-    duties: list[_Duty]
+    duties: list[LetterDuty]
+
+
+def duty_order(duties: Iterable[LetterDuty]) -> list[LetterDuty]:
+    """The duties by clause_ref, then id, as ``confirmed_duties`` orders them; the prompt
+    lists them in this order."""
+    return sorted(duties, key=lambda d: (d.clause_ref, str(d.id)))
+
+
+def build_request(loaded: LetterInput, pdf_bytes: bytes) -> ExtractRequest:
+    """The letter reading request for the letter's PDF."""
+    duties = duty_order(loaded.duties)
+    return ExtractRequest(
+        task=TASK,
+        documents=[SourceDocument(loaded.document_id, loaded.title, pdf_bytes)],
+        instructions=letter_instructions(
+            [(d.clause_ref, d.title, d.kind, d.trigger, d.period) for d in duties]
+        ),
+        keys=LETTER_KEYS,
+    )
+
+
+@dataclass
+class MappedEvents:
+    events: list[PossibleEvent]
+    uncited: int  # records without a citation to the letter, plus the model's own count
+    invalid: int  # cited records with unusable values
+
+
+def map_result(
+    tenant_id: uuid.UUID, letter_id: uuid.UUID, loaded: LetterInput, result: ExtractResult
+) -> MappedEvents:
+    """A finished reading's records as proposed events; uncited and invalid ones dropped."""
+    events: list[PossibleEvent] = []
+    uncited = invalid = 0
+    for record in result.records:
+        citations = [c for c in record.citations if c.document_id == loaded.document_id]
+        if not citations:
+            uncited += 1  # never shown without a citation to the letter
+            continue
+        try:
+            events.append(_event(tenant_id, letter_id, loaded, record, citations))
+        except _Invalid:
+            invalid += 1
+    return MappedEvents(events, result.uncited_count + uncited, invalid)
 
 
 class _Invalid(Exception):
@@ -251,7 +306,7 @@ def normalise_ref(clause_ref: str) -> str:
     return re.sub(r"\s+", "", cleaned).rstrip(".:").lower()
 
 
-def _match_duty(duties: list[_Duty], clause_ref: str | None, kind: str) -> uuid.UUID | None:
+def _match_duty(duties: list[LetterDuty], clause_ref: str | None, kind: str) -> uuid.UUID | None:
     """The confirmed duty an event relates to; ``None`` when unknown or ambiguous."""
     if clause_ref is None:
         return None
@@ -283,7 +338,7 @@ def _citation_json(c: Citation) -> dict[str, Any]:
 def _event(
     tenant_id: uuid.UUID,
     letter_id: uuid.UUID,
-    loaded: _Loaded,
+    loaded: LetterInput,
     record: ExtractedRecord,
     citations: list[Citation],
 ) -> PossibleEvent:
@@ -312,7 +367,7 @@ def _event(
     )
 
 
-async def _load(job: ClaimedJob) -> _Loaded | None:
+async def _load(job: ClaimedJob) -> LetterInput | None:
     async with tenant_session(job.tenant_id) as session:
         letter = (
             await session.execute(select(Letter).where(Letter.id == job.ref_id).with_for_update())
@@ -328,31 +383,21 @@ async def _load(job: ClaimedJob) -> _Loaded | None:
             letter.reading_status, letter.error_code = "failed", "register_not_confirmed"
             return None
         letter.reading_status, letter.error_code = "reading", None
-        return _Loaded(
+        return LetterInput(
             contract_id=letter.contract_id,
             document_id=document.id,
             title=document.title,
             storage_key=document.storage_key,
-            duties=[
-                _Duty(d.id, d.clause_ref, d.title, d.kind, d.trigger_text, period_text(d))
-                for d in duties
-            ],
+            duties=[letter_duty(d) for d in duties],
         )
 
 
-async def _call_model(ctx: "WorkerContext", loaded: _Loaded) -> ExtractResult:
+async def _call_model(ctx: "WorkerContext", loaded: LetterInput) -> ExtractResult:
     try:
         pdf_bytes = await ctx.store.get(loaded.storage_key)
     except Exception as exc:
         raise ReadingError("storage_unavailable") from exc
-    request = ExtractRequest(
-        task=TASK,
-        documents=[SourceDocument(loaded.document_id, loaded.title, pdf_bytes)],
-        instructions=letter_instructions(
-            [(d.clause_ref, d.title, d.kind, d.trigger, d.period) for d in loaded.duties]
-        ),
-        keys=LETTER_KEYS,
-    )
+    request = build_request(loaded, pdf_bytes)
     try:
         return await asyncio.wait_for(ctx.backend.extract(request), timeout=MODEL_TIMEOUT_SECONDS)
     except TimeoutError as exc:
@@ -361,7 +406,7 @@ async def _call_model(ctx: "WorkerContext", loaded: _Loaded) -> ExtractResult:
         raise ReadingError("ai_unavailable") from exc
 
 
-async def _store(job: ClaimedJob, loaded: _Loaded, result: ExtractResult) -> None:
+async def _store(job: ClaimedJob, loaded: LetterInput, result: ExtractResult) -> None:
     async with tenant_session(job.tenant_id) as session:
         letter = (
             await session.execute(select(Letter).where(Letter.id == job.ref_id).with_for_update())
@@ -377,17 +422,8 @@ async def _store(job: ClaimedJob, loaded: _Loaded, result: ExtractResult) -> Non
             logger.info("Letter %s reading failed: %s", letter.id, letter.error_code)
             return
 
-        events: list[PossibleEvent] = []
-        uncited = invalid = 0
-        for record in result.records:
-            citations = [c for c in record.citations if c.document_id == loaded.document_id]
-            if not citations:
-                uncited += 1  # never shown without a citation to the letter
-                continue
-            try:
-                events.append(_event(job.tenant_id, letter.id, loaded, record, citations))
-            except _Invalid:
-                invalid += 1
+        mapped = map_result(job.tenant_id, letter.id, loaded, result)
+        events, invalid = mapped.events, mapped.invalid
         # A rerun replaces only what an earlier run proposed and nobody has decided.
         await session.execute(
             delete(PossibleEvent).where(
@@ -399,7 +435,7 @@ async def _store(job: ClaimedJob, loaded: _Loaded, result: ExtractResult) -> Non
         session.add_all(events)
         letter.reading_status = "done"
         letter.error_code = None
-        letter.uncited_count = result.uncited_count + uncited
+        letter.uncited_count = mapped.uncited
         letter.invalid_count = invalid
         await session.flush()
         worker = CurrentUser(

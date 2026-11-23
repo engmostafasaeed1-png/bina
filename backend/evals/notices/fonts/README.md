@@ -15,3 +15,4 @@ Source: the IBM Plex project (github.com/IBM/plex), licensed under the SIL Open 
 
 Another Arabic TrueType font can be used instead with `--font PATH` or the `BINA_EVAL_FONT`
 environment variable (CI installs Noto Naskh Arabic from `fonts-noto-core` this way).
+Shaping also needs `uharfbuzz`, from the `evals` dependency group (`uv sync --group evals`).

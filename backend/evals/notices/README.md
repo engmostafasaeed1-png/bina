@@ -1,7 +1,8 @@
 # Notices accuracy eval
 
 Measures how well Bina reads notice duties out of contracts and events out of letters. Run from
-`backend/`:
+`backend/`, with the `evals` dependency group installed (`uv sync --group evals`; it brings
+uharfbuzz for Arabic text shaping):
 
     uv run python -m evals.notices.run --backend fake --min-recall 1.0     # CI plumbing check
     uv run python -m evals.notices.run --backend claude --min-recall 0.95  # live; needs BINA_ANTHROPIC_API_KEY
@@ -10,20 +11,25 @@ Measures how well Bina reads notice duties out of contracts and events out of le
 Options: `--cases-dir DIR` (default `evals/notices/cases`), `--font PATH` (Arabic font for
 `build:` text; else `BINA_EVAL_FONT`, else `fonts/IBMPlexSansArabic-Regular.ttf`). Exit code 1
 when duty recall is below `--min-recall` (default 0.95, the spec's target), 2 on a case or
-configuration error, including a folder with no verified case.
+configuration error, and 2 when no duty was scored (no verified case, or every contract case
+skipped or empty) unless `--allow-empty` is given.
 
 ## What is measured
 
 - **Duty recall and precision**, per contract. The contract's documents are sent exactly as the
-  notice register sends them (same prompt, checklist, document order and record mapping;
-  records without a citation to a sent document, or with unusable values, are dropped as the
-  register drops them). A found duty matches an expected one on (normalised `clause_ref`,
+  notice register sends them: the eval calls the product's own `register.reading_order`,
+  `register.build_request` and `register.map_result`, the functions the worker handler calls,
+  with the same `MODEL_TIMEOUT_SECONDS`. So the prompt, checklist, document order (role, then
+  title), keys and record mapping are the product's, and records without a citation to a sent
+  document, or with unusable values, are dropped as the register drops them. A found duty matches an expected one on (normalised `clause_ref`,
   `kind`); `"Sub-Clause 20.2.1"` equals `"20.2.1"`. **A matched duty with a different period
   (value, unit, or Hijri/Gregorian months) is a miss**, counted against both recall and
   precision and listed as "wrong period". Several duties of one kind under one clause (20.2.6
   updates and final claim) are paired one to one, exact periods first.
-- **Event recall**, per letter. The letter is read against the contract case's expected duties,
-  as if a person had confirmed that register, so a register miss does not hide a letter result.
+- **Event recall**, per letter. The letter is read through `letters.build_request` and
+  `letters.map_result` (duties listed by clause_ref, as the product lists them), against the
+  contract case's expected duties as if a person had confirmed that register, so a register miss
+  does not hide a letter result.
   An event matches on the duty it links to (normalised clause ref), its `kind`, and the exact
   event date. A Hijri date is converted the way the product converts it. Extra events (not
   expected, or linked to no duty) are counted.
@@ -40,7 +46,9 @@ checks the plumbing (cases, PDFs, requests, record mapping, scoring, exit codes)
 ## Case files
 
 Every `*.yaml` file under the cases folder is read. **A file is scored only when
-`verified_by` is set**; otherwise it is reported as "unverified — skipped".
+`verified_by` is set**; otherwise it is reported as "unverified — skipped". A verified letter
+case against an unverified contract key is skipped with that reason; the rest of the run goes
+on.
 
 Contract case (one per file):
 
@@ -77,7 +85,8 @@ Letter cases (a list per file):
 `build:` is one text or a list of page texts; paragraphs are separated by blank lines. English
 build text must be Latin-1 (fpdf2 core font). Arabic (`language: ar`) needs the Arabic font
 (see `fonts/README.md`); without it that case is skipped with a message. Look at the built
-PDFs with `uv run python -m evals.notices.build_pdfs --out D:\dev\tmp\notice-pdfs`.
+PDFs with `uv run python -m evals.notices.build_pdfs --out evals/notices/out` (git-ignored, as
+is any PDF under `evals/notices/`).
 
 ## The synthetic set (in git)
 

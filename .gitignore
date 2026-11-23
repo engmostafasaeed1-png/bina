@@ -10,3 +10,6 @@ node_modules/
 *.pyc
 # Visual-check artefacts of the draft-letter tests
 backend/tests/notices/out/
+# Generated notices-eval output (built PDFs, inspection runs); case sources stay in cases/
+backend/evals/notices/out/
+backend/evals/notices/**/*.pdf

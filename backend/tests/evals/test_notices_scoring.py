@@ -1,3 +1,4 @@
+import asyncio
 import io
 import os
 import uuid
@@ -10,7 +11,9 @@ from pypdf import PdfReader
 
 from app.ai.fake_backend import FakeBackend
 from app.ai.types import Citation, ExtractedRecord, ExtractRequest, ExtractResult
+from app.notices import register
 from app.notices.letters import TASK as LETTER_TASK
+from app.notices.prompts import LETTER_KEYS, REGISTER_KEYS
 from app.notices.register import TASK as REGISTER_TASK
 from evals.notices import draft_key
 from evals.notices.build_pdfs import DEFAULT_FONT, FontMissingError, render_pdf, resolve_font
@@ -21,6 +24,7 @@ CASES = Path(__file__).resolve().parents[2] / "evals" / "notices" / "cases"
 
 
 def _font_or_skip() -> Path:
+    pytest.importorskip("uharfbuzz", reason="Arabic shaping needs the evals group")
     font = resolve_font(None)
     if not font.is_file():
         pytest.skip(f"Arabic font not present at {font}")
@@ -398,3 +402,112 @@ def test_synthetic_set_shape() -> None:
     assert sum(k == () for k in kinds) == 1
     assert [letter["letter"].get("language") for letter in letters].count("ar") == 1
     assert LETTER_TASK == "letter_events"
+
+
+# --- Fix round 1 ---------------------------------------------------------------------
+
+
+async def test_documents_go_in_the_registers_reading_order(tmp_path: Path) -> None:
+    """Same role: by title, as the register orders them (PC first, whatever the file order)."""
+    case = _contract_case("A. Reviewer")
+    case["documents"] = [
+        {"build": "b", "role": "other", "title": "B appendix"},
+        {"build": "a", "role": "other", "title": "A appendix"},
+        {"build": "pc", "role": "particular_conditions", "title": "Z particular"},
+    ]
+    _write(tmp_path / "c.yaml", case)
+    backend = FakeBackend(extract_script={REGISTER_TASK: ExtractResult("done", [], 0, "s", 0, 0)})
+    await main(["--cases-dir", str(tmp_path)], backend=backend)
+    request = backend.extract_requests[0]
+    assert [d.title for d in request.documents] == ["Z particular", "A appendix", "B appendix"]
+    assert request.keys == REGISTER_KEYS
+
+
+async def test_letter_prompt_lists_duties_by_clause_ref() -> None:
+    backend = FakeBackend(
+        extract_script={
+            REGISTER_TASK: ExtractResult("done", [], 0, "s", 0, 0),
+            LETTER_TASK: ExtractResult("done", [], 0, "s", 0, 0),
+        }
+    )
+    await main([], backend=backend)
+    letter_request = next(r for r in backend.extract_requests if r.task == LETTER_TASK)
+    text = letter_request.instructions
+    # The case file lists 20.2.1 first; the product lists confirmed duties by clause_ref.
+    assert text.index("clause_ref: 15.1 ") < text.index("clause_ref: 20.2.1 ")
+    assert letter_request.keys == LETTER_KEYS
+
+
+async def test_model_call_uses_the_register_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(tmp_path / "c.yaml", _contract_case("A. Reviewer"))
+    monkeypatch.setattr(register, "MODEL_TIMEOUT_SECONDS", 0.01)
+
+    class Stalled(FakeBackend):
+        async def extract(self, req: ExtractRequest) -> ExtractResult:
+            await asyncio.sleep(5)
+            raise AssertionError("not reached")
+
+    assert await main(["--cases-dir", str(tmp_path)], backend=Stalled()) == 1
+    assert "FAIL (error: TimeoutError" in capsys.readouterr().out
+
+
+async def test_a_run_that_scores_nothing_fails_unless_allowed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case = _contract_case("A. Reviewer")
+    case["expected_duties"] = []
+    _write(tmp_path / "c.yaml", case)
+    assert await main(["--backend", "fake", "--cases-dir", str(tmp_path)]) == 2
+    assert "no duty was scored" in capsys.readouterr().err
+    assert await main(["--backend", "fake", "--cases-dir", str(tmp_path), "--allow-empty"]) == 0
+
+
+async def test_letters_against_an_unverified_contract_key_are_skipped(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(tmp_path / "checked.yaml", _contract_case("A. Reviewer", "checked"))
+    _write(tmp_path / "draft.yaml", _contract_case(None, "draft"))
+    letter = {"build": "On 1 September 2026 the Engineer instructed a change."}
+    letters_file = {
+        "verified_by": "A. Reviewer",
+        "letters": [
+            {"id": "on-draft", "contract_case": "draft", "letter": letter, "expected_events": []},
+            {
+                "id": "on-checked",
+                "contract_case": "checked",
+                "letter": letter,
+                "expected_events": [],
+            },
+        ],
+    }
+    _write(tmp_path / "letters.yaml", letters_file)
+    assert await main(["--backend", "fake", "--cases-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "on-draft" in out and "skipped: contract case draft is unverified" in out
+    assert "duty recall: 1/1 = 100%" in out
+    lines = [line for line in out.splitlines() if line.startswith("on-checked")]
+    assert lines and "skipped" not in lines[0]
+
+
+async def test_letter_against_a_missing_contract_case_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(tmp_path / "c.yaml", _contract_case("A. Reviewer"))
+    letters_file = {
+        "verified_by": "A. Reviewer",
+        "letters": [
+            {"id": "l", "contract_case": "typo", "letter": {"build": "x"}, "expected_events": []}
+        ],
+    }
+    _write(tmp_path / "letters.yaml", letters_file)
+    assert await main(["--backend", "fake", "--cases-dir", str(tmp_path)]) == 2
+    assert "'typo' is not a case" in capsys.readouterr().err
+
+
+def test_eval_imports_no_private_product_helpers() -> None:
+    source = (Path(__file__).resolve().parents[2] / "evals" / "notices").glob("*.py")
+    text = "\n".join(p.read_text(encoding="utf-8") for p in source)
+    assert "register._" not in text
+    assert "letters._" not in text

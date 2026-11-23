@@ -1,15 +1,16 @@
 """Notices accuracy evaluation CLI.
 
     uv run python -m evals.notices.run --backend fake|claude [--min-recall 0.95]
-        [--cases-dir DIR] [--font PATH]
+        [--cases-dir DIR] [--font PATH] [--allow-empty]
 
 Reads every ``*.yaml`` case file under ``--cases-dir`` (default: the synthetic set in
 ``evals/notices/cases``). A file without ``verified_by`` is a draft answer key: it is reported
-as "unverified — skipped" and never scored. Contract cases are read the way the notice
-register reads a contract (same prompt, same record mapping, uncited records dropped); letter
-cases are read the way a letter is read, against the contract case's expected duties as if a
-person had confirmed them. Exit 1 when duty recall is below ``--min-recall``, 2 on a case or
-configuration error.
+as "unverified — skipped" and never scored (nor is a letter case against it). Contracts and
+letters are read through the product's own request builders and record mapping
+(``app.notices.register`` and ``app.notices.letters``: ``build_request``, ``map_result``,
+with the same model timeout); letters are read against the contract case's expected duties as
+if a person had confirmed them. Exit 1 when duty recall is below ``--min-recall``; 2 on a case
+or configuration error, or when no duty was scored (unless ``--allow-empty``).
 """
 
 import argparse
@@ -27,15 +28,13 @@ from pydantic import SecretStr
 
 from app.ai.fake_backend import FakeBackend
 from app.ai.gateway import ModelBackend, get_backend
-from app.ai.types import Citation, ExtractedRecord, ExtractRequest, ExtractResult, SourceDocument
+from app.ai.types import Citation, ExtractedRecord, ExtractResult, SourceDocument
 from app.config import Settings
 from app.notices import letters, register
 from app.notices.calendar import Period
-from app.notices.checklists import FORM_FAMILY, DutyKind, checklist_for_form
+from app.notices.checklists import FORM_FAMILY, DutyKind
 from app.notices.models import NoticeDuty
-from app.notices.prompts import LETTER_KEYS, REGISTER_KEYS, letter_instructions
-from app.notices.prompts import register_instructions as _register_instructions
-from evals.notices.build_pdfs import FontMissingError, render_pdf, resolve_font
+from evals.notices.build_pdfs import ArabicUnavailableError, render_pdf, resolve_font
 from evals.notices.scoring import (
     Duty,
     DutyScore,
@@ -117,6 +116,7 @@ class CaseSet:
     contracts: list[ContractCase] = field(default_factory=list)
     letters: list[LetterCase] = field(default_factory=list)
     unverified: list[Path] = field(default_factory=list)
+    unverified_ids: set[str] = field(default_factory=set)  # ids of draft contract keys
 
 
 def _fields(where: str, item: object, required: set[str], allowed: set[str]) -> dict[str, Any]:
@@ -281,6 +281,8 @@ def load_cases(cases_dir: Path) -> CaseSet:
         verified_by = raw.get("verified_by")
         if not isinstance(verified_by, str) or not verified_by.strip():
             cases.unverified.append(path)
+            if isinstance(raw.get("id"), str):
+                cases.unverified_ids.add(raw["id"])
             continue
         if "letters" in raw:
             _fields(str(path), raw, {"letters"}, {"verified_by", "letters"})
@@ -298,10 +300,11 @@ def load_cases(cases_dir: Path) -> CaseSet:
         raise CaseError(f"duplicate case id(s): {', '.join(duplicates)}")
     known = {c.id for c in cases.contracts}
     for letter in cases.letters:
-        if letter.contract_case not in known:
+        # A letter against a draft (unverified) contract key is skipped at run time.
+        if letter.contract_case not in known | cases.unverified_ids:
             raise CaseError(
-                f"letter {letter.id}: contract case {letter.contract_case!r} is not a verified "
-                "case in this folder"
+                f"letter {letter.id}: contract case {letter.contract_case!r} is not a case in "
+                "this folder"
             )
     return cases
 
@@ -327,7 +330,7 @@ def pdf_bytes(doc: DocSpec, font: Path) -> bytes:
     return render_pdf(doc.pages, doc.language, font)
 
 
-# --- Reading, as the product reads ---------------------------------------------------
+# --- Reading, through the product's own request builders and record mapping ----------
 
 
 class ReadError(Exception):
@@ -342,102 +345,75 @@ class RegisterRead:
     model: str
 
 
-def register_request(
+def register_input(
     documents: list[tuple[SourceDocument, str]], form: str
-) -> tuple[ExtractRequest, register._Loaded]:
-    """The register's extraction request for (document, role) pairs, in reading order."""
-    ordered = sorted(documents, key=lambda d: ROLES.index(d[1]))
-    sources = [register._Source(d.document_id, d.title, role, "") for d, role in ordered]
-    gc_missing = not any(role == "general_conditions" for _, role in ordered)
-    request = ExtractRequest(
-        task=register.TASK,
-        documents=[d for d, _ in ordered],
-        instructions=_register_instructions(
-            [(s.title, s.role) for s in sources], checklist_for_form(form), gc_missing
-        ),
-        keys=REGISTER_KEYS,
+) -> tuple[register.RegisterInput, list[SourceDocument]]:
+    """The register's input for (document, role) pairs, and the documents in reading order."""
+    by_id = {doc.document_id: doc for doc, _ in documents}
+    sources = register.reading_order(
+        register.RegisterSource(doc.document_id, doc.title, role) for doc, role in documents
     )
-    loaded = register._Loaded(uuid.uuid4(), form, "", sources, gc_missing)
-    return request, loaded
+    gc_missing = not any(s.role == "general_conditions" for s in sources)
+    loaded = register.RegisterInput(uuid.uuid4(), form, "", sources, gc_missing)
+    return loaded, [by_id[s.document_id] for s in sources]
 
 
 async def read_register(
     backend: ModelBackend, documents: list[tuple[SourceDocument, str]], form: str
 ) -> RegisterRead:
-    request, loaded = register_request(documents, form)
-    result = await backend.extract(request)
+    loaded, ordered = register_input(documents, form)
+    result = await asyncio.wait_for(
+        backend.extract(register.build_request(loaded, ordered)),
+        timeout=register.MODEL_TIMEOUT_SECONDS,
+    )
     if result.status != "done":
         raise ReadError(result.error_code or result.status)
-    checklist = checklist_for_form(form)
-    known = {s.document_id for s in loaded.sources}
-    duties: list[NoticeDuty] = []
-    uncited, invalid = result.uncited_count, 0
-    tenant, register_id = uuid.uuid4(), uuid.uuid4()
-    for record in result.records:
-        citations = [c for c in record.citations if c.document_id in known]
-        if not citations:
-            uncited += 1
-            continue
-        try:
-            duties.append(register._duty(tenant, register_id, loaded, checklist, record, citations))
-        except register._Invalid:
-            invalid += 1
-    return RegisterRead(duties, uncited, invalid, result.model)
+    mapped = register.map_result(uuid.uuid4(), uuid.uuid4(), loaded, result)
+    return RegisterRead(mapped.duties, mapped.uncited, mapped.invalid, result.model)
 
 
 def as_duty(d: NoticeDuty) -> Duty:
     return Duty(d.clause_ref, d.kind, d.period_value, d.period_unit, d.month_calendar)
 
 
-def _confirmed(case: ContractCase) -> list[tuple[letters._Duty, Duty]]:
+def _confirmed(case: ContractCase) -> list[tuple[letters.LetterDuty, Duty]]:
     """The contract case's expected duties as the confirmed duties a letter is read against."""
     out = []
     for expected in case.duties:
         d = expected.duty
         stand_in = NoticeDuty(
-            period_value=d.period_value, period_unit=d.period_unit, month_calendar=d.month_calendar
+            id=uuid.uuid4(),
+            clause_ref=d.clause_ref,
+            title=expected.title,
+            kind=d.kind,
+            trigger_text=expected.trigger,
+            period_value=d.period_value,
+            period_unit=d.period_unit,
+            month_calendar=d.month_calendar,
         )
-        confirmed = letters._Duty(
-            uuid.uuid4(),
-            d.clause_ref,
-            expected.title,
-            d.kind,
-            expected.trigger,
-            letters.period_text(stand_in),
-        )
-        out.append((confirmed, d))
+        out.append((letters.letter_duty(stand_in), d))
     return out
 
 
 async def read_letter(
     backend: ModelBackend,
     document: SourceDocument,
-    confirmed: list[tuple[letters._Duty, Duty]],
+    confirmed: list[tuple[letters.LetterDuty, Duty]],
 ) -> list[tuple[Event, Duty | None]]:
     """Each event the letter reading proposes, with the confirmed duty it links to."""
-    duties = [c for c, _ in confirmed]
-    request = ExtractRequest(
-        task=letters.TASK,
-        documents=[document],
-        instructions=letter_instructions(
-            [(d.clause_ref, d.title, d.kind, d.trigger, d.period) for d in duties]
-        ),
-        keys=LETTER_KEYS,
+    loaded = letters.LetterInput(
+        uuid.uuid4(), document.document_id, document.title, "", [c for c, _ in confirmed]
     )
-    result = await backend.extract(request)
+    result = await asyncio.wait_for(
+        backend.extract(letters.build_request(loaded, document.pdf_bytes)),
+        timeout=letters.MODEL_TIMEOUT_SECONDS,
+    )
     if result.status != "done":
         raise ReadError(result.error_code or result.status)
-    loaded = letters._Loaded(uuid.uuid4(), document.document_id, document.title, "", duties)
+    mapped = letters.map_result(uuid.uuid4(), uuid.uuid4(), loaded, result)
     by_id = {c.id: (c, d) for c, d in confirmed}
     found: list[tuple[Event, Duty | None]] = []
-    for record in result.records:
-        citations = [c for c in record.citations if c.document_id == document.document_id]
-        if not citations:
-            continue
-        try:
-            event = letters._event(uuid.uuid4(), uuid.uuid4(), loaded, record, citations)
-        except letters._Invalid:
-            continue
+    for event in mapped.events:
         linked = by_id.get(event.duty_id) if event.duty_id else None
         ref = linked[0].clause_ref if linked else None
         found.append((Event(ref, event.kind, event.event_date), linked[1] if linked else None))
@@ -558,13 +534,13 @@ async def _run_contract(
     """Score one contract case; False when it was skipped."""
     try:
         pdfs = [(doc, pdf_bytes(doc, font)) for doc in case.documents]
-    except FontMissingError as exc:
+    except ArabicUnavailableError as exc:
         print(f"{case.id:<30}skipped: {exc}")
         return False
     sources = [(SourceDocument(uuid.uuid4(), doc.title, data), doc.role) for doc, data in pdfs]
     expected = [e.duty for e in case.duties]
     if backend is None:
-        ordered = [s for s, _ in sorted(sources, key=lambda d: ROLES.index(d[1]))]
+        ordered = register_input(sources, case.form)[1]
         backend = oracle_register(case, ordered)
     try:
         read = await read_register(backend, sources, case.form)
@@ -597,7 +573,7 @@ async def _run_letter(
 ) -> None:
     try:
         data = pdf_bytes(case.letter, font)
-    except FontMissingError as exc:
+    except ArabicUnavailableError as exc:
         print(f"{case.id:<30}skipped: {exc}")
         return
     document = SourceDocument(uuid.uuid4(), case.letter.title, data)
@@ -640,6 +616,11 @@ async def main(argv: list[str] | None = None, backend: ModelBackend | None = Non
         "claude: live API, measures accuracy.",
     )
     parser.add_argument("--min-recall", type=float, default=0.95)
+    parser.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="exit 0 even when no duty is scored (default: exit 2)",
+    )
     parser.add_argument("--cases-dir", type=Path, default=DEFAULT_CASES_DIR)
     parser.add_argument(
         "--font", type=Path, default=None, help="Arabic font for build: text (or BINA_EVAL_FONT)"
@@ -655,8 +636,11 @@ async def main(argv: list[str] | None = None, backend: ModelBackend | None = Non
         return 2
     for path in cases.unverified:
         print(f"{UNVERIFIED}: {path} (no verified_by)")
-    if not cases.contracts:
-        print("error: no verified cases to score", file=sys.stderr)
+    if not cases.contracts and not args.allow_empty:
+        print(
+            "error: no verified cases to score (pass --allow-empty to accept that)",
+            file=sys.stderr,
+        )
         return 2
     if live is None:
         print(f"*** {FAKE_BANNER} ***\n")
@@ -678,7 +662,12 @@ async def main(argv: list[str] | None = None, backend: ModelBackend | None = Non
             )
         for letter in cases.letters:
             if letter.contract_case not in ran:
-                print(f"{letter.id:<30}skipped: contract case {letter.contract_case} skipped")
+                why = (
+                    "is unverified (no verified_by)"
+                    if letter.contract_case in cases.unverified_ids
+                    else "was skipped"
+                )
+                print(f"{letter.id:<30}skipped: contract case {letter.contract_case} {why}")
                 continue
             await _run_letter(letter, ran[letter.contract_case], live, font, totals)
     finally:
@@ -694,6 +683,13 @@ async def main(argv: list[str] | None = None, backend: ModelBackend | None = Non
     print(f"duty precision: {_pct(d.correct, d.found)}")
     print(f"event recall: {_pct(e.hits, e.expected)} (extra events: {e.extra})")
     print(f"due dates correct: {_pct(totals.due_correct, totals.due_checked)}")
+    if d.expected == 0 and not args.allow_empty:
+        print(
+            "error: no duty was scored (every contract case was skipped or has no expected "
+            "duties); pass --allow-empty to accept that",
+            file=sys.stderr,
+        )
+        return 2
     return 0 if recall >= args.min_recall else 1
 
 

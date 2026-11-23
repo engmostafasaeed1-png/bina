@@ -12,6 +12,7 @@ import asyncio
 import logging
 import re
 import uuid
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, get_args
 
@@ -149,20 +150,70 @@ async def start_extraction(
 
 
 @dataclass
-class _Source:
+class RegisterSource:
+    """One document of the contract as the extraction reads it."""
+
     document_id: uuid.UUID
     title: str
     role: str
-    storage_key: str
+    storage_key: str = ""
 
 
 @dataclass
-class _Loaded:
+class RegisterInput:
+    """What one extraction reads: the contract's form and law and its documents."""
+
     contract_id: uuid.UUID
     form: str
     governing_law: str
-    sources: list[_Source]  # in reading order
+    sources: list[RegisterSource]  # in reading order
     gc_missing: bool
+
+
+def reading_order(sources: Iterable[RegisterSource]) -> list[RegisterSource]:
+    """Particular Conditions first, then General Conditions, appendices, the rest; then title."""
+    return sorted(sources, key=lambda s: (ROLE_ORDER.index(s.role), s.title, str(s.document_id)))
+
+
+def build_request(loaded: RegisterInput, documents: list[SourceDocument]) -> ExtractRequest:
+    """The extraction request; ``documents`` hold the PDFs of ``loaded.sources``, in order."""
+    return ExtractRequest(
+        task=TASK,
+        documents=documents,
+        instructions=register_instructions(
+            [(s.title, s.role) for s in loaded.sources],
+            checklist_for_form(loaded.form),
+            loaded.gc_missing,
+        ),
+        keys=REGISTER_KEYS,
+    )
+
+
+@dataclass
+class MappedDuties:
+    duties: list[NoticeDuty]
+    uncited: int  # records without a citation to a sent document, plus the model's own count
+    invalid: int  # cited records with unusable values
+
+
+def map_result(
+    tenant_id: uuid.UUID, register_id: uuid.UUID, loaded: RegisterInput, result: ExtractResult
+) -> MappedDuties:
+    """A finished extraction's records as proposed duties; uncited and invalid ones dropped."""
+    checklist = checklist_for_form(loaded.form)
+    known = {s.document_id for s in loaded.sources}
+    duties: list[NoticeDuty] = []
+    uncited = invalid = 0
+    for record in result.records:
+        citations = [c for c in record.citations if c.document_id in known]
+        if not citations:
+            uncited += 1
+            continue
+        try:
+            duties.append(_duty(tenant_id, register_id, loaded, checklist, record, citations))
+        except _Invalid:
+            invalid += 1
+    return MappedDuties(duties, result.uncited_count + uncited, invalid)
 
 
 def _blank(value: str | None) -> str | None:
@@ -199,7 +250,7 @@ def _citation_json(c: Citation) -> dict[str, Any]:
 def _duty(
     tenant_id: uuid.UUID,
     register_id: uuid.UUID,
-    loaded: _Loaded,
+    loaded: RegisterInput,
     checklist: Checklist | None,
     record: ExtractedRecord,
     citations: list[Citation],
@@ -282,7 +333,7 @@ async def refresh_unmatched(session: AsyncSession, register: Register, form: str
     register.unmatched_checklist = unmatched_keys(checklist_for_form(form), covered)
 
 
-async def _load(job: ClaimedJob) -> _Loaded | None:
+async def _load(job: ClaimedJob) -> RegisterInput | None:
     async with tenant_session(job.tenant_id) as session:
         register = (
             await session.execute(select(Register).where(Register.id == job.ref_id))
@@ -313,19 +364,20 @@ async def _load(job: ClaimedJob) -> _Loaded | None:
                 .where(ContractDocument.contract_id == contract.id)
             )
         ).all()
-        sources = sorted(
-            (_Source(r.document_id, r.title, r.role, r.storage_key) for r in rows),
-            key=lambda s: (ROLE_ORDER.index(s.role), s.title, str(s.document_id)),
+        sources = reading_order(
+            RegisterSource(r.document_id, r.title, r.role, r.storage_key) for r in rows
         )
         if not sources:
             register.status, register.error_code = "failed", "no_documents"
             return None
         gc_missing = not any(s.role == "general_conditions" for s in sources)
         register.gc_missing = gc_missing
-        return _Loaded(contract.id, contract.form, contract.governing_law, sources, gc_missing)
+        return RegisterInput(
+            contract.id, contract.form, contract.governing_law, sources, gc_missing
+        )
 
 
-async def _call_model(ctx: "WorkerContext", loaded: _Loaded) -> ExtractResult:
+async def _call_model(ctx: "WorkerContext", loaded: RegisterInput) -> ExtractResult:
     documents: list[SourceDocument] = []
     for source in loaded.sources:
         try:
@@ -333,16 +385,7 @@ async def _call_model(ctx: "WorkerContext", loaded: _Loaded) -> ExtractResult:
         except Exception as exc:
             raise ExtractionError("storage_unavailable") from exc
         documents.append(SourceDocument(source.document_id, source.title, pdf_bytes))
-    request = ExtractRequest(
-        task=TASK,
-        documents=documents,
-        instructions=register_instructions(
-            [(s.title, s.role) for s in loaded.sources],
-            checklist_for_form(loaded.form),
-            loaded.gc_missing,
-        ),
-        keys=REGISTER_KEYS,
-    )
+    request = build_request(loaded, documents)
     try:
         return await asyncio.wait_for(ctx.backend.extract(request), timeout=MODEL_TIMEOUT_SECONDS)
     except TimeoutError as exc:
@@ -351,7 +394,7 @@ async def _call_model(ctx: "WorkerContext", loaded: _Loaded) -> ExtractResult:
         raise ExtractionError("ai_unavailable") from exc
 
 
-async def _store(job: ClaimedJob, loaded: _Loaded, result: ExtractResult) -> None:
+async def _store(job: ClaimedJob, loaded: RegisterInput, result: ExtractResult) -> None:
     async with tenant_session(job.tenant_id) as session:
         register = (
             await session.execute(
@@ -369,37 +412,24 @@ async def _store(job: ClaimedJob, loaded: _Loaded, result: ExtractResult) -> Non
             logger.info("Register %s failed: %s", register.id, register.error_code)
             return
 
-        checklist = checklist_for_form(loaded.form)
-        known = {s.document_id for s in loaded.sources}
-        duties: list[NoticeDuty] = []
-        uncited = invalid = 0
-        for record in result.records:
-            citations = [c for c in record.citations if c.document_id in known]
-            if not citations:
-                uncited += 1
-                continue
-            try:
-                duties.append(
-                    _duty(job.tenant_id, register.id, loaded, checklist, record, citations)
-                )
-            except _Invalid:
-                invalid += 1
+        mapped = map_result(job.tenant_id, register.id, loaded, result)
+        duties = mapped.duties
         await session.execute(delete(NoticeDuty).where(NoticeDuty.register_id == register.id))
         session.add_all(duties)
         register.status = "ready"
         register.error_code = None
         register.gc_missing = loaded.gc_missing
-        register.uncited_count = result.uncited_count + uncited
-        register.invalid_count = invalid
+        register.uncited_count = mapped.uncited
+        register.invalid_count = mapped.invalid
         register.unmatched_checklist = unmatched_keys(
-            checklist, {key for d in duties if (key := d.checklist_key)}
+            checklist_for_form(loaded.form), {key for d in duties if (key := d.checklist_key)}
         )
         logger.info(
             "Register %s ready: %d duties, %d uncited, %d invalid, %d checklist items unmatched",
             register.id,
             len(duties),
             register.uncited_count,
-            invalid,
+            mapped.invalid,
             len(register.unmatched_checklist),
         )
 

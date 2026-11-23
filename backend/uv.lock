@@ -262,7 +262,6 @@ wheels = [
 name = "bina-backend"
 version = "0.1.0"
 source = { virtual = "." }
-default-groups = ["dev", "evals"]
 dependencies = [
     { name = "aioboto3" },
     { name = "aiosmtplib" },

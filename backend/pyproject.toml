@@ -34,13 +34,12 @@ dev = [
     "types-pyyaml>=6.0.12.20261122",
     "pillow>=13.0.0",
 ]
-# Eval-only: text shaping (Arabic) for the synthetic notice-eval PDFs. Not a runtime dependency.
+# Eval-only: Arabic text shaping for the notice-eval PDFs. Not a runtime dependency and not a
+# default group: install it with `uv sync --group evals` (the eval CI jobs and the Docker test
+# runner do).
 evals = [
     "uharfbuzz>=0.50.0",
 ]
-
-[tool.uv]
-default-groups = ["dev", "evals"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
