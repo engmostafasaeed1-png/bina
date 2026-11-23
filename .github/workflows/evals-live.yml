@@ -1,0 +1,24 @@
+name: evals-live
+
+# Manual only. Calls the real Claude API and costs money.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evals-live:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      BINA_AI_BACKEND: claude
+      BINA_ANTHROPIC_API_KEY: ${{ secrets.BINA_ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.12
+      - run: uv sync --locked
+      - run: uv run python -m evals.run --backend claude --min-pass 0.95

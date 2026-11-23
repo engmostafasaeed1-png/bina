@@ -1,12 +1,34 @@
 name: ci
 
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Dev-only values copied from .env.example. Nothing here is a real secret.
+env:
+  BINA_DATABASE_URL: postgresql+asyncpg://bina_app:dev-app-password@localhost:5432/bina
+  BINA_DATABASE_OWNER_URL: postgresql+asyncpg://bina:dev-postgres-password@localhost:5432/bina
+  BINA_S3_ENDPOINT: http://localhost:9000
+  BINA_S3_BUCKET: bina-documents
+  BINA_S3_ACCESS_KEY: bina-dev
+  BINA_S3_SECRET_KEY: dev-s3-secret
+  BINA_OIDC_ISSUER: http://localhost:8080/realms/bina
+  BINA_OIDC_AUDIENCE: bina-web
+  BINA_AI_BACKEND: fake
 
 jobs:
   backend:
     runs-on: ubuntu-latest
+    env:
+      BINA_REQUIRE_DB: "1"
     defaults:
       run:
         working-directory: backend
@@ -18,7 +40,29 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run ruff check .
       - run: uv run mypy
-      - run: uv run pytest
+      - name: Start db and s3
+        working-directory: .
+        run: |
+          cp .env.example .env
+          docker compose up -d --wait db s3
+      - run: uv run python -m alembic upgrade head
+      - run: uv run pytest -m "not live"
+      - name: Compose logs on failure
+        if: failure()
+        working-directory: .
+        run: docker compose logs --no-color db s3
+
+  evals:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.12
+      - run: uv sync --locked
+      - run: uv run python -m evals.run --backend fake --min-pass 1.0
 
   frontend:
     runs-on: ubuntu-latest
@@ -39,3 +83,87 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    env:
+      BINA_REQUIRE_DB: "1"
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.12
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Start db, s3 and keycloak
+        run: |
+          cp .env.example .env
+          cp frontend/.env.example frontend/.env.local
+          docker compose up -d --wait db s3 keycloak
+      - name: Backend dependencies and migrations
+        working-directory: backend
+        run: |
+          uv sync --locked
+          uv run python -m alembic upgrade head
+      - name: Frontend dependencies and browser
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+      - name: Playwright
+        working-directory: frontend
+        run: pnpm e2e
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: frontend/e2e/screenshots/
+          if-no-files-found: warn
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          if-no-files-found: ignore
+      - name: Compose logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - run: uv python install 3.12
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: pip-audit
+        working-directory: backend
+        run: |
+          uv sync --locked
+          uv run pip-audit
+      - name: pnpm audit
+        working-directory: frontend
+        run: pnpm audit --audit-level high
+      - name: gitleaks (full history)
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" zricethezav/gitleaks:latest git /repo \
+            --config /repo/.gitleaks.toml --redact --verbose

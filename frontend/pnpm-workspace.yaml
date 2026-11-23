@@ -1,3 +1,6 @@
 allowBuilds:
   "@parcel/watcher": false
   "@swc/core": false
+overrides:
+  # next@15 pins postcss 8.4.31 (GHSA-r28c-9q8g-f849 and another high advisory); force the patched line.
+  postcss: ">=8.5.18"
