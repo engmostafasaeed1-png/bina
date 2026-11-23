@@ -1,5 +1,7 @@
 {
-  "brand": { "name": "بناء" },
+  "brand": {
+    "name": "بناء"
+  },
   "nav": {
     "label": "التنقل الرئيسي",
     "overview": "نظرة عامة",
@@ -25,7 +27,46 @@
   },
   "documents": {
     "title": "العقود",
-    "body": "ستظهر مستندات عقودك هنا."
+    "upload": "رفع مستند",
+    "uploading": "جارٍ الرفع…",
+    "loading": "جارٍ تحميل العقود…",
+    "columns": {
+      "title": "العنوان",
+      "kind": "النوع",
+      "pages": "الصفحات",
+      "uploaded": "تاريخ الرفع"
+    },
+    "kinds": {
+      "contract": "عقد",
+      "tender": "مناقصة",
+      "correspondence": "مراسلات",
+      "other": "أخرى"
+    },
+    "scanned": "ممسوح ضوئياً",
+    "empty": {
+      "title": "ارفع أول عقد",
+      "body": "أضف ملف PDF ثم اطرح أسئلتك لتحصل على إجابات تشير إلى الصفحة."
+    },
+    "pageCount": "{count, plural, zero {# صفحة} one {صفحة واحدة} two {صفحتان} few {# صفحات} many {# صفحة} other {# صفحة}}",
+    "back": "كل العقود",
+    "openExisting": "افتح المستند الموجود",
+    "errors": {
+      "generic": "حدث خطأ. حاول مرة أخرى."
+    }
   },
-  "auth": { "signingIn": "جارٍ تسجيل الدخول" }
+  "auth": {
+    "signingIn": "جارٍ تسجيل الدخول"
+  },
+  "ask": {
+    "label": "اسأل عن هذا المستند",
+    "placeholder": "مثال: ما مدة فترة الضمان للعيوب؟",
+    "submit": "اسأل",
+    "pending": "جارٍ قراءة المستند…",
+    "answer": "الإجابة",
+    "noSource": "بلا مصدر",
+    "sources": "المصادر",
+    "page": "ص {page}",
+    "pages": "ص {start}–{end}",
+    "citedTextFrom": "النص المقتبس، {title}"
+  }
 }

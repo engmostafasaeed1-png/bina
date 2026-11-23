@@ -6,3 +6,5 @@ test-results/
 e2e/*.png
 .env.local
 next-env.d.ts
+e2e/screenshots/
+e2e/.auth/

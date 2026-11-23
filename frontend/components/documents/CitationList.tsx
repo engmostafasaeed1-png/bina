@@ -1,0 +1,59 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+import { useId, useState } from "react";
+
+import type { Citation } from "@/lib/api";
+
+type Props = {
+  citations: Citation[];
+  /** Number shown on the first chip, so numbering continues across answer parts. */
+  startNumber?: number;
+};
+
+/** Numbered page chips; each expands to the exact text the answer relied on. */
+export function CitationList({ citations, startNumber = 1 }: Props) {
+  const t = useTranslations("ask");
+  const baseId = useId();
+  const [open, setOpen] = useState<number | null>(null);
+
+  const pageLabel = (c: Citation) =>
+    c.end_page > c.start_page
+      ? t("pages", { start: c.start_page, end: c.end_page })
+      : t("page", { page: c.start_page });
+
+  const active = open === null ? undefined : citations[open];
+
+  return (
+    <div className="mt-2">
+      <ul className="flex flex-wrap gap-2" aria-label={t("sources")}>
+        {citations.map((c, i) => (
+          <li key={i}>
+            <button
+              type="button"
+              aria-expanded={open === i}
+              aria-controls={`${baseId}-${i}`}
+              onClick={() => setOpen(open === i ? null : i)}
+              className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1 text-sm text-text hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel aria-expanded:border-ink aria-expanded:bg-concrete"
+            >
+              <span className="font-medium tabular-nums">{startNumber + i}</span>
+              <span>{pageLabel(c)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {active && open !== null && (
+        <div
+          id={`${baseId}-${open}`}
+          role="region"
+          aria-label={t("citedTextFrom", { title: active.document_title })}
+          className="mt-2 border-s-4 border-s-steel bg-concrete p-3 text-sm"
+        >
+          <p dir="auto" className="whitespace-pre-line">
+            {active.cited_text}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

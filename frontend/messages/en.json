@@ -1,5 +1,7 @@
 {
-  "brand": { "name": "Bina" },
+  "brand": {
+    "name": "Bina"
+  },
   "nav": {
     "label": "Main navigation",
     "overview": "Overview",
@@ -25,7 +27,46 @@
   },
   "documents": {
     "title": "Contracts",
-    "body": "Your contract documents will appear here."
+    "upload": "Upload document",
+    "uploading": "Uploading…",
+    "loading": "Loading contracts…",
+    "columns": {
+      "title": "Title",
+      "kind": "Type",
+      "pages": "Pages",
+      "uploaded": "Uploaded"
+    },
+    "kinds": {
+      "contract": "Contract",
+      "tender": "Tender",
+      "correspondence": "Correspondence",
+      "other": "Other"
+    },
+    "scanned": "Scanned",
+    "empty": {
+      "title": "Upload your first contract",
+      "body": "Add a PDF, then ask questions and get answers that point to the page."
+    },
+    "pageCount": "{count, plural, one {# page} other {# pages}}",
+    "back": "All contracts",
+    "openExisting": "Open the existing document",
+    "errors": {
+      "generic": "Something went wrong. Try again."
+    }
   },
-  "auth": { "signingIn": "Signing in" }
+  "auth": {
+    "signingIn": "Signing in"
+  },
+  "ask": {
+    "label": "Ask about this document",
+    "placeholder": "For example: What is the defects liability period?",
+    "submit": "Ask",
+    "pending": "Reading the document…",
+    "answer": "Answer",
+    "noSource": "No source",
+    "sources": "Sources",
+    "page": "p. {page}",
+    "pages": "pp. {start}–{end}",
+    "citedTextFrom": "Cited text, {title}"
+  }
 }

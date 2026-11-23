@@ -1,0 +1,269 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NextIntlClientProvider } from "next-intl";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { AskPanel } from "@/components/documents/AskPanel";
+import { CitationList } from "@/components/documents/CitationList";
+import { DocumentList } from "@/components/documents/DocumentList";
+import { UploadButton } from "@/components/documents/UploadButton";
+import { api, ApiError, type Citation, type QuestionView } from "@/lib/api";
+import ar from "@/messages/ar.json";
+import en from "@/messages/en.json";
+
+vi.mock("@/i18n/navigation", () => ({
+  Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
+    <a href={href as string} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+vi.mock("@/lib/auth", () => ({ getAccessToken: vi.fn(async () => "test-token") }));
+
+function wrap(ui: React.ReactElement, locale: "en" | "ar" = "en") {
+  return render(
+    <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
+      {ui}
+    </NextIntlClientProvider>,
+  );
+}
+
+const cite = (over: Partial<Citation> = {}): Citation => ({
+  document_id: "d1",
+  document_title: "Main contract",
+  start_page: 2,
+  end_page: 2,
+  cited_text: "The contractor shall complete the works within 18 months.",
+  ...over,
+});
+
+const view = (over: Partial<QuestionView>): QuestionView => ({
+  id: "q1",
+  status: "answered",
+  parts: [],
+  message: null,
+  ...over,
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("citation chips", () => {
+  it("citation chip expands to cited text", async () => {
+    const user = userEvent.setup();
+    wrap(<CitationList citations={[cite()]} />);
+    const chip = screen.getByRole("button", { name: /p\. 2/ });
+    expect(chip).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText(/within 18 months/)).not.toBeInTheDocument();
+    await user.click(chip);
+    expect(chip).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/within 18 months/)).toBeInTheDocument();
+    await user.click(chip);
+    expect(screen.queryByText(/within 18 months/)).not.toBeInTheDocument();
+  });
+
+  it("shows a page range for multi-page citations", () => {
+    wrap(<CitationList citations={[cite({ start_page: 2, end_page: 3 })]} />);
+    expect(screen.getByRole("button", { name: /pp\. 2–3/ })).toBeInTheDocument();
+  });
+
+  it("arabic cited text has dir auto", async () => {
+    const user = userEvent.setup();
+    wrap(<CitationList citations={[cite({ cited_text: "يلتزم المقاول بإنجاز الأعمال" })]} />, "ar");
+    await user.click(screen.getByRole("button"));
+    expect(screen.getByText("يلتزم المقاول بإنجاز الأعمال")).toHaveAttribute("dir", "auto");
+  });
+});
+
+describe("ask panel", () => {
+  it("no_source renders notice not answer", async () => {
+    const message = "The document does not mention this.";
+    vi.spyOn(api, "ask").mockResolvedValue(view({ status: "no_source", message }));
+    const user = userEvent.setup();
+    wrap(<AskPanel documentId="d1" />);
+    await user.type(screen.getByRole("textbox"), "What is the fee?");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    const notice = await screen.findByText(message);
+    expect(notice.closest("[data-testid=notice]")).not.toBeNull();
+    expect(screen.queryByTestId("answer")).not.toBeInTheDocument();
+  });
+
+  it("renders refused and error as notices with the backend message", async () => {
+    const user = userEvent.setup();
+    const ask = vi.spyOn(api, "ask");
+    wrap(<AskPanel documentId="d1" />);
+    for (const [status, message] of [
+      ["refused", "I can't help with that."],
+      ["error", "Something broke upstream."],
+    ] as const) {
+      ask.mockResolvedValueOnce(view({ status, message }));
+      await user.clear(screen.getByRole("textbox"));
+      await user.type(screen.getByRole("textbox"), "Q");
+      await user.click(screen.getByRole("button", { name: "Ask" }));
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(screen.queryByTestId("answer")).not.toBeInTheDocument();
+    }
+  });
+
+  it("shows the reading state while waiting, then the answer with citations", async () => {
+    let resolve!: (v: QuestionView) => void;
+    vi.spyOn(api, "ask").mockReturnValue(new Promise((r) => (resolve = r)));
+    const user = userEvent.setup();
+    wrap(<AskPanel documentId="d1" />);
+    await user.type(screen.getByRole("textbox"), "How long?");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    expect(screen.getByText("Reading the document…")).toBeInTheDocument();
+    resolve(view({ parts: [{ text: "Eighteen months.", citations: [cite()] }] }));
+    const answer = await screen.findByTestId("answer");
+    expect(within(answer).getByText("Eighteen months.")).toHaveAttribute("dir", "auto");
+    expect(within(answer).getByRole("button", { name: /p\. 2/ })).toBeInTheDocument();
+    expect(screen.queryByText("Reading the document…")).not.toBeInTheDocument();
+  });
+
+  it("shows Reading the document in Arabic", async () => {
+    vi.spyOn(api, "ask").mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    wrap(<AskPanel documentId="d1" />, "ar");
+    await user.type(screen.getByRole("textbox"), "س");
+    await user.click(screen.getByRole("button", { name: ar.ask.submit }));
+    expect(screen.getByText("جارٍ قراءة المستند…")).toBeInTheDocument();
+  });
+
+  it("marks an answer part without citations as unsourced", async () => {
+    vi.spyOn(api, "ask").mockResolvedValue(
+      view({
+        parts: [
+          { text: "Cited claim.", citations: [cite()] },
+          { text: "Loose claim.", citations: [] },
+        ],
+      }),
+    );
+    const user = userEvent.setup();
+    wrap(<AskPanel documentId="d1" />);
+    await user.type(screen.getByRole("textbox"), "Q");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    const answer = await screen.findByTestId("answer");
+    const parts = within(answer).getAllByTestId("answer-part");
+    expect(within(parts[0]).queryByText("No source")).not.toBeInTheDocument();
+    expect(within(parts[1]).getByText("No source")).toBeInTheDocument();
+    expect(parts[1]).toHaveAttribute("data-sourced", "false");
+    expect(parts[0]).toHaveAttribute("data-sourced", "true");
+  });
+
+  it("api error message is shown verbatim", async () => {
+    const detail = "Document not found.";
+    vi.spyOn(api, "ask").mockRejectedValue(new ApiError(404, detail));
+    const user = userEvent.setup();
+    wrap(<AskPanel documentId="d1" />);
+    await user.type(screen.getByRole("textbox"), "Q");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+  });
+
+  it("does not submit a blank question", async () => {
+    const ask = vi.spyOn(api, "ask");
+    const user = userEvent.setup();
+    wrap(<AskPanel documentId="d1" />);
+    await user.type(screen.getByRole("textbox"), "   ");
+    expect(screen.getByRole("button", { name: "Ask" })).toBeDisabled();
+    expect(ask).not.toHaveBeenCalled();
+  });
+});
+
+describe("api client", () => {
+  const stubFetch = (status: number, body: unknown) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(body), { status })),
+    );
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("api error message is shown verbatim in the upload button", async () => {
+    const detail = "This file isn't a PDF. Upload a PDF document.";
+    stubFetch(422, { detail, code: "not_pdf" });
+    wrap(<UploadButton onUploaded={() => {}} />);
+    const input = document.querySelector("input[type=file]") as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File(["x"], "plan.pdf", { type: "application/pdf" })] },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+  });
+
+  it("sends the bearer token and relative /api url", async () => {
+    stubFetch(200, []);
+    await api.listDocuments();
+    const [url, init] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(url).toBe("/api/documents");
+    expect((init.headers as Headers).get("Authorization")).toBe("Bearer test-token");
+  });
+
+  it("uses a generic error when detail is a validation array", async () => {
+    stubFetch(422, { detail: [{ loc: ["body", "title"], msg: "required" }] });
+    const err = await api.getDocument("x").catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.detail).toBeNull();
+  });
+
+  it("keeps the id of a duplicate upload", async () => {
+    stubFetch(409, { detail: "Already uploaded.", code: "duplicate", id: "abc" });
+    const err = await api.uploadDocument(new File(["x"], "a.pdf"), "a", "contract").catch((e) => e);
+    expect(err.code).toBe("duplicate");
+    expect(err.existingId).toBe("abc");
+  });
+});
+
+describe("document list", () => {
+  const docs = [
+    {
+      id: "1",
+      title: "Main contract",
+      kind: "contract",
+      page_count: 12,
+      has_text_layer: true,
+      size_bytes: 10,
+      uploaded_at: "2026-11-01T10:00:00Z",
+    },
+    {
+      id: "2",
+      title: "Scan",
+      kind: "contract",
+      page_count: 3,
+      has_text_layer: false,
+      size_bytes: 10,
+      uploaded_at: "2026-11-02T10:00:00Z",
+    },
+  ];
+
+  it("renders a table with a Scanned tag only on scanned documents", () => {
+    wrap(<DocumentList documents={docs} />);
+    expect(screen.getByRole("link", { name: "Main contract" })).toHaveAttribute(
+      "href",
+      "/documents/1",
+    );
+    expect(screen.getAllByText("Scanned")).toHaveLength(1);
+    expect(screen.getAllByRole("columnheader")).toHaveLength(4);
+  });
+
+  it("renders the empty state", () => {
+    wrap(<DocumentList documents={[]} />);
+    expect(screen.getByText("Upload your first contract")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("renders the empty state in Arabic", () => {
+    wrap(<DocumentList documents={[]} />, "ar");
+    expect(screen.getByText("ارفع أول عقد")).toBeInTheDocument();
+  });
+});
+
+describe("upload button", () => {
+  it("uploads the chosen file and reports it", async () => {
+    const doc = { id: "9", title: "plan", kind: "contract", page_count: 1, has_text_layer: true };
+    const upload = vi.spyOn(api, "uploadDocument").mockResolvedValue(doc);
+    const onUploaded = vi.fn();
+    wrap(<UploadButton onUploaded={onUploaded} />);
+    const file = new File(["x"], "plan.pdf", { type: "application/pdf" });
+    fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [file] } });
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledWith(doc));
+    expect(upload).toHaveBeenCalledWith(file, "plan", "contract");
+  });
+});
