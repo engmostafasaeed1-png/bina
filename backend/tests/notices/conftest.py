@@ -1,5 +1,6 @@
 """Fixtures for notice register tests: real Postgres and S3, scripted fake model backend."""
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -163,3 +164,164 @@ async def job_for(owner_engine: AsyncEngine, register_id: uuid.UUID) -> uuid.UUI
             )
         ).scalar_one()
     return job_id
+
+
+async def add_register(
+    owner_engine: AsyncEngine,
+    seeded: SeededContract,
+    duties: list[tuple[str, str, str]],
+    *,
+    version: int = 1,
+) -> list[uuid.UUID]:
+    """A ready register ``version`` with (clause_ref, kind, status) duties; returns duty ids."""
+    register_id = uuid.uuid4()
+    gc = seeded.documents.get("general_conditions") or next(iter(seeded.documents.values()))
+    ids: list[uuid.UUID] = []
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into registers (id, tenant_id, contract_id, version, status) "
+                "values (:id, :t, :c, :v, 'ready')"
+            ),
+            {"id": register_id, "t": seeded.tenant_id, "c": seeded.contract_id, "v": version},
+        )
+        for clause_ref, kind, status in duties:
+            duty_id = uuid.uuid4()
+            decided = status != "proposed"
+            await conn.execute(
+                text(
+                    "insert into notice_duties (id, tenant_id, register_id, contract_id, "
+                    "clause_ref, title, kind, trigger_text, period_value, period_unit, "
+                    "source_role, citations, status, decided_by, decided_at, reject_reason) "
+                    "values (:id, :t, :r, :c, :ref, :title, :kind, 'An event happens.', 28, "
+                    "'calendar_days', 'general_conditions', cast(:cit as jsonb), :status, "
+                    ":by, case when :decided then now() end, :reason)"
+                ),
+                {
+                    "id": duty_id,
+                    "t": seeded.tenant_id,
+                    "r": register_id,
+                    "c": seeded.contract_id,
+                    "ref": clause_ref,
+                    "title": f"Duty {clause_ref}",
+                    "kind": kind,
+                    "cit": json.dumps(
+                        [
+                            {
+                                "document_id": str(gc),
+                                "document_title": "GC",
+                                "start_page": 1,
+                                "end_page": 1,
+                                "cited_text": "Synthetic.",
+                            }
+                        ]
+                    ),
+                    "status": status,
+                    "by": "cm-1" if decided else None,
+                    "decided": decided,
+                    "reason": "Not a duty." if status == "rejected" else None,
+                },
+            )
+            ids.append(duty_id)
+    return ids
+
+
+async def add_contract(
+    owner_engine: AsyncEngine, seeded: SeededContract, *, project_id: uuid.UUID | None = None
+) -> SeededContract:
+    """A second (not main) contract in ``seeded``'s project, or in a new project."""
+    other = SeededContract(
+        tenant_id=seeded.tenant_id,
+        project_id=project_id or seeded.project_id,
+        contract_id=uuid.uuid4(),
+        documents=dict(seeded.documents),
+        titles=dict(seeded.titles),
+    )
+    async with owner_engine.begin() as conn:
+        if project_id is not None:
+            await conn.execute(
+                text(
+                    "insert into projects (id, tenant_id, name, code, created_by) "
+                    "values (:id, :t, 'Mall', 'MLL', 'u') on conflict do nothing"
+                ),
+                {"id": project_id, "t": seeded.tenant_id},
+            )
+        await conn.execute(
+            text(
+                "insert into contracts (id, tenant_id, project_id, title, form, "
+                "governing_language, governing_law, is_main) "
+                "values (:id, :t, :p, 'Subcontract', 'fidic_2017_red', 'en', 'SA', :main)"
+            ),
+            {
+                "id": other.contract_id,
+                "t": seeded.tenant_id,
+                "p": other.project_id,
+                "main": project_id is not None,
+            },
+        )
+    return other
+
+
+async def seed_letter(
+    owner_engine: AsyncEngine, store: ObjectStore, seeded: SeededContract
+) -> tuple[uuid.UUID, uuid.UUID]:
+    """A stored letter PDF filed against ``seeded``'s contract; returns (letter id, doc id)."""
+    letter_id, doc_id = uuid.uuid4(), uuid.uuid4()
+    key = f"{seeded.tenant_id}/{doc_id}.pdf"
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into documents (id, tenant_id, title, kind, storage_key, sha256, "
+                "size_bytes, page_count, has_text_layer, uploaded_by) values "
+                "(:id, :t, 'Letter 7', 'correspondence', :key, :sha, 1, 2, true, 'u')"
+            ),
+            {"id": doc_id, "t": seeded.tenant_id, "key": key, "sha": doc_id.hex * 2},
+        )
+        await conn.execute(
+            text(
+                "insert into letters (id, tenant_id, project_id, contract_id, document_id) "
+                "values (:id, :t, :p, :c, :d)"
+            ),
+            {
+                "id": letter_id,
+                "t": seeded.tenant_id,
+                "p": seeded.project_id,
+                "c": seeded.contract_id,
+                "d": doc_id,
+            },
+        )
+    await store.put(key, b"%PDF-1.4 letter", "application/pdf")
+    return letter_id, doc_id
+
+
+def letter_record(
+    doc_id: uuid.UUID,
+    *,
+    cite: bool = True,
+    cited_text: str = "We instruct you to stop work.",
+    **fields: str,
+) -> ExtractedRecord:
+    """A scripted letter_events record cited to page 1 of the letter; ``fields`` override."""
+    values = {
+        "kind": "trigger",
+        "duty_clause_ref": "20.2.1",
+        "what": "The Engineer instructed the Contractor to suspend work on Level 3.",
+        "event_date": "2026-11-02",
+        "event_date_text": "2 November 2026",
+        "confidence": "high",
+    }
+    values.update(fields)
+    citations = (
+        [
+            Citation(
+                document_id=doc_id,
+                document_title="Letter 7",
+                start_page=1,
+                end_page=1,
+                cited_text=cited_text,
+            )
+        ]
+        if cite
+        else []
+    )
+    return ExtractedRecord(fields=values, citations=citations)

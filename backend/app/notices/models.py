@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import DateTime, ForeignKeyConstraint, Text, UniqueConstraint, func, text
@@ -47,6 +47,7 @@ class NoticeDuty(Base):
     __tablename__ = "notice_duties"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "contract_id", "id"),
         ForeignKeyConstraint(
             ["tenant_id", "contract_id", "register_id"],
             ["registers.tenant_id", "registers.contract_id", "registers.id"],
@@ -82,3 +83,47 @@ class NoticeDuty(Base):
     decided_by: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reject_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class PossibleEvent(Base):
+    """A triggering event or received notice found in a letter (or entered by hand).
+
+    Proposed until a contracts manager confirms it (which can start a clock) or dismisses it
+    with a reason. Tenant-scoped by row-level security (migration 0009).
+    """
+
+    __tablename__ = "possible_events"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(["tenant_id", "contract_id"], ["contracts.tenant_id", "contracts.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "contract_id", "letter_id"],
+            ["letters.tenant_id", "letters.contract_id", "letters.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "contract_id", "duty_id"],
+            ["notice_duties.tenant_id", "notice_duties.contract_id", "notice_duties.id"],
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    letter_id: Mapped[uuid.UUID | None]
+    contract_id: Mapped[uuid.UUID]
+    duty_id: Mapped[uuid.UUID | None]
+    kind: Mapped[str] = mapped_column(Text)
+    what: Mapped[str] = mapped_column(Text)
+    event_date: Mapped[date | None]
+    event_date_text: Mapped[str | None] = mapped_column(Text)
+    confidence: Mapped[str | None] = mapped_column(Text)
+    citations: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb")
+    )
+    source: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, server_default=text("'proposed'"))
+    decided_by: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dismiss_reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

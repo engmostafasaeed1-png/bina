@@ -1,4 +1,4 @@
-"""Prompt text for notice register extraction (``task="notice_register"``)."""
+"""Prompt text for notice register extraction and letter reading."""
 
 from app.notices.checklists import Checklist
 
@@ -115,4 +115,77 @@ def register_instructions(
         parts.append("There is no checklist for this contract form; leave checklist_key empty.")
     else:
         parts += ["Checklist (what to look for, not a source):", _checklist_lines(checklist)]
+    return "\n\n".join(parts) + "\n"
+
+
+# --- Letter reading (``task="letter_events"``) ---
+
+LETTER_KEY_ORDER = (
+    "kind",
+    "duty_clause_ref",
+    "what",
+    "event_date",
+    "event_date_text",
+    "confidence",
+)
+LETTER_KEYS = frozenset(LETTER_KEY_ORDER)
+
+LETTER_INSTRUCTIONS = """\
+You are a construction contracts analyst working for a main contractor. Read the project \
+letter provided and find, against the contract's confirmed notice duties listed below:
+- trigger: an event the letter reports or shows that may start one of the contractor's \
+notice or claim periods (for example an instruction, a delay, a change, late information or \
+access, a suspension);
+- received_notice: a notice, claim or submission the letter itself gives to the contractor \
+that the contractor may need to reply to within a period.
+
+Rules:
+- Write one record per event. A letter can hold several events, or none.
+- Cite the letter for every record: quote the words that show the event and, if it is in the \
+letter, its date. An event you cannot cite must not be written.
+- Use only the letter. Never invent events, dates or clause numbers.
+- duty_clause_ref: the clause_ref of the listed duty the event relates to, exactly as listed; \
+leave it empty if no listed duty fits.
+- event_date: the date the event happened (or the notice was given) as YYYY-MM-DD, only when \
+the letter gives that date in the Gregorian calendar. Do not convert a Hijri date: leave \
+event_date empty and copy the Hijri date into event_date_text.
+- event_date_text: the event's date exactly as the letter writes it (any calendar or \
+language); leave it empty if the letter gives no date for the event.
+- confidence: high when the letter states the event plainly, medium when it is implied, low \
+when it is only possible.
+- Write "what" in English, in a short plain sentence. Keep clause numbers, defined terms and \
+party names as written.
+
+Write each event as a record in exactly this format, one key per line:
+
+@@record
+kind: trigger | received_notice
+duty_clause_ref: the clause_ref of the matching duty, or empty
+what: what happened, in one sentence
+event_date: YYYY-MM-DD, or empty
+event_date_text: the date as written in the letter, or empty
+confidence: low | medium | high
+@@end
+
+Write nothing outside the records.
+"""
+
+
+def _duty_lines(duties: list[tuple[str, str, str, str | None, str | None]]) -> str:
+    lines = []
+    for clause_ref, title, kind, trigger, period in duties:
+        lines.append(
+            f"- clause_ref: {clause_ref} | title: {title} | kind: {kind} | "
+            f"trigger: {trigger or 'not stated'} | period: {period or 'no fixed period'}"
+        )
+    return "\n".join(lines)
+
+
+def letter_instructions(duties: list[tuple[str, str, str, str | None, str | None]]) -> str:
+    """The full system prompt for reading a letter.
+
+    ``duties`` are the contract's confirmed duties as (clause_ref, title, kind, trigger,
+    period text) tuples.
+    """
+    parts = [LETTER_INSTRUCTIONS, "Confirmed notice duties of the contract:", _duty_lines(duties)]
     return "\n\n".join(parts) + "\n"

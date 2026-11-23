@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKeyConstraint, Text, func, text
+from sqlalchemy import DateTime, ForeignKeyConstraint, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.documents.models import Base
@@ -27,6 +27,8 @@ class Contract(Base):
 
     __tablename__ = "contracts"
     __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "project_id", "id"),
         ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
     )
 
@@ -63,8 +65,14 @@ class Letter(Base):
 
     __tablename__ = "letters"
     __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "contract_id", "id"),
         ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
-        ForeignKeyConstraint(["tenant_id", "contract_id"], ["contracts.tenant_id", "contracts.id"]),
+        # The contract must belong to the letter's project (migration 0009).
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "contract_id"],
+            ["contracts.tenant_id", "contracts.project_id", "contracts.id"],
+        ),
         ForeignKeyConstraint(["tenant_id", "document_id"], ["documents.tenant_id", "documents.id"]),
     )
 
@@ -76,4 +84,8 @@ class Letter(Base):
     contract_id: Mapped[uuid.UUID]
     document_id: Mapped[uuid.UUID]
     reading_status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"))
+    error_code: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    uncited_count: Mapped[int] = mapped_column(server_default=text("0"))
+    invalid_count: Mapped[int] = mapped_column(server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

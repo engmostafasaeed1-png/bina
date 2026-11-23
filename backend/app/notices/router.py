@@ -1,11 +1,14 @@
-"""Notice register API: start an extraction, read the register, confirm or reject duties."""
+"""Notices API: the register (extract, read, confirm or reject duties) and letters (upload,
+read, manual events, dismiss, export dismissals)."""
 
+import csv
+import io
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,9 +16,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import record_event
 from app.auth import CurrentUser
 from app.db import tenant_session
-from app.notices.calendar import MonthCalendar, Period, PeriodUnit
+from app.documents.intake import MAX_BYTES, IntakeCode, IntakeError, discard_object
+from app.documents.models import Document
+from app.documents.router import SizeLimitedRoute, get_object_store
+from app.documents.storage import ObjectStore
+from app.notices import letters
+from app.notices.calendar import MonthCalendar, Period, PeriodUnit, format_dual
 from app.notices.checklists import Checklist, checklist_for_form
-from app.notices.models import NoticeDuty, Register
+from app.notices.models import NoticeDuty, PossibleEvent, Register
 from app.notices.register import (
     ContractNotFoundError,
     NoDocumentsError,
@@ -25,8 +33,8 @@ from app.notices.register import (
     refresh_unmatched,
     start_extraction,
 )
-from app.projects.models import Contract
-from app.roles import CAN_DECIDE, CAN_READ, require_roles
+from app.projects.models import Contract, Letter
+from app.roles import CAN_DECIDE, CAN_READ, CAN_UPLOAD, require_roles
 
 router = APIRouter(tags=["notices"])
 
@@ -410,3 +418,347 @@ async def reject_duty(
             },
         )
         return _duty_view(duty, register.version, checklist_for_form(form))
+
+
+# --- Letters and possible events -------------------------------------------------------
+
+REGISTER_NOT_CONFIRMED_MESSAGE = (
+    "Confirm the contract's notice register first; letters are read against confirmed duties."
+)
+INVALID_DUTY_MESSAGE = "Choose a confirmed duty of this contract's current notice register."
+_INTAKE_STATUS: dict[IntakeCode, int] = {
+    "not_pdf": 422,
+    "too_large": 413,
+    "too_many_pages": 422,
+    "duplicate": 409,
+}
+# Dismissals export: ids, clause, kind, dates, confidence and the decision. Never the letter's
+# words, the event's "what" or citation text.
+DISMISSED_CSV_COLUMNS = (
+    "event_id",
+    "letter_id",
+    "contract_id",
+    "duty_id",
+    "clause_ref",
+    "kind",
+    "source",
+    "confidence",
+    "event_date",
+    "created_at",
+    "dismiss_reason",
+    "decided_by",
+    "decided_at",
+)
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+class LetterFiledView(BaseModel):
+    letter_id: uuid.UUID
+    document_id: uuid.UUID
+    contract_id: uuid.UUID
+    reading_status: Literal["queued"]
+
+
+class DualDate(BaseModel):
+    en: str
+    ar: str
+
+
+class EventView(BaseModel):
+    id: uuid.UUID
+    letter_id: uuid.UUID | None
+    contract_id: uuid.UUID
+    duty_id: uuid.UUID | None
+    duty_clause_ref: str | None
+    kind: Literal["trigger", "received_notice"]
+    what: str
+    event_date: date | None
+    event_date_display: DualDate | None  # the event date in both calendars
+    event_date_text: str | None
+    confidence: Literal["low", "medium", "high"] | None
+    citations: list[CitationView]
+    source: Literal["ai", "manual"]
+    status: Literal["proposed", "confirmed", "dismissed"]
+    decided_by: str | None
+    decided_at: datetime | None
+    dismiss_reason: str | None
+    created_at: datetime
+
+
+class LetterView(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    contract_id: uuid.UUID
+    document_id: uuid.UUID
+    title: str
+    reading_status: Literal["queued", "reading", "done", "failed"]
+    error_code: str | None
+    uncited_count: int
+    invalid_count: int
+    model: str | None
+    created_at: datetime
+    events: list[EventView]
+
+
+class ManualEventIn(BaseModel):
+    duty_id: uuid.UUID
+    what: str = Field(max_length=2000)
+    event_date: date
+
+    @field_validator("what")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Say what happened.")
+        return value.strip()
+
+
+class DismissIn(BaseModel):
+    reason: str = Field(max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("A reason is required.")
+        return value.strip()
+
+
+def _dual(d: date | None) -> DualDate | None:
+    if d is None:
+        return None
+    try:
+        return DualDate(en=format_dual(d, "en"), ar=format_dual(d, "ar"))
+    except ValueError:  # outside the Umm al-Qura table
+        return None
+
+
+async def _event_views(session: AsyncSession, events: list[PossibleEvent]) -> list[EventView]:
+    duty_ids = {e.duty_id for e in events if e.duty_id}
+    refs: dict[uuid.UUID, str] = {}
+    if duty_ids:
+        rows = await session.execute(
+            select(NoticeDuty.id, NoticeDuty.clause_ref).where(NoticeDuty.id.in_(duty_ids))
+        )
+        refs = {row.id: row.clause_ref for row in rows}
+    views = []
+    for e in events:
+        data: dict[str, Any] = {
+            column: getattr(e, column)
+            for column in (
+                "id",
+                "letter_id",
+                "contract_id",
+                "duty_id",
+                "kind",
+                "what",
+                "event_date",
+                "event_date_text",
+                "confidence",
+                "citations",
+                "source",
+                "status",
+                "decided_by",
+                "decided_at",
+                "dismiss_reason",
+                "created_at",
+            )
+        }
+        data.update(
+            duty_clause_ref=refs.get(e.duty_id) if e.duty_id else None,
+            event_date_display=_dual(e.event_date),
+        )
+        views.append(EventView.model_validate(data))
+    return views
+
+
+# The upload route keeps the documents router's cheap size and sign-in checks.
+upload_router = APIRouter(tags=["notices"], route_class=SizeLimitedRoute)
+
+
+@upload_router.post(
+    "/projects/{project_id}/letters", status_code=202, response_model=LetterFiledView
+)
+async def upload_letter(
+    project_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_UPLOAD))],
+    store: Annotated[ObjectStore, Depends(get_object_store)],
+    file: Annotated[UploadFile, File()],
+    title: Annotated[str | None, Form(min_length=1, max_length=200)] = None,
+    contract_id: Annotated[uuid.UUID | None, Form()] = None,
+) -> LetterFiledView | JSONResponse:
+    data = await file.read(MAX_BYTES + 1)  # one byte past the limit is enough to reject
+    name = title or (file.filename or "").strip()[:200] or "Letter"
+    stored_key: str | None = None
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            letter, document = await letters.file_letter(
+                session, store, user, project_id, contract_id, name, data
+            )
+            stored_key = document.storage_key
+            view = LetterFiledView(
+                letter_id=letter.id,
+                document_id=document.id,
+                contract_id=letter.contract_id,
+                reading_status="queued",
+            )
+    except letters.ProjectNotFoundError:
+        raise HTTPException(status_code=404, detail="Project not found.") from None
+    except letters.ContractNotFoundError:
+        raise HTTPException(status_code=404, detail="Contract not found.") from None
+    except letters.RegisterNotConfirmedError:
+        return _conflict("register_not_confirmed", REGISTER_NOT_CONFIRMED_MESSAGE)
+    except IntakeError as exc:
+        extra = {"id": str(exc.existing_id)} if exc.existing_id is not None else {}
+        return JSONResponse(
+            status_code=_INTAKE_STATUS[exc.code],
+            content={"detail": exc.message, "code": exc.code, **extra},
+        )
+    except BaseException:
+        if stored_key is not None:  # the commit failed after the letter was filed
+            await discard_object(store, stored_key)
+        raise
+    return view
+
+
+@router.get("/letters/{letter_id}")
+async def get_letter(
+    letter_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
+) -> LetterView:
+    async with tenant_session(user.tenant_id) as session:
+        row = (
+            await session.execute(
+                select(Letter, Document.title)
+                .join(
+                    Document,
+                    (Document.tenant_id == Letter.tenant_id) & (Document.id == Letter.document_id),
+                )
+                .where(Letter.id == letter_id)
+            )
+        ).one_or_none()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Letter not found.")
+        letter, title = row
+        status, error_code = await letters.effective_status(session, letter)
+        events = list(
+            (
+                await session.execute(
+                    select(PossibleEvent)
+                    .where(PossibleEvent.letter_id == letter_id)
+                    .order_by(PossibleEvent.event_date.nulls_last(), PossibleEvent.created_at)
+                )
+            ).scalars()
+        )
+        return LetterView.model_validate(
+            {
+                "id": letter.id,
+                "project_id": letter.project_id,
+                "contract_id": letter.contract_id,
+                "document_id": letter.document_id,
+                "title": title,
+                "reading_status": status,
+                "error_code": error_code,
+                "uncited_count": letter.uncited_count,
+                "invalid_count": letter.invalid_count,
+                "model": letter.model,
+                "created_at": letter.created_at,
+                "events": await _event_views(session, events),
+            }
+        )
+
+
+@router.post("/contracts/{contract_id}/events", status_code=201, response_model=EventView)
+async def add_event(
+    contract_id: uuid.UUID,
+    body: ManualEventIn,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_UPLOAD))],
+) -> EventView | JSONResponse:
+    async with tenant_session(user.tenant_id) as session:
+        try:
+            event = await letters.add_manual_event(
+                session, user, contract_id, body.duty_id, body.what, body.event_date
+            )
+        except letters.ContractNotFoundError:
+            raise HTTPException(status_code=404, detail="Contract not found.") from None
+        except letters.InvalidDutyError:
+            return JSONResponse(
+                status_code=422, content={"detail": INVALID_DUTY_MESSAGE, "code": "invalid_duty"}
+            )
+        [view] = await _event_views(session, [event])
+        return view
+
+
+@router.post("/events/{event_id}/dismiss", response_model=EventView)
+async def dismiss_event(
+    event_id: uuid.UUID,
+    body: DismissIn,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+) -> EventView | JSONResponse:
+    async with tenant_session(user.tenant_id) as session:
+        try:
+            event = await letters.dismiss_event(session, user, event_id, body.reason)
+        except letters.AlreadyDecidedError:
+            return _conflict("already_decided", "This event has already been decided.")
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event not found.")
+        [view] = await _event_views(session, [event])
+        return view
+
+
+def _csv_cell(value: object) -> str:
+    """A CSV cell that a spreadsheet will not run as a formula."""
+    if value is None:
+        cell = ""
+    elif isinstance(value, date):  # also datetime
+        cell = value.isoformat()
+    else:
+        cell = str(value)
+    return "'" + cell if cell.startswith(_FORMULA_PREFIXES) else cell
+
+
+@router.get("/contracts/{contract_id}/events/dismissed.csv")
+async def dismissed_events_csv(
+    contract_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))]
+) -> Response:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(DISMISSED_CSV_COLUMNS)
+    async with tenant_session(user.tenant_id) as session:
+        await _contract_or_404(session, contract_id)
+        rows = await session.execute(
+            select(PossibleEvent, NoticeDuty.clause_ref)
+            .outerjoin(NoticeDuty, NoticeDuty.id == PossibleEvent.duty_id)
+            .where(PossibleEvent.contract_id == contract_id, PossibleEvent.status == "dismissed")
+            .order_by(PossibleEvent.decided_at, PossibleEvent.id)
+        )
+        for event, clause_ref in rows:
+            writer.writerow(
+                [
+                    _csv_cell(value)
+                    for value in (
+                        event.id,
+                        event.letter_id,
+                        event.contract_id,
+                        event.duty_id,
+                        clause_ref,
+                        event.kind,
+                        event.source,
+                        event.confidence,
+                        event.event_date,
+                        event.created_at,
+                        event.dismiss_reason,
+                        event.decided_by,
+                        event.decided_at,
+                    )
+                ]
+            )
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="dismissed-events-{contract_id}.csv"'
+        },
+    )
+
+
+router.include_router(upload_router)

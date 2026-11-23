@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from app.ai.gateway import ModelBackend
 from app.documents.storage import ObjectStore
+from app.notices.letters import read_letter
 from app.notices.register import extract_register
 from app.worker.queue import ClaimedJob, JobKind
 
@@ -27,4 +28,5 @@ Handler = Callable[[ClaimedJob, WorkerContext], Awaitable[None]]
 # Later tasks register their handlers here; the worker only claims kinds that have one.
 HANDLERS: dict[JobKind, Handler] = {
     "extract_register": extract_register,
+    "read_letter": read_letter,
 }
