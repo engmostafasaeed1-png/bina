@@ -1,6 +1,6 @@
 # Plan 02 — Notices and Claims Engine — Design
 
-Date: 2026-11-23 · Status: DRAFT for owner approval · Parent: `docs/specs/2026-11-22-ai-construction-platform-design.md` (Phase 1 item 3)
+Date: 2026-11-23 · Status: APPROVED by owner 2026-11-23 · Parent: `docs/specs/2026-11-22-ai-construction-platform-design.md` (Phase 1 item 3)
 
 ## 1. Intent and why
 
