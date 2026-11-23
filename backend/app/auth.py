@@ -1,3 +1,4 @@
+import logging
 import time
 import uuid
 from dataclasses import dataclass
@@ -9,12 +10,19 @@ from fastapi import Header, HTTPException
 
 from app.config import get_settings
 
-JWKS_TTL_SECONDS = 600
-JWKS_MIN_REFRESH_SECONDS = 60
-_SIGN_IN = "Sign in to continue."
-_EXPIRED = "Your session expired. Sign in again."
+logger = logging.getLogger(__name__)
 
-_jwks_cache: tuple[float, dict[str, Any]] | None = None
+JWKS_TTL_SECONDS = 600
+# Minimum gap between JWKS fetches beyond the TTL: for an unknown kid (key rotation) and after
+# a failed fetch, so neither unauthenticated callers nor an outage make us hammer the provider.
+JWKS_MIN_REFRESH_SECONDS = 60
+SIGN_IN_MESSAGE = "Sign in to continue."
+_EXPIRED = "Your session expired. Sign in again."
+_SIGN_IN_UNAVAILABLE = "The sign-in service is unavailable. Try again in a few minutes."
+_NO_COMPANY = "Your account isn't linked to a company. Contact your administrator."
+
+_jwks_cache: tuple[float, dict[str, Any]] | None = None  # (fetched at, keys)
+_last_failure: float | None = None  # when the last fetch failed, for throttling
 
 
 @dataclass(frozen=True)
@@ -23,6 +31,10 @@ class CurrentUser:
     tenant_id: uuid.UUID
     email: str
     roles: frozenset[str]
+
+
+class SignInUnavailableError(Exception):
+    """No signing keys could be obtained from the identity provider."""
 
 
 async def fetch_jwks(issuer: str) -> dict[str, Any]:
@@ -38,22 +50,46 @@ async def fetch_jwks(issuer: str) -> dict[str, Any]:
 
 
 def clear_jwks_cache() -> None:
-    global _jwks_cache
+    global _jwks_cache, _last_failure
     _jwks_cache = None
+    _last_failure = None
 
 
 def _now() -> float:
     return time.monotonic()
 
 
+async def _refresh(issuer: str) -> dict[str, Any] | None:
+    """Fetch new keys and cache them; None if the fetch failed or is throttled after a failure."""
+    global _jwks_cache, _last_failure
+    if _last_failure is not None and _now() - _last_failure < JWKS_MIN_REFRESH_SECONDS:
+        return None
+    try:
+        jwks = await fetch_jwks(issuer)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        _last_failure = _now()
+        logger.warning("Could not fetch the identity provider's signing keys", exc_info=True)
+        return None
+    _jwks_cache = (_now(), jwks)
+    _last_failure = None
+    return jwks
+
+
 async def _get_jwks(issuer: str) -> tuple[dict[str, Any], bool]:
-    """Return (keys, freshly_fetched). Cached for JWKS_TTL_SECONDS."""
-    global _jwks_cache
+    """Return (keys, freshly_fetched). Cached for JWKS_TTL_SECONDS.
+
+    If a refresh fails, the stale cached keys are served (with a warning) rather than signing
+    everyone out; with no keys at all, SignInUnavailableError is raised.
+    """
     if _jwks_cache is not None and _now() - _jwks_cache[0] < JWKS_TTL_SECONDS:
         return _jwks_cache[1], False
-    jwks = await fetch_jwks(issuer)
-    _jwks_cache = (_now(), jwks)
-    return jwks, True
+    jwks = await _refresh(issuer)
+    if jwks is not None:
+        return jwks, True
+    if _jwks_cache is not None:
+        logger.warning("Serving stale signing keys: the identity provider is unreachable")
+        return _jwks_cache[1], False
+    raise SignInUnavailableError
 
 
 def _find_key(jwks: dict[str, Any], kid: object) -> Any | None:
@@ -63,12 +99,11 @@ def _find_key(jwks: dict[str, Any], kid: object) -> Any | None:
     return None
 
 
-def _unauthorized(detail: str) -> HTTPException:
+def unauthorized(detail: str = SIGN_IN_MESSAGE) -> HTTPException:
     return HTTPException(status_code=401, detail=detail, headers={"WWW-Authenticate": "Bearer"})
 
 
 async def _signing_key(token: str, issuer: str) -> Any:
-    global _jwks_cache
     kid = jwt.get_unverified_header(token).get("kid")
     jwks, fresh = await _get_jwks(issuer)
     key = _find_key(jwks, kid)
@@ -76,9 +111,9 @@ async def _signing_key(token: str, issuer: str) -> Any:
         # Possible key rotation: refetch, but at most once per JWKS_MIN_REFRESH_SECONDS so
         # unauthenticated callers cannot make us hammer the identity provider.
         if _now() - _jwks_cache[0] >= JWKS_MIN_REFRESH_SECONDS:
-            jwks = await fetch_jwks(issuer)
-            _jwks_cache = (_now(), jwks)
-            key = _find_key(jwks, kid)
+            refreshed = await _refresh(issuer)
+            if refreshed is not None:
+                key = _find_key(refreshed, kid)
     if key is None:
         raise jwt.InvalidTokenError("unknown signing key")
     return key
@@ -87,7 +122,7 @@ async def _signing_key(token: str, issuer: str) -> Any:
 async def current_user(authorization: Annotated[str | None, Header()] = None) -> CurrentUser:
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not token:
-        raise _unauthorized(_SIGN_IN)
+        raise unauthorized()
 
     settings = get_settings()
     try:
@@ -100,11 +135,21 @@ async def current_user(authorization: Annotated[str | None, Header()] = None) ->
             issuer=settings.oidc_issuer,
             options={"require": ["exp", "iss", "aud", "sub"]},
         )
-        tenant_id = uuid.UUID(str(claims["tenant_id"]))
+    except SignInUnavailableError:
+        raise HTTPException(status_code=503, detail=_SIGN_IN_UNAVAILABLE) from None
     except jwt.ExpiredSignatureError:
-        raise _unauthorized(_EXPIRED) from None
-    except (jwt.PyJWTError, KeyError, ValueError, httpx.HTTPError):
-        raise _unauthorized(_SIGN_IN) from None
+        raise unauthorized(_EXPIRED) from None
+    except jwt.PyJWTError:
+        raise unauthorized() from None
+    # Keycloak access tokens carry typ "Bearer"; ID tokens ("ID") must not work as bearer tokens.
+    if claims.get("typ") != "Bearer":
+        raise unauthorized()
+
+    # A valid sign-in whose account is not linked to a company: not a session problem.
+    try:
+        tenant_id = uuid.UUID(str(claims["tenant_id"]))
+    except (KeyError, ValueError):
+        raise HTTPException(status_code=403, detail=_NO_COMPANY) from None
 
     realm_access = claims.get("realm_access")
     roles = realm_access.get("roles", []) if isinstance(realm_access, dict) else []

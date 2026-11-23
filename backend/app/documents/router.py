@@ -9,7 +9,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
-from app.auth import CurrentUser, current_user
+from app.auth import SIGN_IN_MESSAGE, CurrentUser, current_user
 from app.db import tenant_session
 from app.documents.intake import (
     MAX_BYTES,
@@ -24,6 +24,8 @@ from app.documents.storage import ObjectStore
 
 # Allowance for multipart boundaries, the title field and headers on top of the file itself.
 _MULTIPART_OVERHEAD = 1024 * 1024
+_BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
+LENGTH_REQUIRED_MESSAGE = "Send the request with a Content-Length header."
 
 
 def _error(code: IntakeCode, message: str, **extra: str) -> JSONResponse:
@@ -33,17 +35,29 @@ def _error(code: IntakeCode, message: str, **extra: str) -> JSONResponse:
 
 
 class SizeLimitedRoute(APIRoute):
-    """Reject a declared oversize body before Starlette parses (and spools) the form.
+    """Cheap checks before Starlette parses (and spools) a multipart body.
 
-    Dependencies run only after the multipart body is parsed, so this wraps the route handler.
-    A missing or lying Content-Length is still caught by the bounded read in the endpoint.
+    Dependencies, including ``current_user``, run only after the body is parsed, so this wraps
+    the route handler. It rejects, without reading the body: requests with no bearer token
+    (401, the same body as ``current_user``), bodies with no Content-Length (411) and a declared
+    oversize body (413). The token itself is still verified by ``current_user``, and a lying
+    Content-Length is still caught by the bounded read in the endpoint.
     """
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[None, None, Response]]:
         original = super().get_route_handler()
 
         async def handler(request: Request) -> Response:
+            scheme, _, token = request.headers.get("authorization", "").partition(" ")
+            if scheme.lower() != "bearer" or not token:
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": SIGN_IN_MESSAGE},
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
             declared = request.headers.get("content-length", "")
+            if request.method in _BODY_METHODS and not declared.isdigit():
+                return JSONResponse(status_code=411, content={"detail": LENGTH_REQUIRED_MESSAGE})
             if declared.isdigit() and int(declared) > MAX_BYTES + _MULTIPART_OVERHEAD:
                 return _error("too_large", MESSAGES["too_large"])
             return await original(request)

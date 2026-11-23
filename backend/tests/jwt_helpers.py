@@ -31,6 +31,7 @@ def make_token(
     issuer: str = ISSUER,
     sub: str = "user-123",
     email: str = "ali@example.com",
+    typ: str | None = "Bearer",
 ) -> str:
     now = int(time.time())
     claims: dict[str, Any] = {
@@ -42,6 +43,8 @@ def make_token(
         "exp": now - 3600 if expired else now + 3600,
         "realm_access": {"roles": roles},
     }
+    if typ is not None:  # Keycloak access tokens carry typ "Bearer"; ID tokens carry "ID"
+        claims["typ"] = typ
     if tenant_id is not None:
         claims["tenant_id"] = str(tenant_id)
     return jwt.encode(claims, _private_key, algorithm="RS256", headers={"kid": KID})
@@ -51,7 +54,9 @@ def make_token(
 def jwks_patched(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Settings point at the test issuer and the JWKS fetch returns the test key (no network)."""
     monkeypatch.setenv("BINA_DATABASE_URL", "postgresql+asyncpg://u:p@localhost/x")
+    monkeypatch.setenv("BINA_S3_ACCESS_KEY", "x")
     monkeypatch.setenv("BINA_S3_SECRET_KEY", "x")
+    monkeypatch.setenv("BINA_AI_BACKEND", "fake")
     monkeypatch.setenv("BINA_OIDC_ISSUER", ISSUER)
     monkeypatch.setenv("BINA_OIDC_AUDIENCE", AUDIENCE)
     get_settings.cache_clear()

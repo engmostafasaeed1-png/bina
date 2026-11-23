@@ -4,10 +4,12 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 import pytest_asyncio
+from fastapi import Request
 from httpx import ASGITransport
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -173,6 +175,65 @@ async def test_unknown_kind_is_rejected(
 
 async def test_requires_authentication(client: httpx.AsyncClient) -> None:
     assert (await client.get("/documents")).status_code == 401
+
+
+@pytest.fixture
+def form_parses(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Records every multipart parse, to prove a request was rejected before it."""
+    calls: list[bool] = []
+    real = Request.form
+
+    def spy(self: Request, *args: Any, **kwargs: Any) -> Any:
+        calls.append(True)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Request, "form", spy)
+    return calls
+
+
+@pytest.mark.parametrize(
+    "headers", [{}, {"Authorization": "Basic abc"}, {"Authorization": "Bearer"}]
+)
+async def test_upload_without_bearer_token_is_rejected_before_parsing(
+    client: httpx.AsyncClient, form_parses: list[bool], headers: dict[str, str]
+) -> None:
+    response = await client.post(
+        "/documents",
+        headers=headers,
+        data={"title": "x", "kind": "contract"},
+        files={"file": ("a.pdf", b"%PDF-1.7", "application/pdf")},
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Sign in to continue."}
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert form_parses == []
+
+
+async def test_upload_without_content_length_is_411_before_parsing(
+    client: httpx.AsyncClient, tenants: list[uuid.UUID], form_parses: list[bool]
+) -> None:
+    async def chunked() -> AsyncIterator[bytes]:  # a streamed body has no Content-Length
+        yield b'--b\r\nContent-Disposition: form-data; name="title"\r\n\r\nx\r\n--b--\r\n'
+
+    response = await client.post(
+        "/documents",
+        headers={**auth(tenants[0]), "Content-Type": "multipart/form-data; boundary=b"},
+        content=chunked(),
+    )
+
+    assert response.status_code == 411
+    assert response.json() == {"detail": "Send the request with a Content-Length header."}
+    assert form_parses == []
+
+
+async def test_valid_upload_still_parses_the_form(
+    client: httpx.AsyncClient, tenants: list[uuid.UUID], form_parses: list[bool]
+) -> None:
+    response = await upload(client, tenants[0], CONTRACT.read_bytes())
+
+    assert response.status_code == 201
+    assert form_parses == [True]
 
 
 async def test_oversized_content_length_is_rejected_before_parsing(

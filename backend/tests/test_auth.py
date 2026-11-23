@@ -76,17 +76,33 @@ async def test_wrong_issuer_401() -> None:
     assert response.json() == {"detail": "Sign in to continue."}
 
 
-async def test_missing_tenant_claim_401() -> None:
+NO_COMPANY = "Your account isn't linked to a company. Contact your administrator."
+SIGN_IN_UNAVAILABLE = "The sign-in service is unavailable. Try again in a few minutes."
+
+
+async def test_missing_tenant_claim_403() -> None:
     response = await _get(make_token(None, []))
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": NO_COMPANY}
+
+
+async def test_invalid_tenant_claim_403() -> None:
+    response = await _get(make_token("not-a-uuid", []))
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": NO_COMPANY}
+
+
+async def test_id_token_is_rejected_as_bearer() -> None:
+    response = await _get(make_token(TENANT, [], typ="ID"))
 
     assert response.status_code == 401
     assert response.json() == {"detail": "Sign in to continue."}
 
 
-async def test_invalid_tenant_claim_401() -> None:
-    response = await _get(make_token("not-a-uuid", []))
-
-    assert response.status_code == 401
+async def test_token_without_typ_is_rejected() -> None:
+    assert (await _get(make_token(TENANT, [], typ=None))).status_code == 401
 
 
 async def test_missing_or_garbage_header_401() -> None:
@@ -106,6 +122,7 @@ def _other_key_token() -> str:
         "sub": "u",
         "exp": now + 3600,
         "tenant_id": str(TENANT),
+        "typ": "Bearer",
     }
     return jwt.encode(claims, key, algorithm="RS256", headers={"kid": KID})
 
@@ -178,6 +195,7 @@ def _rotated_jwks() -> tuple[dict[str, Any], str]:
         "sub": "u",
         "exp": int(time.time()) + 3600,
         "tenant_id": str(TENANT),
+        "typ": "Bearer",
     }
     token = jwt.encode(claims, new, algorithm="RS256", headers={"kid": "new-key"})
     return {"keys": [*JWKS["keys"], jwk]}, token
@@ -220,13 +238,64 @@ async def test_cold_cache_unknown_kid_fetches_once(monkeypatch: pytest.MonkeyPat
     assert fetcher.calls == 1
 
 
-async def test_jwks_fetch_failure_returns_401(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_jwks_unavailable_with_no_cached_keys_returns_503(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+
     async def boom(issuer: str) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
         raise httpx.ConnectError("down")
 
     monkeypatch.setattr(auth, "fetch_jwks", boom)
+    clock = [1000.0]
+    monkeypatch.setattr(auth, "_now", lambda: clock[0])
 
     response = await _get(make_token(TENANT, []))
 
-    assert response.status_code == 401
-    assert response.json() == {"detail": "Sign in to continue."}
+    assert response.status_code == 503
+    assert response.json() == {"detail": SIGN_IN_UNAVAILABLE}
+    assert calls == 1
+
+    # During the outage failed fetches are throttled too: no refetch on every request.
+    clock[0] += 10
+    assert (await _get(make_token(TENANT, []))).status_code == 503
+    assert calls == 1
+
+    clock[0] += 60
+    assert (await _get(make_token(TENANT, []))).status_code == 503
+    assert calls == 2
+
+
+async def test_jwks_refresh_failure_serves_stale_cached_keys(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls = 0
+    up = True
+
+    async def flaky(issuer: str) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        if not up:
+            raise httpx.ConnectError("down")
+        return JWKS
+
+    monkeypatch.setattr(auth, "fetch_jwks", flaky)
+    clock = [1000.0]
+    monkeypatch.setattr(auth, "_now", lambda: clock[0])
+
+    assert (await _get(make_token(TENANT, []))).status_code == 200
+    assert calls == 1
+
+    # The cache expires while the identity provider is down: the stale keys still work.
+    up = False
+    clock[0] += auth.JWKS_TTL_SECONDS + 1
+    assert (await _get(make_token(TENANT, []))).status_code == 200
+    assert calls == 2
+    assert "stale signing keys" in caplog.text
+
+    # And the failed fetch is throttled: the next request does not refetch.
+    clock[0] += 5
+    assert (await _get(make_token(TENANT, []))).status_code == 200
+    assert calls == 2
