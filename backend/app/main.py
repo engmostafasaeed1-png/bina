@@ -5,6 +5,7 @@ from fastapi import FastAPI
 
 from app.ai.gateway import get_backend
 from app.config import get_settings
+from app.db import check_runtime_role, get_engine
 from app.documents.router import router as documents_router
 from app.documents.storage import ObjectStore
 from app.qa.router import router as qa_router
@@ -12,10 +13,12 @@ from app.qa.router import router as qa_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings = get_settings()  # fails here on missing or inconsistent settings
+    await check_runtime_role(get_engine())  # tenant isolation depends on RLS applying
     store = ObjectStore.from_settings()
     await store.ensure_bucket()
     app.state.object_store = store
-    backend = get_backend(get_settings())  # built once: it owns an HTTP client
+    backend = get_backend(settings)  # built once: it owns an HTTP client
     app.state.model_backend = backend
     try:
         yield

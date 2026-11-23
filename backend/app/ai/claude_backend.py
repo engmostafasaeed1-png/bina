@@ -11,6 +11,13 @@ logger = logging.getLogger(__name__)
 DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 UNAVAILABLE_MESSAGE = "The AI service is unavailable. Try again in a few minutes."
+TOO_LARGE_MESSAGE = (
+    "This document is too large or complex for the AI to read. Split it into smaller PDFs."
+)
+CUT_OFF_MESSAGE = "The answer was cut off. Ask a narrower question."
+# 400 (invalid request, for example an unreadable or over-limit document) and 413 (request too
+# large) will fail again on retry; everything else (429, 5xx, connection) is transient.
+_PERMANENT_STATUSES = frozenset({400, 413})
 
 
 class ClaudeBackend:
@@ -20,14 +27,23 @@ class ClaudeBackend:
         self._client = anthropic.AsyncAnthropic(api_key=api_key)
         self._model = model
 
-    def _error(self) -> AskResult:
+    def _error(
+        self,
+        code: str = "ai_unavailable",
+        message: str = UNAVAILABLE_MESSAGE,
+        *,
+        model: str | None = None,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+    ) -> AskResult:
         return AskResult(
             status="error",
             parts=[],
-            model=self._model,
-            input_tokens=0,
-            output_tokens=0,
-            error_message=UNAVAILABLE_MESSAGE,
+            model=model or self._model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            error_message=message,
+            error_code=code,
         )
 
     async def aclose(self) -> None:
@@ -60,7 +76,12 @@ class ClaudeBackend:
                 messages=messages,
             ) as stream:
                 message = await stream.get_final_message()
-        except (anthropic.APIStatusError, anthropic.APIConnectionError):
+        except anthropic.APIStatusError as exc:
+            logger.exception("Claude request failed with status %s", exc.status_code)
+            if exc.status_code in _PERMANENT_STATUSES:
+                return self._error("document_too_large", TOO_LARGE_MESSAGE)
+            return self._error()
+        except anthropic.APIConnectionError:
             logger.exception("Claude request failed")
             return self._error()
 
@@ -70,6 +91,16 @@ class ClaudeBackend:
             return AskResult(
                 status="refused",
                 parts=[],
+                model=message.model,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+            )
+        if message.stop_reason != "end_turn":
+            # max_tokens, model_context_window_exceeded, ...: never present a partial answer.
+            logger.warning("Claude answer stopped early: %s", message.stop_reason)
+            return self._error(
+                "answer_cut_off",
+                CUT_OFF_MESSAGE,
                 model=message.model,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,

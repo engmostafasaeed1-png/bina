@@ -6,6 +6,7 @@ import pytest
 
 from app.ai.fake_backend import FakeBackend
 from app.ai.types import AnswerPart, AskResult, Citation
+from app.qa.prompts import SYSTEM_INSTRUCTIONS
 from evals.run import main
 from evals.scoring import Case, normalize, score_case
 
@@ -124,7 +125,29 @@ async def test_fake_backend_oracle_passes_all_starter_cases(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert await main(["--backend", "fake", "--min-pass", "1.0"]) == 0
-    assert "10/10" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "10/10" in out
+    assert out.startswith(
+        "*** Plumbing check with a scripted backend — not a measure of model accuracy. ***"
+    )
+
+
+async def test_evals_send_the_production_prompt(tmp_path: Path) -> None:
+    import evals.run as run
+
+    assert not hasattr(run, "EVAL_INSTRUCTIONS")
+    backend = FakeBackend()
+    path = _write_cases(tmp_path, _GOOD)
+    await main(["--cases", str(path), "--min-pass", "0"], backend=backend)
+    assert [r.instructions for r in backend.requests] == [SYSTEM_INSTRUCTIONS]
+
+
+async def test_claude_run_has_no_plumbing_banner(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _write_cases(tmp_path, _GOOD)
+    await main(["--backend", "claude", "--cases", str(path)], backend=FakeBackend())
+    assert "Plumbing check" not in capsys.readouterr().out
 
 
 def test_digit_boundaries_apply_to_numbers_with_units() -> None:

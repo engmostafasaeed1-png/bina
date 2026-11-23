@@ -148,6 +148,7 @@ async def test_api_error_maps_to_friendly_error(
     result = await ClaudeBackend(api_key="k").ask(_request())
     assert result.status == "error"
     assert result.error_message == UNAVAILABLE
+    assert result.error_code == "ai_unavailable"
     assert "secret internal detail" not in (result.error_message or "")
     assert "secret internal detail" in caplog.text
 
@@ -158,6 +159,53 @@ async def test_connection_error_maps_to_friendly_error(stub: type[_StubClient]) 
     result = await ClaudeBackend(api_key="k").ask(_request())
     assert result.status == "error"
     assert result.error_message == UNAVAILABLE
+
+
+TOO_LARGE = "This document is too large or complex for the AI to read. Split it into smaller PDFs."
+CUT_OFF = "The answer was cut off. Ask a narrower question."
+
+
+def _status_error(status: int) -> anthropic.APIStatusError:
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx2.Response(status, request=request)
+    return anthropic.APIStatusError(f"status {status}", response=response, body=None)
+
+
+@pytest.mark.parametrize("status", [400, 413])
+async def test_request_too_large_or_invalid_is_a_distinct_error(
+    stub: type[_StubClient], status: int
+) -> None:
+    stub.message = _status_error(status)
+    result = await ClaudeBackend(api_key="k").ask(_request())
+    assert result.status == "error"
+    assert result.error_code == "document_too_large"
+    assert result.error_message == TOO_LARGE
+
+
+@pytest.mark.parametrize("status", [429, 500, 503, 529])
+async def test_transient_status_errors_keep_the_unavailable_message(
+    stub: type[_StubClient], status: int
+) -> None:
+    stub.message = _status_error(status)
+    result = await ClaudeBackend(api_key="k").ask(_request())
+    assert result.status == "error"
+    assert result.error_code == "ai_unavailable"
+    assert result.error_message == UNAVAILABLE
+
+
+@pytest.mark.parametrize("stop_reason", ["max_tokens", "model_context_window_exceeded"])
+async def test_answer_stopped_early_is_an_error_not_a_partial_answer(
+    stub: type[_StubClient], stop_reason: str
+) -> None:
+    stub.message = _message(
+        [_text("The period is 365", [_page_citation(2, 3)])], stop_reason=stop_reason
+    )
+    result = await ClaudeBackend(api_key="k").ask(_request())
+    assert result.status == "error"
+    assert result.parts == []
+    assert result.error_code == "answer_cut_off"
+    assert result.error_message == CUT_OFF
+    assert (result.input_tokens, result.output_tokens) == (11, 7)  # still billed, still recorded
 
 
 @pytest.mark.live

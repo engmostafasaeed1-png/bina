@@ -13,16 +13,13 @@ from pydantic import SecretStr
 from app.ai.gateway import ModelBackend, get_backend
 from app.ai.types import AnswerPart, AskRequest, AskResult, Citation, SourceDocument
 from app.config import Settings
+from app.qa.prompts import SYSTEM_INSTRUCTIONS
 from evals.scoring import Case, CaseScore, score_case
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_CASES = Path(__file__).resolve().parent / "cases.yaml"
 
-# Evals-only prompt; the production prompt is owned by a later task.
-EVAL_INSTRUCTIONS = (
-    "You are a construction-contract analyst. Answer only from the provided document. "
-    "Cite every statement you make. Answer in the language of the question."
-)
+FAKE_BANNER = "Plumbing check with a scripted backend — not a measure of model accuracy."
 
 _FIELDS = {"id", "document", "question", "language", "must_contain", "expected_pages"}
 
@@ -82,7 +79,7 @@ async def run_case(case: Case, backend: ModelBackend) -> tuple[CaseScore, AskRes
     pdf = (BACKEND_DIR / case.document).read_bytes()
     doc = SourceDocument(document_id=uuid.uuid4(), title=Path(case.document).name, pdf_bytes=pdf)
     result = await backend.ask(
-        AskRequest(question=case.question, documents=[doc], instructions=EVAL_INSTRUCTIONS)
+        AskRequest(question=case.question, documents=[doc], instructions=SYSTEM_INSTRUCTIONS)
     )
     return score_case(case, result), result
 
@@ -121,6 +118,7 @@ def _build_backend(name: str, cases: list[Case]) -> ModelBackend:
         settings = Settings(
             database_url="unused",
             database_owner_url="unused",
+            s3_access_key="unused",
             s3_secret_key=SecretStr("unused"),
             ai_backend="claude",
             anthropic_api_key=SecretStr(api_key),
@@ -150,6 +148,8 @@ async def main(argv: list[str] | None = None, backend: ModelBackend | None = Non
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    if args.backend == "fake":
+        print(f"*** {FAKE_BANNER} ***\n")
     passed = 0
     print(f"{'case':<28}{'lang':<6}{'facts':>7}{'page':>6}  result")
     for case in cases:

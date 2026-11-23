@@ -40,3 +40,5 @@ class AskResult:
     input_tokens: int
     output_tokens: int
     error_message: str | None = None
+    # Machine-readable reason for status "error", so the UI can show it in the user's language.
+    error_code: str | None = None

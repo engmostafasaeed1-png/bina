@@ -55,7 +55,10 @@ class QuestionView(BaseModel):
     id: uuid.UUID
     status: QuestionStatus
     parts: list[PartView]
-    message: str | None
+    message: str | None  # English fallback; the UI localises by status and code
+    # Why a status "error" happened (ai_unavailable, storage_unavailable, document_too_large,
+    # answer_cut_off), so the UI can say it in the user's language. None otherwise.
+    code: str | None = None
 
 
 def _jsonable(parts: list[AnswerPart]) -> list[dict[str, Any]]:
@@ -70,18 +73,20 @@ def _jsonable(parts: list[AnswerPart]) -> list[dict[str, Any]]:
     ]
 
 
-def _classify(result: AskResult) -> tuple[QuestionStatus, str | None]:
-    """Map the backend result to the status shown to the user and its message.
+def _classify(result: AskResult) -> tuple[QuestionStatus, str | None, str | None]:
+    """Map the backend result to the status shown to the user, its message and error code.
 
     An answer without a single citation is never shown as fact.
     """
     if result.status == "refused":
-        return "refused", REFUSED_MESSAGE
+        return "refused", REFUSED_MESSAGE, None
     if result.status == "error":
-        return "error", result.error_message or UNAVAILABLE_MESSAGE
+        if result.error_message is None:
+            return "error", UNAVAILABLE_MESSAGE, result.error_code or "ai_unavailable"
+        return "error", result.error_message, result.error_code
     if any(part.citations for part in result.parts):
-        return "answered", None
-    return "no_source", NO_SOURCE_MESSAGE
+        return "answered", None, None
+    return "no_source", NO_SOURCE_MESSAGE, None
 
 
 async def _call_backend(backend: ModelBackend, request: AskRequest) -> AskResult | None:
@@ -115,7 +120,7 @@ async def ask_document(
         title, storage_key = document.title, document.storage_key
 
     result: AskResult | None = None
-    fault_message = STORAGE_MESSAGE
+    fault_message, fault_code = STORAGE_MESSAGE, "storage_unavailable"
     try:
         pdf_bytes = await store.get(storage_key)
     except Exception:  # S3 down or object missing: record a failed question, do not 500
@@ -128,15 +133,16 @@ async def ask_document(
             instructions=SYSTEM_INSTRUCTIONS,
         )
         result = await _call_backend(backend, request)
-        fault_message = UNAVAILABLE_MESSAGE
+        fault_message, fault_code = UNAVAILABLE_MESSAGE, "ai_unavailable"
 
     if result is None:
         status: QuestionStatus = "error"
         message: str | None = fault_message
+        code: str | None = fault_code
         parts: list[AnswerPart] = []
         model, input_tokens, output_tokens = None, None, None
     else:
-        status, message = _classify(result)
+        status, message, code = _classify(result)
         parts = result.parts
         model, input_tokens, output_tokens = result.model, result.input_tokens, result.output_tokens
 
@@ -147,7 +153,7 @@ async def ask_document(
         asked_by=user.user_id,
         question=question,
         status=status,
-        answer={"parts": _jsonable(parts), "message": message},
+        answer={"parts": _jsonable(parts), "message": message, "code": code},
         model=model,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
@@ -177,4 +183,5 @@ async def ask_document(
         status=status,
         parts=[PartView.model_validate(part) for part in shown],
         message=message,
+        code=code,
     )

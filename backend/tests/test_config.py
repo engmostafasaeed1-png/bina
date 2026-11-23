@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 
 from app.config import Settings
 
@@ -6,6 +7,7 @@ from app.config import Settings
 def test_env_vars_with_bina_prefix_populate_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BINA_DATABASE_URL", "postgresql+asyncpg://u:p@db/x")
     monkeypatch.setenv("BINA_DATABASE_OWNER_URL", "postgresql+asyncpg://o:p@db/x")
+    monkeypatch.setenv("BINA_S3_ACCESS_KEY", "s3-access")
     monkeypatch.setenv("BINA_S3_SECRET_KEY", "s3-secret")
     monkeypatch.setenv("BINA_ANTHROPIC_API_KEY", "sk-test")
     monkeypatch.setenv("BINA_OIDC_ISSUER", "http://kc/realms/other")
@@ -17,7 +19,52 @@ def test_env_vars_with_bina_prefix_populate_settings(monkeypatch: pytest.MonkeyP
     assert settings.database_owner_url == "postgresql+asyncpg://o:p@db/x"
     assert settings.oidc_issuer == "http://kc/realms/other"
     assert settings.ai_backend == "claude"
+    assert settings.s3_access_key == "s3-access"
     assert settings.s3_secret_key.get_secret_value() == "s3-secret"
     assert settings.anthropic_api_key.get_secret_value() == "sk-test"
     assert "sk-test" not in repr(settings)
     assert "s3-secret" not in repr(settings)
+
+
+_REQUIRED = {
+    "database_url": "postgresql+asyncpg://u:p@db/x",
+    "database_owner_url": "postgresql+asyncpg://o:p@db/x",
+    "s3_access_key": "s3-access",
+    "s3_secret_key": "s3-secret",
+    "ai_backend": "fake",
+}
+
+
+@pytest.fixture
+def no_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neither BINA_* variables nor the .env file: only what the test passes counts."""
+    for name in [*_REQUIRED, "anthropic_api_key"]:
+        monkeypatch.delenv(f"BINA_{name.upper()}", raising=False)
+
+
+def _settings(**overrides: str | None) -> Settings:
+    values = {k: v for k, v in {**_REQUIRED, **overrides}.items() if v is not None}
+    return Settings(_env_file=None, **values)  # type: ignore[arg-type,call-arg]
+
+
+@pytest.mark.usefixtures("no_env")
+@pytest.mark.parametrize("missing", ["ai_backend", "s3_access_key"])
+def test_ai_backend_and_s3_access_key_have_no_default(missing: str) -> None:
+    with pytest.raises(ValidationError) as exc:
+        _settings(**{missing: None})
+
+    assert exc.value.errors()[0]["loc"] == (missing,)
+    assert exc.value.errors()[0]["type"] == "missing"
+
+
+@pytest.mark.usefixtures("no_env")
+@pytest.mark.parametrize("key", ["", "   "])
+def test_claude_backend_without_api_key_is_refused(key: str) -> None:
+    with pytest.raises(ValidationError, match="BINA_ANTHROPIC_API_KEY must be set"):
+        _settings(ai_backend="claude", anthropic_api_key=key)
+
+
+@pytest.mark.usefixtures("no_env")
+def test_fake_backend_needs_no_api_key() -> None:
+    assert _settings(ai_backend="fake").ai_backend == "fake"
+    assert _settings(ai_backend="claude", anthropic_api_key="sk-test").ai_backend == "claude"

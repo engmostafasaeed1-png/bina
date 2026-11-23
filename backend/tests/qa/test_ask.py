@@ -130,6 +130,7 @@ async def test_answer_with_citations_is_returned_and_stored(
     body = response.json()
     assert body["status"] == "answered"
     assert body["message"] is None
+    assert body["code"] is None
     assert body["parts"] == [
         {
             "text": "0.1% per day.",
@@ -189,6 +190,7 @@ async def test_answer_without_citations_becomes_no_source(
     body = response.json()
     assert body["status"] == "no_source"
     assert body["message"] == MSG_NO_SOURCE
+    assert body["code"] is None
     assert body["parts"] == []
     [row] = await question_rows(owner_engine, tenant)
     assert row["status"] == "no_source"
@@ -248,6 +250,7 @@ async def test_backend_error_returns_error_and_audits_failed(
     body = response.json()
     assert body["status"] == "error"
     assert body["message"] == "Custom outage text."
+    assert body["code"] is None  # no code: the UI falls back to the message
     assert body["parts"] == []
     [row] = await question_rows(owner_engine, tenant)
     assert row["status"] == "error"
@@ -266,6 +269,38 @@ async def test_error_without_message_uses_default_text(
     body = (await ask(client, tenants[0], doc["id"], "Down?")).json()
 
     assert body["message"] == MSG_UNAVAILABLE
+    assert body["code"] == "ai_unavailable"
+
+
+async def test_error_code_is_returned_and_stored(
+    client: httpx.AsyncClient,
+    backend: FakeBackend,
+    tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+) -> None:
+    doc = await upload(client, tenants[0], "contract_en.pdf")
+    message = (
+        "This document is too large or complex for the AI to read. Split it into smaller PDFs."
+    )
+    backend.script["Big?"] = AskResult(
+        status="error",
+        parts=[],
+        model="m",
+        input_tokens=0,
+        output_tokens=0,
+        error_message=message,
+        error_code="document_too_large",
+    )
+
+    body = (await ask(client, tenants[0], doc["id"], "Big?")).json()
+
+    assert (body["status"], body["code"], body["message"]) == (
+        "error",
+        "document_too_large",
+        message,
+    )
+    [row] = await question_rows(owner_engine, tenants[0])
+    assert row["answer"]["code"] == "document_too_large"
 
 
 class ExplodingBackend:
@@ -285,6 +320,7 @@ async def test_backend_exception_is_an_error_answer_not_a_500(
     body = response.json()
     assert body["status"] == "error"
     assert body["message"] == MSG_UNAVAILABLE
+    assert body["code"] == "ai_unavailable"
     [row] = await question_rows(owner_engine, tenant)
     assert row["status"] == "error"
     assert row["model"] is None
@@ -416,6 +452,7 @@ async def test_storage_failure_is_a_failed_question_and_backend_is_not_called(
     body = response.json()
     assert body["status"] == "error"
     assert body["message"] == MSG_STORAGE
+    assert body["code"] == "storage_unavailable"
     assert body["parts"] == []
     assert backend.requests == []
     [row] = await question_rows(owner_engine, tenant)
@@ -440,6 +477,10 @@ async def test_lifespan_builds_one_backend_and_closes_it(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(ObjectStore, "from_settings", classmethod(lambda cls: StubStore()))
     monkeypatch.setattr(main, "get_backend", lambda settings: Closing())
+
+    async def role_ok(engine: object) -> None: ...
+
+    monkeypatch.setattr(main, "check_runtime_role", role_ok)  # covered in test_db_safety.py
     app = create_app()
     async with app.router.lifespan_context(app):
         assert isinstance(app.state.model_backend, Closing)
