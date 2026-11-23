@@ -27,5 +27,13 @@ digit boundaries ("28" does not match inside "128").
 
 ## Live pass rate
 
-Not yet measured (no API key was available when the harness was written). Run the live command
-above and record the result here.
+| Date | Model | Cases | Pass rate | Wall time |
+|------|-------|-------|-----------|-----------|
+| 2026-11-23 | `claude-opus-5-5` (effort high, streaming) | 10 (5 EN, 5 AR) on `contract_en.pdf` | 10/10 = 100% | 34 s for all 10 |
+
+Every case met both checks: all facts present and a citation on an expected page. The live test
+`pytest -m live` also passed the same day: the defects-period citation maps to page 2 exactly,
+which confirms the exclusive `end_page_number` mapping.
+
+These cases use one short contract. Re-run on longer pilot documents before trusting latency or
+the request-size limit at scale, and add a row here each time.
