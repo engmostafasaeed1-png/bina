@@ -12,7 +12,11 @@ class Settings(BaseSettings):
     """Backend settings, read from BINA_* environment variables."""
 
     model_config = SettingsConfigDict(
-        env_prefix="BINA_", env_file=(_REPO_ROOT_ENV, ".env"), extra="ignore"
+        env_prefix="BINA_",
+        env_file=(_REPO_ROOT_ENV, ".env"),
+        extra="ignore",
+        # Validation errors must never echo input values: they include secrets (API key, DB URLs).
+        hide_input_in_errors=True,
     )
 
     # Runtime connection as the non-owner role bina_app, so row-level security applies.
