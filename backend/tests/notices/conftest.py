@@ -4,6 +4,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import date
 
 import httpx
 import pytest_asyncio
@@ -30,9 +31,13 @@ __all__ = [
 async def register_tenants(
     tenants: list[uuid.UUID], owner_engine: AsyncEngine
 ) -> AsyncIterator[list[uuid.UUID]]:
-    """Two fresh tenant ids; their projects (cascading to registers) and jobs go afterwards."""
+    """Two fresh tenant ids; their projects (cascading to registers) and jobs go afterwards.
+
+    Clocks go first: they refuse the cascade from their contract, event and duty.
+    """
     yield tenants
     async with owner_engine.begin() as conn:
+        await conn.execute(text("delete from clocks where tenant_id = any(:ids)"), {"ids": tenants})
         await conn.execute(text("delete from jobs where tenant_id = any(:ids)"), {"ids": tenants})
         await conn.execute(
             text("delete from projects where tenant_id = any(:ids)"), {"ids": tenants}
@@ -325,3 +330,70 @@ def letter_record(
         else []
     )
     return ExtractedRecord(fields=values, citations=citations)
+
+
+async def add_event(
+    owner_engine: AsyncEngine,
+    seeded: SeededContract,
+    duty_id: uuid.UUID | None,
+    event_date: date | None,
+    *,
+    letter_id: uuid.UUID | None = None,
+    letter_doc: uuid.UUID | None = None,
+) -> uuid.UUID:
+    """A proposed event: manual, or AI-read from ``letter_id`` (cited to ``letter_doc``)."""
+    event_id = uuid.uuid4()
+    ai = letter_id is not None
+    citations = (
+        [
+            {
+                "document_id": str(letter_doc),
+                "document_title": "Letter 7",
+                "start_page": 1,
+                "end_page": 1,
+                "cited_text": "Synthetic.",
+            }
+        ]
+        if ai
+        else []
+    )
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into possible_events (id, tenant_id, letter_id, contract_id, duty_id, "
+                "kind, what, event_date, confidence, citations, source) values (:id, :t, :l, "
+                ":c, :d, 'trigger', 'Access to Level 3 was refused.', :ed, :conf, "
+                "cast(:cit as jsonb), :src)"
+            ),
+            {
+                "id": event_id,
+                "t": seeded.tenant_id,
+                "l": letter_id,
+                "c": seeded.contract_id,
+                "d": duty_id,
+                "ed": event_date,
+                "conf": "high" if ai else None,
+                "cit": json.dumps(citations),
+                "src": "ai" if ai else "manual",
+            },
+        )
+    return event_id
+
+
+async def chain_duties(
+    owner_engine: AsyncEngine, notice_id: uuid.UUID, claim_id: uuid.UUID
+) -> None:
+    """Make ``notice_id`` name ``claim_id``'s clause as its follow-on, the claim 84 days."""
+    async with owner_engine.begin() as conn:
+        ref = (
+            await conn.execute(
+                text("select clause_ref from notice_duties where id = :id"), {"id": claim_id}
+            )
+        ).scalar_one()
+        await conn.execute(
+            text("update notice_duties set follow_on_refs = array[:ref] where id = :id"),
+            {"ref": ref, "id": notice_id},
+        )
+        await conn.execute(
+            text("update notice_duties set period_value = 84 where id = :id"), {"id": claim_id}
+        )

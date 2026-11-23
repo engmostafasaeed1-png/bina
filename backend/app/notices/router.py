@@ -1,9 +1,11 @@
-"""Notices API: the register (extract, read, confirm or reject duties) and letters (upload,
-read, manual events, dismiss, export dismissals)."""
+"""Notices API: the register (extract, read, confirm or reject duties), letters (upload,
+read, manual events, dismiss, export dismissals) and deadline clocks (confirm an event,
+edit, mark sent, follow on, withdraw, reopen; the Deadlines list)."""
 
 import csv
 import io
 import uuid
+from dataclasses import asdict
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
@@ -20,10 +22,10 @@ from app.documents.intake import MAX_BYTES, IntakeCode, IntakeError, discard_obj
 from app.documents.models import Document
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
-from app.notices import letters
-from app.notices.calendar import MonthCalendar, Period, PeriodUnit, format_dual
+from app.notices import clocks, letters
+from app.notices.calendar import MonthCalendar, Period, PeriodUnit, WorkCalendar, format_dual
 from app.notices.checklists import Checklist, checklist_for_form
-from app.notices.models import NoticeDuty, PossibleEvent, Register
+from app.notices.models import Clock, NoticeDuty, PossibleEvent, Register
 from app.notices.register import (
     ContractNotFoundError,
     NoDocumentsError,
@@ -764,6 +766,269 @@ async def dismissed_events_csv(
             "Content-Disposition": f'attachment; filename="dismissed-events-{contract_id}.csv"'
         },
     )
+
+
+# --- Clocks and deadlines ----------------------------------------------------------------
+
+
+def _clock_error(exc: clocks.ClockError) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code, content={"detail": exc.message, "code": exc.code}
+    )
+
+
+def _owner(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Choose who owns this deadline.")
+    return value.strip()
+
+
+class ConfirmEventIn(BaseModel):
+    owner_user_id: str = Field(max_length=200)  # a Keycloak user id
+    start_date: date | None = None  # needed when the event has no date
+    duty_id: uuid.UUID | None = None  # needed when the event has no duty
+
+    @field_validator("owner_user_id")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        return _owner(value)
+
+
+class StartIn(DismissIn):
+    start_date: date
+
+
+class SentIn(BaseModel):
+    sent_on: date
+    signed_copy_document_id: uuid.UUID
+
+
+class ConfirmClockIn(BaseModel):
+    owner_user_id: str | None = Field(default=None, max_length=200)
+
+    @field_validator("owner_user_id")
+    @classmethod
+    def _not_blank(cls, value: str | None) -> str | None:
+        return None if value is None else _owner(value)
+
+
+class StepView(BaseModel):
+    id: uuid.UUID
+    generation: int
+    step: Literal["d14", "d7", "d3", "d1", "overdue", "new_deadline"]
+    send_at: datetime
+    status: Literal["pending", "sending", "sent", "skipped", "cancelled", "failed"]
+    reason: str | None
+    attempts: int
+    sent_at: datetime | None
+
+
+class HistoryView(BaseModel):
+    at: datetime
+    actor_id: str
+    action: str
+    outcome: str
+    data: dict[str, Any] | None
+
+
+class DeadlineView(BaseModel):
+    id: uuid.UUID
+    contract_id: uuid.UUID
+    duty_id: uuid.UUID
+    clause_ref: str
+    title: str
+    kind: Literal["notice_to_send", "claim", "reply_to_received"]
+    event_id: uuid.UUID | None
+    parent_clock_id: uuid.UUID | None
+    status: Literal["proposed", "running", "sent", "withdrawn"]
+    start_date: date
+    start_reason: str
+    due_date: date
+    owner_user_id: str
+    days_left: int
+    urgency: Literal["overdue", "le7", "le14", "later"]
+    due_dual_en: str
+    due_dual_ar: str
+    explanation_en: str
+    explanation_ar: str
+    falls_on_non_working_day: bool
+
+
+class ClockView(DeadlineView):
+    sent_on: date | None
+    signed_copy_document_id: uuid.UUID | None
+    withdraw_reason: str | None
+    created_by: str
+    created_at: datetime
+    steps: list[StepView]
+    history: list[HistoryView]
+
+
+class SentView(BaseModel):
+    clock: ClockView
+    follow_ons: list[ClockView]
+
+
+def _deadline_data(clock: Clock, duty: NoticeDuty, work: WorkCalendar, on: date) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        column: getattr(clock, column)
+        for column in (
+            "id",
+            "contract_id",
+            "duty_id",
+            "event_id",
+            "parent_clock_id",
+            "status",
+            "start_date",
+            "start_reason",
+            "due_date",
+            "owner_user_id",
+            "sent_on",
+            "signed_copy_document_id",
+            "withdraw_reason",
+            "created_by",
+            "created_at",
+        )
+    }
+    data.update(clause_ref=duty.clause_ref, title=duty.title, kind=duty.kind)
+    data.update(asdict(clocks.facts(clock, duty, work, on)))
+    return data
+
+
+async def _clock_view(
+    session: AsyncSession, clock_id: uuid.UUID, *, history: bool = False
+) -> ClockView:
+    found = await clocks.clock_with_duty(session, clock_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Clock not found.")
+    clock, duty = found
+    work, tz = await clocks.tenant_calendar(session)
+    steps = await clocks.steps_of(session, clock.id)
+    rows = await clocks.history_of(session, clock.id) if history else []
+    return ClockView.model_validate(
+        {
+            **_deadline_data(clock, duty, work, clocks.today(tz)),
+            "steps": [StepView.model_validate(s, from_attributes=True) for s in steps],
+            "history": [HistoryView.model_validate(r, from_attributes=True) for r in rows],
+        }
+    )
+
+
+@router.post("/events/{event_id}/confirm", status_code=201, response_model=ClockView)
+async def confirm_event(
+    event_id: uuid.UUID,
+    body: ConfirmEventIn,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+) -> ClockView | JSONResponse:
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            clock = await clocks.confirm_event(
+                session,
+                user,
+                event_id,
+                start_date=body.start_date,
+                owner_user_id=body.owner_user_id,
+                duty_id=body.duty_id,
+            )
+            return await _clock_view(session, clock.id)
+    except clocks.ClockError as exc:
+        return _clock_error(exc)
+
+
+@router.patch("/clocks/{clock_id}/start", response_model=ClockView)
+async def edit_clock_start(
+    clock_id: uuid.UUID,
+    body: StartIn,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+) -> ClockView | JSONResponse:
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            await clocks.edit_start(session, user, clock_id, body.start_date, body.reason)
+            return await _clock_view(session, clock_id)
+    except clocks.ClockError as exc:
+        return _clock_error(exc)
+
+
+@router.post("/clocks/{clock_id}/sent", response_model=SentView)
+async def mark_clock_sent(
+    clock_id: uuid.UUID,
+    body: SentIn,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+) -> SentView | JSONResponse:
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            follow_ons = await clocks.mark_sent(
+                session, user, clock_id, body.sent_on, body.signed_copy_document_id
+            )
+            return SentView(
+                clock=await _clock_view(session, clock_id),
+                follow_ons=[await _clock_view(session, f.id) for f in follow_ons],
+            )
+    except clocks.ClockError as exc:
+        return _clock_error(exc)
+
+
+@router.post("/clocks/{clock_id}/confirm", response_model=ClockView)
+async def confirm_clock(
+    clock_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+    body: ConfirmClockIn | None = None,
+) -> ClockView | JSONResponse:
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            owner = body.owner_user_id if body is not None else None
+            await clocks.confirm_proposed(session, user, clock_id, owner)
+            return await _clock_view(session, clock_id)
+    except clocks.ClockError as exc:
+        return _clock_error(exc)
+
+
+@router.post("/clocks/{clock_id}/withdraw", response_model=ClockView)
+async def withdraw_clock(
+    clock_id: uuid.UUID,
+    body: DismissIn,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+) -> ClockView | JSONResponse:
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            await clocks.withdraw(session, user, clock_id, body.reason)
+            return await _clock_view(session, clock_id)
+    except clocks.ClockError as exc:
+        return _clock_error(exc)
+
+
+@router.post("/clocks/{clock_id}/reopen", response_model=ClockView)
+async def reopen_clock(
+    clock_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))]
+) -> ClockView | JSONResponse:
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            await clocks.reopen(session, user, clock_id)
+            return await _clock_view(session, clock_id)
+    except clocks.ClockError as exc:
+        return _clock_error(exc)
+
+
+@router.get("/clocks/{clock_id}")
+async def get_clock(
+    clock_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
+) -> ClockView:
+    async with tenant_session(user.tenant_id) as session:
+        return await _clock_view(session, clock_id, history=True)
+
+
+@router.get("/deadlines")
+async def list_deadlines(
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+) -> list[DeadlineView]:
+    """Running and proposed clocks of the tenant, soonest due first."""
+    async with tenant_session(user.tenant_id) as session:
+        work, tz = await clocks.tenant_calendar(session)
+        on = clocks.today(tz)
+        return [
+            DeadlineView.model_validate(_deadline_data(clock, duty, work, on))
+            for clock, duty in await clocks.open_clocks(session)
+        ]
 
 
 router.include_router(upload_router)
