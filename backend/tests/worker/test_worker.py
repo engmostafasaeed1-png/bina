@@ -1,8 +1,9 @@
 """The worker loop: one job per poll; handlers open their own tenant-scoped transactions."""
 
+import asyncio
 import logging
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 
 import pytest
 import pytest_asyncio
@@ -16,7 +17,7 @@ from app.documents.storage import ObjectStore
 from app.worker import main as worker_main
 from app.worker.handlers import HANDLERS, WorkerContext
 from app.worker.main import run_worker
-from app.worker.queue import ClaimedJob, enqueue
+from app.worker.queue import ClaimedJob, JobKind, claim, enqueue
 
 
 @pytest.fixture
@@ -142,3 +143,125 @@ async def test_handler_error_requeues_and_logs_no_message(
     assert last_error == "ValueError: clause 20.1 says the Contractor shall give notice"
     assert "ValueError" in caplog.text
     assert "clause 20.1" not in caplog.text
+
+
+async def _run_until_stopped(ctx: WorkerContext, stop: asyncio.Event) -> None:
+    await asyncio.wait_for(run_worker(ctx, poll_seconds=0.01, stop=stop), timeout=10)
+
+
+async def test_claim_error_is_logged_and_the_loop_carries_on(
+    job_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    ctx: WorkerContext,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stop = asyncio.Event()
+    calls = 0
+
+    async def flaky_claim(kinds: Sequence[JobKind]) -> ClaimedJob | None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ConnectionError("server closed the connection unexpectedly")
+        return await claim(kinds)
+
+    async def handler(job: ClaimedJob, context: WorkerContext) -> None:
+        stop.set()
+
+    monkeypatch.setattr(worker_main, "claim", flaky_claim)
+    monkeypatch.setitem(HANDLERS, "read_letter", handler)
+    job_id = await _enqueue(job_tenants[0])
+
+    with caplog.at_level(logging.WARNING, logger="app.worker"):
+        await _run_until_stopped(ctx, stop)
+
+    assert calls == 2
+    assert await _status(owner_engine, job_id) == ("done", None)
+    assert "ConnectionError" in caplog.text
+    assert "closed the connection" not in caplog.text
+
+
+async def test_reminder_error_does_not_stop_job_processing(
+    job_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    ctx: WorkerContext,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stop = asyncio.Event()
+    handled: list[uuid.UUID] = []
+    reminder_calls = 0
+
+    async def handler(job: ClaimedJob, context: WorkerContext) -> None:
+        handled.append(job.id)
+
+    async def flaky_reminders(context: WorkerContext) -> int:
+        nonlocal reminder_calls
+        reminder_calls += 1
+        if reminder_calls == 1:
+            raise OSError("smtp down")
+        if len(handled) == 2:
+            stop.set()
+        return 0
+
+    monkeypatch.setitem(HANDLERS, "read_letter", handler)
+    monkeypatch.setattr(worker_main, "send_due_reminders", flaky_reminders)
+    jobs = [await _enqueue(job_tenants[0]), await _enqueue(job_tenants[1])]
+
+    with caplog.at_level(logging.WARNING, logger="app.worker"):
+        await _run_until_stopped(ctx, stop)
+
+    assert sorted(handled) == sorted(jobs)
+    assert [(await _status(owner_engine, j))[0] for j in jobs] == ["done", "done"]
+    assert reminder_calls >= 2
+    assert "OSError" in caplog.text and "smtp down" not in caplog.text
+
+
+async def test_complete_error_is_logged_and_the_job_waits_for_its_lease(
+    job_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    ctx: WorkerContext,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stop = asyncio.Event()
+    loops = 0
+
+    async def handler(job: ClaimedJob, context: WorkerContext) -> None:
+        pass
+
+    async def broken_complete(job: ClaimedJob) -> None:
+        raise ConnectionError("connection reset")
+
+    async def counting_reminders(context: WorkerContext) -> int:
+        nonlocal loops
+        loops += 1
+        if loops == 2:
+            stop.set()
+        return 0
+
+    monkeypatch.setitem(HANDLERS, "read_letter", handler)
+    monkeypatch.setattr(worker_main, "complete", broken_complete)
+    monkeypatch.setattr(worker_main, "send_due_reminders", counting_reminders)
+    job_id = await _enqueue(job_tenants[0])
+
+    with caplog.at_level(logging.WARNING, logger="app.worker"):
+        await _run_until_stopped(ctx, stop)
+
+    assert loops == 2  # the loop went on after the failed complete
+    assert await _status(owner_engine, job_id) == ("running", None)
+    assert "ConnectionError" in caplog.text and str(job_id) in caplog.text
+
+
+async def test_cancellation_is_not_swallowed(
+    ctx: WorkerContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def cancelled_claim(kinds: Sequence[JobKind]) -> ClaimedJob | None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setitem(HANDLERS, "read_letter", lambda job, context: asyncio.sleep(0))
+    monkeypatch.setattr(worker_main, "claim", cancelled_claim)
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_worker(ctx, once=True)

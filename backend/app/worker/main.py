@@ -49,17 +49,40 @@ async def run_worker(
     while the handler runs.
 
     Returns after one loop with ``once``, or when ``stop`` is set (the current job finishes).
+    A failing step (database blip, reminder send) is logged by class and retried after
+    ``poll_seconds``; it never ends the loop. A job whose result could not be recorded stays
+    ``running`` and comes back when its lease expires. Cancellation still propagates.
     """
     if stop is None:
         stop = asyncio.Event()
     while not stop.is_set():
-        job = await claim(list(HANDLERS))
-        if job is not None:
-            await _run_job(job, ctx)
-        await send_due_reminders(ctx)
+        idle = True
+        job: ClaimedJob | None = None
+        try:
+            job = await claim(list(HANDLERS))
+            if job is not None:
+                idle = False
+                await _run_job(job, ctx)
+        except Exception as exc:
+            idle = True
+            logger.warning(
+                "Job step failed with %s (job %s); retrying in %s s",
+                type(exc).__name__,
+                job.id if job is not None else "none",
+                poll_seconds,
+            )
+        try:
+            await send_due_reminders(ctx)
+        except Exception as exc:
+            idle = True
+            logger.warning(
+                "Sending due reminders failed with %s; retrying in %s s",
+                type(exc).__name__,
+                poll_seconds,
+            )
         if once:
             return
-        if job is None:
+        if idle:
             try:
                 await asyncio.wait_for(stop.wait(), timeout=poll_seconds)
             except TimeoutError:
