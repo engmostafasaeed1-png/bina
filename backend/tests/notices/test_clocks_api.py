@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.documents.storage import ObjectStore
 from app.notices import clocks
+from app.notices.calendar import Period, WorkCalendar, compute_due
 from tests.jwt_helpers import make_token
 from tests.notices.conftest import (
     SeededContract,
@@ -383,3 +384,47 @@ async def test_viewer_cannot_confirm(
     for role in ("viewer", "project_user"):
         r = await client.get("/deadlines", headers=auth(tenant, role))
         assert (r.status_code, r.json()) == (200, [])
+
+
+async def test_shown_calculation_is_the_one_stored_when_computed(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later calendar change (Task 9 settings) never rewrites a clock's shown calculation."""
+    tenant = register_tenants[0]
+    seeded, notice, _ = await chained(owner_engine, store, tenant)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update notice_duties set period_value = 20, period_unit = 'working_days' "
+                "where id = :id"
+            ),
+            {"id": notice},
+        )
+    event_id = await add_event(owner_engine, seeded, notice, date(2027, 3, 3))
+    r = await confirm(client, tenant, event_id)
+    assert r.status_code == 201, r.text
+    clock_id = r.json()["id"]
+    keys = ("due_date", "explanation_en", "explanation_ar", "falls_on_non_working_day")
+    before = {k: r.json()[k] for k in keys}
+    assert "+ 20 working days = " in before["explanation_en"]
+
+    # The tenant's weekend becomes Sunday-Monday, and the due day becomes a holiday.
+    changed = WorkCalendar(
+        weekend=frozenset({7, 1}), holidays=frozenset({date.fromisoformat(before["due_date"])})
+    )
+
+    async def new_calendar(session: Any) -> tuple[WorkCalendar, ZoneInfo]:
+        return changed, RIYADH
+
+    monkeypatch.setattr(clocks, "tenant_calendar", new_calendar)
+    recomputed = compute_due(date(2027, 3, 3), Period(20, "working_days"), changed)
+    assert recomputed.explanation_en != before["explanation_en"]  # the change would show
+
+    detail = await client.get(f"/clocks/{clock_id}", headers=auth(tenant, "viewer"))
+    [listed] = (await client.get("/deadlines", headers=auth(tenant, "viewer"))).json()
+    for shown in (detail.json(), listed):
+        assert {k: shown[k] for k in keys} == before

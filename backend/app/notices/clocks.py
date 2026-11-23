@@ -135,6 +135,16 @@ def _period(duty: NoticeDuty) -> Period:
     return Period(duty.period_value, duty.period_unit, duty.month_calendar)  # type: ignore[arg-type]
 
 
+def _stored_due(due: DueDate) -> dict[str, Any]:
+    """The due date with the calculation that produced it, as stored on the clock."""
+    return {
+        "due_date": due.due,
+        "explanation_en": due.explanation_en,
+        "explanation_ar": due.explanation_ar,
+        "falls_on_non_working_day": due.falls_on_non_working_day,
+    }
+
+
 def due_for(start: date, duty: NoticeDuty, work: WorkCalendar) -> DueDate:
     try:
         return compute_due(start, _period(duty), work)
@@ -299,7 +309,7 @@ async def confirm_event(
         parent_clock_id=None,
         start_date=start,
         start_reason="Event date" if start == event.event_date else "Entered when confirming",
-        due_date=due.due,
+        **_stored_due(due),
         owner_user_id=owner,
         status="running",
         created_by=user.user_id,
@@ -356,7 +366,9 @@ async def edit_start(
     work, tz = await tenant_calendar(session)
     due = due_for(start_date, duty, work)
     old_start, old_due = clock.start_date, clock.due_date
-    clock.start_date, clock.due_date, clock.start_reason = start_date, due.due, reason
+    clock.start_date, clock.start_reason = start_date, reason
+    for column, value in _stored_due(due).items():
+        setattr(clock, column, value)
     await session.flush()
     data: dict[str, Any] = {
         "old_start_date": old_start.isoformat(),
@@ -464,7 +476,7 @@ async def mark_sent(
             parent_clock_id=clock.id,
             start_date=sent_on,
             start_reason=f"Notice under {duty.clause_ref} marked sent",
-            due_date=due.due,
+            **_stored_due(due),
             owner_user_id=clock.owner_user_id,
             status="proposed",
             created_by=user.user_id,
@@ -591,18 +603,21 @@ class ClockFacts:
     falls_on_non_working_day: bool
 
 
-def facts(clock: Clock, duty: NoticeDuty, work: WorkCalendar, on: date) -> ClockFacts:
-    """The facts of ``clock`` as of tenant day ``on``."""
+def facts(clock: Clock, on: date) -> ClockFacts:
+    """The facts of ``clock`` as of tenant day ``on``.
+
+    The calculation and the non-working-day flag are the ones stored when the due date was
+    computed; a later calendar change does not rewrite them.
+    """
     days_left = (clock.due_date - on).days
-    explained = compute_due(clock.start_date, _period(duty), work)
     return ClockFacts(
         days_left=days_left,
         urgency=urgency(days_left),
         due_dual_en=format_dual(clock.due_date, "en"),
         due_dual_ar=format_dual(clock.due_date, "ar"),
-        explanation_en=explained.explanation_en,
-        explanation_ar=explained.explanation_ar,
-        falls_on_non_working_day=not work.is_working_day(clock.due_date),
+        explanation_en=clock.explanation_en,
+        explanation_ar=clock.explanation_ar,
+        falls_on_non_working_day=clock.falls_on_non_working_day,
     )
 
 

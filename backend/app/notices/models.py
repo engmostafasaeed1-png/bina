@@ -170,6 +170,10 @@ class Clock(Base):
     start_date: Mapped[date]
     start_reason: Mapped[str] = mapped_column(Text)
     due_date: Mapped[date]
+    # The calculation that produced due_date, kept as shown when it was computed.
+    explanation_en: Mapped[str] = mapped_column(Text)
+    explanation_ar: Mapped[str] = mapped_column(Text)
+    falls_on_non_working_day: Mapped[bool]
     owner_user_id: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text)
     sent_on: Mapped[date | None]

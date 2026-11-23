@@ -23,7 +23,7 @@ from app.documents.models import Document
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
 from app.notices import clocks, letters
-from app.notices.calendar import MonthCalendar, Period, PeriodUnit, WorkCalendar, format_dual
+from app.notices.calendar import MonthCalendar, Period, PeriodUnit, format_dual
 from app.notices.checklists import Checklist, checklist_for_form
 from app.notices.models import Clock, NoticeDuty, PossibleEvent, Register
 from app.notices.register import (
@@ -869,7 +869,7 @@ class SentView(BaseModel):
     follow_ons: list[ClockView]
 
 
-def _deadline_data(clock: Clock, duty: NoticeDuty, work: WorkCalendar, on: date) -> dict[str, Any]:
+def _deadline_data(clock: Clock, duty: NoticeDuty, on: date) -> dict[str, Any]:
     data: dict[str, Any] = {
         column: getattr(clock, column)
         for column in (
@@ -891,7 +891,7 @@ def _deadline_data(clock: Clock, duty: NoticeDuty, work: WorkCalendar, on: date)
         )
     }
     data.update(clause_ref=duty.clause_ref, title=duty.title, kind=duty.kind)
-    data.update(asdict(clocks.facts(clock, duty, work, on)))
+    data.update(asdict(clocks.facts(clock, on)))
     return data
 
 
@@ -902,12 +902,12 @@ async def _clock_view(
     if found is None:
         raise HTTPException(status_code=404, detail="Clock not found.")
     clock, duty = found
-    work, tz = await clocks.tenant_calendar(session)
+    _, tz = await clocks.tenant_calendar(session)
     steps = await clocks.steps_of(session, clock.id)
     rows = await clocks.history_of(session, clock.id) if history else []
     return ClockView.model_validate(
         {
-            **_deadline_data(clock, duty, work, clocks.today(tz)),
+            **_deadline_data(clock, duty, clocks.today(tz)),
             "steps": [StepView.model_validate(s, from_attributes=True) for s in steps],
             "history": [HistoryView.model_validate(r, from_attributes=True) for r in rows],
         }
@@ -1023,10 +1023,10 @@ async def list_deadlines(
 ) -> list[DeadlineView]:
     """Running and proposed clocks of the tenant, soonest due first."""
     async with tenant_session(user.tenant_id) as session:
-        work, tz = await clocks.tenant_calendar(session)
+        _, tz = await clocks.tenant_calendar(session)
         on = clocks.today(tz)
         return [
-            DeadlineView.model_validate(_deadline_data(clock, duty, work, on))
+            DeadlineView.model_validate(_deadline_data(clock, duty, on))
             for clock, duty in await clocks.open_clocks(session)
         ]
 

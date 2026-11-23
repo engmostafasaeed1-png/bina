@@ -47,6 +47,11 @@ def upgrade() -> None:
         sa.Column("start_date", sa.Date(), nullable=False),
         sa.Column("start_reason", sa.Text(), nullable=False),
         sa.Column("due_date", sa.Date(), nullable=False),
+        # The calculation behind due_date as computed then, so a later calendar change
+        # (weekend, holidays) never rewrites what the user checked.
+        sa.Column("explanation_en", sa.Text(), nullable=False),
+        sa.Column("explanation_ar", sa.Text(), nullable=False),
+        sa.Column("falls_on_non_working_day", sa.Boolean(), nullable=False),
         sa.Column("owner_user_id", sa.Text(), nullable=False),
         sa.Column("status", sa.Text(), nullable=False),
         sa.Column("sent_on", sa.Date(), nullable=True),

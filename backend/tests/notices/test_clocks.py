@@ -243,6 +243,76 @@ async def test_edit_start_cancels_unsent_and_keeps_sent(
         assert (exc.value.status_code, exc.value.code) == (422, "reason_required")
 
 
+async def _start_with_d14_sent(
+    owner_engine: AsyncEngine, store: ObjectStore, tenant: uuid.UUID
+) -> uuid.UUID:
+    """A clock due 31 Mar 2027 whose 14-day reminder (17 March) has gone out."""
+    _, _, _, clock_id = await started(owner_engine, store, tenant)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update reminder_steps set status = 'sent', sent_at = send_at "
+                "where clock_id = :c and step = 'd14'"
+            ),
+            {"c": clock_id},
+        )
+    return clock_id
+
+
+async def test_edit_start_skips_passed_steps_with_one_new_deadline(
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    fixed_now: list[datetime],
+) -> None:
+    tenant = register_tenants[0]
+    clock_id = await _start_with_d14_sent(owner_engine, store, tenant)
+    fixed_now.append(datetime(2027, 3, 22, 9, tzinfo=RIYADH))
+
+    async with tenant_session(tenant) as session:  # due moves to 28 Mar; d7 was 21 Mar
+        clock = await clocks.edit_start(
+            session, make_user(tenant), clock_id, date(2027, 2, 28), "Earlier letter found."
+        )
+
+    assert clock.due_date == date(2027, 3, 28)
+    fresh = [r for r in await steps_of(owner_engine, clock_id) if r.generation == 2]
+    assert [(r.step, r.status, r.reason) for r in fresh] == [
+        ("d7", "skipped", "clock started after this step"),
+        ("new_deadline", "pending", None),
+        ("d3", "pending", None),
+        ("d1", "pending", None),
+        ("overdue", "pending", None),
+    ]
+    assert [r.send_at for r in fresh if r.step == "new_deadline"] == [fixed_now[-1]]
+
+
+async def test_edit_start_past_only_sent_steps_adds_no_new_deadline(
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    fixed_now: list[datetime],
+) -> None:
+    tenant = register_tenants[0]
+    clock_id = await _start_with_d14_sent(owner_engine, store, tenant)
+    fixed_now.append(datetime(2027, 3, 20, 9, tzinfo=RIYADH))
+
+    async with tenant_session(tenant) as session:  # due moves to 2 Apr; only d14 is past
+        clock = await clocks.edit_start(
+            session, make_user(tenant), clock_id, date(2027, 3, 5), "Letter dated 5 March."
+        )
+
+    assert clock.due_date == date(2027, 4, 2)
+    fresh = [r for r in await steps_of(owner_engine, clock_id) if r.generation == 2]
+    # The past d14 was already sent: it is not planned again, so nothing is skipped and no
+    # new-deadline email goes out.
+    assert [(r.step, r.status) for r in fresh] == [
+        ("d7", "pending"),
+        ("d3", "pending"),
+        ("d1", "pending"),
+        ("overdue", "pending"),
+    ]
+
+
 async def test_mark_sent_proposes_follow_on_84_day_claim(
     register_tenants: list[uuid.UUID],
     owner_engine: AsyncEngine,
