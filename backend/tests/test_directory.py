@@ -95,13 +95,18 @@ class FakeKeycloak:
             return httpx.Response(200, json={"access_token": TOKEN, "expires_in": 300})
         assert request.headers["authorization"] == f"Bearer {TOKEN}"
         if path == "/admin/realms/bina/users":
-            assert request.url.params["briefRepresentation"] == "true"
+            assert request.url.params["briefRepresentation"] == "false"
             key, _, value = request.url.params["q"].partition(":")
             assert key == "tenant_id"
             first = int(request.url.params.get("first", "0"))
             found = KC_USERS.get(uuid.UUID(value), [])
             size = int(request.url.params.get("max", "100"))
-            return httpx.Response(200, json=found[first : first + size])
+            # Full representations: the user's own tenant_id unless the test sets attributes.
+            page = [
+                {"attributes": {"tenant_id": [value]}, **user}
+                for user in found[first : first + size]
+            ]
+            return httpx.Response(200, json=page)
         prefix, _, user_id = path.removesuffix("/role-mappings/realm").rpartition("/")
         assert prefix == "/admin/realms/bina/users"
         return httpx.Response(200, json=[{"name": n} for n in KC_ROLES[user_id]])
@@ -152,6 +157,52 @@ async def test_keycloak_directory_filters_by_tenant() -> None:
     ]
     assert fake.tokens_issued == 1  # the token is reused while valid
     assert fake.count("/role-mappings/realm") == 4  # disabled users are not looked up
+
+
+async def test_keycloak_directory_checks_the_tenant_attribute_itself(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Users the search returns are kept only with exactly one tenant_id value, the asked one."""
+    tenant_c = uuid.UUID(int=12)
+    KC_USERS[tenant_c] = [
+        {"id": "id-ok", "username": "ok", "email": "ok@c.test", "enabled": True},
+        {"id": "id-other", "username": "other", "email": "other@b.test", "enabled": True,
+         "attributes": {"tenant_id": [str(TENANT_B)]}},
+        {"id": "id-multi", "username": "multi", "email": "multi@c.test", "enabled": True,
+         "attributes": {"tenant_id": [str(tenant_c), str(TENANT_B)]}},
+        {"id": "id-none", "username": "none", "email": "none@c.test", "enabled": True,
+         "attributes": {}},
+        {"id": "id-bare", "username": "bare", "email": "bare@c.test", "enabled": True,
+         "attributes": None},
+    ]  # fmt: skip
+    KC_ROLES.update({i: ["viewer"] for i in ("id-ok", "id-other", "id-multi", "id-none")})
+    fake = FakeKeycloak()
+    directory = keycloak_directory(fake)
+    try:
+        users = await directory.users(tenant_c)
+    finally:
+        await directory.aclose()
+        del KC_USERS[tenant_c]
+    assert [u.user_id for u in users] == ["id-ok"]
+    assert fake.count("/role-mappings/realm") == 1  # dropped users are not looked up
+    for dropped in ("id-other", "id-multi", "id-none", "id-bare"):
+        assert dropped in caplog.text
+    assert "other@b.test" not in caplog.text  # the user id only
+
+
+def test_unconfigured_directory_warns_once_without_the_value(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    settings = get_settings().model_copy(update={"directory_client_secret": SecretStr("")})
+    KeycloakDirectory.from_settings(settings)
+    warnings = [r.getMessage() for r in caplog.records if r.name == "app.directory"]
+    assert warnings == ["user directory not configured; owner checks will fail with 503"]
+
+    caplog.clear()
+    configured = get_settings().model_copy(update={"directory_client_secret": SecretStr(SECRET)})
+    KeycloakDirectory.from_settings(configured)
+    assert [r for r in caplog.records if r.name == "app.directory"] == []
+    assert SECRET not in caplog.text
 
 
 async def test_keycloak_directory_pages_through_users() -> None:

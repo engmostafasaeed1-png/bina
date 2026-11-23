@@ -311,7 +311,16 @@ def check_letterhead(data: bytes) -> None:
                 raise SettingsError("macro_not_allowed")
             with archive.open(_CONTENT_TYPES_PART) as part:
                 content_types = part.read(_CONTENT_TYPES_MAX_BYTES + 1)
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, EOFError, ValueError):
+    # RuntimeError: an encrypted part; NotImplementedError: an unsupported compression method.
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        OSError,
+        EOFError,
+        ValueError,
+        RuntimeError,
+        NotImplementedError,
+    ):
         raise SettingsError("not_docx") from None
     if len(content_types) > _CONTENT_TYPES_MAX_BYTES:
         raise SettingsError("docx_too_large")

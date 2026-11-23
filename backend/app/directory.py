@@ -71,6 +71,23 @@ def _display_name(user: dict[str, Any]) -> str:
     return full or str(user.get("username") or user.get("email") or user["id"])
 
 
+def _of_tenant(user: dict[str, Any], tenant_id: uuid.UUID) -> bool:
+    """Whether the user's ``tenant_id`` attribute is exactly one value, ``tenant_id``.
+
+    Checked here rather than trusting the search: a missing, different or multi-valued
+    attribute drops the user (logged by user id only).
+    """
+    attributes = user.get("attributes")
+    values = attributes.get("tenant_id") if isinstance(attributes, dict) else None
+    if isinstance(values, list) and values == [str(tenant_id)]:
+        return True
+    logger.warning(
+        "User directory dropped user %s: tenant_id attribute missing, different or multi-valued",
+        user.get("id"),
+    )
+    return False
+
+
 class KeycloakDirectory:
     """Tenant users from the Keycloak admin API, cached ``CACHE_SECONDS`` per tenant.
 
@@ -102,6 +119,8 @@ class KeycloakDirectory:
     def from_settings(cls, settings: Settings) -> "KeycloakDirectory":
         """The issuer ``{base}/realms/{realm}`` gives the Keycloak base URL and realm."""
         base, _, realm = settings.oidc_issuer.rstrip("/").rpartition("/realms/")
+        if not settings.directory_client_secret.get_secret_value():
+            logger.warning("user directory not configured; owner checks will fail with 503")
         return cls(
             base_url=base,
             realm=realm,
@@ -140,7 +159,8 @@ class KeycloakDirectory:
                 users_url,
                 params={
                     "q": f"tenant_id:{tenant_id}",
-                    "briefRepresentation": "true",
+                    # Full representations carry attributes, for the tenant check below.
+                    "briefRepresentation": "false",
                     "first": str(first),
                     "max": str(PAGE_SIZE),
                 },
@@ -151,7 +171,7 @@ class KeycloakDirectory:
             if len(page) < PAGE_SIZE:
                 break
             first += PAGE_SIZE
-        enabled = [u for u in listed if u.get("enabled", True)]
+        enabled = [u for u in listed if u.get("enabled", True) and _of_tenant(u, tenant_id)]
         limit = asyncio.Semaphore(_PARALLEL_ROLE_LOOKUPS)
 
         async def realm_roles(user_id: str) -> Any:

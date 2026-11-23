@@ -383,6 +383,23 @@ async def test_letterhead_upload_stored_and_removed(
     ]
 
 
+def _patched_first_part(*, flags: int = 0, method: int | None = None) -> bytes:
+    """A docx whose first part ([Content_Types].xml) is marked encrypted (``flags``) or uses
+    compression ``method``, patched in both its local header and its central directory entry."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        archive.writestr("[Content_Types].xml", CONTENT_TYPES.replace("{main}", DOCX_MAIN))
+        archive.writestr("word/document.xml", b"<w:document/>")
+    data = bytearray(buffer.getvalue())
+    local, central = 0, data.index(b"PK")
+    assert data[local : local + 4] == b"PK"
+    for flag_at, method_at in ((local + 6, local + 8), (central + 8, central + 10)):
+        data[flag_at] |= flags
+        if method is not None:
+            data[method_at : method_at + 2] = method.to_bytes(2, "little")
+    return bytes(data)
+
+
 @pytest.mark.parametrize(
     ("data", "code"),
     [
@@ -393,6 +410,8 @@ async def test_letterhead_upload_stored_and_removed(
         (docx(main=DOCM_MAIN), "macro_not_allowed"),
         (docx(extra={"word/vbaProject.bin": b"\0" * 16}), "macro_not_allowed"),
         (docx(extra={"word/VBAPROJECT.BIN": b"\0" * 16}), "macro_not_allowed"),
+        (_patched_first_part(flags=0x1), "not_docx"),  # encrypted part: RuntimeError
+        (_patched_first_part(method=99), "not_docx"),  # unknown compression: NotImplementedError
     ],
 )
 async def test_letterhead_must_be_a_macro_free_docx(
