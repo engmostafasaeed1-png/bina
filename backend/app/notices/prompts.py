@@ -204,15 +204,13 @@ You are a construction contracts manager working for the main contractor. Draft 
 contractor's notice letter for the notice duty and the event described below. A person will \
 check and edit the draft and send it outside this system; it is never sent by you.
 
-The documents provided are excerpts: first the contract clause pages that create the duty, \
-then the pages of the project letter that show the event.
+{sources}
 
 Rules:
 - Never invent contract wording. Quote or refer only to the clause and event sources \
-provided, and quote clause words exactly as the contract writes them (in its own language, in \
+given, and quote clause words exactly as the contract writes them (in its own language, in \
 quotation marks). Do not state any other clause, fact, date or amount.
-- Cite the clause pages for what the letter says about the clause, and cite the letter pages \
-for what it says about the event. A draft without both citations is not usable.
+- {citing}
 - Do not quantify money or time beyond what the sources state. Reserve the contractor's \
 rights in general terms instead.
 - Write a clear, formal letter: say what happened and when, which clause the notice is given \
@@ -224,16 +222,39 @@ they are laid out separately. Do not add a signature block.
 Write the draft as one record in exactly this format, one key per line, with body last:
 
 @@record
-reference: the reference number of the project letter the notice concerns, exactly as that \
-letter writes it; leave empty if it shows none
+reference: {reference}
 addressee: who the letter goes to (role, then organisation), one per line
 subject: a short subject line
-body: the letter text in plain paragraphs separated by blank lines; no line of the body may \
-start with "reference:", "addressee:", "subject:" or "body:"
+body: the letter text in plain paragraphs separated by blank lines (everything up to @@end \
+is the body)
 @@end
 
 Write nothing outside the record.
 """
+
+_LETTER_SOURCES = (
+    "The documents provided are excerpts: first the contract clause pages that create the "
+    "duty, then the pages of the project letter that show the event."
+)
+_LETTER_CITING = (
+    "Cite the clause pages for what the letter says about the clause, and cite the letter "
+    "pages for what it says about the event. A draft without both citations is not usable."
+)
+_LETTER_REFERENCE = (
+    "the reference number of the project letter the notice concerns, exactly as that letter "
+    "writes it; leave empty if it shows none"
+)
+_MANUAL_SOURCES = (
+    "The documents provided are excerpts of the contract clause pages that create the duty. "
+    "There is no project letter: the event was entered by hand by a person, and the event "
+    "facts listed below are its only source."
+)
+_MANUAL_CITING = (
+    "Cite the clause pages for what the letter says about the clause. For the event, use only "
+    "the event facts listed below as entered by hand; never add an event fact, date, place, "
+    "person or document beyond them. A draft without a clause citation is not usable."
+)
+_MANUAL_REFERENCE = "leave empty (there is no project letter to refer to)"
 
 
 def draft_instructions(
@@ -242,23 +263,36 @@ def draft_instructions(
     event: dict[str, str | None],
     clock: dict[str, str],
     documents: list[tuple[str, str]],
+    *,
+    manual: bool = False,
 ) -> str:
     """The full system prompt for drafting a notice letter in ``language`` ("ar" or "en").
 
     ``duty``, ``event`` and ``clock`` are labelled facts (a ``None`` value is left out);
-    ``documents`` are (title, role) pairs in the order the excerpts are sent.
+    ``documents`` are (title, role) pairs in the order the excerpts are sent. ``manual`` means
+    the event was entered by hand: no letter pages are sent and the event facts are its source.
     """
 
     def facts(values: dict[str, str | None] | dict[str, str]) -> str:
         return "\n".join(f"- {key}: {value}" for key, value in values.items() if value)
 
     name = _LANGUAGE_NAMES[language]
+    rules = DRAFT_INSTRUCTIONS.format(
+        sources=_MANUAL_SOURCES if manual else _LETTER_SOURCES,
+        citing=_MANUAL_CITING if manual else _LETTER_CITING,
+        reference=_MANUAL_REFERENCE if manual else _LETTER_REFERENCE,
+    )
+    event_heading = (
+        "Event (entered by hand; the only event facts you may use):"
+        if manual
+        else "Event (confirmed by the contracts manager):"
+    )
     parts = [
-        DRAFT_INSTRUCTIONS,
+        rules,
         f"Write the letter in {name}: the addressee, subject and body all in {name}.",
         "Notice duty (from the contract's confirmed register):",
         facts(duty),
-        "Event (confirmed by the contracts manager):",
+        event_heading,
         facts(event),
         "Deadline:",
         facts(clock),

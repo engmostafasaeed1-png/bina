@@ -5,9 +5,10 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -25,6 +26,7 @@ from app.documents.router import get_object_store
 from app.documents.storage import ObjectStore
 from app.mail import MemoryMailer
 from app.main import create_app
+from app.notices.calendar import format_dual
 from app.notices.docx_render import DRAFT_LABEL_AR, DRAFT_LABEL_EN
 from app.notices.drafting import DraftingError, draft_letter
 from app.notices.prompts import DRAFT_KEYS
@@ -44,6 +46,8 @@ pytestmark = pytest.mark.usefixtures("oidc_patched", "register_tenants")
 
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 EVENT_DAY = date(2026, 11, 2)
+RIYADH = ZoneInfo("Asia/Riyadh")
+MANUAL_WHAT = "The Engineer refused access to Level 3 at the site meeting."
 AR_BODY = "نشير إلى تعليمات المهندس.\n\nونخطركم بمطالبتنا بموجب البند 20.2.1."
 EN_BODY = "We refer to the Engineer's instruction.\n\nWe give notice of our claim."
 
@@ -120,8 +124,18 @@ async def running_clock(
     await store.put(f"{tenant}/{gc}.pdf", pdf(5), "application/pdf")
     letter_id, letter_doc = await seed_letter(owner_engine, store, seeded)
     await store.put(f"{tenant}/{letter_doc}.pdf", pdf(2), "application/pdf")
-    if manual:
-        event_id = await add_event(owner_engine, seeded, duty_id, EVENT_DAY)
+    if manual:  # logged by hand through the API, by a project user
+        r = await client.post(
+            f"/contracts/{seeded.contract_id}/events",
+            headers=auth(tenant, "project_user", sub="pu-entry"),
+            json={
+                "duty_id": str(duty_id),
+                "what": MANUAL_WHAT,
+                "event_date": EVENT_DAY.isoformat(),
+            },
+        )
+        assert r.status_code == 201, r.text
+        event_id = uuid.UUID(r.json()["id"])
     else:
         event_id = await add_event(
             owner_engine, seeded, duty_id, EVENT_DAY, letter_id=letter_id, letter_doc=letter_doc
@@ -257,6 +271,8 @@ async def test_draft_generated_in_governing_language(
     [request] = backend.extract_requests
     assert isinstance(request, ExtractRequest)
     assert (request.task, request.max_records, request.keys) == ("notice_letter", 1, DRAFT_KEYS)
+    assert request.terminal_key == "body"  # a key-like line never cuts the letter short
+    assert format_dual(EVENT_DAY, "ar") in request.instructions  # the event date, both calendars
     assert "Write the letter in Arabic" in request.instructions
     assert "Never invent contract wording" in request.instructions
     assert "20.2.1" in request.instructions
@@ -294,6 +310,7 @@ async def test_english_option_for_arabic_contract(
     backend = FakeBackend(extract_script={"notice_letter": result(draft_record(s))})
     await run_draft(owner_engine, store, tenant, uuid.UUID(r.json()["id"]), backend)
     assert "Write the letter in English" in backend.extract_requests[0].instructions
+    assert format_dual(EVENT_DAY, "en") in backend.extract_requests[0].instructions
     [draft] = await drafts(client, tenant, s.clock_id)
     assert (draft["language"], draft["body"]) == ("en", EN_BODY)
 
@@ -327,20 +344,98 @@ async def test_uncited_draft_fails_no_source(
         assert latest["body"] is None and latest["subject"] is None
 
 
-async def test_manual_event_has_no_source_to_cite(
+async def test_manual_event_draft_cites_the_clause_only(
     client: httpx.AsyncClient,
     register_tenants: list[uuid.UUID],
     owner_engine: AsyncEngine,
     store: ObjectStore,
 ) -> None:
     tenant = register_tenants[0]
-    s = await running_clock(client, owner_engine, store, tenant, manual=True)
+    s = await running_clock(client, owner_engine, store, tenant, language="ar", manual=True)
+    r = await request_draft(client, tenant, s.clock_id)
+    backend = FakeBackend(
+        extract_script={"notice_letter": result(draft_record(s, event=False, language="ar"))}
+    )
+    await run_draft(owner_engine, store, tenant, uuid.UUID(r.json()["id"]), backend)
+
+    [request] = backend.extract_requests
+    assert [d.document_id for d in request.documents] == [s.gc]  # no letter: clause pages only
+    entered_on = format_dual(datetime.now(RIYADH).date(), "ar")
+    assert f"entered by pu-entry on {entered_on}" in request.instructions
+    assert MANUAL_WHAT in request.instructions
+    assert format_dual(EVENT_DAY, "ar") in request.instructions
+    assert "never add an event fact" in request.instructions
+    assert "project letter pages" not in request.instructions
+    [draft] = await drafts(client, tenant, s.clock_id)
+    assert (draft["status"], draft["error_code"]) == ("ready", None)
+    assert [c["document_id"] for c in draft["citations"]] == [str(s.gc)]
+
+    # The clause citation is still required.
+    for scripted in (result(uncited=1), result(draft_record(s, clause=False, event=False))):
+        r = await request_draft(client, tenant, s.clock_id)
+        backend = FakeBackend(extract_script={"notice_letter": scripted})
+        await run_draft(owner_engine, store, tenant, uuid.UUID(r.json()["id"]), backend)
+        latest = (await drafts(client, tenant, s.clock_id))[0]
+        assert (latest["status"], latest["error_code"]) == ("failed", "no_source")
+
+
+async def test_ai_event_without_letter_citation_has_no_source(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = register_tenants[0]
+    s = await running_clock(client, owner_engine, store, tenant)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update possible_events set citations = jsonb_set(jsonb_set(citations, "
+                "'{0,start_page}', '9'), '{0,end_page}', '9') "
+                "where id = (select event_id from clocks where id = :c)"
+            ),
+            {"c": s.clock_id},
+        )
     r = await request_draft(client, tenant, s.clock_id)
     backend = FakeBackend()
     await run_draft(owner_engine, store, tenant, uuid.UUID(r.json()["id"]), backend)
-    assert backend.extract_requests == []  # no model call without both sources
+    # The cited page is not in the 2-page letter: an AI-read event must have its letter page.
+    assert backend.extract_requests == []
     [draft] = await drafts(client, tenant, s.clock_id)
     assert (draft["status"], draft["error_code"]) == ("failed", "no_source")
+
+
+async def test_fake_backend_default_draft_is_ready(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = register_tenants[0]
+    for manual in (False, True):
+        s = await running_clock(client, owner_engine, store, tenant, manual=manual)
+        r = await request_draft(client, tenant, s.clock_id)
+        await run_draft(owner_engine, store, tenant, uuid.UUID(r.json()["id"]), FakeBackend())
+        [draft] = await drafts(client, tenant, s.clock_id)
+        assert (draft["status"], draft["model"]) == ("ready", "fake"), manual
+        assert len(draft["citations"]) == (1 if manual else 2)
+
+
+async def test_long_reference_dropped_not_failed(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = register_tenants[0]
+    s = await running_clock(client, owner_engine, store, tenant)
+    r = await request_draft(client, tenant, s.clock_id)
+    backend = FakeBackend(
+        extract_script={"notice_letter": result(draft_record(s, reference="R" * 201))}
+    )
+    await run_draft(owner_engine, store, tenant, uuid.UUID(r.json()["id"]), backend)
+    [draft] = await drafts(client, tenant, s.clock_id)
+    assert (draft["status"], draft["reference"], draft["body"]) == ("ready", None, EN_BODY)
 
 
 async def test_edit_creates_new_version(
@@ -363,6 +458,7 @@ async def test_edit_creates_new_version(
     v2 = r.json()
     assert v2["id"] != v1["id"]
     assert (v2["version"], v2["status"], v2["created_by"]) == (2, "ready", "cm-2")
+    assert (v1["model"], v2["model"]) == ("fake-model", None)  # a person wrote v2
     assert v2["body"] == "First paragraph.\n\nSecond paragraph."  # control character dropped
     assert (v2["subject"], v2["addressee"]) == (edit["subject"], edit["addressee"])
     assert (v2["reference"], v2["clause_ref"], v2["citations"]) == (
@@ -406,6 +502,15 @@ async def test_edit_creates_new_version(
 
     r = await client.put(f"/drafts/{uuid.uuid4()}", headers=cm(tenant), json=edit)
     assert r.status_code == 404
+
+    # A withdrawn clock's drafts can't be edited either (the same rule as requesting one).
+    r = await client.post(
+        f"/clocks/{s.clock_id}/withdraw", headers=cm(tenant), json={"reason": "Not needed."}
+    )
+    assert r.status_code == 200, r.text
+    r = await client.put(f"/drafts/{v2['id']}", headers=cm(tenant), json=edit)
+    assert (r.status_code, r.json()["code"]) == (409, "invalid_state")
+    assert len(await drafts(client, tenant, s.clock_id)) == 3
 
 
 async def test_draft_only_for_running_or_sent_clock(

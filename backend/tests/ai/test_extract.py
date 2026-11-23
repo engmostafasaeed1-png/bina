@@ -286,6 +286,20 @@ def test_undeclared_key_line_stays_in_body() -> None:
     }
 
 
+def test_terminal_key_keeps_key_like_lines_in_the_body() -> None:
+    keys = frozenset({"reference", "addressee", "subject", "body"})
+    body = (
+        "We refer to your letter.\n\nSubject: Delay to Level 3\nAddressee: The Engineer\n"
+        "reference: ENG/0456\n\nWe give notice."
+    )
+    text = f"@@record\nsubject: Notice of Claim\nbody: {body}\n@@end"
+    ((fields, _),) = parse_records(text, 1, keys, terminal_key="body")
+    assert fields == {"subject": "Notice of Claim", "body": body}
+    # Without it the usual rule applies: a declared key starts a new field.
+    ((plain, _),) = parse_records(text, 1, keys)
+    assert plain["body"] == "We refer to your letter."
+
+
 def test_first_line_that_is_not_a_key_is_ignored() -> None:
     assert _fields("stray text\nk: v", None) == {"k": "v"}
 
@@ -296,6 +310,15 @@ async def test_extract_passes_keys_to_the_parser(stub: type[_StubClient]) -> Non
     req.keys = frozenset({"body"})
     result = await ClaudeBackend(api_key="k").extract(req)
     assert result.records[0].fields == {"body": "Hi\nSubject: x"}
+
+
+async def test_extract_passes_terminal_key_to_the_parser(stub: type[_StubClient]) -> None:
+    stub.message = _message([_text("@@record\nbody: Hi\nsubject: x\n@@end", [_cit(1, 2)])])
+    req = _request()
+    req.keys = frozenset({"body", "subject"})
+    req.terminal_key = "body"
+    result = await ClaudeBackend(api_key="k").extract(req)
+    assert result.records[0].fields == {"body": "Hi\nsubject: x"}
 
 
 async def test_fake_backend_extract_script() -> None:

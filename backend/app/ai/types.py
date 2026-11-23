@@ -52,6 +52,9 @@ class ExtractRequest:
     max_records: int = 400
     # Lower-case field names the records may contain; None accepts any identifier-like name.
     keys: frozenset[str] | None = None
+    # Once this key starts, every later line of the record belongs to it (a free-text field
+    # written last, such as a letter body); None keeps the usual key detection on every line.
+    terminal_key: str | None = None
 
 
 @dataclass

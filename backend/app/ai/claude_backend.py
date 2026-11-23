@@ -49,18 +49,25 @@ class _Failure:
 
 
 def parse_records(
-    text: str, max_records: int, keys: frozenset[str] | None = None
+    text: str,
+    max_records: int,
+    keys: frozenset[str] | None = None,
+    terminal_key: str | None = None,
 ) -> list[tuple[dict[str, str], tuple[int, int]]]:
     """Split text on @@record ... @@end; return (fields, character span) of the first
     max_records records. Text outside records is ignored. With keys, only those names start a
-    field; without, a name must look like an identifier. Other lines continue the previous value."""
+    field; without, a name must look like an identifier. Other lines continue the previous value.
+    Once ``terminal_key`` starts, every later line of the record belongs to its value, even one
+    that looks like a key."""
     found = list(_RECORD_RE.finditer(text))
     if len(found) > max_records:
         logger.warning("Extraction wrote %d records; keeping the first %d", len(found), max_records)
-    return [(_parse_fields(m.group(1), keys), m.span()) for m in found[:max_records]]
+    return [(_parse_fields(m.group(1), keys, terminal_key), m.span()) for m in found[:max_records]]
 
 
-def _parse_fields(body: str, keys: frozenset[str] | None) -> dict[str, str]:
+def _parse_fields(
+    body: str, keys: frozenset[str] | None, terminal_key: str | None = None
+) -> dict[str, str]:
     fields: dict[str, str] = {}
     key: str | None = None  # key whose value the next continuation line extends
     skipping = False  # the current key repeats an earlier one: its value is dropped
@@ -68,6 +75,10 @@ def _parse_fields(body: str, keys: frozenset[str] | None) -> dict[str, str]:
     for line in body.split("\n"):
         if not line.strip():
             pending_blanks += 1
+            continue
+        if terminal_key is not None and key == terminal_key and not skipping:
+            fields[key] += "\n" * (pending_blanks + 1) + line.strip()
+            pending_blanks = 0
             continue
         name, sep, rest = line.partition(":")
         candidate = name.strip().lower()
@@ -233,7 +244,9 @@ class ClaudeBackend:
 
         records: list[ExtractedRecord] = []
         uncited = 0
-        for fields, (start, end) in parse_records(text, req.max_records, req.keys):
+        for fields, (start, end) in parse_records(
+            text, req.max_records, req.keys, req.terminal_key
+        ):
             citations: list[Citation] = []
             for block_start, block_end, block_citations in spans:
                 if block_start < end and block_end > start:

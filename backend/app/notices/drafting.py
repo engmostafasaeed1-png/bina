@@ -7,8 +7,11 @@ a new transaction) and the shared AI-job failure policy of ``app.worker.ai_jobs`
 
 The model gets only excerpts: the contract pages the duty cites and the letter pages the
 clock's event cites. Its draft must cite both a clause page and an event page, or the draft
-fails with ``no_source``; a clock whose event has no cited letter page fails the same way
-without a model call. The clause reference line is the duty's stored ``clause_ref``.
+fails with ``no_source``; an AI-read event without a cited letter page fails the same way
+without a model call. An event entered by hand has no letter page: its draft needs the clause
+citation only, and the model gets the entered facts, labelled "entered by <user> on <date>",
+as the event's only source. Every edit is checked against the same rule for the clock's
+status (running or sent). The clause reference line is the duty's stored ``clause_ref``.
 
 Every edit is a new version row; old versions stay. Requests, generated drafts, edits and
 downloads are audited without letter text. Model output and draft text never go into
@@ -25,7 +28,7 @@ from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from pypdf import PdfReader, PdfWriter
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.types import Citation, ExtractRequest, ExtractResult, SourceDocument
@@ -239,11 +242,23 @@ async def edit_draft(
     body: str,
 ) -> LetterDraft:
     """Save a person's edit of a ready draft as the next version; the old one is kept."""
-    source, _ = await draft_with_clock(session, draft_id)
-    await _locked_clock(session, source.clock_id)  # serialises versions of this clock
+    clock_id = (
+        await session.execute(select(LetterDraft.clock_id).where(LetterDraft.id == draft_id))
+    ).scalar_one_or_none()
+    if clock_id is None:
+        raise DraftError(404, "not_found", "Draft not found.")
+    clock = await _locked_clock(session, clock_id)  # serialises versions of this clock
+    if clock.status not in DRAFTABLE:
+        raise DraftError(
+            409, "invalid_state", f"A letter can't be edited for a {clock.status} clock."
+        )
+    # The status check reads the locked row, not an earlier snapshot.
     source = (
         await session.execute(
-            select(LetterDraft).where(LetterDraft.id == draft_id).with_for_update()
+            select(LetterDraft)
+            .where(LetterDraft.id == draft_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one()
     status, _ = await effective_status(session, source)
@@ -267,7 +282,7 @@ async def edit_draft(
         clause_ref=source.clause_ref,
         clause_title=source.clause_title,
         citations=source.citations,
-        model=source.model,
+        model=None,  # written by a person, not a model
         created_by=user.user_id,
         **values,
     )
@@ -307,6 +322,7 @@ class _Source:
 @dataclass
 class _Loaded:
     language: str
+    manual: bool  # the event was entered by hand: no letter pages, its facts are the source
     duty: dict[str, str | None]
     event: dict[str, str | None]
     clock: dict[str, str]
@@ -382,6 +398,31 @@ async def _sources(
     return sources
 
 
+def required_roles(manual: bool) -> frozenset[str]:
+    """The excerpt roles a draft must cite: the clause, and the letter unless the event was
+    entered by hand (it has no letter page; its entered facts are the source)."""
+    return frozenset({"clause"}) if manual else frozenset({"clause", "event"})
+
+
+async def _entered_by(
+    session: AsyncSession, tenant_id: uuid.UUID, event: PossibleEvent, language: str
+) -> str:
+    """ "entered by <user> on <date>" for a hand-entered event, from its audit row."""
+    row = (
+        await session.execute(
+            text(
+                "select actor_id, at from audit_events where target_type = 'event' "
+                "and target_id = :id and action = 'event.created' order by id limit 1"
+            ),
+            {"id": str(event.id)},
+        )
+    ).one_or_none()
+    who = row.actor_id if row is not None else event.decided_by or "a contracts manager"
+    at = row.at if row is not None else event.created_at
+    tz, _ = await get_work_settings(session, tenant_id)
+    return f"entered by {who} on {_dual(at.astimezone(tz).date(), language)}"
+
+
 async def _load(job: ClaimedJob) -> _Loaded | None:
     async with tenant_session(job.tenant_id) as session:
         draft = (
@@ -401,18 +442,28 @@ async def _load(job: ClaimedJob) -> _Loaded | None:
             await session.execute(select(NoticeDuty).where(NoticeDuty.id == clock.duty_id))
         ).scalar_one()
         event = await _event_of(session, clock)
+        manual = event is not None and event.source == "manual"
         sources = await _sources(
             session,
             _cited_pages(duty.citations),
-            _cited_pages(event.citations) if event is not None else {},
+            _cited_pages(event.citations) if event is not None and not manual else {},
         )
-        if event is None or {s.role for s in sources} != {"clause", "event"}:
+        if event is None or not required_roles(manual) <= {s.role for s in sources}:
             draft.status, draft.error_code = "failed", NO_SOURCE
             logger.info("Draft %s failed: %s", draft.id, NO_SOURCE)
             return None
         lang = draft.language
+        event_facts: dict[str, str | None] = {
+            "kind": event.kind,
+            "what": event.what,
+            "event_date": _dual(event.event_date, lang),
+            "event_date_as_written": event.event_date_text,
+        }
+        if manual:
+            event_facts["source"] = await _entered_by(session, job.tenant_id, event, lang)
         return _Loaded(
             language=lang,
+            manual=manual,
             duty={
                 "clause_ref": duty.clause_ref,
                 "title": duty.title,
@@ -424,12 +475,7 @@ async def _load(job: ClaimedJob) -> _Loaded | None:
                 "to_party": duty.to_party,
                 "consequence": duty.consequence,
             },
-            event={
-                "kind": event.kind,
-                "what": event.what,
-                "event_date": _dual(event.event_date, lang),
-                "event_date_as_written": event.event_date_text,
-            },
+            event=event_facts,
             clock={
                 "start_date": _dual(clock.start_date, lang) or "",
                 "start_reason": clock.start_reason,
@@ -488,9 +534,11 @@ async def _call_model(
             loaded.event,
             loaded.clock,
             [(_excerpt_title(e), roles[e.source.role]) for e in excerpts],
+            manual=loaded.manual,
         ),
         max_records=1,
         keys=DRAFT_KEYS,
+        terminal_key="body",  # a key-like line inside the letter never cuts it short
     )
     try:
         return await asyncio.wait_for(ctx.backend.extract(request), timeout=MODEL_TIMEOUT_SECONDS)
@@ -528,8 +576,11 @@ _FIELD_LIMITS = {
 
 def _fields(fields: dict[str, str]) -> dict[str, str | None] | None:
     """The draft's text fields, cleaned; ``None`` when subject or body is missing or a field
-    is too long."""
+    is too long. An over-long reference is optional, so it is dropped instead."""
     values = {key: clean_text(fields.get(key)) for key in _FIELD_LIMITS}
+    if len(values["reference"]) > REFERENCE_MAX:
+        logger.info("Draft reference over %d characters dropped", REFERENCE_MAX)
+        values["reference"] = ""
     if not values["subject"] or not values["body"]:
         return None
     if any(len(values[key]) > limit for key, limit in _FIELD_LIMITS.items()):
@@ -550,7 +601,9 @@ async def _fail(job: ClaimedJob, code: str) -> None:
             logger.info("Draft %s failed: %s", draft.id, code)
 
 
-async def _store(job: ClaimedJob, excerpts: list[_Excerpt], result: ExtractResult) -> None:
+async def _store(
+    job: ClaimedJob, loaded: _Loaded, excerpts: list[_Excerpt], result: ExtractResult
+) -> None:
     async with tenant_session(job.tenant_id) as session:
         draft = (
             await session.execute(
@@ -573,8 +626,8 @@ async def _store(job: ClaimedJob, excerpts: list[_Excerpt], result: ExtractResul
             record = result.records[0]
             mapped = [m for m in (_mapped(c, excerpts) for c in record.citations) if m]
             fields = _fields(record.fields)
-            if {role for role, _ in mapped} != {"clause", "event"}:
-                code = NO_SOURCE  # the draft must cite both the clause and the event
+            if not required_roles(loaded.manual) <= {role for role, _ in mapped}:
+                code = NO_SOURCE  # the clause, and the letter unless the event was hand-entered
             elif fields is None:
                 code = INVALID_OUTPUT
         if code is not None or fields is None:
@@ -626,11 +679,11 @@ async def _draft(job: ClaimedJob, ctx: "WorkerContext") -> None:
     if loaded is None:
         return
     excerpts = await _excerpts(ctx, loaded)
-    if {e.source.role for e in excerpts} != {"clause", "event"}:
+    if not required_roles(loaded.manual) <= {e.source.role for e in excerpts}:
         await _fail(job, NO_SOURCE)  # the cited pages are not in the stored files
         return
     result = await _call_model(ctx, loaded, excerpts)
-    await _store(job, excerpts, result)
+    await _store(job, loaded, excerpts, result)
 
 
 # --- Download -------------------------------------------------------------------------------
