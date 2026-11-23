@@ -8,3 +8,5 @@ node_modules/
 .pytest_cache/
 .ruff_cache/
 *.pyc
+# Visual-check artefacts of the draft-letter tests
+backend/tests/notices/out/

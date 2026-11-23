@@ -189,3 +189,80 @@ def letter_instructions(duties: list[tuple[str, str, str, str | None, str | None
     """
     parts = [LETTER_INSTRUCTIONS, "Confirmed notice duties of the contract:", _duty_lines(duties)]
     return "\n\n".join(parts) + "\n"
+
+
+# --- Notice letter drafting (``task="notice_letter"``) ---
+
+# ``body`` comes last: its lines run on until @@end.
+DRAFT_KEY_ORDER = ("reference", "addressee", "subject", "body")
+DRAFT_KEYS = frozenset(DRAFT_KEY_ORDER)
+
+_LANGUAGE_NAMES = {"ar": "Arabic", "en": "English"}
+
+DRAFT_INSTRUCTIONS = """\
+You are a construction contracts manager working for the main contractor. Draft the \
+contractor's notice letter for the notice duty and the event described below. A person will \
+check and edit the draft and send it outside this system; it is never sent by you.
+
+The documents provided are excerpts: first the contract clause pages that create the duty, \
+then the pages of the project letter that show the event.
+
+Rules:
+- Never invent contract wording. Quote or refer only to the clause and event sources \
+provided, and quote clause words exactly as the contract writes them (in its own language, in \
+quotation marks). Do not state any other clause, fact, date or amount.
+- Cite the clause pages for what the letter says about the clause, and cite the letter pages \
+for what it says about the event. A draft without both citations is not usable.
+- Do not quantify money or time beyond what the sources state. Reserve the contractor's \
+rights in general terms instead.
+- Write a clear, formal letter: say what happened and when, which clause the notice is given \
+under, and that this letter is that notice.
+- Do not write the reference, date, addressee, subject or clause reference line into the body; \
+they are laid out separately. Do not add a signature block.
+- Keep clause numbers, defined terms and party names exactly as the sources write them.
+
+Write the draft as one record in exactly this format, one key per line, with body last:
+
+@@record
+reference: the reference number of the project letter the notice concerns, exactly as that \
+letter writes it; leave empty if it shows none
+addressee: who the letter goes to (role, then organisation), one per line
+subject: a short subject line
+body: the letter text in plain paragraphs separated by blank lines; no line of the body may \
+start with "reference:", "addressee:", "subject:" or "body:"
+@@end
+
+Write nothing outside the record.
+"""
+
+
+def draft_instructions(
+    language: str,
+    duty: dict[str, str | None],
+    event: dict[str, str | None],
+    clock: dict[str, str],
+    documents: list[tuple[str, str]],
+) -> str:
+    """The full system prompt for drafting a notice letter in ``language`` ("ar" or "en").
+
+    ``duty``, ``event`` and ``clock`` are labelled facts (a ``None`` value is left out);
+    ``documents`` are (title, role) pairs in the order the excerpts are sent.
+    """
+
+    def facts(values: dict[str, str | None] | dict[str, str]) -> str:
+        return "\n".join(f"- {key}: {value}" for key, value in values.items() if value)
+
+    name = _LANGUAGE_NAMES[language]
+    parts = [
+        DRAFT_INSTRUCTIONS,
+        f"Write the letter in {name}: the addressee, subject and body all in {name}.",
+        "Notice duty (from the contract's confirmed register):",
+        facts(duty),
+        "Event (confirmed by the contracts manager):",
+        facts(event),
+        "Deadline:",
+        facts(clock),
+        "Documents, in the order provided:",
+        _document_lines(documents),
+    ]
+    return "\n\n".join(parts) + "\n"

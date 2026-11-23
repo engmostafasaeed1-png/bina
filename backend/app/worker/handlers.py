@@ -12,6 +12,7 @@ from app.ai.gateway import ModelBackend
 from app.directory import Directory
 from app.documents.storage import ObjectStore
 from app.mail import Mailer
+from app.notices.drafting import draft_letter
 from app.notices.letters import read_letter
 from app.notices.register import extract_register
 from app.worker.queue import ClaimedJob, JobKind
@@ -33,4 +34,5 @@ Handler = Callable[[ClaimedJob, WorkerContext], Awaitable[None]]
 HANDLERS: dict[JobKind, Handler] = {
     "extract_register": extract_register,
     "read_letter": read_letter,
+    "draft_letter": draft_letter,
 }

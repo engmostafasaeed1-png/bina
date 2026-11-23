@@ -1,6 +1,7 @@
 """Notices API: the register (extract, read, confirm or reject duties), letters (upload,
-read, manual events, dismiss, export dismissals) and deadline clocks (confirm an event,
-edit, mark sent, follow on, withdraw, reopen; the Deadlines list)."""
+read, manual events, dismiss, export dismissals), deadline clocks (confirm an event,
+edit, mark sent, follow on, withdraw, reopen; the Deadlines list) and letter drafts (request,
+list versions, edit, download as Word)."""
 
 import csv
 import io
@@ -8,6 +9,7 @@ import uuid
 from dataclasses import asdict
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
@@ -23,10 +25,10 @@ from app.documents.intake import MAX_BYTES, IntakeCode, IntakeError, discard_obj
 from app.documents.models import Document
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
-from app.notices import clocks, letters
+from app.notices import clocks, drafting, letters
 from app.notices.calendar import MonthCalendar, Period, PeriodUnit, format_dual
 from app.notices.checklists import Checklist, checklist_for_form
-from app.notices.models import Clock, NoticeDuty, PossibleEvent, Register
+from app.notices.models import Clock, LetterDraft, NoticeDuty, PossibleEvent, Register
 from app.notices.register import (
     ContractNotFoundError,
     NoDocumentsError,
@@ -38,7 +40,7 @@ from app.notices.register import (
 )
 from app.projects.models import Contract, Letter
 from app.roles import CAN_DECIDE, CAN_READ, CAN_UPLOAD, require_roles
-from app.tenants.settings import get_work_settings
+from app.tenants.settings import LETTERHEAD_CONTENT_TYPE, get_work_settings
 
 router = APIRouter(tags=["notices"])
 
@@ -1034,6 +1036,154 @@ async def list_deadlines(
             DeadlineView.model_validate(_deadline_data(clock, duty, on))
             for clock, duty in await clocks.open_clocks(session)
         ]
+
+
+# --- Letter drafts -------------------------------------------------------------------------
+
+
+def _draft_error(exc: drafting.DraftError) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code, content={"detail": exc.message, "code": exc.code}
+    )
+
+
+class DraftRequestIn(BaseModel):
+    language: Literal["ar", "en"] | None = None  # default: the contract's governing language
+
+
+class DraftEditIn(BaseModel):
+    """A person's edit: plain text; the body splits into paragraphs on blank lines."""
+
+    addressee: str = Field(max_length=drafting.ADDRESSEE_MAX)
+    subject: str = Field(max_length=drafting.SUBJECT_MAX)
+    body: str = Field(max_length=drafting.BODY_MAX)
+
+    @field_validator("addressee", "subject", "body")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not drafting.clean_text(value):
+            raise ValueError("This can't be empty.")
+        return value
+
+
+class DraftView(BaseModel):
+    id: uuid.UUID
+    clock_id: uuid.UUID
+    language: Literal["ar", "en"]
+    version: int
+    status: Literal["generating", "ready", "failed"]
+    error_code: str | None
+    reference: str | None
+    addressee: str | None
+    subject: str | None
+    body: str | None
+    clause_ref: str  # from the duty, never from the model
+    clause_title: str
+    citations: list[CitationView]
+    model: str | None
+    created_by: str
+    created_at: datetime
+    sent: bool  # the clock is marked sent; until then the Word file says "Draft — not sent"
+
+
+async def _draft_view(session: AsyncSession, draft: LetterDraft, clock: Clock) -> DraftView:
+    status, error_code = await drafting.effective_status(session, draft)
+    data: dict[str, Any] = {
+        column: getattr(draft, column)
+        for column in (
+            "id",
+            "clock_id",
+            "language",
+            "version",
+            "reference",
+            "addressee",
+            "subject",
+            "body",
+            "clause_ref",
+            "clause_title",
+            "citations",
+            "model",
+            "created_by",
+            "created_at",
+        )
+    }
+    data.update(status=status, error_code=error_code, sent=clock.status == "sent")
+    return DraftView.model_validate(data)
+
+
+@router.post("/clocks/{clock_id}/drafts", status_code=202, response_model=DraftView)
+async def request_draft(
+    clock_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+    body: DraftRequestIn | None = None,
+) -> DraftView | JSONResponse:
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            language = body.language if body is not None else None
+            draft = await drafting.request_draft(session, user, clock_id, language)
+            _, clock = await drafting.draft_with_clock(session, draft.id)
+            return await _draft_view(session, draft, clock)
+    except drafting.DraftError as exc:
+        return _draft_error(exc)
+
+
+@router.get("/clocks/{clock_id}/drafts", response_model=list[DraftView])
+async def list_drafts(
+    clock_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))]
+) -> list[DraftView] | JSONResponse:
+    """Every draft version of the clock, newest first (old versions are the edit trail)."""
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            clock, found = await drafting.drafts_of(session, clock_id)
+            return [await _draft_view(session, d, clock) for d in found]
+    except drafting.DraftError as exc:
+        return _draft_error(exc)
+
+
+@router.put("/drafts/{draft_id}", response_model=DraftView)
+async def edit_draft(
+    draft_id: uuid.UUID,
+    body: DraftEditIn,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+) -> DraftView | JSONResponse:
+    """Save an edit of a ready draft as a new version; the edited version is kept."""
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            draft = await drafting.edit_draft(
+                session,
+                user,
+                draft_id,
+                addressee=body.addressee,
+                subject=body.subject,
+                body=body.body,
+            )
+            _, clock = await drafting.draft_with_clock(session, draft.id)
+            return await _draft_view(session, draft, clock)
+    except drafting.DraftError as exc:
+        return _draft_error(exc)
+
+
+@router.get("/drafts/{draft_id}.docx", response_model=None)
+async def download_draft(
+    draft_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+    store: Annotated[ObjectStore, Depends(get_object_store)],
+) -> Response:
+    """The draft as a Word file. Bina never sends it."""
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            found = await drafting.download(session, store, user, draft_id)
+    except drafting.DraftError as exc:
+        return _draft_error(exc)
+    disposition = (
+        f'attachment; filename="{found.filename}"; '
+        f"filename*=UTF-8''{quote(found.filename_unicode, safe='')}"
+    )
+    return Response(
+        content=found.content,
+        media_type=LETTERHEAD_CONTENT_TYPE,
+        headers={"Content-Disposition": disposition},
+    )
 
 
 router.include_router(upload_router)
