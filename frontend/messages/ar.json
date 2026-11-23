@@ -51,8 +51,10 @@
     "back": "كل العقود",
     "openExisting": "افتح المستند الموجود",
     "errors": {
-      "generic": "حدث خطأ. حاول مرة أخرى."
-    }
+      "generic": "حدث خطأ. حاول مرة أخرى.",
+      "sessionExpired": "انتهت جلستك. سجّل الدخول مرة أخرى."
+    },
+    "untitled": "مستند"
   },
   "auth": {
     "signingIn": "جارٍ تسجيل الدخول"
@@ -67,6 +69,7 @@
     "sources": "المصادر",
     "page": "ص {page}",
     "pages": "ص {start}–{end}",
-    "citedTextFrom": "النص المقتبس، {title}"
+    "citedTextFrom": "النص المقتبس، {title}",
+    "noAnswer": "لا توجد في المستند فقرة تجيب عن هذا السؤال."
   }
 }

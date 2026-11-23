@@ -7,6 +7,8 @@ import { AskPanel } from "@/components/documents/AskPanel";
 import { CitationList } from "@/components/documents/CitationList";
 import { DocumentList } from "@/components/documents/DocumentList";
 import { UploadButton } from "@/components/documents/UploadButton";
+import DocumentsPage from "@/app/[locale]/(portal)/documents/page";
+import { getAccessToken, signIn } from "@/lib/auth";
 import { api, ApiError, type Citation, type QuestionView } from "@/lib/api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
@@ -18,7 +20,10 @@ vi.mock("@/i18n/navigation", () => ({
     </a>
   ),
 }));
-vi.mock("@/lib/auth", () => ({ getAccessToken: vi.fn(async () => "test-token") }));
+vi.mock("@/lib/auth", () => ({
+  getAccessToken: vi.fn(async () => "test-token"),
+  signIn: vi.fn(async () => {}),
+}));
 
 function wrap(ui: React.ReactElement, locale: "en" | "ar" = "en") {
   return render(
@@ -265,5 +270,125 @@ describe("upload button", () => {
     fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [file] } });
     await waitFor(() => expect(onUploaded).toHaveBeenCalledWith(doc));
     expect(upload).toHaveBeenCalledWith(file, "plan", "contract");
+  });
+});
+
+describe("expired session", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(signIn).mockClear();
+    window.history.pushState({}, "", "/");
+  });
+
+  it("a 401 starts sign-in with the locale and path, and shows the localised message", async () => {
+    window.history.pushState({}, "", "/ar/documents/abc");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response(JSON.stringify({ detail: "Not authenticated" }), { status: 401 }),
+      ),
+    );
+    const user = userEvent.setup();
+    wrap(<AskPanel documentId="abc" />, "ar");
+    await user.type(screen.getByRole("textbox"), "س");
+    await user.click(screen.getByRole("button", { name: ar.ask.submit }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ar.documents.errors.sessionExpired);
+    expect(alert).not.toHaveTextContent("Not authenticated");
+    expect(signIn).toHaveBeenCalledWith({ locale: "ar", returnTo: "/documents/abc" });
+  });
+
+  it("no usable session (token lookup fails) shows the same message", async () => {
+    vi.mocked(getAccessToken).mockRejectedValueOnce(new Error("Not signed in"));
+    const err = await api.listDocuments().catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    wrap(<AskPanel documentId="abc" />);
+    vi.spyOn(api, "ask").mockRejectedValue(err);
+    await userEvent.setup().type(screen.getByRole("textbox"), "Q");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your session expired. Sign in again.",
+    );
+  });
+});
+
+describe("documents page", () => {
+  const empty = "Upload your first contract";
+
+  it.each([
+    ["401", new ApiError(401, null, "session_expired")],
+    ["500", new ApiError(500, null)],
+  ])("shows an alert, not the empty state, when the list fails (%s)", async (_n, error) => {
+    vi.spyOn(api, "listDocuments").mockRejectedValue(error);
+    wrap(<DocumentsPage />);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText(empty)).not.toBeInTheDocument();
+  });
+
+  it("shows the empty state for an empty list", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([]);
+    wrap(<DocumentsPage />);
+    expect(await screen.findByText(empty)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("notice fallbacks and markup", () => {
+  async function askWith(v: QuestionView) {
+    vi.spyOn(api, "ask").mockResolvedValue(v);
+    const user = userEvent.setup();
+    wrap(<AskPanel documentId="d1" />);
+    await user.type(screen.getByRole("textbox"), "Q");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+  }
+
+  it.each(["refused", "error", "no_source"] as const)(
+    "%s with a null message is never empty",
+    async (status) => {
+      await askWith(view({ status, message: null }));
+      const notice = await screen.findByTestId("notice");
+      expect(notice.textContent?.trim()).not.toBe("");
+    },
+  );
+
+  it("an answered response with no parts is a notice, not an empty answer", async () => {
+    await askWith(view({ status: "answered", parts: [] }));
+    expect(await screen.findByTestId("notice")).toHaveTextContent(en.ask.noAnswer);
+    expect(screen.queryByTestId("answer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Answer" })).not.toBeInTheDocument();
+  });
+
+  it("error alerts have dir auto", async () => {
+    vi.spyOn(api, "ask").mockRejectedValue(new ApiError(404, "Document not found."));
+    const user = userEvent.setup();
+    wrap(<AskPanel documentId="d1" />);
+    await user.type(screen.getByRole("textbox"), "Q");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByRole("alert")).toHaveAttribute("dir", "auto");
+  });
+
+  it("aria-controls only points at the region while expanded", async () => {
+    const user = userEvent.setup();
+    wrap(<CitationList citations={[cite()]} />);
+    const chip = screen.getByRole("button", { name: /p\. 2/ });
+    expect(chip).not.toHaveAttribute("aria-controls");
+    await user.click(chip);
+    const id = chip.getAttribute("aria-controls")!;
+    expect(document.getElementById(id)).not.toBeNull();
+  });
+
+  it("uses the localised fallback title for a nameless file", async () => {
+    const upload = vi.spyOn(api, "uploadDocument").mockResolvedValue({
+      id: "1",
+      title: "x",
+      kind: "contract",
+      page_count: 1,
+      has_text_layer: true,
+    });
+    wrap(<UploadButton onUploaded={() => {}} />, "ar");
+    const file = new File(["x"], ".pdf", { type: "application/pdf" });
+    fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [file] } });
+    await waitFor(() => expect(upload).toHaveBeenCalled());
+    expect(upload.mock.calls[0][1]).toBe(ar.documents.untitled);
   });
 });

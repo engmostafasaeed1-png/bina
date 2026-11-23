@@ -32,7 +32,7 @@ export function CitationList({ citations, startNumber = 1 }: Props) {
             <button
               type="button"
               aria-expanded={open === i}
-              aria-controls={`${baseId}-${i}`}
+              aria-controls={open === i ? `${baseId}-${i}` : undefined}
               onClick={() => setOpen(open === i ? null : i)}
               className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1 text-sm text-text hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel aria-expanded:border-ink aria-expanded:bg-concrete"
             >

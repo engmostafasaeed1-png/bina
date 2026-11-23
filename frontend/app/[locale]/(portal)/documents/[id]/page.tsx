@@ -6,11 +6,13 @@ import { use, useEffect, useState } from "react";
 import { AskPanel } from "@/components/documents/AskPanel";
 import { ScannedTag } from "@/components/documents/DocumentList";
 import { Link } from "@/i18n/navigation";
-import { api, errorText, type DocumentView } from "@/lib/api";
+import { useErrorText } from "@/components/documents/useErrorText";
+import { api, type DocumentView } from "@/lib/api";
 
 export default function DocumentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const t = useTranslations("documents");
+  const toText = useErrorText();
   const [doc, setDoc] = useState<DocumentView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -19,11 +21,11 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
     api
       .getDocument(id)
       .then((d) => !cancelled && setDoc(d))
-      .catch((err) => !cancelled && setError(errorText(err, t("errors.generic"))));
+      .catch((err) => !cancelled && setError(toText(err)));
     return () => {
       cancelled = true;
     };
-  }, [id, t]);
+  }, [id, toText]);
 
   return (
     <section className="max-w-3xl space-y-6">
@@ -31,7 +33,7 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
         {t("back")}
       </Link>
       {error && (
-        <p role="alert" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
+        <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
           {error}
         </p>
       )}

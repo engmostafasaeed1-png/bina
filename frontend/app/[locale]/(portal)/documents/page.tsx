@@ -5,10 +5,12 @@ import { useCallback, useEffect, useState } from "react";
 
 import { DocumentList } from "@/components/documents/DocumentList";
 import { UploadButton } from "@/components/documents/UploadButton";
-import { api, errorText, type DocumentView } from "@/lib/api";
+import { useErrorText } from "@/components/documents/useErrorText";
+import { api, type DocumentView } from "@/lib/api";
 
 export default function DocumentsPage() {
   const t = useTranslations("documents");
+  const toText = useErrorText();
   const [documents, setDocuments] = useState<DocumentView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -17,9 +19,9 @@ export default function DocumentsPage() {
       setDocuments(await api.listDocuments());
       setError(null);
     } catch (err) {
-      setError(errorText(err, t("errors.generic")));
+      setError(toText(err));
     }
-  }, [t]);
+  }, [toText]);
 
   useEffect(() => {
     void load();
@@ -32,7 +34,7 @@ export default function DocumentsPage() {
         <UploadButton onUploaded={() => void load()} />
       </div>
       {error && (
-        <p role="alert" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
+        <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
           {error}
         </p>
       )}

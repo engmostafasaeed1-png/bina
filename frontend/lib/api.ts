@@ -1,4 +1,4 @@
-import { getAccessToken } from "@/lib/auth";
+import { getAccessToken, signIn } from "@/lib/auth";
 
 export type DocumentKind = "contract" | "tender" | "correspondence" | "other";
 
@@ -47,10 +47,28 @@ export class ApiError extends Error {
   }
 }
 
+export const SESSION_EXPIRED = "session_expired";
+
+/** Starts sign-in again, returning to the current page in the current locale. */
+function restartSignIn(): void {
+  const [, locale = "en", ...rest] = window.location.pathname.split("/");
+  void signIn({ locale, returnTo: "/" + rest.join("/") }).catch(() => {});
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${await getAccessToken()}`);
+  let token: string;
+  try {
+    token = await getAccessToken(); // starts sign-in itself when there is no valid session
+  } catch {
+    throw new ApiError(401, null, SESSION_EXPIRED);
+  }
+  headers.set("Authorization", `Bearer ${token}`);
   const res = await fetch(`/api${path}`, { ...init, headers });
+  if (res.status === 401) {
+    restartSignIn();
+    throw new ApiError(401, null, SESSION_EXPIRED); // never show the backend text
+  }
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => null);
     const b = (body ?? {}) as { detail?: unknown; code?: unknown; id?: unknown };
@@ -87,7 +105,14 @@ export const api = {
   },
 };
 
-/** The sentence to show for a failed call: the backend's own, else the caller's generic one. */
-export function errorText(error: unknown, generic: string): string {
-  return error instanceof ApiError && error.detail ? error.detail : generic;
+/** The sentence to show for a failed call: the backend sentence, else a localised one. */
+export function errorText(
+  error: unknown,
+  messages: { generic: string; sessionExpired: string },
+): string {
+  if (error instanceof ApiError) {
+    if (error.code === SESSION_EXPIRED) return messages.sessionExpired;
+    if (error.detail) return error.detail;
+  }
+  return messages.generic;
 }

@@ -3,9 +3,10 @@
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
-import { api, errorText, type QuestionView } from "@/lib/api";
+import { api, type QuestionView } from "@/lib/api";
 
 import { CitationList } from "./CitationList";
+import { useErrorText } from "./useErrorText";
 
 const MAX_QUESTION = 2000;
 
@@ -19,7 +20,7 @@ const NOTICE_TONE: Record<string, string> = {
 
 export function AskPanel({ documentId }: { documentId: string }) {
   const t = useTranslations("ask");
-  const tDocs = useTranslations("documents");
+  const toText = useErrorText();
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,7 +37,7 @@ export function AskPanel({ documentId }: { documentId: string }) {
     try {
       setResult({ question: trimmed, view: await api.ask(documentId, trimmed) });
     } catch (err) {
-      setError(errorText(err, tDocs("errors.generic")));
+      setError(toText(err));
     } finally {
       setPending(false);
     }
@@ -76,6 +77,7 @@ export function AskPanel({ documentId }: { documentId: string }) {
       {error && (
         <div
           role="alert"
+          dir="auto"
           data-testid="notice"
           className="rounded-sm border-s-4 border-s-urgent bg-surface p-4"
         >
@@ -90,16 +92,20 @@ export function AskPanel({ documentId }: { documentId: string }) {
 
 function ResultView({ result }: { result: Result }) {
   const t = useTranslations("ask");
+  const tErrors = useTranslations("documents.errors");
   const { view } = result;
 
-  if (view.status !== "answered") {
+  // An answer with no parts has nothing to show, so it is treated as "no source".
+  const status = view.status === "answered" && view.parts.length === 0 ? "no_source" : view.status;
+  if (status !== "answered") {
+    const fallback = status === "no_source" ? t("noAnswer") : tErrors("generic");
     return (
       <div
-        role={view.status === "error" ? "alert" : "status"}
+        role={status === "error" ? "alert" : "status"}
         data-testid="notice"
-        className={`rounded-sm border-s-4 bg-surface p-4 ${NOTICE_TONE[view.status] ?? "border-s-steel"}`}
+        className={`rounded-sm border-s-4 bg-surface p-4 ${NOTICE_TONE[status] ?? "border-s-steel"}`}
       >
-        <p dir="auto">{view.message}</p>
+        <p dir="auto">{view.message || fallback}</p>
       </div>
     );
   }

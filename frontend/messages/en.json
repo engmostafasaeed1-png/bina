@@ -51,8 +51,10 @@
     "back": "All contracts",
     "openExisting": "Open the existing document",
     "errors": {
-      "generic": "Something went wrong. Try again."
-    }
+      "generic": "Something went wrong. Try again.",
+      "sessionExpired": "Your session expired. Sign in again."
+    },
+    "untitled": "Document"
   },
   "auth": {
     "signingIn": "Signing in"
@@ -67,6 +69,7 @@
     "sources": "Sources",
     "page": "p. {page}",
     "pages": "pp. {start}–{end}",
-    "citedTextFrom": "Cited text, {title}"
+    "citedTextFrom": "Cited text, {title}",
+    "noAnswer": "The document has no passage that answers this."
   }
 }

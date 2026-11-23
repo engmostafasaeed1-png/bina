@@ -4,18 +4,21 @@ import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 
 import { Link } from "@/i18n/navigation";
-import { api, ApiError, errorText, type DocumentSummary } from "@/lib/api";
+import { api, ApiError, type DocumentSummary } from "@/lib/api";
+
+import { useErrorText } from "./useErrorText";
 
 const MAX_TITLE = 200;
 
 /** The title is the file name without its extension. */
-function titleFor(name: string): string {
-  const base = name.replace(/\.pdf$/i, "").trim() || name.trim() || "Document";
+function titleFor(name: string, fallback: string): string {
+  const base = name.replace(/\.pdf$/i, "").trim() || fallback;
   return base.slice(0, MAX_TITLE);
 }
 
 export function UploadButton({ onUploaded }: { onUploaded: (doc: DocumentSummary) => void }) {
   const t = useTranslations("documents");
+  const toText = useErrorText();
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; existingId?: string } | null>(null);
@@ -28,10 +31,10 @@ export function UploadButton({ onUploaded }: { onUploaded: (doc: DocumentSummary
     setBusy(true);
     setError(null);
     try {
-      onUploaded(await api.uploadDocument(file, titleFor(file.name), "contract"));
+      onUploaded(await api.uploadDocument(file, titleFor(file.name, t("untitled")), "contract"));
     } catch (err) {
       setError({
-        text: errorText(err, t("errors.generic")),
+        text: toText(err),
         existingId:
           err instanceof ApiError && err.code === "duplicate" ? err.existingId : undefined,
       });
@@ -60,7 +63,11 @@ export function UploadButton({ onUploaded }: { onUploaded: (doc: DocumentSummary
         {busy ? t("uploading") : t("upload")}
       </button>
       {error && (
-        <p role="alert" className="max-w-sm rounded-sm border-s-4 border-s-urgent bg-surface p-3">
+        <p
+          role="alert"
+          dir="auto"
+          className="max-w-sm rounded-sm border-s-4 border-s-urgent bg-surface p-3"
+        >
           {error.text}
           {error.existingId && (
             <>
