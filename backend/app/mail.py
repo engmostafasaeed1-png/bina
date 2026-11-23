@@ -16,6 +16,18 @@ from app.config import Settings
 SMTP_TIMEOUT_SECONDS = 30.0
 
 
+def may_have_been_delivered(exc: BaseException) -> bool:
+    """Whether a failed send may still have reached the recipients.
+
+    A refused connection or a server's refusal means it did not. A timeout or a dropped
+    connection after the session started may have come after the server accepted the
+    message, so it is treated as possibly delivered.
+    """
+    if isinstance(exc, aiosmtplib.SMTPConnectError | ConnectionRefusedError):
+        return False
+    return isinstance(exc, TimeoutError | aiosmtplib.SMTPServerDisconnected)
+
+
 class Mailer(Protocol):
     async def send(self, to: list[str], subject: str, text: str, html: str) -> None: ...
 

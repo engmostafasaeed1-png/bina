@@ -15,10 +15,17 @@ worker's lease token) of up to ``max_rows`` steps that are ``pending`` and due, 
 with an expired lease, and leases them for 10 minutes. A reclaimed expired lease is marked
 "resent after interruption": the worker that held it may have sent the email before it died,
 and a duplicate beats a missed reminder. An expired lease on the 5th attempt is not tried a
-6th time: it is marked ``failed`` with a reason, so the step is never silently dropped.
+6th time: it is marked ``failed`` with a reason, so the step is never silently dropped. That
+sweep skips locked rows too, so it never waits for (or overwrites) a send in progress.
+
+``reminder_steps.maybe_delivered`` records, for good, that an earlier attempt may have reached
+the recipients (a reclaimed lease, or a send that timed out or was cut off after it started).
+It survives a later failure, cancellation or success, and the step's reason says so.
 """
 
 from collections.abc import Sequence
+
+import sqlalchemy as sa
 
 from alembic import op
 
@@ -37,15 +44,19 @@ as $$
 #variable_conflict use_column
 begin
   update reminder_steps as dead
-     set status = 'failed', lease_until = null,
-         reason = 'interrupted on the last attempt; it may not have been sent'
-   where dead.status = 'sending' and dead.lease_until < now() and dead.attempts >= 5;
+     set status = 'failed', lease_until = null, maybe_delivered = true,
+         reason = 'interrupted on the last attempt; it may or may not have been sent'
+   where dead.id in (
+           select d.id from reminder_steps as d
+            where d.status = 'sending' and d.lease_until < now() and d.attempts >= 5
+            for update skip locked);
 
   return query
   update reminder_steps as r
      set status = 'sending',
          lease_until = now() + interval '10 minutes',
          attempts = r.attempts + 1,
+         maybe_delivered = r.maybe_delivered or r.status = 'sending',
          reason = case when r.status = 'sending' then 'resent after interruption'
                        else r.reason end
    where r.id in (
@@ -62,6 +73,10 @@ $$
 
 
 def upgrade() -> None:
+    op.add_column(
+        "reminder_steps",
+        sa.Column("maybe_delivered", sa.Boolean(), nullable=False, server_default=sa.false()),
+    )
     op.execute("grant select, update on reminder_steps to bina_queue")
     op.execute(
         "create policy reminder_claim on reminder_steps for all to bina_queue "
@@ -77,3 +92,4 @@ def downgrade() -> None:
     op.execute("drop function claim_due_reminders(int)")
     op.execute("drop policy reminder_claim on reminder_steps")
     op.execute("revoke select, update on reminder_steps from bina_queue")
+    op.drop_column("reminder_steps", "maybe_delivered")

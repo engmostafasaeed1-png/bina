@@ -72,3 +72,16 @@ async def test_memory_mailer_keeps_messages_and_refuses_bad_headers() -> None:
         await mailer.send([], "Subject", "text", "html")
     with pytest.raises(ValueError):
         await mailer.send(["a@tenant.test"], "Sub\r\nBcc: x@y.z", "text", "html")
+
+
+def test_which_send_failures_may_have_been_delivered() -> None:
+    import aiosmtplib
+
+    from app.mail import may_have_been_delivered
+
+    assert may_have_been_delivered(TimeoutError())
+    assert may_have_been_delivered(aiosmtplib.SMTPServerDisconnected("gone"))
+    assert may_have_been_delivered(aiosmtplib.SMTPReadTimeoutError("slow"))
+    assert not may_have_been_delivered(ConnectionRefusedError())
+    assert not may_have_been_delivered(aiosmtplib.SMTPConnectTimeoutError("no connect"))
+    assert not may_have_been_delivered(aiosmtplib.SMTPRecipientsRefused([]))

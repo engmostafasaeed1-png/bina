@@ -205,3 +205,5 @@ class ReminderStep(Base):
     attempts: Mapped[int] = mapped_column(server_default=text("0"))
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # An earlier attempt may have reached the recipients (migration 0012); never reset.
+    maybe_delivered: Mapped[bool] = mapped_column(server_default=text("false"))

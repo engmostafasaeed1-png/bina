@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from datetime import date, datetime
@@ -11,6 +12,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
+from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
@@ -265,7 +267,7 @@ async def test_expired_lease_on_last_attempt_fails_with_reason(
 
     row = await step_row(owner_engine, clock_id, "d14")
     assert row.status == "failed"
-    assert row.reason == "interrupted on the last attempt; it may not have been sent"
+    assert row.reason == "interrupted on the last attempt; it may or may not have been sent"
 
 
 async def test_step_of_withdrawn_clock_cancelled(
@@ -338,6 +340,7 @@ async def test_smtp_failure_retries_then_failed(
     store: ObjectStore,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    caplog.set_level(logging.INFO)  # logs at every level carry ids, never an address
     tenant = reminder_tenants[0]
     _, clock_id = await start_clock(owner_engine, store, tenant)
     ctx = worker(people(tenant), FailingMailer())
@@ -546,3 +549,303 @@ async def test_claim_function_runs_as_bina_queue(owner_engine: AsyncEngine) -> N
             )
         ).one()
     assert (row.owner, row.prosecdef, row.app, row.anyone) == ("bina_queue", True, True, False)
+
+
+async def maybe_delivered(owner_engine: AsyncEngine, step_id: uuid.UUID) -> bool:
+    async with owner_engine.connect() as conn:
+        flag: bool = (
+            await conn.execute(
+                text("select maybe_delivered from reminder_steps where id = :id"), {"id": step_id}
+            )
+        ).scalar_one()
+    return flag
+
+
+class ExpiringDirectory:
+    """Lets the lease run out between prepare and send (no lock is held then)."""
+
+    def __init__(self, inner: FakeDirectory, owner_engine: AsyncEngine, clock_id: uuid.UUID):
+        self.inner, self.owner_engine, self.clock_id = inner, owner_engine, clock_id
+
+    async def users(self, tenant_id: uuid.UUID) -> list[DirectoryUser]:
+        await expire_lease(self.owner_engine, self.clock_id)
+        return await self.inner.users(tenant_id)
+
+
+class ClaimingMailer(MemoryMailer):
+    """While the step is being sent (its row locked), another worker tries to claim it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.claims_seen: list[list[ClaimedStep]] = []
+
+    async def send(self, to: list[str], subject: str, text: str, html: str) -> None:
+        self.claims_seen.append(await asyncio.wait_for(claim_due(50), timeout=5))
+        await super().send(to, subject, text, html)
+
+
+async def test_reclaim_while_a_send_holds_the_row_lock_gets_nothing(
+    reminder_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = reminder_tenants[0]
+    _, clock_id = await start_clock(owner_engine, store, tenant)
+    await make_due(owner_engine, clock_id, "d14")
+    mailer = ClaimingMailer()
+    ctx = worker(ExpiringDirectory(people(tenant), owner_engine, clock_id), mailer)
+
+    assert await send_due_reminders(ctx) == 1
+
+    # The lease had expired, yet the claim skipped the locked row and did not wait for it.
+    assert mailer.claims_seen == [[]]
+    assert len(mailer.sent) == 1
+    row = await step_row(owner_engine, clock_id, "d14")
+    assert (row.status, row.reason, row.attempts) == ("sent", None, 1)
+    assert await claim_due(50) == []
+
+
+async def test_last_attempt_sweep_skips_a_locked_step_and_keeps_its_reason(
+    reminder_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = reminder_tenants[0]
+    _, clock_id = await start_clock(owner_engine, store, tenant)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update reminder_steps set status = 'sending', attempts = 5, "
+                "send_at = now() - interval '1 hour', "
+                "lease_until = now() - interval '1 second' where clock_id = :c and step = 'd14'"
+            ),
+            {"c": clock_id},
+        )
+    step_id = (await step_row(owner_engine, clock_id, "d14")).id
+    real_failure = "email send failed (SMTPDataError); gave up after 5 attempts"
+
+    # A worker holds the step mid-send; the sweep must neither wait for it nor overwrite it.
+    async with owner_engine.connect() as holder:
+        await holder.begin()
+        await holder.execute(
+            text("select 1 from reminder_steps where id = :id for update"), {"id": step_id}
+        )
+        assert await asyncio.wait_for(claim_due(50), timeout=5) == []
+        await holder.execute(
+            text(
+                "update reminder_steps set status = 'failed', reason = :r, lease_until = null "
+                "where id = :id"
+            ),
+            {"r": real_failure, "id": step_id},
+        )
+        await holder.commit()
+
+    assert await claim_due(50) == []
+    row = await step_row(owner_engine, clock_id, "d14")
+    assert (row.status, row.reason) == ("failed", real_failure)
+
+
+async def test_resent_label_survives_a_failed_resend(
+    reminder_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = reminder_tenants[0]
+    _, clock_id = await start_clock(owner_engine, store, tenant)
+    await make_due(owner_engine, clock_id, "d14")
+    await claim_due(50)  # a worker takes it and dies
+    await expire_lease(owner_engine, clock_id)
+
+    assert await send_due_reminders(worker(people(tenant), FailingMailer())) == 0
+
+    row = await step_row(owner_engine, clock_id, "d14")
+    assert row.status == "pending"
+    assert row.reason == (
+        "email send failed (ConnectionRefusedError) (attempt 2); will retry; "
+        "an earlier attempt may have been delivered"
+    )
+    await make_due(owner_engine, clock_id, "d14")
+    mailer = MemoryMailer()
+    assert await send_due_reminders(worker(people(tenant), mailer)) == 1
+    row = await step_row(owner_engine, clock_id, "d14")
+    assert (row.status, row.reason, row.attempts) == ("sent", "resent after interruption", 3)
+    assert await maybe_delivered(owner_engine, row.id)
+
+
+async def test_resent_label_survives_a_cancel(
+    reminder_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = reminder_tenants[0]
+    _, clock_id = await start_clock(owner_engine, store, tenant)
+    await make_due(owner_engine, clock_id, "d14")
+    await claim_due(50)
+    await expire_lease(owner_engine, clock_id)
+    (reclaimed,) = await claim_due(50)
+    async with tenant_session(tenant) as session:
+        await clocks.withdraw(session, make_user(tenant), clock_id, "Settled on site.")
+
+    assert await send_step(reclaimed, worker(people(tenant))) is False
+
+    row = await step_row(owner_engine, clock_id, "d14")
+    assert (row.status, row.reason) == (
+        "cancelled",
+        "clock no longer running; an earlier attempt may have been delivered",
+    )
+
+
+class TimingOutMailer(MemoryMailer):
+    async def send(self, to: list[str], subject: str, text: str, html: str) -> None:
+        raise TimeoutError  # e.g. no reply after DATA: the server may have taken it
+
+
+async def test_send_cut_off_after_it_started_is_recorded_as_maybe_delivered(
+    reminder_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = reminder_tenants[0]
+    _, clock_id = await start_clock(owner_engine, store, tenant)
+    await make_due(owner_engine, clock_id, "d14")
+
+    assert await send_due_reminders(worker(people(tenant), TimingOutMailer())) == 0
+
+    row = await step_row(owner_engine, clock_id, "d14")
+    assert (row.status, row.reason) == (
+        "pending",
+        "email send failed (TimeoutError) (attempt 1); will retry; "
+        "an earlier attempt may have been delivered",
+    )
+    await make_due(owner_engine, clock_id, "d14")
+    assert await send_due_reminders(worker(people(tenant))) == 1
+    row = await step_row(owner_engine, clock_id, "d14")
+    assert (row.status, row.reason) == ("sent", "resent after interruption")
+
+
+async def test_refused_connection_is_not_maybe_delivered(
+    reminder_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = reminder_tenants[0]
+    _, clock_id = await start_clock(owner_engine, store, tenant)
+    await make_due(owner_engine, clock_id, "d14")
+    await send_due_reminders(worker(people(tenant), FailingMailer()))
+    await make_due(owner_engine, clock_id, "d14")
+
+    assert await send_due_reminders(worker(people(tenant))) == 1
+
+    row = await step_row(owner_engine, clock_id, "d14")
+    assert (row.status, row.reason) == ("sent", None)
+    assert not await maybe_delivered(owner_engine, row.id)
+
+
+async def test_unexpected_error_before_sending_goes_back_to_pending(
+    reminder_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = reminder_tenants[0]
+    _, clock_id = await start_clock(owner_engine, store, tenant)
+    await make_due(owner_engine, clock_id, "d14")
+
+    def broken(*args: object) -> tuple[str, str, str]:
+        raise RuntimeError("render bug")
+
+    monkeypatch.setattr(reminders, "render_reminder", broken)
+    mailer = MemoryMailer()
+
+    assert await send_due_reminders(worker(people(tenant), mailer)) == 0
+
+    assert mailer.sent == []
+    row = await step_row(owner_engine, clock_id, "d14")
+    assert (row.status, row.reason, row.lease_until) == (
+        "pending",
+        "worker error (RuntimeError) (attempt 1); will retry",
+        None,
+    )
+    assert not await maybe_delivered(owner_engine, row.id)
+
+
+async def test_error_after_the_mail_server_took_it_is_maybe_delivered(
+    reminder_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = reminder_tenants[0]
+    _, clock_id = await start_clock(owner_engine, store, tenant)
+    await make_due(owner_engine, clock_id, "d14")
+
+    def lost(*args: object) -> str | None:
+        raise RuntimeError("commit lost")
+
+    monkeypatch.setattr(reminders, "_sent_reason", lost)
+    mailer = MemoryMailer()
+
+    assert await send_due_reminders(worker(people(tenant), mailer)) == 0
+
+    assert len(mailer.sent) == 1
+    row = await step_row(owner_engine, clock_id, "d14")
+    assert (row.status, row.reason) == (
+        "pending",
+        "worker error (RuntimeError) (attempt 1); will retry; "
+        "an earlier attempt may have been delivered",
+    )
+
+
+class StatusMailer(MemoryMailer):
+    """Records, at each send, how many of the clock's steps are leased."""
+
+    def __init__(self, owner_engine: AsyncEngine, clock_id: uuid.UUID) -> None:
+        super().__init__()
+        self.owner_engine, self.clock_id = owner_engine, clock_id
+        self.leased: list[int] = []
+
+    async def send(self, to: list[str], subject: str, body: str, html: str) -> None:
+        async with self.owner_engine.connect() as conn:
+            count: int = (
+                await conn.execute(
+                    sql(
+                        "select count(*) from reminder_steps "
+                        "where clock_id = :c and status = 'sending'"
+                    ),
+                    {"c": self.clock_id},
+                )
+            ).scalar_one()
+        self.leased.append(count)
+        await super().send(to, subject, body, html)
+
+
+async def test_batch_claims_each_step_just_before_sending_it(
+    reminder_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = reminder_tenants[0]
+    _, clock_id = await start_clock(owner_engine, store, tenant)
+    await make_due(owner_engine, clock_id, "d14", "d7", "d3")
+    mailer = StatusMailer(owner_engine, clock_id)
+
+    assert await send_due_reminders(worker(people(tenant), mailer)) == 3
+
+    # No step waits leased behind another: only the one being sent holds a lease.
+    assert mailer.leased == [1, 1, 1]
+    for step in ("d14", "d7", "d3"):
+        row = await step_row(owner_engine, clock_id, step)
+        assert (row.status, row.reason, row.attempts) == ("sent", None, 1)
+
+
+async def test_owner_without_email_is_noted_and_managers_emailed(
+    reminder_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = reminder_tenants[0]
+    _, clock_id = await start_clock(owner_engine, store, tenant)
+    await make_due(owner_engine, clock_id, "d14")
+    directory = FakeDirectory(
+        {
+            tenant: [
+                DirectoryUser(OWNER, "Omar Owner", "", frozenset({"project_user"})),
+                DirectoryUser(
+                    "cm-1", "Sara Manager", "sara@tenant.test", frozenset({"contracts_manager"})
+                ),
+            ]
+        }
+    )
+    mailer = MemoryMailer()
+
+    assert await send_due_reminders(worker(directory, mailer)) == 1
+
+    (mail,) = mailer.sent
+    assert mail.to == ["sara@tenant.test"]
+    assert "Omar Owner" in mail.text
+    row = await step_row(owner_engine, clock_id, "d14")
+    assert (row.status, row.reason) == ("sent", "owner has no email address")
