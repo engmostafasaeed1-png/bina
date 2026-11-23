@@ -2,7 +2,7 @@ import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
-import { api, ApiError, request, type Citation, type DocumentView } from "@/lib/api";
+import { api, ApiError, request, requestBlob, type Citation, type DocumentView } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 
 // --- Shapes of backend/app/projects/router.py and backend/app/notices/router.py ------------
@@ -134,6 +134,102 @@ export type ConfirmIn = {
   month_calendar: MonthCalendar | null;
 };
 
+// --- Letters, possible events and clocks (backend/app/notices/router.py) ------------------
+
+export type ReadingStatus = "queued" | "reading" | "done" | "failed";
+/** Reading statuses while the letter's reading job has not finished. */
+export const LETTER_RUNNING: readonly ReadingStatus[] = ["queued", "reading"];
+
+export type LetterFiledView = {
+  letter_id: string;
+  document_id: string;
+  contract_id: string;
+  reading_status: "queued";
+};
+
+export type LetterSummary = {
+  id: string;
+  contract_id: string;
+  document_id: string;
+  title: string;
+  reading_status: ReadingStatus;
+  error_code: string | null;
+  event_count: number;
+  /** Events still waiting for a decision. */
+  proposed_count: number;
+  created_at: string;
+};
+
+export type EventKind = "trigger" | "received_notice";
+export const CONFIDENCES = ["low", "medium", "high"] as const;
+export type Confidence = (typeof CONFIDENCES)[number];
+export type EventStatus = "proposed" | "confirmed" | "dismissed";
+
+export type EventView = {
+  id: string;
+  letter_id: string | null;
+  contract_id: string;
+  /** The matched confirmed duty; null when the reading found none (the reviewer picks one). */
+  duty_id: string | null;
+  duty_clause_ref: string | null;
+  kind: EventKind;
+  what: string;
+  /** Gregorian ISO date; null when the letter gave none that could be read. */
+  event_date: string | null;
+  event_date_display: { en: string; ar: string } | null;
+  /** The date as the letter wrote it. */
+  event_date_text: string | null;
+  confidence: Confidence | null;
+  citations: Citation[];
+  source: "ai" | "manual";
+  status: EventStatus;
+  decided_by: string | null;
+  decided_at: string | null;
+  dismiss_reason: string | null;
+  created_at: string;
+};
+
+export type LetterView = {
+  id: string;
+  project_id: string;
+  contract_id: string;
+  document_id: string;
+  title: string;
+  reading_status: ReadingStatus;
+  error_code: string | null;
+  uncited_count: number;
+  invalid_count: number;
+  model: string | null;
+  created_at: string;
+  events: EventView[];
+};
+
+export type ManualEventIn = { duty_id: string; what: string; event_date: string };
+
+export type ConfirmEventIn = {
+  owner_user_id: string;
+  start_date: string | null;
+  /** Needed when the event has no matched duty. */
+  duty_id: string | null;
+};
+
+/** The clock a confirmed event started (the fields this UI shows). */
+export type ClockView = {
+  id: string;
+  duty_id: string;
+  clause_ref: string;
+  title: string;
+  status: "proposed" | "running" | "sent" | "withdrawn";
+  start_date: string;
+  due_date: string;
+  owner_user_id: string;
+  days_left: number;
+  due_dual_en: string;
+  due_dual_ar: string;
+};
+
+export type DirectoryUser = { user_id: string; name: string; email: string; roles: string[] };
+
 const id = encodeURIComponent;
 const json = (method: string, body: unknown): RequestInit => ({
   method,
@@ -187,7 +283,65 @@ export const noticesApi = {
   rejectDuty(dutyId: string, reason: string): Promise<DutyView> {
     return request(`/duties/${id(dutyId)}/reject`, json("POST", { reason }));
   },
+  listLetters(projectId: string): Promise<LetterSummary[]> {
+    return request(`/projects/${id(projectId)}/letters`);
+  },
+  /** Files a letter against `contractId`, or the project's main contract when it is null. */
+  uploadLetter(
+    projectId: string,
+    file: File,
+    title: string | null,
+    contractId: string | null,
+  ): Promise<LetterFiledView> {
+    const form = new FormData();
+    form.set("file", file);
+    if (title) form.set("title", title);
+    if (contractId) form.set("contract_id", contractId);
+    return request(`/projects/${id(projectId)}/letters`, { method: "POST", body: form });
+  },
+  getLetter(letterId: string): Promise<LetterView> {
+    return request(`/letters/${id(letterId)}`);
+  },
+  addEvent(contractId: string, body: ManualEventIn): Promise<EventView> {
+    return request(`/contracts/${id(contractId)}/events`, json("POST", body));
+  },
+  dismissEvent(eventId: string, reason: string): Promise<EventView> {
+    return request(`/events/${id(eventId)}/dismiss`, json("POST", { reason }));
+  },
+  confirmEvent(eventId: string, body: ConfirmEventIn): Promise<ClockView> {
+    return request(`/events/${id(eventId)}/confirm`, json("POST", body));
+  },
+  listDirectoryUsers(): Promise<DirectoryUser[]> {
+    return request("/directory/users");
+  },
+  dismissedCsvPath(contractId: string): string {
+    return `/contracts/${id(contractId)}/events/dismissed.csv`;
+  },
+  /** Downloads the contract's dismissed events as a CSV file (the API needs the token). */
+  async downloadDismissedCsv(contractId: string): Promise<void> {
+    const blob = await requestBlob(noticesApi.dismissedCsvPath(contractId));
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `dismissed-events-${contractId}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
 };
+
+/**
+ * The contract's current confirmed duties, as the backend reads letters and confirms events
+ * against them: those of the latest register version that has any confirmed duty.
+ */
+export function currentConfirmedDuties(view: RegisterView): DutyView[] {
+  const confirmed = [...view.duties, ...view.previous_confirmed].filter(
+    (d) => d.status === "confirmed",
+  );
+  const latest = Math.max(...confirmed.map((d) => d.version));
+  return confirmed.filter((d) => d.version === latest);
+}
 
 // --- Periods: the same rule as the backend's calendar.Period ------------------------------
 
@@ -243,6 +397,11 @@ export function canDecide(roles: string[] | null): boolean {
   return !!roles && (roles.includes("admin") || roles.includes("contracts_manager"));
 }
 
+/** Upload letters and log events by hand (backend CAN_UPLOAD). */
+export function canUpload(roles: string[] | null): boolean {
+  return canDecide(roles) || (!!roles && roles.includes("project_user"));
+}
+
 // --- Errors -------------------------------------------------------------------------------
 
 /** Notices API codes with their own sentence under `register.errors`. */
@@ -269,6 +428,65 @@ export function useNoticeError(): (error: unknown) => ErrorNotice {
     [toNotice],
   );
 }
+
+/** Letter upload codes with their own sentence under `letters.errors`. */
+export const LETTER_ERROR_CODES = [
+  "register_not_confirmed",
+  "duplicate",
+  "too_large",
+  "blank_title",
+] as const;
+/** Event and clock codes with their own sentence under `events.errors`. */
+export const EVENT_ERROR_CODES = [
+  "already_decided",
+  "invalid_duty",
+  "duty_required",
+  "stale_duty",
+  "start_date_required",
+  "owner_required",
+  "unknown_owner",
+  "directory_unavailable",
+  "date_out_of_range",
+] as const;
+const LETTER_CODES: readonly string[] = LETTER_ERROR_CODES;
+const EVENT_CODES: readonly string[] = EVENT_ERROR_CODES;
+
+/** Like useNoticeError, with the letter and event codes localised first. */
+export function useEventError(): (error: unknown) => ErrorNotice {
+  const toNotice = useNoticeError();
+  const tLetters = useTranslations("letters.errors");
+  const tEvents = useTranslations("events.errors");
+  const latest = useRef({ tLetters, tEvents });
+  latest.current = { tLetters, tEvents };
+  return useCallback(
+    (error) => {
+      if (error instanceof ApiError) {
+        // A proxy may refuse an oversize upload with a bare 413.
+        const code = error.code ?? (error.status === 413 ? "too_large" : undefined);
+        if (code && LETTER_CODES.includes(code)) {
+          return { text: latest.current.tLetters(code), signInAgain: false };
+        }
+        if (code && EVENT_CODES.includes(code)) {
+          return { text: latest.current.tEvents(code), signInAgain: false };
+        }
+      }
+      return toNotice(error);
+    },
+    [toNotice],
+  );
+}
+
+/** Why a letter's reading failed, with its own sentence under `letters.failed`. */
+export const LETTER_FAILURE_CODES = [
+  "ai_unavailable",
+  "storage_unavailable",
+  "document_too_large",
+  "answer_cut_off",
+  "refused",
+  "timeout",
+  "interrupted",
+  "register_not_confirmed",
+] as const;
 
 // --- The project shown in the top bar -----------------------------------------------------
 

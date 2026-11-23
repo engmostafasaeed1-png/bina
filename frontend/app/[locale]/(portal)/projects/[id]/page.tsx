@@ -132,6 +132,7 @@ function NewContractForm({ projectId, onCreated, onCancel }: FormProps) {
 export default function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const t = useTranslations("projects");
+  const tLetters = useTranslations("letters");
   const toNotice = useNoticeError();
   const decide = canDecide(useRoles());
   const [project, setProject] = useState<ProjectView | null | undefined>(undefined);
@@ -179,6 +180,12 @@ export default function ProjectPage({ params }: { params: Promise<{ id: string }
               <p dir="auto" className="mt-1 text-muted tabular-nums">
                 {project.code}
               </p>
+              <Link
+                href={`/projects/${project.id}/letters`}
+                className="mt-2 inline-block text-sm text-steel underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
+              >
+                {tLetters("open")}
+              </Link>
             </div>
             {decide && !creating && (
               <button

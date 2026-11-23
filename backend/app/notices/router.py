@@ -39,7 +39,7 @@ from app.notices.register import (
     refresh_unmatched,
     start_extraction,
 )
-from app.projects.models import Contract, Letter
+from app.projects.models import Contract, Letter, Project
 from app.roles import CAN_DECIDE, CAN_READ, CAN_UPLOAD, require_roles
 from app.tenants.settings import LETTERHEAD_CONTENT_TYPE, get_work_settings
 
@@ -680,6 +680,70 @@ async def get_letter(
                 "events": await _event_views(session, events),
             }
         )
+
+
+class LetterSummaryView(BaseModel):
+    id: uuid.UUID
+    contract_id: uuid.UUID
+    document_id: uuid.UUID
+    title: str
+    reading_status: Literal["queued", "reading", "done", "failed"]
+    error_code: str | None
+    event_count: int
+    proposed_count: int  # events still waiting for a decision
+    created_at: datetime
+
+
+@router.get("/projects/{project_id}/letters", response_model=list[LetterSummaryView])
+async def list_letters(
+    project_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
+) -> list[LetterSummaryView]:
+    """The project's letters, newest first, with their reading status and event counts."""
+    async with tenant_session(user.tenant_id) as session:
+        project = (
+            await session.execute(select(Project.id).where(Project.id == project_id))
+        ).scalar_one_or_none()
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        counts = (
+            select(
+                PossibleEvent.letter_id,
+                func.count().label("events"),
+                func.count().filter(PossibleEvent.status == "proposed").label("proposed"),
+            )
+            .where(PossibleEvent.letter_id.is_not(None))
+            .group_by(PossibleEvent.letter_id)
+            .subquery()
+        )
+        rows = await session.execute(
+            select(Letter, Document.title, counts.c.events, counts.c.proposed)
+            .join(
+                Document,
+                (Document.tenant_id == Letter.tenant_id) & (Document.id == Letter.document_id),
+            )
+            .outerjoin(counts, counts.c.letter_id == Letter.id)
+            .where(Letter.project_id == project_id)
+            .order_by(Letter.created_at.desc(), Letter.id)
+        )
+        views = []
+        for letter, title, events, proposed in rows:
+            status, error_code = await letters.effective_status(session, letter)
+            views.append(
+                LetterSummaryView.model_validate(
+                    {
+                        "id": letter.id,
+                        "contract_id": letter.contract_id,
+                        "document_id": letter.document_id,
+                        "title": title,
+                        "reading_status": status,
+                        "error_code": error_code,
+                        "event_count": events or 0,
+                        "proposed_count": proposed or 0,
+                        "created_at": letter.created_at,
+                    }
+                )
+            )
+        return views
 
 
 @router.post("/contracts/{contract_id}/events", status_code=201, response_model=EventView)

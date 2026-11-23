@@ -125,6 +125,17 @@ const STATUS_CODES: Record<number, string> = { 403: "no_company", 503: "sign_in_
 
 /** Calls the API with the session token; a non-2xx response throws an `ApiError`. */
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await send(path, init);
+  if (res.status === 204) return undefined as T; // no body (for example a detach)
+  return (await res.json()) as T;
+}
+
+/** Like `request`, for a file response (for example a CSV export). */
+export async function requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+  return (await send(path, init)).blob();
+}
+
+async function send(path: string, init: RequestInit): Promise<Response> {
   const headers = new Headers(init.headers);
   let token: string;
   try {
@@ -146,8 +157,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     );
   }
   storage()?.removeItem(SIGN_IN_MARKER); // signed in and accepted: no loop
-  if (res.status === 204) return undefined as T; // no body (for example a detach)
-  return (await res.json()) as T;
+  return res;
 }
 
 export const api = {

@@ -440,6 +440,49 @@ async def test_dismissed_csv_contains_reason_not_letter_text(
     assert "cited_text" not in row
 
 
+async def test_list_project_letters_newest_first_with_counts(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = register_tenants[0]
+    seeded, _, body = await uploaded_and_read(client, owner_engine, store, tenant)
+    r = await client.post(
+        f"/events/{body['events'][0]['id']}/dismiss",
+        headers=auth(tenant, "contracts_manager"),
+        json={"reason": "Routine."},
+    )
+    assert r.status_code == 200
+    second = await upload(client, seeded)
+    assert second.status_code == 202
+
+    listed = await client.get(
+        f"/projects/{seeded.project_id}/letters", headers=auth(tenant, "viewer")
+    )
+
+    assert listed.status_code == 200, listed.text
+    newest, read = listed.json()
+    assert newest["id"] == second.json()["letter_id"]
+    assert (newest["reading_status"], newest["event_count"], newest["proposed_count"]) == (
+        "queued",
+        0,
+        0,
+    )
+    assert read["id"] == body["id"]
+    assert (read["title"], read["contract_id"]) == ("Letter 7", str(seeded.contract_id))
+    assert (read["reading_status"], read["error_code"]) == ("done", None)
+    assert (read["event_count"], read["proposed_count"]) == (1, 0)
+    assert LETTER_WORDS not in listed.text and WHAT not in listed.text
+
+    hidden = await client.get(
+        f"/projects/{seeded.project_id}/letters", headers=auth(register_tenants[1], "viewer")
+    )
+    assert hidden.status_code == 404
+    missing = await client.get(f"/projects/{uuid.uuid4()}/letters", headers=auth(tenant, "viewer"))
+    assert missing.status_code == 404
+
+
 async def test_project_user_cannot_dismiss(
     client: httpx.AsyncClient,
     register_tenants: list[uuid.UUID],

@@ -6,7 +6,8 @@ export type NavItem = {
   active: boolean;
 };
 
-// `also`: other path prefixes that belong to the item (projects and registers are Contracts).
+// `also`: other path prefixes that belong to the item (projects, registers and letters are
+// Contracts).
 const ITEMS: readonly {
   key: string;
   href: string;
@@ -15,7 +16,12 @@ const ITEMS: readonly {
 }[] = [
   { key: "overview", href: "/", enabled: false },
   { key: "tenders", href: "/tenders", enabled: false },
-  { key: "contracts", href: "/documents", enabled: true, also: ["/projects", "/contracts"] },
+  {
+    key: "contracts",
+    href: "/documents",
+    enabled: true,
+    also: ["/projects", "/contracts", "/letters"],
+  },
   { key: "notices", href: "/notices", enabled: false },
   { key: "quotes", href: "/quotes", enabled: false },
   { key: "erp", href: "/erp", enabled: false },

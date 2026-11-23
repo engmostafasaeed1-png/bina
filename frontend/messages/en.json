@@ -277,5 +277,143 @@
       "uae_time_bar": "UAE law may soften this time bar; check with counsel."
     },
     "notFound": "This contract was not found."
+  },
+  "letters": {
+    "title": "Letters",
+    "open": "Letters",
+    "loading": "Loading letters…",
+    "backToProject": "Back to the project",
+    "backToLetters": "All letters of the project",
+    "empty": "No letters uploaded yet.",
+    "notFound": "This letter was not found.",
+    "columns": {
+      "title": "Letter",
+      "contract": "Contract",
+      "uploaded": "Uploaded",
+      "status": "Reading",
+      "events": "Possible events"
+    },
+    "eventCount": "{count, plural, =0 {None} one {# event} other {# events}}",
+    "toDecide": "{count, plural, one {# to decide} other {# to decide}}",
+    "statuses": {
+      "queued": "Waiting to be read",
+      "reading": "Reading",
+      "done": "Read",
+      "failed": "Reading failed"
+    },
+    "upload": {
+      "title": "Upload a letter",
+      "file": "Letter (PDF)",
+      "name": "Title (optional)",
+      "contract": "Contract",
+      "main": "{title} (main contract)",
+      "submit": "Upload letter",
+      "uploading": "Uploading…",
+      "done": "Uploaded. Bina is reading the letter.",
+      "openLetter": "Open the letter",
+      "openRegister": "Open the notice register"
+    },
+    "errors": {
+      "register_not_confirmed": "Confirm this contract's notice register first: letters are read against its confirmed duties.",
+      "duplicate": "This PDF is already stored in Bina.",
+      "too_large": "This file is over 32 MB. Split it into smaller PDFs.",
+      "blank_title": "Give the letter a title, or leave the title empty."
+    },
+    "queued": "The letter is waiting to be read.",
+    "reading": "Bina is reading the letter. This can take a few minutes.",
+    "stillReading": "The letter is still being read after 15 minutes. Check again later.",
+    "checkAgain": "Check again",
+    "failed": {
+      "generic": "Reading the letter failed. Upload it again, or log the event by hand.",
+      "ai_unavailable": "The AI service is unavailable. Try again in a few minutes.",
+      "storage_unavailable": "The letter can't be opened right now. Try again in a few minutes.",
+      "document_too_large": "This letter is too large or complex for the AI to read. Split it into smaller PDFs.",
+      "answer_cut_off": "The reading was cut off. Split the letter into smaller PDFs.",
+      "refused": "The AI could not read this letter. Log the event by hand.",
+      "timeout": "Reading the letter took too long. Upload it again.",
+      "interrupted": "Reading the letter was interrupted. Upload it again.",
+      "register_not_confirmed": "The contract has no confirmed notice duties to read this letter against. Confirm the register, then upload the letter again."
+    },
+    "dropped": "{count, plural, one {# possible event without a page citation was left out.} other {# possible events without a page citation were left out.}}",
+    "invalid": "{count, plural, one {# possible event could not be read and was left out.} other {# possible events could not be read and were left out.}}",
+    "eventsTitle": "Possible events",
+    "noEvents": "No possible events were found in this letter.",
+    "contractsTitle": "Contracts",
+    "dismissedCsv": "Download dismissed events (CSV)",
+    "uploaded": "Uploaded {date}"
+  },
+  "events": {
+    "kinds": {
+      "trigger": "Triggering event",
+      "received_notice": "Received notice"
+    },
+    "replyNeeded": "Reply needed",
+    "date": "Date: {date}",
+    "dateInLetter": "In the letter:",
+    "noDate": "No date found. Enter it when confirming.",
+    "dateOutOfRange": "Outside the supported calendar range",
+    "duty": "Duty: clause {clause}",
+    "noDuty": "No matching duty. Choose one when confirming.",
+    "confidence": {
+      "label": "AI confidence: {level}",
+      "low": "low",
+      "medium": "medium",
+      "high": "high"
+    },
+    "manualSource": "Logged by hand",
+    "statuses": {
+      "proposed": "Proposed",
+      "confirmed": "Confirmed",
+      "dismissed": "Dismissed"
+    },
+    "dismissedBecause": "Reason: {reason}",
+    "noSource": "No source",
+    "confirm": "Confirm",
+    "dismiss": "Dismiss",
+    "cancel": "Cancel",
+    "saving": "Saving…",
+    "confirmSubmit": "Start the clock",
+    "dismissSubmit": "Dismiss event",
+    "dismissReason": "Reason for dismissing",
+    "clockStarted": "Clock started. Due {date}.",
+    "form": {
+      "legend": "Start the deadline clock",
+      "duty": "Notice duty",
+      "chooseDuty": "Choose a confirmed duty",
+      "dutyRequired": "Choose the notice duty this event starts.",
+      "dutiesLoading": "Loading the confirmed duties…",
+      "noDuties": "This contract has no confirmed notice duties.",
+      "startDate": "Start date",
+      "startRequired": "Enter the date the clock starts from.",
+      "owner": "Owner",
+      "chooseOwner": "Choose an owner",
+      "ownersLoading": "Loading users…",
+      "ownerRequired": "Choose who owns this deadline.",
+      "usersUnavailable": "The user list is unavailable. Try again.",
+      "noUsers": "No users were found in your company.",
+      "retry": "Try again"
+    },
+    "manual": {
+      "open": "Log an event by hand",
+      "title": "Log an event by hand",
+      "contract": "Contract",
+      "duty": "Notice duty",
+      "what": "What happened",
+      "date": "Event date (Gregorian)",
+      "submit": "Add event",
+      "added": "Event added. Confirm it to start the clock.",
+      "noDuties": "Confirm this contract's notice register first."
+    },
+    "errors": {
+      "already_decided": "This event has already been decided.",
+      "invalid_duty": "Choose a confirmed duty of this contract's notice register.",
+      "duty_required": "Choose the notice duty this event starts.",
+      "stale_duty": "A newer notice register exists. Reload the page and choose the duty from that one.",
+      "start_date_required": "Enter the date the clock starts from.",
+      "owner_required": "Choose who owns this deadline.",
+      "unknown_owner": "Choose an owner from your company's users.",
+      "directory_unavailable": "The user list is unavailable, so the owner can't be checked. Try again.",
+      "date_out_of_range": "This date is outside the supported calendar range."
+    }
   }
 }
