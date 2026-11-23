@@ -74,8 +74,9 @@ def test_fidic_1999_has_the_required_clauses() -> None:
 
 
 def test_saudi_unsure_items_are_flagged() -> None:
+    # No Saudi article number or period was confirmed against the official form (R10).
     checklist = load_checklist("saudi_public_works")
-    assert any("unverified — check" in (item.note or "") for item in checklist.items)
+    assert all("unverified — check" in (item.note or "") for item in checklist.items)
 
 
 def test_forms_map_to_families() -> None:

@@ -409,3 +409,17 @@ async def test_registers_and_duties_are_tenant_isolated(
     async with tenant_session(register_tenants[0]) as session:
         count = (await session.execute(text("select count(*) from notice_duties"))).scalar_one()
         assert count == 1
+
+
+async def test_standard_only_ignored_when_gc_present(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    seeded = await seed_contract(owner_engine, store, register_tenants[0])
+    backend = FakeBackend(
+        extract_script={"notice_register": result(record(seeded, standard_only="yes"))}
+    )
+
+    register_id = await run(seeded, store, owner_engine, backend)
+
+    [duty] = await duty_rows(owner_engine, register_id)
+    assert duty.standard_only is False  # the GC is attached, so the duty is not checklist-only

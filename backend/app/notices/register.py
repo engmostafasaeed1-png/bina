@@ -225,7 +225,9 @@ def _duty(
     month_calendar = _choice(f.get("month_calendar"), get_args(MonthCalendar))
     if period_unit != "months":
         month_calendar = None
-    standard_only = _choice(f.get("standard_only"), ("yes", "no")) == "yes"
+    # Only a duty known through the checklist because the GC is absent is "standard only".
+    said_standard = _choice(f.get("standard_only"), ("yes", "no")) == "yes"
+    standard_only = said_standard and loaded.gc_missing
 
     roles = {s.document_id: s.role for s in loaded.sources}
     cited_roles = [roles[c.document_id] for c in citations]

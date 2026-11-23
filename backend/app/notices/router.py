@@ -288,7 +288,11 @@ async def get_register(
 async def _decidable_duty(
     session: AsyncSession, duty_id: uuid.UUID
 ) -> tuple[NoticeDuty, Register] | JSONResponse:
-    """The duty (locked) and its register, or a 409 when it cannot be decided any more."""
+    """The duty and its register, both locked, or a 409 when it cannot be decided any more.
+
+    Locking the register (always after the duty) makes decisions on one register run one after
+    another, so the unmatched-checklist recompute on reject sees every committed decision.
+    """
     duty = (
         await session.execute(select(NoticeDuty).where(NoticeDuty.id == duty_id).with_for_update())
     ).scalar_one_or_none()
@@ -297,7 +301,9 @@ async def _decidable_duty(
     if duty.status != "proposed":
         return _conflict("already_decided", "This duty has already been decided.")
     register = (
-        await session.execute(select(Register).where(Register.id == duty.register_id))
+        await session.execute(
+            select(Register).where(Register.id == duty.register_id).with_for_update()
+        )
     ).scalar_one()
     latest = (
         await session.execute(

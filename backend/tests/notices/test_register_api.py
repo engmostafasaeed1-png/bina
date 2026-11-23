@@ -1,5 +1,6 @@
 """Notice register API: start, read, confirm and reject duties through real auth."""
 
+import asyncio
 import uuid
 from typing import Any
 
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
 from app.ai.types import ExtractResult
+from app.db import tenant_session
 from app.documents.storage import ObjectStore
 from app.notices.register import extract_register
 from app.worker.handlers import WorkerContext
@@ -354,7 +356,7 @@ async def test_reextract_is_new_version_and_keeps_confirmed(
         store,
         owner_engine,
         record(seeded),
-        record(seeded, clause_ref="8.5", checklist_key="f17_eot"),
+        record(seeded, clause_ref="8.5", checklist_key="f17_extension_of_time"),
     )
     left_proposed, old_duty = first["duties"]  # 8.5 sorts before 20.2.1
     r = await client.post(f"/duties/{old_duty['id']}/confirm", headers=headers, json={})
@@ -378,3 +380,49 @@ async def test_reextract_is_new_version_and_keeps_confirmed(
         f"/duties/{left_proposed['id']}/reject", headers=headers, json={"reason": "x"}
     )
     assert (r.status_code, r.json()["code"]) == (409, "stale_version")
+
+
+async def test_concurrent_rejects_on_one_register_both_reach_unmatched(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    seeded = await seed_contract(owner_engine, store, register_tenants[0])
+    tenant = seeded.tenant_id
+    body = await extract_via_api(
+        client,
+        seeded,
+        store,
+        owner_engine,
+        record(seeded),
+        record(seeded, clause_ref="8.5", checklist_key="f17_extension_of_time"),
+    )
+    eot, claim = body["duties"]  # 8.5 sorts before 20.2.1
+    headers = auth(tenant, "contracts_manager")
+
+    # Session A decides the 20.2.1 duty and holds the register lock, uncommitted.
+    async with tenant_session(tenant) as session:
+        await session.execute(
+            text("select id from registers where id = :r for update"),
+            {"r": body["register"]["id"]},
+        )
+        await session.execute(
+            text(
+                "update notice_duties set status = 'rejected', reject_reason = 'x', "
+                "decided_by = 'a', decided_at = now() where id = :d"
+            ),
+            {"d": claim["id"]},
+        )
+        # Session B rejects the 8.5 duty meanwhile: it must wait for A's register lock.
+        second = asyncio.create_task(
+            client.post(f"/duties/{eot['id']}/reject", headers=headers, json={"reason": "y"})
+        )
+        await asyncio.sleep(0.5)
+        assert not second.done()
+    r = await second  # A committed; B's recompute now sees A's rejection
+    assert r.status_code == 200, r.text
+
+    got = await client.get(f"/contracts/{seeded.contract_id}/register", headers=headers)
+    gaps = {i["key"] for i in got.json()["unmatched_checklist"]}
+    assert {"f17_claim_notice", "f17_extension_of_time"} <= gaps
