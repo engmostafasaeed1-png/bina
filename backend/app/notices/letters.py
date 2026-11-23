@@ -6,33 +6,34 @@ events and received notices; every proposed event cites the letter, and an uncit
 dropped and counted. The handler follows the worker rule: load in one short transaction, call
 the model with no connection held, store in a new transaction. Re-running it replaces only the
 letter's AI-proposed, undecided events. Model output and letter text never go into exceptions
-or logs; only counts and short error codes do.
+or logs; only counts and short error codes do. Retries and failure marking follow
+``app.worker.ai_jobs``.
 """
 
 import asyncio
 import logging
 import re
-import unicodedata
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.types import Citation, ExtractedRecord, ExtractRequest, ExtractResult, SourceDocument
 from app.audit import record_event
 from app.auth import CurrentUser
 from app.db import tenant_session
-from app.documents.intake import ingest_pdf
+from app.documents.intake import discard_object, ingest_pdf
 from app.documents.models import Document
 from app.documents.storage import ObjectStore
-from app.notices.calendar import from_hijri
+from app.notices.calendar import ascii_digits, parse_hijri_text
 from app.notices.models import NoticeDuty, PossibleEvent, Register
 from app.notices.prompts import LETTER_KEYS, letter_instructions
 from app.projects.models import Contract, Letter, Project
-from app.worker.queue import MAX_ATTEMPTS, ClaimedJob, enqueue
+from app.worker.ai_jobs import JobStepError, mark_row_failed, run_ai_job, shown_status
+from app.worker.queue import ClaimedJob, enqueue
 
 if TYPE_CHECKING:  # app.worker.handlers imports this module to register the handler
     from app.worker.handlers import WorkerContext
@@ -45,6 +46,7 @@ LETTER_DOCUMENT_KIND = "correspondence"
 # reclaimed by another worker while it is still running.
 MODEL_TIMEOUT_SECONDS: float = 14 * 60
 WORKER_ACTOR = "system:read_letter"
+RUNNING = ("queued", "reading")  # letter statuses while its reading job has not finished
 
 EVENT_KINDS = ("trigger", "received_notice")
 CONFIDENCES = ("low", "medium", "high")
@@ -78,117 +80,8 @@ class AlreadyDecidedError(Exception):
     """The event has already been confirmed or dismissed."""
 
 
-class ReadingError(Exception):
+class ReadingError(JobStepError):
     """A step of the reading failed; the message is a short code, never letter text."""
-
-
-# --- Hijri date text --------------------------------------------------------------------
-
-_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2)
-_ARABIC_LETTERS = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ة": "ه", "ى": "ي"})
-_ARABIC_MARKS_RE = re.compile("[ـً-ٰٟ]")  # tatweel and harakat
-_NAME_DROP_RE = re.compile(r"[^a-zء-ي]")
-
-
-def _name_key(value: str) -> str:
-    """A month name or filler word folded to letters only (case, marks, spelling variants)."""
-    folded = _ARABIC_MARKS_RE.sub("", value.lower()).translate(_ARABIC_LETTERS)
-    return _NAME_DROP_RE.sub("", folded)
-
-
-def _combos(firsts: tuple[str, ...], links: tuple[str, ...], seconds: tuple[str, ...]) -> set[str]:
-    return {f + link + s for f in firsts for link in links for s in seconds}
-
-
-_LINKS = ("", "al", "ul", "el", "l", "ath", "as", "us", "uth")
-_FIRST = ("awwal", "awal", "ula", "oula", "ulaa", "oola", "i")
-_SECOND = ("akhir", "akhirah", "akhira", "akhar", "thani", "thaniyah", "thaniya", "sani", "ii")
-_RABI = ("rabi", "rabia", "rabee", "rabiu")
-_JUMADA = ("jumada", "jumadi", "jamada", "jamadi", "jumaada")
-_DHU = ("dhu", "dhul", "dhi", "zu", "zul", "zi", "thu", "thul", "du", "dul", "dhou")
-_AR_RABI_FIRST = ("الاول", "اول", "الاولي", "اولي")
-_AR_SECOND = ("الاخر", "اخر", "الاخره", "اخره", "الثاني", "ثاني", "الثانيه", "ثانيه")
-_AR_DHU = ("ذو", "ذي", "ذا")
-
-# Umm al-Qura month names: English transliterations and Arabic, as _name_key folds them.
-_MONTH_VARIANTS: dict[int, set[str]] = {
-    1: {"muharram", "moharram", "muharam", "almuharram", "محرم", "المحرم"},
-    2: {"safar", "saphar", "safer", "صفر"},
-    3: _combos(_RABI, _LINKS, _FIRST) | _combos(("ربيع",), ("",), _AR_RABI_FIRST),
-    4: _combos(_RABI, _LINKS, _SECOND) | _combos(("ربيع",), ("",), _AR_SECOND),
-    5: _combos(_JUMADA, _LINKS, _FIRST)
-    | _combos(("جمادي", "جماد"), ("",), ("الاولي", "اولي", "الاول", "اول")),
-    6: _combos(_JUMADA, _LINKS, _SECOND) | _combos(("جمادي", "جماد"), ("",), _AR_SECOND),
-    7: {"rajab", "rajjab", "رجب"},
-    8: {"shaban", "shaaban", "shabaan", "shaabaan", "شعبان"},
-    9: {"ramadan", "ramadhan", "ramazan", "ramzan", "ramadaan", "رمضان"},
-    10: {"shawwal", "shawal", "shawaal", "شوال"},
-    11: _combos(_DHU, ("", "al", "l", "el"), ("qadah", "qada", "qaada", "qaadah", "qidah", "qida"))
-    | _combos(_AR_DHU, ("",), ("القعده", "قعده")),
-    12: _combos(_DHU, ("", "al", "l", "el"), ("hijjah", "hijja", "hijah", "hija", "hajj"))
-    | _combos(_AR_DHU, ("",), ("الحجه", "حجه")),
-}
-
-
-def _month_table() -> dict[str, int]:
-    table: dict[str, int] = {}
-    for month, variants in _MONTH_VARIANTS.items():
-        for variant in variants:
-            if table.setdefault(variant, month) != month:
-                raise RuntimeError(f"Hijri month spelling {variant!r} names two months")
-    return table
-
-
-_MONTHS = _month_table()
-_HIJRI_MARKERS = frozenset({"ah", "h", "ه", "هجري", "هجريه"})
-_FILLERS = _HIJRI_MARKERS | {"of", "the", "year", "عام", "لعام", "سنه", "لسنه", "من", "في"}
-_ORDINAL_RE = re.compile(r"(\d+)\s*(?:st|nd|rd|th)\b", re.I)
-_NUMERIC_RE = re.compile(r"^\s*(\d{1,4})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{1,4})\s*(.*)$")
-
-
-def _hijri_or_none(year: int, month: int, day: int) -> date | None:
-    try:
-        return from_hijri(year, month, day)
-    except ValueError:  # no such day, or outside the Umm al-Qura table
-        return None
-
-
-def _words(value: str) -> list[str]:
-    return [key for word in re.split(r"[\s,،]+", value) if (key := _name_key(word))]
-
-
-def parse_hijri_text(text: str) -> date | None:
-    """The Gregorian date of a Hijri (Umm al-Qura) date written in a letter, else ``None``.
-
-    Accepts a day, a month name and a year in any order ("12 Jumada I 1448",
-    "١٢ جمادى الأولى ١٤٤٨هـ", "Jumada al-Ula 12, 1448 AH"), Arabic-Indic digits, and common
-    transliterations of the month names. A numeric date ("1448/05/12") counts only with a Hijri
-    marker (هـ or AH). Anything else, or a date outside the table, gives ``None``.
-    """
-    value = unicodedata.normalize("NFKC", text).translate(_DIGITS)
-    numeric = _NUMERIC_RE.match(value)
-    if numeric is not None:
-        first, month, last, rest = numeric.groups()
-        rest_words = _words(rest)
-        if not rest_words or not set(rest_words) <= _HIJRI_MARKERS:
-            return None
-        if len(first) == 4 and len(last) <= 2:
-            return _hijri_or_none(int(first), int(month), int(last))
-        if len(last) == 4 and len(first) <= 2:
-            return _hijri_or_none(int(last), int(month), int(first))
-        return None
-
-    value = _ORDINAL_RE.sub(r"\1", value)
-    numbers = re.findall(r"\d+", value)
-    years = [n for n in numbers if len(n) == 4]
-    days = [n for n in numbers if len(n) <= 2]
-    if len(numbers) != 2 or len(years) != 1 or len(days) != 1:
-        return None
-    name = "".join(w for w in _words(re.sub(r"\d+", " ", value)) if w not in _FILLERS)
-    month_number = _MONTHS.get(name)
-    if month_number is None:
-        return None
-    return _hijri_or_none(int(years[0]), month_number, int(days[0]))
 
 
 # --- Confirmed duties -------------------------------------------------------------------
@@ -271,11 +164,30 @@ async def file_letter(
     if not await confirmed_duties(session, contract.id):
         raise RegisterNotConfirmedError
     document = await ingest_pdf(session, store, user, title, LETTER_DOCUMENT_KIND, data)
+    try:
+        letter = await _file(session, user, project_id, contract.id, document)
+    except BaseException:
+        # The transaction rolls back, so the stored PDF would be orphaned: remove it.
+        logger.warning(
+            "Filing letter failed after its PDF was stored; deleting %s", document.storage_key
+        )
+        await discard_object(store, document.storage_key)
+        raise
+    return letter, document
+
+
+async def _file(
+    session: AsyncSession,
+    user: CurrentUser,
+    project_id: uuid.UUID,
+    contract_id: uuid.UUID,
+    document: Document,
+) -> Letter:
     letter = Letter(
         id=uuid.uuid4(),
         tenant_id=user.tenant_id,
         project_id=project_id,
-        contract_id=contract.id,
+        contract_id=contract_id,
         document_id=document.id,
         reading_status="queued",
     )
@@ -288,33 +200,17 @@ async def file_letter(
         "letter.uploaded",
         "letter",
         str(letter.id),
-        data={"contract_id": str(contract.id), "document_id": str(document.id)},
+        data={"contract_id": str(contract_id), "document_id": str(document.id)},
     )
     await session.refresh(letter)
-    return letter, document
-
-
-async def _reading_job_failed(session: AsyncSession, letter_id: uuid.UUID) -> bool:
-    """True when the letter's job ended without the handler finishing it (worker died)."""
-    status = (
-        await session.execute(
-            text(
-                "select status from jobs where kind = 'read_letter' and ref_id = :r "
-                "order by created_at desc limit 1"
-            ),
-            {"r": letter_id},
-        )
-    ).scalar_one_or_none()
-    return status is None or status == "failed"
+    return letter
 
 
 async def effective_status(session: AsyncSession, letter: Letter) -> tuple[str, str | None]:
     """The letter's reading status and error code as the user should see them."""
-    if letter.reading_status in ("queued", "reading") and await _reading_job_failed(
-        session, letter.id
-    ):
-        return "failed", "interrupted"
-    return letter.reading_status, letter.error_code
+    return await shown_status(
+        session, "read_letter", letter.id, letter.reading_status, letter.error_code, RUNNING
+    )
 
 
 # --- Reading a letter (worker handler) --------------------------------------------------
@@ -351,7 +247,7 @@ def _blank(value: str | None) -> str | None:
 
 def normalise_ref(clause_ref: str) -> str:
     """A clause reference without its "Sub-Clause"/"البند" prefix, spacing or case."""
-    cleaned = _REF_PREFIX_RE.sub("", clause_ref.strip().translate(_DIGITS))
+    cleaned = _REF_PREFIX_RE.sub("", ascii_digits(clause_ref.strip()))
     return re.sub(r"\s+", "", cleaned).rstrip(".:").lower()
 
 
@@ -531,12 +427,7 @@ async def _store(job: ClaimedJob, loaded: _Loaded, result: ExtractResult) -> Non
 
 
 async def _mark_failed(job: ClaimedJob, code: str) -> None:
-    async with tenant_session(job.tenant_id) as session:
-        await session.execute(
-            update(Letter)
-            .where(Letter.id == job.ref_id, Letter.reading_status.in_(("queued", "reading")))
-            .values(reading_status="failed", error_code=code)
-        )
+    await mark_row_failed(job, Letter.reading_status, RUNNING, code)
 
 
 async def read_letter(job: ClaimedJob, ctx: "WorkerContext") -> None:
@@ -546,22 +437,15 @@ async def read_letter(job: ClaimedJob, ctx: "WorkerContext") -> None:
     letter is marked ``failed`` with a short code first. A refused or failed model answer marks
     it ``failed`` at once.
     """
-    try:
-        loaded = await _load(job)
-        if loaded is None:
-            return
-        result = await _call_model(ctx, loaded)
-        await _store(job, loaded, result)
-    except Exception as exc:
-        if job.attempts >= MAX_ATTEMPTS:
-            code = str(exc) if isinstance(exc, ReadingError) else "internal_error"
-            try:
-                await _mark_failed(job, code)
-            except Exception as mark_exc:
-                logger.warning(
-                    "Could not mark letter %s failed: %s", job.ref_id, type(mark_exc).__name__
-                )
-        raise
+    await run_ai_job(job, lambda: _read(job, ctx), _mark_failed)
+
+
+async def _read(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    loaded = await _load(job)
+    if loaded is None:
+        return
+    result = await _call_model(ctx, loaded)
+    await _store(job, loaded, result)
 
 
 # --- Deciding events --------------------------------------------------------------------

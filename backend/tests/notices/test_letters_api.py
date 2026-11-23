@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 import pytest
 import pytest_asyncio
+from fastapi import Request
 from httpx import ASGITransport
 from pypdf import PdfWriter
 from sqlalchemy import text
@@ -19,6 +20,7 @@ from app.ai.types import ExtractResult
 from app.documents.router import get_object_store
 from app.documents.storage import ObjectStore
 from app.main import create_app
+from app.notices import letters as letters_module
 from app.notices.letters import read_letter
 from app.worker.handlers import WorkerContext
 from app.worker.queue import ClaimedJob
@@ -43,6 +45,20 @@ async def client(store: ObjectStore) -> AsyncIterator[httpx.AsyncClient]:
     app.dependency_overrides[get_object_store] = lambda: store
     async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
+
+
+@pytest.fixture
+def form_parses(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Records every multipart parse, to prove a request was rejected before it."""
+    calls: list[bool] = []
+    real = Request.form
+
+    def spy(self: Request, *args: Any, **kwargs: Any) -> Any:
+        calls.append(True)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Request, "form", spy)
+    return calls
 
 
 def auth(tenant: uuid.UUID, *roles: str) -> dict[str, str]:
@@ -442,3 +458,111 @@ async def test_project_user_cannot_dismiss(
             )
         ).scalar_one()
     assert status == "proposed"
+
+
+async def test_blank_title_is_rejected(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = register_tenants[0]
+    seeded, _ = await confirmed_contract(owner_engine, store, tenant)
+    r = await client.post(
+        f"/projects/{seeded.project_id}/letters",
+        headers=auth(tenant, "project_user"),
+        data={"title": "   "},
+        files={"file": ("letter.pdf", letter_pdf(), "application/pdf")},
+    )
+    assert (r.status_code, r.json()["code"]) == (422, "blank_title")
+    assert await store.keys(f"{tenant}/documents/") == []
+
+
+@pytest.mark.parametrize(
+    "headers", [{}, {"Authorization": "Basic abc"}, {"Authorization": "Bearer"}]
+)
+async def test_upload_requires_sign_in_before_parsing(
+    client: httpx.AsyncClient, form_parses: list[bool], headers: dict[str, str]
+) -> None:
+    r = await client.post(
+        f"/projects/{uuid.uuid4()}/letters",
+        headers=headers,
+        files={"file": ("letter.pdf", b"%PDF-1.7", "application/pdf")},
+    )
+    assert r.status_code == 401
+    assert r.json() == {"detail": "Sign in to continue."}
+    assert r.headers["www-authenticate"] == "Bearer"
+    assert form_parses == []
+
+
+async def test_upload_enforces_the_size_limit(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    form_parses: list[bool],
+) -> None:
+    tenant = register_tenants[0]
+    seeded, _ = await confirmed_contract(owner_engine, store, tenant)
+    url = f"/projects/{seeded.project_id}/letters"
+    cm = auth(tenant, "project_user")
+
+    # A declared oversize body is refused before parsing.
+    declared = await client.post(
+        url,
+        headers={**cm, "Content-Length": str(1024**3)},
+        files={"file": ("letter.pdf", b"%PDF-1.7", "application/pdf")},
+    )
+    assert (declared.status_code, declared.json()["code"]) == (413, "too_large")
+
+    async def chunked() -> AsyncIterator[bytes]:  # a streamed body has no Content-Length
+        yield b'--b\r\nContent-Disposition: form-data; name="title"\r\n\r\nx\r\n--b--\r\n'
+
+    no_length = await client.post(
+        url, headers={**cm, "Content-Type": "multipart/form-data; boundary=b"}, content=chunked()
+    )
+    assert no_length.status_code == 411
+    assert form_parses == []
+
+    # A real body over 32 MB is refused by the bounded read.
+    big = await client.post(
+        url,
+        headers=cm,
+        files={
+            "file": ("letter.pdf", b"%PDF-1.7\n" + b"\0" * (32 * 1024 * 1024), "application/pdf")
+        },
+    )
+    assert (big.status_code, big.json()["code"]) == (413, "too_large")
+    assert await store.keys(f"{tenant}/documents/") == []
+
+
+async def test_stored_pdf_is_removed_when_filing_fails(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = register_tenants[0]
+    seeded, _ = await confirmed_contract(owner_engine, store, tenant)
+
+    async def broken_enqueue(*args: Any, **kwargs: Any) -> uuid.UUID:
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr(letters_module, "enqueue", broken_enqueue)
+    with pytest.raises(RuntimeError, match="queue down"):
+        await upload(client, seeded)
+
+    assert await store.keys(f"{tenant}/documents/") == []
+    async with owner_engine.connect() as conn:
+        counts = (
+            await conn.execute(
+                text(
+                    "select (select count(*) from letters where tenant_id = :t), "
+                    "(select count(*) from documents where tenant_id = :t "
+                    "and kind = 'correspondence')"
+                ),
+                {"t": tenant},
+            )
+        ).one()
+    assert tuple(counts) == (0, 0)

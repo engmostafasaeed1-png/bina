@@ -15,7 +15,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, get_args
 
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.types import Citation, ExtractedRecord, ExtractRequest, ExtractResult, SourceDocument
@@ -28,7 +28,15 @@ from app.notices.checklists import Checklist, DutyKind, checklist_for_form
 from app.notices.models import NoticeDuty, Register
 from app.notices.prompts import REGISTER_KEYS, register_instructions
 from app.projects.models import Contract, ContractDocument
-from app.worker.queue import MAX_ATTEMPTS, ClaimedJob, enqueue
+from app.worker.ai_jobs import (
+    INTERRUPTED,
+    JobStepError,
+    latest_job_failed,
+    mark_row_failed,
+    run_ai_job,
+    shown_status,
+)
+from app.worker.queue import ClaimedJob, enqueue
 
 if TYPE_CHECKING:  # app.worker.handlers imports this module to register the handler
     from app.worker.handlers import WorkerContext
@@ -36,6 +44,7 @@ if TYPE_CHECKING:  # app.worker.handlers imports this module to register the han
 logger = logging.getLogger(__name__)
 
 TASK = "notice_register"
+RUNNING = ("reading",)  # register statuses while its extraction job runs
 # The job lease is 15 minutes: a slower model call fails into a retry instead of being
 # reclaimed by another worker while it is still running.
 MODEL_TIMEOUT_SECONDS: float = 14 * 60
@@ -60,7 +69,7 @@ class RegisterInProgressError(Exception):
     """An extraction of this contract is still reading."""
 
 
-class ExtractionError(Exception):
+class ExtractionError(JobStepError):
     """A step of the extraction failed; the message is a short code, never document text."""
 
 
@@ -70,25 +79,11 @@ def natural_key(clause_ref: str) -> list[Any]:
     return [(0, int(p), "") if p.isdigit() else (1, 0, p.lower()) for p in parts]
 
 
-async def _reading_job_failed(session: AsyncSession, register_id: uuid.UUID) -> bool:
-    """True when the register's job ended without the handler finishing it (worker died)."""
-    status = (
-        await session.execute(
-            text(
-                "select status from jobs where kind = 'extract_register' and ref_id = :r "
-                "order by created_at desc limit 1"
-            ),
-            {"r": register_id},
-        )
-    ).scalar_one_or_none()
-    return status is None or status == "failed"
-
-
 async def effective_status(session: AsyncSession, register: Register) -> tuple[str, str | None]:
     """The register's status and error code as the user should see them."""
-    if register.status == "reading" and await _reading_job_failed(session, register.id):
-        return "failed", "interrupted"
-    return register.status, register.error_code
+    return await shown_status(
+        session, "extract_register", register.id, register.status, register.error_code, RUNNING
+    )
 
 
 async def start_extraction(
@@ -121,9 +116,9 @@ async def start_extraction(
         )
     ).scalar_one_or_none()
     if reading is not None:
-        if not await _reading_job_failed(session, reading.id):
+        if not await latest_job_failed(session, "extract_register", reading.id):
             raise RegisterInProgressError
-        reading.status, reading.error_code = "failed", "interrupted"
+        reading.status, reading.error_code = "failed", INTERRUPTED
         await session.flush()
     latest = (
         await session.execute(
@@ -410,12 +405,7 @@ async def _store(job: ClaimedJob, loaded: _Loaded, result: ExtractResult) -> Non
 
 
 async def _mark_failed(job: ClaimedJob, code: str) -> None:
-    async with tenant_session(job.tenant_id) as session:
-        await session.execute(
-            update(Register)
-            .where(Register.id == job.ref_id, Register.status == "reading")
-            .values(status="failed", error_code=code)
-        )
+    await mark_row_failed(job, Register.status, RUNNING, code)
 
 
 async def extract_register(job: ClaimedJob, ctx: "WorkerContext") -> None:
@@ -425,19 +415,12 @@ async def extract_register(job: ClaimedJob, ctx: "WorkerContext") -> None:
     register is marked ``failed`` with a short code first. A refused or failed model answer
     marks it ``failed`` at once (a contracts manager can start a new extraction).
     """
-    try:
-        loaded = await _load(job)
-        if loaded is None:
-            return
-        result = await _call_model(ctx, loaded)
-        await _store(job, loaded, result)
-    except Exception as exc:
-        if job.attempts >= MAX_ATTEMPTS:
-            code = str(exc) if isinstance(exc, ExtractionError) else "internal_error"
-            try:
-                await _mark_failed(job, code)
-            except Exception as mark_exc:
-                logger.warning(
-                    "Could not mark register %s failed: %s", job.ref_id, type(mark_exc).__name__
-                )
-        raise
+    await run_ai_job(job, lambda: _extract(job, ctx), _mark_failed)
+
+
+async def _extract(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    loaded = await _load(job)
+    if loaded is None:
+        return
+    result = await _call_model(ctx, loaded)
+    await _store(job, loaded, result)

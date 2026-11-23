@@ -14,6 +14,8 @@ calendars.
 """
 
 import calendar as _gregorian
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Literal
@@ -225,3 +227,239 @@ def compute_due(start: date, period: Period, work: WorkCalendar) -> DueDate:
         explanation_en=f"Event {start_en} + {_unit_words_en(period)} = {due_en}",
         explanation_ar=f"الحدث {start_ar} + {_unit_words_ar(period)} = {due_ar}",
     )
+
+
+# --- Hijri date text in letters ----------------------------------------------------------
+
+_DIGITS = str.maketrans(
+    "٠١٢٣٤٥٦٧٨٩"  # Arabic-Indic
+    "۰۱۲۳۴۵۶۷۸۹",  # Persian
+    "0123456789" * 2,
+)
+# Alef forms to bare alef, taa marbuta to haa, alef maqsura to yaa.
+_ARABIC_LETTERS = str.maketrans(
+    {
+        "أ": "ا",
+        "إ": "ا",
+        "آ": "ا",
+        "ٱ": "ا",
+        "ة": "ه",
+        "ى": "ي",
+    }
+)
+_ARABIC_MARKS_RE = re.compile("[ـً-ٰٟ]")  # tatweel and harakat
+_NAME_DROP_RE = re.compile("[^a-zء-ي]")
+
+
+def ascii_digits(value: str) -> str:
+    """``value`` with Arabic-Indic and Persian digits written as ASCII digits."""
+    return value.translate(_DIGITS)
+
+
+def _name_key(value: str) -> str:
+    """A month name or filler word folded to letters only (case, marks, spelling variants)."""
+    folded = _ARABIC_MARKS_RE.sub("", value.lower()).translate(_ARABIC_LETTERS)
+    return _NAME_DROP_RE.sub("", folded)
+
+
+def _combos(firsts: tuple[str, ...], links: tuple[str, ...], seconds: tuple[str, ...]) -> set[str]:
+    return {f + link + s for f in firsts for link in links for s in seconds}
+
+
+_LINKS = ("", "al", "ul", "el", "l", "ath", "as", "us", "uth")
+_FIRST = ("awwal", "awal", "ula", "oula", "ulaa", "oola", "i")
+_SECOND = ("akhir", "akhirah", "akhira", "akhar", "thani", "thaniyah", "thaniya", "sani", "ii")
+_RABI = ("rabi", "rabia", "rabee", "rabiu")
+_JUMADA = ("jumada", "jumadi", "jamada", "jamadi", "jumaada")
+_DHU = ("dhu", "dhul", "dhi", "zu", "zul", "zi", "thu", "thul", "du", "dul", "dhou")
+_AR_RABI_FIRST = ("الاول", "اول", "الاولي", "اولي")
+_AR_SECOND = ("الاخر", "اخر", "الاخره", "اخره", "الثاني", "ثاني", "الثانيه", "ثانيه")
+_AR_DHU = ("ذو", "ذي", "ذا")
+
+# Umm al-Qura month names: English transliterations and Arabic, as _name_key folds them.
+_MONTH_VARIANTS: dict[int, set[str]] = {
+    1: {"muharram", "moharram", "muharam", "almuharram", "محرم", "المحرم"},
+    2: {"safar", "saphar", "safer", "صفر"},
+    3: _combos(_RABI, _LINKS, _FIRST) | _combos(("ربيع",), ("",), _AR_RABI_FIRST),
+    4: _combos(_RABI, _LINKS, _SECOND) | _combos(("ربيع",), ("",), _AR_SECOND),
+    5: _combos(_JUMADA, _LINKS, _FIRST)
+    | _combos(("جمادي", "جماد"), ("",), ("الاولي", "اولي", "الاول", "اول")),
+    6: _combos(_JUMADA, _LINKS, _SECOND) | _combos(("جمادي", "جماد"), ("",), _AR_SECOND),
+    7: {"rajab", "rajjab", "رجب"},
+    8: {"shaban", "shaaban", "shabaan", "shaabaan", "شعبان"},
+    9: {"ramadan", "ramadhan", "ramazan", "ramzan", "ramadaan", "رمضان"},
+    10: {"shawwal", "shawal", "shawaal", "شوال"},
+    11: _combos(_DHU, ("", "al", "l", "el"), ("qadah", "qada", "qaada", "qaadah", "qidah", "qida"))
+    | _combos(_AR_DHU, ("",), ("القعده", "قعده")),
+    12: _combos(_DHU, ("", "al", "l", "el"), ("hijjah", "hijja", "hijah", "hija", "hajj"))
+    | _combos(_AR_DHU, ("",), ("الحجه", "حجه")),
+}
+
+
+def _month_table() -> dict[str, int]:
+    table: dict[str, int] = {}
+    for month, variants in _MONTH_VARIANTS.items():
+        for variant in variants:
+            if table.setdefault(variant, month) != month:
+                raise RuntimeError(f"Hijri month spelling {variant!r} names two months")
+    return table
+
+
+_MONTHS = _month_table()
+
+
+_HIJRI_MARKERS = frozenset({"ah", "h", "ه", "هجري", "هجريه"})
+_FILLERS = _HIJRI_MARKERS | {
+    "of",
+    "the",
+    "year",
+    "عام",
+    "لعام",
+    "سنه",
+    "لسنه",
+    "من",
+    "في",
+}
+# Words a letter puts before the date: a weekday, "بتاريخ"/"وتاريخ" (dated), "يوم" (day).
+# Only leading words are dropped, and "thu" is left out: "Thul Qadah 12, 1447" starts a month.
+_LEADING_WORDS = frozenset(
+    {
+        "sunday",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sun",
+        "mon",
+        "tue",
+        "tues",
+        "wed",
+        "thur",
+        "thurs",
+        "fri",
+        "sat",
+        "on",
+        "dated",
+    }
+    | {
+        _name_key(word)
+        for word in (
+            "الأحد",
+            "أحد",
+            "الاثنين",
+            "الإثنين",
+            "اثنين",
+            "الثلاثاء",
+            "ثلاثاء",
+            "الأربعاء",
+            "أربعاء",
+            "الخميس",
+            "خميس",
+            "الجمعة",
+            "جمعة",
+            "السبت",
+            "سبت",
+            "يوم",
+            "بتاريخ",
+            "وتاريخ",
+            "تاريخ",
+            "في",
+        )
+    }
+)
+_LEADING_RE = re.compile(r"^\s*([^\s\d,،]+)[\s,،]*")
+# "... هـ الموافق ...م": the Hijri date, then the same day in the Gregorian calendar.
+_DUAL_RE = re.compile(r"\s*(?:و?الموافق|corresponding\s+to)\s*", re.I)
+_ORDINAL_RE = re.compile(r"(\d+)\s*(?:st|nd|rd|th)\b", re.I)
+_NUMERIC_RE = re.compile(r"^\s*(\d{1,4})\s*[/.\-]\s*(\d{1,2})\s*[/.\-]\s*(\d{1,4})\s*(.*)$")
+_GREGORIAN_MARK_RE = re.compile(r"\s*(?:م|ad|ce|g)?\.?\s*$", re.I)
+
+
+def _hijri_or_none(year: int, month: int, day: int) -> date | None:
+    try:
+        return from_hijri(year, month, day)
+    except ValueError:  # no such day, or outside the Umm al-Qura table
+        return None
+
+
+def _words(value: str) -> list[str]:
+    return [key for word in re.split(r"[\s,،]+", value) if (key := _name_key(word))]
+
+
+def _drop_leading_words(value: str) -> str:
+    while (lead := _LEADING_RE.match(value)) and _name_key(lead.group(1)) in _LEADING_WORDS:
+        value = value[lead.end() :]
+    return value
+
+
+def _ymd(first: str, month: str, last: str) -> tuple[int, int, int] | None:
+    """(year, month, day) of a numeric date written y/m/d or d/m/y."""
+    if len(first) == 4 and len(last) <= 2:
+        return int(first), int(month), int(last)
+    if len(last) == 4 and len(first) <= 2:
+        return int(last), int(month), int(first)
+    return None
+
+
+def _parse_hijri_part(value: str) -> date | None:
+    value = _drop_leading_words(value)
+    numeric = _NUMERIC_RE.match(value)
+    if numeric is not None:
+        first, month, last, rest = numeric.groups()
+        rest_words = _words(rest)
+        ymd = _ymd(first, month, last)
+        if ymd is None or not rest_words or not set(rest_words) <= _HIJRI_MARKERS:
+            return None
+        return _hijri_or_none(*ymd)
+
+    value = _ORDINAL_RE.sub(r"\1", value)
+    numbers = re.findall(r"\d+", value)
+    years = [n for n in numbers if len(n) == 4]
+    days = [n for n in numbers if len(n) <= 2]
+    if len(numbers) != 2 or len(years) != 1 or len(days) != 1:
+        return None
+    name = "".join(w for w in _words(re.sub(r"\d+", " ", value)) if w not in _FILLERS)
+    month_number = _MONTHS.get(name)
+    if month_number is None:
+        return None
+    return _hijri_or_none(int(years[0]), month_number, int(days[0]))
+
+
+def _parse_gregorian_part(value: str) -> date | None:
+    """A numeric Gregorian date ("2026/11/23م", "23-11-2026"), else ``None``."""
+    numeric = _NUMERIC_RE.match(_drop_leading_words(value))
+    if numeric is None:
+        return None
+    first, month, last, rest = numeric.groups()
+    ymd = _ymd(first, month, last)
+    if ymd is None or not _GREGORIAN_MARK_RE.fullmatch(rest):
+        return None
+    try:
+        return date(*ymd)
+    except ValueError:
+        return None
+
+
+def parse_hijri_text(text: str) -> date | None:
+    """The Gregorian date of a Hijri (Umm al-Qura) date as a letter writes it, else ``None``.
+
+    Accepts a day, a month name and a year in any order ("12 Jumada I 1448",
+    "١٢ جمادى الأولى ١٤٤٨هـ", "Jumada al-Ula 12, 1448 AH"), Arabic-Indic digits, common
+    transliterations of the month names, and a leading weekday or "بتاريخ"/"وتاريخ". A
+    numeric date ("1448/05/12") counts only with a Hijri marker (هـ, ه or AH).
+
+    In the dual form "١٤٤٨/٥/١٢هـ الموافق ٢٠٢٦/١٠/٢٣م" the Hijri part is used. If the
+    Gregorian part also parses and gives a different day, or the Hijri part does not parse,
+    the Gregorian date the letter states wins. Anything else, or a date outside the table,
+    gives ``None``.
+    """
+    value = ascii_digits(unicodedata.normalize("NFKC", text))
+    hijri_part, *gregorian_part = _DUAL_RE.split(value, maxsplit=1)
+    hijri = _parse_hijri_part(hijri_part)
+    if gregorian_part:
+        gregorian = _parse_gregorian_part(gregorian_part[0])
+        if gregorian is not None and gregorian != hijri:
+            return gregorian
+    return hijri

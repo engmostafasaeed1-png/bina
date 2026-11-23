@@ -16,7 +16,7 @@ from app.db import tenant_session
 from app.documents.storage import ObjectStore
 from app.notices import letters as letters_module
 from app.notices.calendar import from_hijri
-from app.notices.letters import parse_hijri_text, read_letter
+from app.notices.letters import read_letter
 from app.notices.prompts import LETTER_KEYS
 from app.worker.handlers import HANDLERS, WorkerContext
 from app.worker.queue import MAX_ATTEMPTS, ClaimedJob
@@ -232,67 +232,6 @@ async def test_hijri_event_date_text_converted(
     assert events["d"].event_date == date(2026, 10, 1)
     assert events["d"].event_date_text == "12 Jumada I 1448"
     assert (events["e"].event_date, events["e"].event_date_text) == (None, None)
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "12 Jumada I 1448",
-        "12 Jumada al-Ula 1448",
-        "12th Jumada al-Awwal, 1448 AH",
-        "12 jumadal ula 1448 A.H.",
-        "١٢ جمادى الأولى ١٤٤٨",
-        "١٢ جمادى الأولى ١٤٤٨هـ",
-        "12 جمادي الاولى 1448 هـ",
-        "۱۲ جمادى الأولى ۱۴۴۸",
-        "Jumada I 12, 1448",
-        "1448/05/12 هـ",
-        "12/5/1448 AH",
-    ],
-)
-def test_parse_hijri_text_variants(value: str) -> None:
-    assert parse_hijri_text(value) == JUMADA_I_12_1448
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("1 Ramadan 1447", from_hijri(1447, 9, 1)),
-        ("1 رمضان 1447", from_hijri(1447, 9, 1)),
-        ("5 Rabi' al-Thani 1448", from_hijri(1448, 4, 5)),
-        ("5 Rabi II 1448", from_hijri(1448, 4, 5)),
-        ("5 ربيع الآخر 1448", from_hijri(1448, 4, 5)),
-        ("3 Jumada II 1448", from_hijri(1448, 6, 3)),
-        ("3 جمادى الآخرة 1448", from_hijri(1448, 6, 3)),
-        ("10 Dhu al-Hijjah 1447", from_hijri(1447, 12, 10)),
-        ("10 Dhul Hijjah 1447", from_hijri(1447, 12, 10)),
-        ("10 ذو الحجة 1447", from_hijri(1447, 12, 10)),
-        ("20 Dhu'l-Qa'dah 1447", from_hijri(1447, 11, 20)),
-        ("20 ذي القعدة 1447", from_hijri(1447, 11, 20)),
-        ("7 Sha'ban 1447", from_hijri(1447, 8, 7)),
-        ("7 Muharram 1448", from_hijri(1448, 1, 7)),
-    ],
-)
-def test_parse_hijri_text_months(value: str, expected: date) -> None:
-    assert parse_hijri_text(value) == expected
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "",
-        "next week",
-        "12 November 2026",  # Gregorian, not Hijri
-        "2026-11-12",
-        "31 Jumada I 1448",  # no such day
-        "12 Jumada I 1300",  # outside the Umm al-Qura table
-        "12 Jumada I 1600",
-        "12 Ramadan",  # no year
-        "12/05/1448",  # numeric without a Hijri marker
-    ],
-)
-def test_parse_hijri_text_rejects(value: str) -> None:
-    assert parse_hijri_text(value) is None
 
 
 async def test_unknown_duty_ref_kept_with_null_duty(

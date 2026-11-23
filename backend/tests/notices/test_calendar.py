@@ -20,6 +20,7 @@ from app.notices.calendar import (
     compute_due,
     format_dual,
     from_hijri,
+    parse_hijri_text,
     to_hijri,
 )
 
@@ -312,3 +313,109 @@ def test_date_outside_umm_al_qura_range_raises_clear_error() -> None:
         compute_due(date(2077, 11, 1), Period(100, "working_days"), SAUDI)
     with pytest.raises(ValueError, match=expected):
         compute_due(date(2077, 11, 1), Period(10**9, "months", "gregorian"), SAUDI)
+
+
+# --- Hijri date text as letters write it ---
+
+JUMADA_I_12_1448 = date(2026, 10, 23)  # 1 Jumada al-Ula 1448 = 12 Oct 2026 (see above)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "12 Jumada I 1448",
+        "12 Jumada al-Ula 1448",
+        "12th Jumada al-Awwal, 1448 AH",
+        "12 jumadal ula 1448 A.H.",
+        "١٢ جمادى الأولى ١٤٤٨",
+        "١٢ جمادى الأولى ١٤٤٨هـ",
+        "12 جمادي الاولى 1448 هـ",
+        "۱۲ جمادى الأولى ۱۴۴۸",
+        "Jumada I 12, 1448",
+        "1448/05/12 هـ",
+        "12/5/1448 AH",
+    ],
+)
+def test_parse_hijri_text_variants(value: str) -> None:
+    assert parse_hijri_text(value) == JUMADA_I_12_1448
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("1 Ramadan 1447", from_hijri(1447, 9, 1)),
+        ("1 رمضان 1447", from_hijri(1447, 9, 1)),
+        ("5 Rabi' al-Thani 1448", from_hijri(1448, 4, 5)),
+        ("5 Rabi II 1448", from_hijri(1448, 4, 5)),
+        ("5 ربيع الآخر 1448", from_hijri(1448, 4, 5)),
+        ("3 Jumada II 1448", from_hijri(1448, 6, 3)),
+        ("3 جمادى الآخرة 1448", from_hijri(1448, 6, 3)),
+        ("10 Dhu al-Hijjah 1447", from_hijri(1447, 12, 10)),
+        ("10 Dhul Hijjah 1447", from_hijri(1447, 12, 10)),
+        ("10 ذو الحجة 1447", from_hijri(1447, 12, 10)),
+        ("20 Dhu'l-Qa'dah 1447", from_hijri(1447, 11, 20)),
+        ("20 ذي القعدة 1447", from_hijri(1447, 11, 20)),
+        ("7 Sha'ban 1447", from_hijri(1447, 8, 7)),
+        ("7 Muharram 1448", from_hijri(1448, 1, 7)),
+    ],
+)
+def test_parse_hijri_text_months(value: str, expected: date) -> None:
+    assert parse_hijri_text(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "next week",
+        "12 November 2026",  # Gregorian, not Hijri
+        "2026-11-12",
+        "31 Jumada I 1448",  # no such day
+        "12 Jumada I 1300",  # outside the Umm al-Qura table
+        "12 Jumada I 1600",
+        "12 Ramadan",  # no year
+        "12/05/1448",  # numeric without a Hijri marker
+    ],
+)
+def test_parse_hijri_text_rejects(value: str) -> None:
+    assert parse_hijri_text(value) is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # A leading weekday, Arabic and English.
+        "الأحد ١٢ جمادى الأولى ١٤٤٨هـ",
+        "يوم الأحد ١٢ جمادى الأولى ١٤٤٨هـ",
+        "Sunday 12 Jumada I 1448",
+        "Friday, 12 Jumada I 1448 AH",
+        # A leading "dated".
+        "بتاريخ ١٢ جمادى الأولى ١٤٤٨هـ",
+        "وتاريخ ١٢/٥/١٤٤٨هـ",
+        "بتاريخ ١٤٤٨/٠٥/١٢ هـ",
+        # A trailing هـ or ه, attached or apart.
+        "١٢ جمادى الأولى ١٤٤٨ هـ",
+        "١٢ جمادى الأولى ١٤٤٨ه",
+        "١٢/٥/١٤٤٨ه",
+        "1448/5/12 ه",
+        # The dual form, with the Gregorian day agreeing.
+        "١٤٤٨/٥/١٢هـ الموافق ٢٠٢٦/١٠/٢٣م",
+        "الأحد ١٢ جمادى الأولى ١٤٤٨هـ الموافق ٢٣/١٠/٢٠٢٦م",
+        "١٢ جمادى الأولى ١٤٤٨هـ الموافق ٢٣ أكتوبر ٢٠٢٦م",  # Gregorian in words: Hijri used
+        "12 Jumada I 1448 AH corresponding to 23/10/2026",
+    ],
+)
+def test_parse_hijri_text_saudi_letter_forms(value: str) -> None:
+    assert parse_hijri_text(value) == JUMADA_I_12_1448
+
+
+def test_parse_hijri_text_dual_form_trusts_a_disagreeing_gregorian_date() -> None:
+    assert parse_hijri_text("١٤٤٨/٥/١٢هـ الموافق ٢٠٢٦/١١/٢٣م") == date(2026, 11, 23)
+    # The Hijri part does not parse: the stated Gregorian date is used.
+    assert parse_hijri_text("بتاريخ غير واضح الموافق ٢٠٢٦/١١/٢٣م") == date(2026, 11, 23)
+    # Neither part parses.
+    assert parse_hijri_text("قريباً الموافق الشهر القادم") is None
+
+
+def test_parse_hijri_text_month_named_like_a_weekday_abbreviation() -> None:
+    assert parse_hijri_text("Thul Qadah 20, 1447") == from_hijri(1447, 11, 20)

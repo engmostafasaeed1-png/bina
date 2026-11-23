@@ -425,6 +425,7 @@ async def reject_duty(
 REGISTER_NOT_CONFIRMED_MESSAGE = (
     "Confirm the contract's notice register first; letters are read against confirmed duties."
 )
+BLANK_TITLE_MESSAGE = "Give the letter a title, or leave the title out."
 INVALID_DUTY_MESSAGE = "Choose a confirmed duty of this contract's current notice register."
 _INTAKE_STATUS: dict[IntakeCode, int] = {
     "not_pdf": 422,
@@ -587,8 +588,12 @@ async def upload_letter(
     title: Annotated[str | None, Form(min_length=1, max_length=200)] = None,
     contract_id: Annotated[uuid.UUID | None, Form()] = None,
 ) -> LetterFiledView | JSONResponse:
+    if title is not None and not title.strip():
+        return JSONResponse(
+            status_code=422, content={"detail": BLANK_TITLE_MESSAGE, "code": "blank_title"}
+        )
     data = await file.read(MAX_BYTES + 1)  # one byte past the limit is enough to reject
-    name = title or (file.filename or "").strip()[:200] or "Letter"
+    name = (title or "").strip() or (file.filename or "").strip()[:200] or "Letter"
     stored_key: str | None = None
     try:
         async with tenant_session(user.tenant_id) as session:
