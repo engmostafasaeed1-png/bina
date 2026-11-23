@@ -66,6 +66,14 @@ jobs:
       - run: uv python install 3.12
       - run: uv sync --locked
       - run: uv run python -m evals.run --backend fake --min-pass 1.0
+      - name: Arabic font for the notices eval (else its Arabic case is skipped)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends fonts-noto-core
+          font="$(find /usr/share/fonts -name NotoNaskhArabic-Regular.ttf | head -n 1)"
+          echo "Arabic font: ${font:-not found}"
+          echo "BINA_EVAL_FONT=$font" >> "$GITHUB_ENV"
+      - run: uv run python -m evals.notices.run --backend fake --min-recall 1.0
 
   frontend:
     runs-on: ubuntu-latest

@@ -1,0 +1,118 @@
+# Synthetic project letters for the notices eval, read against synthetic-fidic2017's expected
+# duties (as if a person had confirmed that register). Written in our own words.
+# Three letters show triggering events, two give the Contractor a notice to reply to, and one
+# holds nothing. One letter is in Arabic and dates its event in the Hijri calendar in the
+# common Saudi numeric form (1448/5/12 with the Hijri mark).
+# "due" is the expected deadline: the event date plus the confirmed duty's period.
+verified_by: synthetic set, written with the cases by the Bina team
+letters:
+  - id: en-instruction-change
+    contract_case: synthetic-fidic2017
+    letter:
+      title: ENG-0412 Revised foundation design
+      build: |
+        From: The Engineer. To: Sandline Building Contracting. Ref: ENG-0412.
+        Date: 1 September 2026.
+
+        Subject: Revised foundation design for Block B.
+
+        Further to the soil report received last week, you are instructed today to replace
+        the pad footings of Block B with a raft foundation to the attached drawings
+        B-S-101 rev C and B-S-102 rev C. Please proceed with this work at once and do not pour
+        any further pad footings in Block B.
+    expected_events:
+      - duty_clause_ref: "20.2.1"
+        kind: trigger
+        event_date: 2026-09-01
+        due: 2026-09-15
+  - id: en-access-delay
+    contract_case: synthetic-fidic2017
+    letter:
+      title: EMP-0087 Access to Zone B
+      build: |
+        From: Northgate Health Holding (the Employer). To: Sandline Building Contracting.
+        Ref: EMP-0087. Date: 12 September 2026.
+
+        Subject: Access to Zone B.
+
+        We confirm what our site representative told your project manager on
+        10 September 2026: the existing clinic tenants will not vacate Zone B on the agreed
+        date, and access to Zone B for the Works is postponed by about six weeks from that
+        day. We will tell you the new access date as soon as it is known.
+    expected_events:
+      - duty_clause_ref: "20.2.1"
+        kind: trigger
+        event_date: 2026-09-10
+        due: 2026-09-24
+  - id: ar-suspension-hijri
+    contract_case: synthetic-fidic2017
+    letter:
+      title: ENG-0466 إيقاف أعمال الحفر
+      language: ar
+      build: |
+        من: المهندس. إلى: شركة ساندلاين للمقاولات. المرجع: ENG-0466.
+        التاريخ: ١٤٤٨/٥/١٤هـ
+
+        الموضوع: إيقاف أعمال الحفر في المنطقة (ج).
+
+        نفيدكم بأنه بتاريخ ١٤٤٨/٥/١٢هـ صدرت تعليمات المهندس بإيقاف جميع أعمال الحفر في
+        المنطقة (ج) فورا، وذلك إلى حين صدور موافقة الدفاع المدني على مخطط الإخلاء المعدل.
+        وسنبلغكم بموعد استئناف الأعمال حال صدور الموافقة.
+    expected_events:
+      - duty_clause_ref: "20.2.1"
+        kind: trigger
+        event_date: 2026-10-23
+        event_date_text: ١٤٤٨/٥/١٢هـ
+        due: 2026-11-06
+  - id: en-rejection-notice
+    contract_case: synthetic-fidic2017
+    letter:
+      title: ENG-0451 Rejection of slab S3 concrete
+      build: |
+        From: The Engineer. To: Sandline Building Contracting. Ref: ENG-0451.
+        Date: 5 October 2026.
+
+        Subject: Notice of rejection - concrete in slab S3, Level 2.
+
+        The 28-day cube results for the concrete placed in slab S3 on Level 2 are below the
+        specified strength. This letter is the Engineer's notice under Sub-Clause 7.5
+        rejecting that concrete as defective. Please reply with your proposal to make the
+        defect good.
+    expected_events:
+      - duty_clause_ref: "7.5"
+        kind: received_notice
+        event_date: 2026-10-05
+        due: 2026-10-12
+  - id: en-notice-to-correct
+    contract_case: synthetic-fidic2017
+    letter:
+      title: EMP-0102 Notice to Correct - site safety
+      build: |
+        From: Northgate Health Holding (the Employer). To: Sandline Building Contracting.
+        Ref: EMP-0102. Date: 2 November 2026.
+
+        Subject: Notice to Correct - edge protection on the roof.
+
+        During the safety walk on 28 October 2026 the roof edge protection was again found
+        incomplete. The Employer gives you this Notice to Correct under Sub-Clause 15.1:
+        you are to correct this failure, and to send us your proposal and programme to do
+        so.
+    expected_events:
+      - duty_clause_ref: "15.1"
+        kind: received_notice
+        event_date: 2026-11-02
+        due: 2026-11-16
+  - id: en-meeting-minutes
+    contract_case: synthetic-fidic2017
+    letter:
+      title: MOM-019 Progress meeting 19
+      build: |
+        Minutes of progress meeting 19, held on site on 15 October 2026.
+
+        Present: the Engineer's representative, the Contractor's project manager and the
+        Employer's site representative.
+
+        1. Progress: Block A structure is complete to roof level, as programmed.
+        2. Safety: no incidents this month.
+        3. Next meeting: 12 November 2026 at 10:00 in the site office.
+    expected_events: []

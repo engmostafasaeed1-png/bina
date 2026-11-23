@@ -34,6 +34,13 @@ dev = [
     "types-pyyaml>=6.0.12.20261122",
     "pillow>=13.0.0",
 ]
+# Eval-only: text shaping (Arabic) for the synthetic notice-eval PDFs. Not a runtime dependency.
+evals = [
+    "uharfbuzz>=0.50.0",
+]
+
+[tool.uv]
+default-groups = ["dev", "evals"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
