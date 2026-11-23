@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from app.ai.fake_backend import FakeBackend
-from app.ai.types import AnswerPart, AskResult, Citation
+from app.ai.types import AnswerPart, AskResult, Citation, ExtractResult
 from app.qa.prompts import SYSTEM_INSTRUCTIONS
 from evals.run import main
 from evals.scoring import Case, normalize, score_case
@@ -202,6 +202,9 @@ async def test_invalid_cases_fail_early_with_clear_error(
 
 class _Boom:
     async def ask(self, req: object) -> AskResult:
+        raise RuntimeError("network down")
+
+    async def extract(self, req: object) -> ExtractResult:
         raise RuntimeError("network down")
 
 

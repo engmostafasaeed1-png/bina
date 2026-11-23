@@ -11,7 +11,15 @@ import yaml
 from pydantic import SecretStr
 
 from app.ai.gateway import ModelBackend, get_backend
-from app.ai.types import AnswerPart, AskRequest, AskResult, Citation, SourceDocument
+from app.ai.types import (
+    AnswerPart,
+    AskRequest,
+    AskResult,
+    Citation,
+    ExtractRequest,
+    ExtractResult,
+    SourceDocument,
+)
 from app.config import Settings
 from app.qa.prompts import SYSTEM_INSTRUCTIONS
 from evals.scoring import Case, CaseScore, score_case
@@ -108,6 +116,9 @@ class OracleBackend:
             input_tokens=0,
             output_tokens=0,
         )
+
+    async def extract(self, req: ExtractRequest) -> ExtractResult:
+        raise NotImplementedError("the Q&A evals never extract")
 
 
 def _build_backend(name: str, cases: list[Case]) -> ModelBackend:

@@ -2,12 +2,14 @@ from typing import Protocol
 
 from app.ai.claude_backend import ClaudeBackend
 from app.ai.fake_backend import FakeBackend
-from app.ai.types import AskRequest, AskResult
+from app.ai.types import AskRequest, AskResult, ExtractRequest, ExtractResult
 from app.config import Settings
 
 
 class ModelBackend(Protocol):
     async def ask(self, req: AskRequest) -> AskResult: ...
+
+    async def extract(self, req: ExtractRequest) -> ExtractResult: ...
 
 
 def get_backend(settings: Settings) -> ModelBackend:

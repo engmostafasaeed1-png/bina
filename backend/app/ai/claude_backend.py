@@ -1,10 +1,21 @@
 import base64
 import logging
+import re
+from dataclasses import dataclass
 from typing import Any
 
 import anthropic
 
-from app.ai.types import AnswerPart, AskRequest, AskResult, Citation
+from app.ai.types import (
+    AnswerPart,
+    AskRequest,
+    AskResult,
+    Citation,
+    ExtractedRecord,
+    ExtractRequest,
+    ExtractResult,
+    SourceDocument,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -15,9 +26,77 @@ TOO_LARGE_MESSAGE = (
     "This document is too large or complex for the AI to read. Split it into smaller PDFs."
 )
 CUT_OFF_MESSAGE = "The answer was cut off. Ask a narrower question."
+EXTRACT_USER_TEXT = (
+    "Extract the records described in the instructions from the documents above. "
+    "Write each record in the @@record … @@end format."
+)
 # 400 (invalid request, for example an unreadable or over-limit document) and 413 (request too
 # large) will fail again on retry; everything else (429, 5xx, connection) is transient.
 _PERMANENT_STATUSES = frozenset({400, 413})
+_RECORD_RE = re.compile(r"@@record[^\n]*\n(.*?)@@end", re.DOTALL)
+
+
+@dataclass
+class _Failure:
+    """A call that produced no usable message: an API error or an answer stopped early."""
+
+    code: str
+    message: str
+    model: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+def parse_records(text: str, max_records: int) -> list[tuple[dict[str, str], tuple[int, int]]]:
+    """Split text on @@record ... @@end; return (fields, character span) of the first
+    max_records records. Text outside records is ignored."""
+    found = list(_RECORD_RE.finditer(text))
+    if len(found) > max_records:
+        logger.warning("Extraction wrote %d records; keeping the first %d", len(found), max_records)
+    return [(_parse_fields(m.group(1)), m.span()) for m in found[:max_records]]
+
+
+def _parse_fields(body: str) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    key: str | None = None  # key whose value the next continuation line extends
+    skipping = False  # the current key repeats an earlier one: its value is dropped
+    pending_blanks = 0
+    for line in body.split("\n"):
+        if not line.strip():
+            pending_blanks += 1
+            continue
+        name, sep, rest = line.partition(":")
+        if sep and name.strip():
+            key = name.strip().lower()
+            skipping = key in fields
+            if not skipping:
+                fields[key] = rest.strip()
+        elif key is not None and not skipping:
+            fields[key] += "\n" * (pending_blanks + 1) + line.strip()
+        pending_blanks = 0
+    return {k: v.strip() for k, v in fields.items()}
+
+
+def _citations(block: Any, documents: list[SourceDocument]) -> list[Citation]:
+    citations: list[Citation] = []
+    for cit in block.citations or []:
+        if cit.type != "page_location":
+            continue
+        if not 0 <= cit.document_index < len(documents):
+            logger.warning("Citation references unknown document %s", cit.document_index)
+            continue
+        doc = documents[cit.document_index]
+        citations.append(
+            Citation(
+                document_id=doc.document_id,
+                document_title=cit.document_title or doc.title,
+                start_page=cit.start_page_number,
+                # The API's end_page_number is exclusive; ours is the last page.
+                end_page=max(cit.start_page_number, cit.end_page_number - 1),
+                cited_text=cit.cited_text,
+            )
+        )
+    return citations
 
 
 class ClaudeBackend:
@@ -27,29 +106,14 @@ class ClaudeBackend:
         self._client = anthropic.AsyncAnthropic(api_key=api_key)
         self._model = model
 
-    def _error(
-        self,
-        code: str = "ai_unavailable",
-        message: str = UNAVAILABLE_MESSAGE,
-        *,
-        model: str | None = None,
-        input_tokens: int = 0,
-        output_tokens: int = 0,
-    ) -> AskResult:
-        return AskResult(
-            status="error",
-            parts=[],
-            model=model or self._model,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            error_message=message,
-            error_code=code,
-        )
-
     async def aclose(self) -> None:
         await self._client.close()
 
-    async def ask(self, req: AskRequest) -> AskResult:
+    async def _call(
+        self, system: str, documents: list[SourceDocument], user_text: str
+    ) -> Any | _Failure:
+        """The one place that builds the request and maps API errors. Returns the final message
+        when it stopped with end_turn or refusal, otherwise a _Failure."""
         content: list[dict[str, Any]] = [
             {
                 "type": "document",
@@ -61,9 +125,9 @@ class ClaudeBackend:
                 "title": doc.title,
                 "citations": {"enabled": True},
             }
-            for doc in req.documents
+            for doc in documents
         ]
-        content.append({"type": "text", "text": req.question})
+        content.append({"type": "text", "text": user_text})
         messages: list[Any] = [{"role": "user", "content": content}]
         try:
             async with self._client.beta.messages.stream(
@@ -72,19 +136,43 @@ class ClaudeBackend:
                 output_config={"effort": "high"},
                 betas=[FALLBACK_BETA],
                 fallbacks="default",
-                system=req.instructions,
+                system=system,
                 messages=messages,
             ) as stream:
                 message = await stream.get_final_message()
         except anthropic.APIStatusError as exc:
             logger.exception("Claude request failed with status %s", exc.status_code)
             if exc.status_code in _PERMANENT_STATUSES:
-                return self._error("document_too_large", TOO_LARGE_MESSAGE)
-            return self._error()
+                return _Failure("document_too_large", TOO_LARGE_MESSAGE)
+            return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE)
         except anthropic.APIConnectionError:
             logger.exception("Claude request failed")
-            return self._error()
+            return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE)
 
+        if message.stop_reason not in ("end_turn", "refusal"):
+            # max_tokens, model_context_window_exceeded, ...: never present a partial answer.
+            logger.warning("Claude answer stopped early: %s", message.stop_reason)
+            return _Failure(
+                "answer_cut_off",
+                CUT_OFF_MESSAGE,
+                model=message.model,
+                input_tokens=message.usage.input_tokens,
+                output_tokens=message.usage.output_tokens,
+            )
+        return message
+
+    async def ask(self, req: AskRequest) -> AskResult:
+        message = await self._call(req.instructions, req.documents, req.question)
+        if isinstance(message, _Failure):
+            return AskResult(
+                status="error",
+                parts=[],
+                model=message.model or self._model,
+                input_tokens=message.input_tokens,
+                output_tokens=message.output_tokens,
+                error_message=message.message,
+                error_code=message.code,
+            )
         input_tokens = message.usage.input_tokens
         output_tokens = message.usage.output_tokens
         if message.stop_reason == "refusal":
@@ -95,40 +183,11 @@ class ClaudeBackend:
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
             )
-        if message.stop_reason != "end_turn":
-            # max_tokens, model_context_window_exceeded, ...: never present a partial answer.
-            logger.warning("Claude answer stopped early: %s", message.stop_reason)
-            return self._error(
-                "answer_cut_off",
-                CUT_OFF_MESSAGE,
-                model=message.model,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-            )
-
-        parts: list[AnswerPart] = []
-        for block in message.content:
-            if block.type != "text":
-                continue
-            citations: list[Citation] = []
-            for cit in block.citations or []:
-                if cit.type != "page_location":
-                    continue
-                if not 0 <= cit.document_index < len(req.documents):
-                    logger.warning("Citation references unknown document %s", cit.document_index)
-                    continue
-                doc = req.documents[cit.document_index]
-                citations.append(
-                    Citation(
-                        document_id=doc.document_id,
-                        document_title=cit.document_title or doc.title,
-                        start_page=cit.start_page_number,
-                        # The API's end_page_number is exclusive; ours is the last page.
-                        end_page=max(cit.start_page_number, cit.end_page_number - 1),
-                        cited_text=cit.cited_text,
-                    )
-                )
-            parts.append(AnswerPart(text=block.text, citations=citations))
+        parts = [
+            AnswerPart(text=block.text, citations=_citations(block, req.documents))
+            for block in message.content
+            if block.type == "text"
+        ]
         return AskResult(
             status="answered",
             parts=parts,
@@ -136,3 +195,41 @@ class ClaudeBackend:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
         )
+
+    async def extract(self, req: ExtractRequest) -> ExtractResult:
+        message = await self._call(req.instructions, req.documents, EXTRACT_USER_TEXT)
+        if isinstance(message, _Failure):
+            return ExtractResult(
+                status="error",
+                records=[],
+                uncited_count=0,
+                model=message.model or self._model,
+                input_tokens=message.input_tokens,
+                output_tokens=message.output_tokens,
+                error_code=message.code,
+            )
+        input_tokens = message.usage.input_tokens
+        output_tokens = message.usage.output_tokens
+        if message.stop_reason == "refusal":
+            return ExtractResult("refused", [], 0, message.model, input_tokens, output_tokens)
+
+        text = ""
+        spans: list[tuple[int, int, list[Citation]]] = []
+        for block in message.content:
+            if block.type != "text":
+                continue
+            spans.append((len(text), len(text) + len(block.text), _citations(block, req.documents)))
+            text += block.text
+
+        records: list[ExtractedRecord] = []
+        uncited = 0
+        for fields, (start, end) in parse_records(text, req.max_records):
+            citations: list[Citation] = []
+            for block_start, block_end, block_citations in spans:
+                if block_start < end and block_end > start:
+                    citations.extend(c for c in block_citations if c not in citations)
+            if citations:
+                records.append(ExtractedRecord(fields=fields, citations=citations))
+            else:
+                uncited += 1
+        return ExtractResult("done", records, uncited, message.model, input_tokens, output_tokens)
