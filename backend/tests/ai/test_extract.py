@@ -257,6 +257,47 @@ def test_parse_records_multiline_and_blank_lines() -> None:
     assert fields == {"body": "first\n\nsecond\n\n\nthird", "subject": "S"}
 
 
+def _fields(body: str, keys: frozenset[str] | None) -> dict[str, str]:
+    ((fields, _),) = parse_records(f"@@record\n{body}\n@@end", 10, keys)
+    return fields
+
+
+def test_colon_inside_value_is_kept() -> None:
+    assert _fields("body: Dear Sir: hello", None) == {"body": "Dear Sir: hello"}
+
+
+@pytest.mark.parametrize("keys", [None, frozenset({"body", "subject"})])
+def test_wrapped_lines_with_colons_stay_in_the_value(keys: frozenset[str] | None) -> None:
+    value = "Dear Sir,\nTime of meeting: 08:00\n08:00 on site\nhttps://x\nPlease note"
+    assert _fields(f"body: {value}", keys) == {"body": value}
+
+
+def test_declared_key_after_body_starts_a_new_field() -> None:
+    keys = frozenset({"body", "subject"})
+    assert _fields("body: Hi\nmore\nSubject: Delay", keys) == {
+        "body": "Hi\nmore",
+        "subject": "Delay",
+    }
+
+
+def test_undeclared_key_line_stays_in_body() -> None:
+    assert _fields("body: Hi\nSubject: Delay", frozenset({"body"})) == {
+        "body": "Hi\nSubject: Delay"
+    }
+
+
+def test_first_line_that_is_not_a_key_is_ignored() -> None:
+    assert _fields("stray text\nk: v", None) == {"k": "v"}
+
+
+async def test_extract_passes_keys_to_the_parser(stub: type[_StubClient]) -> None:
+    stub.message = _message([_text("@@record\nbody: Hi\nSubject: x\n@@end", [_cit(1, 2)])])
+    req = _request()
+    req.keys = frozenset({"body"})
+    result = await ClaudeBackend(api_key="k").extract(req)
+    assert result.records[0].fields == {"body": "Hi\nSubject: x"}
+
+
 async def test_fake_backend_extract_script() -> None:
     doc = SourceDocument(document_id=uuid4(), title="A", pdf_bytes=b"")
     scripted = ExtractResult("done", [ExtractedRecord({"k": "v"}, [])], 2, "fake", 1, 2)

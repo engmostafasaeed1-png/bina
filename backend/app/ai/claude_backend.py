@@ -33,6 +33,7 @@ EXTRACT_USER_TEXT = (
 # 400 (invalid request, for example an unreadable or over-limit document) and 413 (request too
 # large) will fail again on retry; everything else (429, 5xx, connection) is transient.
 _PERMANENT_STATUSES = frozenset({400, 413})
+_KEY_RE = re.compile(r"[a-z][a-z0-9_]*")
 _RECORD_RE = re.compile(r"@@record[^\n]*\n(.*?)@@end", re.DOTALL)
 
 
@@ -47,16 +48,19 @@ class _Failure:
     output_tokens: int = 0
 
 
-def parse_records(text: str, max_records: int) -> list[tuple[dict[str, str], tuple[int, int]]]:
+def parse_records(
+    text: str, max_records: int, keys: frozenset[str] | None = None
+) -> list[tuple[dict[str, str], tuple[int, int]]]:
     """Split text on @@record ... @@end; return (fields, character span) of the first
-    max_records records. Text outside records is ignored."""
+    max_records records. Text outside records is ignored. With keys, only those names start a
+    field; without, a name must look like an identifier. Other lines continue the previous value."""
     found = list(_RECORD_RE.finditer(text))
     if len(found) > max_records:
         logger.warning("Extraction wrote %d records; keeping the first %d", len(found), max_records)
-    return [(_parse_fields(m.group(1)), m.span()) for m in found[:max_records]]
+    return [(_parse_fields(m.group(1), keys), m.span()) for m in found[:max_records]]
 
 
-def _parse_fields(body: str) -> dict[str, str]:
+def _parse_fields(body: str, keys: frozenset[str] | None) -> dict[str, str]:
     fields: dict[str, str] = {}
     key: str | None = None  # key whose value the next continuation line extends
     skipping = False  # the current key repeats an earlier one: its value is dropped
@@ -66,8 +70,14 @@ def _parse_fields(body: str) -> dict[str, str]:
             pending_blanks += 1
             continue
         name, sep, rest = line.partition(":")
-        if sep and name.strip():
-            key = name.strip().lower()
+        candidate = name.strip().lower()
+        if keys is not None:
+            is_key = candidate in keys
+        else:
+            # "https://x" matches the identifier pattern; a URL scheme is never a field name.
+            is_key = bool(_KEY_RE.fullmatch(candidate)) and not rest.startswith("//")
+        if sep and is_key:
+            key = candidate
             skipping = key in fields
             if not skipping:
                 fields[key] = rest.strip()
@@ -223,7 +233,7 @@ class ClaudeBackend:
 
         records: list[ExtractedRecord] = []
         uncited = 0
-        for fields, (start, end) in parse_records(text, req.max_records):
+        for fields, (start, end) in parse_records(text, req.max_records, req.keys):
             citations: list[Citation] = []
             for block_start, block_end, block_citations in spans:
                 if block_start < end and block_end > start:

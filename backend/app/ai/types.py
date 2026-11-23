@@ -50,6 +50,8 @@ class ExtractRequest:
     documents: list[SourceDocument]
     instructions: str  # must tell the model to write records in the @@record ... @@end format
     max_records: int = 400
+    # Lower-case field names the records may contain; None accepts any identifier-like name.
+    keys: frozenset[str] | None = None
 
 
 @dataclass
