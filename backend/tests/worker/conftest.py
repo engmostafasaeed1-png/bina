@@ -2,6 +2,7 @@
 
 The queue is global across tenants (the worker claims any tenant's job), so stray rows from
 other tests would be claimed here: every test starts and ends with an empty ``jobs`` table.
+This also clears jobs queued by hand on the local dev database, which is acceptable there.
 """
 
 import uuid

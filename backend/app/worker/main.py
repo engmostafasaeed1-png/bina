@@ -8,7 +8,7 @@ from app.ai.gateway import get_backend
 from app.config import get_settings
 from app.db import check_runtime_role, get_engine
 from app.documents.storage import ObjectStore
-from app.worker.handlers import HANDLERS, WorkerContext, job_scope
+from app.worker.handlers import HANDLERS, WorkerContext
 from app.worker.queue import ClaimedJob, claim, complete, fail
 
 logger = logging.getLogger(__name__)
@@ -21,8 +21,7 @@ async def send_due_reminders(ctx: WorkerContext) -> int:
 
 async def _run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
     try:
-        async with job_scope(job):
-            await HANDLERS[job.kind](job, ctx)
+        await HANDLERS[job.kind](job, ctx)  # opens its own short tenant_session transactions
     except Exception as exc:
         # The message may quote document text: it goes to last_error only, never to the log.
         logger.warning(
@@ -45,6 +44,9 @@ async def run_worker(
     stop: asyncio.Event | None = None,
 ) -> None:
     """Claim and run one job per loop, then send due reminders; sleep when the queue is empty.
+
+    Claiming and ``complete``/``fail`` are each their own short transaction; none is held open
+    while the handler runs.
 
     Returns after one loop with ``once``, or when ``stop`` is set (the current job finishes).
     """

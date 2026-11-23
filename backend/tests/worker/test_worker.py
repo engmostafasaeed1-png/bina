@@ -1,4 +1,4 @@
-"""The worker loop: one job per poll, run inside the job's tenant scope."""
+"""The worker loop: one job per poll; handlers open their own tenant-scoped transactions."""
 
 import logging
 import uuid
@@ -8,12 +8,13 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.pool import QueuePool
 
 from app.ai.fake_backend import FakeBackend
-from app.db import tenant_session
+from app.db import get_engine, tenant_session
 from app.documents.storage import ObjectStore
 from app.worker import main as worker_main
-from app.worker.handlers import HANDLERS, WorkerContext, job_session
+from app.worker.handlers import HANDLERS, WorkerContext
 from app.worker.main import run_worker
 from app.worker.queue import ClaimedJob, enqueue
 
@@ -68,22 +69,22 @@ async def test_handler_runs_in_job_tenant_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     tenant_a, _ = job_tenants
-    seen: list[tuple[str, list[uuid.UUID]]] = []
+    seen: list[tuple[int, list[uuid.UUID]]] = []
 
     async def handler(job: ClaimedJob, context: WorkerContext) -> None:
-        session = job_session()
-        setting = (
-            await session.execute(text("select current_setting('app.tenant_id')"))
-        ).scalar_one()
-        visible = list((await session.execute(text("select id from projects"))).scalars())
-        seen.append((setting, visible))
+        pool = get_engine().pool
+        assert isinstance(pool, QueuePool)
+        held = pool.checkedout()  # the worker holds no connection meanwhile
+        async with tenant_session(job.tenant_id) as session:
+            visible = list((await session.execute(text("select id from projects"))).scalars())
+        seen.append((held, visible))
 
     monkeypatch.setitem(HANDLERS, "read_letter", handler)
     job_id = await _enqueue(tenant_a, projects[tenant_a])
 
     await run_worker(ctx, once=True)
 
-    assert seen == [(str(tenant_a), [projects[tenant_a]])]
+    assert seen == [(0, [projects[tenant_a]])]  # tenant A's project, not tenant B's
     assert await _status(owner_engine, job_id) == ("done", None)
 
 
@@ -128,13 +129,6 @@ async def test_handler_error_requeues_and_logs_no_message(
     tenant = job_tenants[0]
 
     async def handler(job: ClaimedJob, context: WorkerContext) -> None:
-        await job_session().execute(
-            text(
-                "insert into projects (tenant_id, name, code, created_by) "
-                "values (:t, 'written before failure', 'C', 'u')"
-            ),
-            {"t": tenant},
-        )
         raise ValueError("clause 20.1 says the Contractor shall give notice")
 
     monkeypatch.setitem(HANDLERS, "read_letter", handler)
@@ -148,15 +142,3 @@ async def test_handler_error_requeues_and_logs_no_message(
     assert last_error == "ValueError: clause 20.1 says the Contractor shall give notice"
     assert "ValueError" in caplog.text
     assert "clause 20.1" not in caplog.text
-    async with owner_engine.connect() as conn:  # the handler's writes were rolled back
-        count = (
-            await conn.execute(
-                text("select count(*) from projects where tenant_id = :t"), {"t": tenant}
-            )
-        ).scalar_one()
-    assert count == 0
-
-
-def test_job_session_outside_a_job_raises() -> None:
-    with pytest.raises(RuntimeError):
-        job_session()
