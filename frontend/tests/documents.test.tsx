@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Suspense } from "react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +10,8 @@ import { DocumentList } from "@/components/documents/DocumentList";
 import { UploadButton } from "@/components/documents/UploadButton";
 import DocumentsPage from "@/app/[locale]/(portal)/documents/page";
 import { getAccessToken, signIn } from "@/lib/auth";
-import { api, ApiError, type Citation, type QuestionView } from "@/lib/api";
+import DocumentPage from "@/app/[locale]/(portal)/documents/[id]/page";
+import { api, ApiError, resetSignInGuard, type Citation, type QuestionView } from "@/lib/api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
@@ -277,6 +279,7 @@ describe("expired session", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.mocked(signIn).mockClear();
+    resetSignInGuard();
     window.history.pushState({}, "", "/");
   });
 
@@ -300,8 +303,10 @@ describe("expired session", () => {
 
   it("no usable session (token lookup fails) shows the same message", async () => {
     vi.mocked(getAccessToken).mockRejectedValueOnce(new Error("Not signed in"));
+    window.history.pushState({}, "", "/en/documents");
     const err = await api.listDocuments().catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
+    expect(signIn).toHaveBeenCalledWith({ locale: "en", returnTo: "/documents" });
     wrap(<AskPanel documentId="abc" />);
     vi.spyOn(api, "ask").mockRejectedValue(err);
     await userEvent.setup().type(screen.getByRole("textbox"), "Q");
@@ -390,5 +395,58 @@ describe("notice fallbacks and markup", () => {
     fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [file] } });
     await waitFor(() => expect(upload).toHaveBeenCalled());
     expect(upload.mock.calls[0][1]).toBe(ar.documents.untitled);
+  });
+});
+
+describe("sign-in is started once", () => {
+  afterEach(() => {
+    vi.mocked(signIn).mockClear();
+    resetSignInGuard();
+    window.history.pushState({}, "", "/");
+  });
+
+  it("concurrent failures start a single sign-in", async () => {
+    window.history.pushState({}, "", "/en/documents");
+    vi.mocked(getAccessToken).mockRejectedValue(new Error("Not signed in"));
+    await Promise.all([api.listDocuments().catch(() => {}), api.getDocument("x").catch(() => {})]);
+    vi.mocked(getAccessToken).mockImplementation(async () => "test-token");
+    expect(signIn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("pages fetch once", () => {
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+
+  it("the list page loads documents exactly once", async () => {
+    const list = vi.spyOn(api, "listDocuments").mockResolvedValue([]);
+    wrap(<DocumentsPage />);
+    await screen.findByText("Upload your first contract");
+    await settle();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("the detail page loads the document exactly once", async () => {
+    const get = vi.spyOn(api, "getDocument").mockResolvedValue({
+      id: "d1",
+      title: "Main contract",
+      kind: "contract",
+      page_count: 3,
+      has_text_layer: true,
+      size_bytes: 1,
+      uploaded_at: "2026-11-01T10:00:00Z",
+    });
+    // A thenable React reads synchronously, so the page does not suspend.
+    const params = Object.assign(Promise.resolve({ id: "d1" }), {
+      status: "fulfilled",
+      value: { id: "d1" },
+    });
+    wrap(
+      <Suspense fallback={null}>
+        <DocumentPage params={params} />
+      </Suspense>,
+    );
+    await screen.findByRole("heading", { name: "Main contract" });
+    await settle();
+    expect(get).toHaveBeenCalledTimes(1);
   });
 });

@@ -49,10 +49,21 @@ export class ApiError extends Error {
 
 export const SESSION_EXPIRED = "session_expired";
 
-/** Starts sign-in again, returning to the current page in the current locale. */
+let signingIn = false;
+
+/** Test hook: lets a new sign-in start after a previous one in the same page. */
+export function resetSignInGuard(): void {
+  signingIn = false;
+}
+
+/** Starts sign-in again (once), returning to the current page in the current locale. */
 function restartSignIn(): void {
+  if (signingIn) return;
+  signingIn = true;
   const [, locale = "en", ...rest] = window.location.pathname.split("/");
-  void signIn({ locale, returnTo: "/" + rest.join("/") }).catch(() => {});
+  signIn({ locale, returnTo: "/" + rest.join("/") }).catch(() => {
+    signingIn = false;
+  });
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -61,6 +72,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   try {
     token = await getAccessToken(); // starts sign-in itself when there is no valid session
   } catch {
+    restartSignIn(); // getAccessToken's own redirect carries no state; this one keeps the page
     throw new ApiError(401, null, SESSION_EXPIRED);
   }
   headers.set("Authorization", `Bearer ${token}`);
