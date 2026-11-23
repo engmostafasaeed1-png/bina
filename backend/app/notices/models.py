@@ -1,0 +1,84 @@
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import DateTime, ForeignKeyConstraint, Text, UniqueConstraint, func, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.documents.models import Base
+
+
+class Register(Base):
+    """One extraction of a contract's notice register; each re-extraction is a new version.
+
+    Tenant-scoped by row-level security (migration 0008).
+    """
+
+    __tablename__ = "registers"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "contract_id", "id"),
+        UniqueConstraint("tenant_id", "contract_id", "version"),
+        ForeignKeyConstraint(["tenant_id", "contract_id"], ["contracts.tenant_id", "contracts.id"]),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    contract_id: Mapped[uuid.UUID]
+    version: Mapped[int]
+    status: Mapped[str] = mapped_column(Text, server_default=text("'reading'"))
+    gc_missing: Mapped[bool] = mapped_column(server_default=text("false"))
+    uncited_count: Mapped[int] = mapped_column(server_default=text("0"))
+    invalid_count: Mapped[int] = mapped_column(server_default=text("0"))
+    unmatched_checklist: Mapped[list[str]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb")
+    )
+    model: Mapped[str | None] = mapped_column(Text)
+    error_code: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class NoticeDuty(Base):
+    """A notice duty the model proposed from the contract; a contracts manager decides it."""
+
+    __tablename__ = "notice_duties"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "contract_id", "register_id"],
+            ["registers.tenant_id", "registers.contract_id", "registers.id"],
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    register_id: Mapped[uuid.UUID]
+    contract_id: Mapped[uuid.UUID]
+    clause_ref: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(Text)
+    trigger_text: Mapped[str | None] = mapped_column(Text)
+    period_value: Mapped[int | None]
+    period_unit: Mapped[str | None] = mapped_column(Text)
+    month_calendar: Mapped[str | None] = mapped_column(Text)
+    awareness_rule: Mapped[str | None] = mapped_column(Text)
+    from_party: Mapped[str | None] = mapped_column(Text)
+    to_party: Mapped[str | None] = mapped_column(Text)
+    consequence: Mapped[str | None] = mapped_column(Text)
+    source_role: Mapped[str] = mapped_column(Text)
+    standard_only: Mapped[bool] = mapped_column(server_default=text("false"))
+    citations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    legal_note: Mapped[str | None] = mapped_column(Text)
+    follow_on_refs: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default=text("'{}'::text[]")
+    )
+    checklist_key: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, server_default=text("'proposed'"))
+    decided_by: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reject_reason: Mapped[str | None] = mapped_column(Text)

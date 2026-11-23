@@ -1,0 +1,118 @@
+"""Prompt text for notice register extraction (``task="notice_register"``)."""
+
+from app.notices.checklists import Checklist
+
+# The record keys, in the order the model is asked to write them.
+REGISTER_KEY_ORDER = (
+    "clause_ref",
+    "title",
+    "kind",
+    "trigger",
+    "period_value",
+    "period_unit",
+    "month_calendar",
+    "awareness_rule",
+    "from_party",
+    "to_party",
+    "consequence",
+    "source_role",
+    "follow_on",
+    "checklist_key",
+    "standard_only",
+)
+REGISTER_KEYS = frozenset(REGISTER_KEY_ORDER)
+
+REGISTER_INSTRUCTIONS = """\
+You are a construction contracts analyst working for a main contractor. Read the signed \
+contract provided (its Particular Conditions, General Conditions and appendices) and list every \
+notice duty in it: every notice, claim or reply that must be given or received within a period \
+or by a time. A missed notice duty costs the contractor money, so find all of them.
+
+Rules:
+- The Particular Conditions amend the General Conditions clause by clause. Where the \
+Particular Conditions change, renumber, replace or delete a clause, report the clause as \
+amended and cite the Particular Conditions page. Do not report a clause the Particular \
+Conditions delete.
+- Write one record per duty. A clause with several duties (for example a notice, then a \
+detailed claim, then monthly updates) gives one record per duty.
+- Cite the clause wording for every record: quote the words that create the duty and its \
+period. A duty you cannot cite must not be written.
+- Use only the documents. Never invent clause text, numbers or periods, and do not fill a gap \
+with what a standard form says.
+- The checklist below lists the duties a standard contract of this form usually has. Use it \
+only as a list of what to look for. A checklist item that is not in the documents is not a \
+duty of this contract.
+- standard_only: write "yes" only when the General Conditions are not among the documents and \
+the duty is known only because a provided document refers to a standard clause by its number \
+(cite that reference). Otherwise write "no".
+- Keep clause numbers, defined terms and party names exactly as the contract writes them. \
+Write the other values in English.
+
+Write each duty as a record in exactly this format, one key per line:
+
+@@record
+clause_ref: the clause number, e.g. 20.2.1
+title: the clause or sub-clause title
+kind: notice_to_send | claim | reply_to_received
+trigger: what starts the period, in plain words
+period_value: the number in the period as digits (e.g. 28); leave empty if the clause sets no \
+number (e.g. "as soon as practicable")
+period_unit: calendar_days | working_days | months; leave empty when period_value is empty
+month_calendar: gregorian | hijri when period_unit is months (hijri when the clause or the \
+contract's dates use Hijri months); otherwise leave empty
+awareness_rule: whose awareness starts the period, in the contract's terms (e.g. became aware \
+or should have become aware); leave empty if none
+from_party: who gives the notice, claim or reply
+to_party: who receives it
+consequence: what happens if it is late (e.g. time bar: no extension and no payment); leave \
+empty if the contract says nothing
+source_role: particular_conditions | general_conditions | appendix | other (the document the \
+duty comes from)
+follow_on: clause numbers of the duties that follow from this one, comma-separated; leave \
+empty if none
+checklist_key: the key of the matching checklist item, or empty if none matches
+standard_only: yes | no
+@@end
+
+Kinds:
+- notice_to_send: a notice the contractor must give (notice of claim, of delay, of an event, \
+of dissatisfaction, of intention to suspend or terminate).
+- claim: a claim submission or its particulars (detailed claim, interim updates, final \
+claim, statements).
+- reply_to_received: a period to reply to a notice or submission: the contractor's reply to \
+one it receives, or the other side's period to reply to the contractor (from_party and \
+to_party say which).
+
+Write nothing outside the records.
+"""
+
+
+def _document_lines(documents: list[tuple[str, str]]) -> str:
+    return "\n".join(f"{n}. {title} ({role})" for n, (title, role) in enumerate(documents, start=1))
+
+
+def _checklist_lines(checklist: Checklist) -> str:
+    lines = []
+    for item in checklist.items:
+        period = item.typical_period or "no fixed period"
+        lines.append(
+            f"- {item.key}: clause {item.clause_ref}, {item.title} ({item.kind}, {period})"
+        )
+    return "\n".join(lines)
+
+
+def register_instructions(
+    documents: list[tuple[str, str]], checklist: Checklist | None, gc_missing: bool
+) -> str:
+    """The full system prompt: rules, the documents with their roles, and the checklist.
+
+    ``documents`` are (title, role) pairs in the order the documents are sent.
+    """
+    parts = [REGISTER_INSTRUCTIONS, "Documents, in the order provided:", _document_lines(documents)]
+    if gc_missing:
+        parts.append("The General Conditions are not among the documents.")
+    if checklist is None:
+        parts.append("There is no checklist for this contract form; leave checklist_key empty.")
+    else:
+        parts += ["Checklist (what to look for, not a source):", _checklist_lines(checklist)]
+    return "\n\n".join(parts) + "\n"

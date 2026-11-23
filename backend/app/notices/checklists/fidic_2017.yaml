@@ -1,0 +1,195 @@
+# Notice and claim duties a standard FIDIC 2017 contract (Red, Yellow and Silver Books) contains.
+# Written in Bina's own words as a list of what to look for; no FIDIC text is reproduced.
+# Clause numbers follow the Red Book; Yellow and Silver use the same numbers for these clauses.
+# Unverified until the owner's contracts/QS reviewer signs it off (set verified_by then).
+verified: false
+verified_by: null
+items:
+  - key: f17_claim_notice
+    clause_ref: "20.2.1"
+    title: Notice of Claim
+    kind: notice_to_send
+    typical_period: "28 calendar_days"
+    follow_on: [f17_detailed_claim]
+    note: >-
+      Counted from when the claiming party became aware, or should have become aware, of the
+      event. A late notice can bar the claim for time and money.
+  - key: f17_engineer_initial_response
+    clause_ref: "20.2.2"
+    title: Engineer's initial response to a late Notice of Claim
+    kind: reply_to_received
+    typical_period: "14 calendar_days"
+    follow_on: []
+    note: >-
+      Period for the Engineer to say a Notice of Claim came too late. If the Engineer stays
+      silent, the notice is treated as valid.
+  - key: f17_detailed_claim
+    clause_ref: "20.2.4"
+    title: Fully detailed Claim
+    kind: claim
+    typical_period: "84 calendar_days"
+    follow_on: [f17_claim_updates, f17_engineer_determination]
+    note: >-
+      Counted from the same awareness date as the Notice of Claim. If the contractual or legal
+      basis is not stated within this period, the Notice of Claim can lapse.
+  - key: f17_claim_updates
+    clause_ref: "20.2.6"
+    title: Monthly updates for a claim with continuing effect
+    kind: claim
+    typical_period: "1 months gregorian"
+    follow_on: [f17_final_claim]
+    note: Interim updates at monthly intervals while the event's effect continues.
+  - key: f17_final_claim
+    clause_ref: "20.2.6"
+    title: Final claim after a continuing event ends
+    kind: claim
+    typical_period: "28 calendar_days"
+    follow_on: []
+    note: Counted from the end of the effects of the event, unless another period is agreed.
+  - key: f17_engineer_determination
+    clause_ref: "3.7.2"
+    title: Engineer's determination of a matter or claim
+    kind: reply_to_received
+    typical_period: "42 calendar_days"
+    follow_on: [f17_nod_determination]
+    note: >-
+      The Engineer's reply period. The time limits sit in sub-clause 3.7.3 of the published
+      forms; check the numbering in the contract. A missed determination of a claim counts as a
+      rejection.
+  - key: f17_nod_determination
+    clause_ref: "3.7.5"
+    title: Notice of dissatisfaction with the Engineer's determination
+    kind: notice_to_send
+    typical_period: "28 calendar_days"
+    follow_on: [f17_daab_referral]
+    note: Without it the determination becomes final and binding.
+  - key: f17_daab_referral
+    clause_ref: "21.4.1"
+    title: Refer the dispute to the DAAB
+    kind: notice_to_send
+    typical_period: "42 calendar_days"
+    follow_on: [f17_nod_daab_decision]
+    note: Counted from the notice of dissatisfaction; otherwise that notice lapses.
+  - key: f17_nod_daab_decision
+    clause_ref: "21.4.4"
+    title: Notice of dissatisfaction with a DAAB decision
+    kind: notice_to_send
+    typical_period: "28 calendar_days"
+    follow_on: []
+    note: Without it the DAAB decision becomes final and binding.
+  - key: f17_delayed_drawings
+    clause_ref: "1.9"
+    title: Delayed drawings or instructions
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f17_claim_notice]
+    note: Tell the Engineer a drawing or instruction is late; time and cost go through 20.2.
+  - key: f17_instruction_is_variation
+    clause_ref: "3.5"
+    title: Instruction the Contractor considers a Variation
+    kind: notice_to_send
+    typical_period: null
+    follow_on: []
+    note: Notice before starting the instructed work; the Engineer then confirms or withdraws.
+  - key: f17_setting_out_errors
+    clause_ref: "4.7.3"
+    title: Errors in the items of reference
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f17_claim_notice]
+    note: Notice of an error in the setting-out references found by the Contractor.
+  - key: f17_unforeseeable_conditions
+    clause_ref: "4.12.1"
+    title: Unforeseeable physical conditions
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f17_claim_notice]
+    note: As soon as practicable after discovery, before the conditions are disturbed.
+  - key: f17_archaeological_finds
+    clause_ref: "4.23"
+    title: Archaeological and geological findings
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f17_claim_notice]
+    note: Prompt notice of the find; delay and cost go through 20.2.
+  - key: f17_testing_delayed
+    clause_ref: "7.4"
+    title: Testing delayed by the Employer's side
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f17_claim_notice]
+    note: Delay or cost from late attendance or instructions for tests is claimed through 20.2.
+  - key: f17_advance_warning
+    clause_ref: "8.4"
+    title: Advance warning of events that may affect the work
+    kind: notice_to_send
+    typical_period: null
+    follow_on: []
+    note: Each party warns the other of probable future events that may affect time, cost or work.
+  - key: f17_extension_of_time
+    clause_ref: "8.5"
+    title: Extension of Time for Completion
+    kind: notice_to_send
+    typical_period: "28 calendar_days"
+    follow_on: [f17_detailed_claim]
+    note: The extension is claimed through the claim procedure, starting with the 20.2.1 notice.
+  - key: f17_variation_proposal
+    clause_ref: "13.3.1"
+    title: Variation by instruction — Contractor's proposal
+    kind: notice_to_send
+    typical_period: "28 calendar_days"
+    follow_on: []
+    note: >-
+      Particulars of the work, programme and price after a Variation instruction, unless the
+      Engineer sets another period. If the Contractor cannot comply, notice promptly.
+  - key: f17_change_in_laws
+    clause_ref: "13.6"
+    title: Adjustments for changes in laws
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f17_claim_notice]
+    note: Delay or cost from a change in the laws of the country is claimed through 20.2.
+  - key: f17_statement_at_completion
+    clause_ref: "14.10"
+    title: Statement at completion
+    kind: claim
+    typical_period: "84 calendar_days"
+    follow_on: [f17_final_statement]
+    note: Counted from the Taking-Over Certificate.
+  - key: f17_final_statement
+    clause_ref: "14.11"
+    title: Draft final statement
+    kind: claim
+    typical_period: "56 calendar_days"
+    follow_on: []
+    note: Counted from the Performance Certificate; amounts left out may be lost on discharge.
+  - key: f17_suspension_by_contractor
+    clause_ref: "16.1"
+    title: Contractor's notice before suspending or slowing work
+    kind: notice_to_send
+    typical_period: "21 calendar_days"
+    follow_on: [f17_claim_notice]
+    note: Minimum notice before suspending for non-payment or similar Employer default.
+  - key: f17_termination_by_contractor
+    clause_ref: "16.2.1"
+    title: Contractor's notice of intention to terminate
+    kind: notice_to_send
+    typical_period: "14 calendar_days"
+    follow_on: []
+    note: Notice period before termination takes effect, for the listed Employer defaults.
+  - key: f17_exceptional_event
+    clause_ref: "18.2"
+    title: Notice of an Exceptional Event
+    kind: notice_to_send
+    typical_period: "14 calendar_days"
+    follow_on: [f17_exceptional_event_claim]
+    note: >-
+      Counted from when the party became aware, or should have become aware, that it is or will
+      be prevented from performing.
+  - key: f17_exceptional_event_claim
+    clause_ref: "18.4"
+    title: Claim for the consequences of an Exceptional Event
+    kind: claim
+    typical_period: null
+    follow_on: [f17_claim_notice]
+    note: Time and listed costs are claimed through 20.2.

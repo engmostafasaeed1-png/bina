@@ -1,0 +1,165 @@
+"""Fixtures for notice register tests: real Postgres and S3, scripted fake model backend."""
+
+import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+
+import httpx
+import pytest_asyncio
+from httpx import ASGITransport
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.ai.types import Citation, ExtractedRecord
+from app.documents.storage import ObjectStore
+from app.main import create_app
+from tests.documents.conftest import make_user, oidc_patched, store, tenants
+
+__all__ = [
+    "client",
+    "make_user",
+    "oidc_patched",
+    "register_tenants",
+    "store",
+    "tenants",
+]
+
+
+@pytest_asyncio.fixture
+async def register_tenants(
+    tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> AsyncIterator[list[uuid.UUID]]:
+    """Two fresh tenant ids; their projects (cascading to registers) and jobs go afterwards."""
+    yield tenants
+    async with owner_engine.begin() as conn:
+        await conn.execute(text("delete from jobs where tenant_id = any(:ids)"), {"ids": tenants})
+        await conn.execute(
+            text("delete from projects where tenant_id = any(:ids)"), {"ids": tenants}
+        )
+
+
+@pytest_asyncio.fixture
+async def client() -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app()
+    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+
+
+@dataclass
+class SeededContract:
+    tenant_id: uuid.UUID
+    project_id: uuid.UUID
+    contract_id: uuid.UUID
+    documents: dict[str, uuid.UUID] = field(default_factory=dict)  # role -> document id
+    titles: dict[uuid.UUID, str] = field(default_factory=dict)
+
+
+async def seed_contract(
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tenant: uuid.UUID,
+    *,
+    form: str = "fidic_2017_red",
+    law: str = "SA",
+    roles: tuple[str, ...] = ("general_conditions", "particular_conditions"),
+) -> SeededContract:
+    """A project with one main contract and one stored PDF per role in ``roles``."""
+    seeded = SeededContract(tenant_id=tenant, project_id=uuid.uuid4(), contract_id=uuid.uuid4())
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into projects (id, tenant_id, name, code, created_by) "
+                "values (:id, :t, 'Tower', 'TWR', 'u')"
+            ),
+            {"id": seeded.project_id, "t": tenant},
+        )
+        await conn.execute(
+            text(
+                "insert into contracts (id, tenant_id, project_id, title, form, "
+                "governing_language, governing_law, is_main) "
+                "values (:id, :t, :p, 'Main works', :form, 'en', :law, true)"
+            ),
+            {
+                "id": seeded.contract_id,
+                "t": tenant,
+                "p": seeded.project_id,
+                "form": form,
+                "law": law,
+            },
+        )
+        for role in roles:
+            doc_id = uuid.uuid4()
+            key = f"{tenant}/{doc_id}.pdf"
+            title = {"general_conditions": "GC", "particular_conditions": "PC"}.get(role, role)
+            await conn.execute(
+                text(
+                    "insert into documents (id, tenant_id, title, kind, storage_key, sha256, "
+                    "size_bytes, page_count, has_text_layer, uploaded_by) values "
+                    "(:id, :t, :title, 'contract', :key, :sha, 1, 120, true, 'u')"
+                ),
+                {"id": doc_id, "t": tenant, "title": title, "key": key, "sha": doc_id.hex * 2},
+            )
+            await conn.execute(
+                text(
+                    "insert into contract_documents (tenant_id, contract_id, document_id, role) "
+                    "values (:t, :c, :d, :role)"
+                ),
+                {"t": tenant, "c": seeded.contract_id, "d": doc_id, "role": role},
+            )
+            await store.put(key, b"%PDF-1.4 " + role.encode(), "application/pdf")
+            seeded.documents[role] = doc_id
+            seeded.titles[doc_id] = title
+    return seeded
+
+
+def record(
+    seeded: SeededContract,
+    *,
+    role: str = "general_conditions",
+    page: int = 88,
+    cite: bool = True,
+    **fields: str,
+) -> ExtractedRecord:
+    """A scripted model record for 20.2.1 cited to ``role``'s ``page``; ``fields`` override."""
+    values = {
+        "clause_ref": "20.2.1",
+        "title": "Notice of Claim",
+        "kind": "notice_to_send",
+        "trigger": "The Contractor considers it is entitled to additional time or payment.",
+        "period_value": "28",
+        "period_unit": "calendar_days",
+        "month_calendar": "",
+        "awareness_rule": "became aware or should have become aware",
+        "from_party": "Contractor",
+        "to_party": "Engineer",
+        "consequence": "Time bar: no extension and no additional payment.",
+        "source_role": role,
+        "follow_on": "20.2.4",
+        "checklist_key": "f17_claim_notice",
+        "standard_only": "no",
+    }
+    values.update(fields)
+    citations = []
+    if cite:
+        doc = seeded.documents[role]
+        citations.append(
+            Citation(
+                document_id=doc,
+                document_title=seeded.titles[doc],
+                start_page=page,
+                end_page=page,
+                cited_text="Synthetic clause wording.",
+            )
+        )
+    return ExtractedRecord(fields=values, citations=citations)
+
+
+async def job_for(owner_engine: AsyncEngine, register_id: uuid.UUID) -> uuid.UUID:
+    async with owner_engine.connect() as conn:
+        job_id: uuid.UUID = (
+            await conn.execute(
+                text("select id from jobs where kind = 'extract_register' and ref_id = :r"),
+                {"r": register_id},
+            )
+        ).scalar_one()
+    return job_id
