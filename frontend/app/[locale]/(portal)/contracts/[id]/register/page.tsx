@@ -10,6 +10,7 @@ import { ContractDocuments } from "@/components/notices/ContractDocuments";
 import { RegisterTable } from "@/components/notices/RegisterTable";
 import { HazardBand } from "@/components/shell/HazardBand";
 import { Link } from "@/i18n/navigation";
+import { ApiError, QUESTION_ERROR_CODES } from "@/lib/api";
 import {
   canDecide,
   noticesApi,
@@ -22,6 +23,7 @@ import {
 } from "@/lib/notices-api";
 
 const POLL_MS = 5000;
+const KNOWN_FAILURES: readonly string[] = QUESTION_ERROR_CODES;
 
 function Alert({ notice }: { notice: ErrorNotice }) {
   return (
@@ -36,6 +38,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
   const { id } = use(params);
   const t = useTranslations("register");
   const tp = useTranslations("projects");
+  const tAsk = useTranslations("ask");
   const toNotice = useNoticeError();
   const decide = canDecide(useRoles());
   const [contract, setContract] = useState<ContractView | null>(null);
@@ -47,6 +50,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
   const loadRegister = useCallback(async () => {
     try {
       setView(await noticesApi.getRegister(id));
+      setError(null);
     } catch (err) {
       setError(toNotice(err));
     }
@@ -60,11 +64,15 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
         setContract(c);
         setView(v);
       })
-      .catch((err) => !cancelled && setError(toNotice(err)));
+      .catch((err) => {
+        if (cancelled) return;
+        const missing = err instanceof ApiError && err.status === 404;
+        setError(missing ? { text: t("notFound"), signInAgain: false } : toNotice(err));
+      });
     return () => {
       cancelled = true;
     };
-  }, [id, toNotice]);
+  }, [id, toNotice, t]);
 
   const projectId = contract?.project_id;
   useEffect(() => {
@@ -97,6 +105,9 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
   }
 
   const summary = view?.register ?? null;
+  // Why reading failed, in the user's language when the code has a sentence (Plan 01 codes).
+  const failedText = (code: string | null) =>
+    code && KNOWN_FAILURES.includes(code) ? tAsk(`notices.${code}`) : t("failed");
 
   return (
     <section className="space-y-6">
@@ -179,7 +190,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
             </p>
           )}
           {summary?.status === "failed" && (
-            <Alert notice={{ text: t("failed"), signInAgain: false }} />
+            <Alert notice={{ text: failedText(summary.error_code), signInAgain: false }} />
           )}
 
           {summary && summary.status !== "reading" && (

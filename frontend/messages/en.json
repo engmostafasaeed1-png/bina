@@ -269,6 +269,13 @@
       "already_decided": "This duty has already been decided.",
       "stale_version": "A newer register version exists; decide the duty there.",
       "invalid_period": "Enter a whole number of 1 or more, and choose the calendar when the period is in months."
-    }
+    },
+    "awareness": "Clock starts:",
+    "consequence": "If late:",
+    "followOn": "Leads to:",
+    "legalNote": {
+      "uae_time_bar": "UAE law may soften this time bar; check with counsel."
+    },
+    "notFound": "This contract was not found."
   }
 }

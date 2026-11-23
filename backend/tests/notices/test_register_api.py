@@ -119,6 +119,34 @@ async def test_register_read_shows_duties_checklist_gaps_and_verification(
     assert gaps["f17_detailed_claim"]["clause_ref"] == "20.2.4"
     assert gaps["f17_detailed_claim"]["message"] == "Not found in the uploaded documents."
     assert body["previous_confirmed"] == []
+    # Saudi law: no legal note, so no code either.
+    assert all(d["legal_note"] is None and d["legal_note_code"] is None for d in body["duties"])
+
+
+async def test_uae_time_bar_note_carries_a_stable_code(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    seeded = await seed_contract(owner_engine, store, register_tenants[0], law="AE")
+    body = await extract_via_api(
+        client,
+        seeded,
+        store,
+        owner_engine,
+        record(seeded, clause_ref="20.2.1"),
+        record(
+            seeded,
+            clause_ref="3.7.2",
+            kind="reply_to_received",
+            checklist_key="f17_engineer_determination",
+        ),
+    )
+    by_ref = {d["clause_ref"]: d for d in body["duties"]}
+    assert by_ref["20.2.1"]["legal_note_code"] == "uae_time_bar"
+    assert by_ref["20.2.1"]["legal_note"] == "UAE law may soften this time bar; check with counsel."
+    assert by_ref["3.7.2"]["legal_note_code"] is None
 
 
 async def test_register_before_extraction_is_empty(

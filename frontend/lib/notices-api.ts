@@ -96,6 +96,8 @@ export type DutyView = {
   checklist_note: string | null;
   citations: Citation[];
   legal_note: string | null;
+  /** Set for a fixed legal note; the UI shows its own sentence for it, not `legal_note`. */
+  legal_note_code?: "uae_time_bar" | null;
   follow_on_refs: string[];
   status: DutyStatus;
   decided_by: string | null;

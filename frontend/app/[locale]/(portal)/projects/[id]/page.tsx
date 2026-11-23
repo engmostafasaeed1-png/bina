@@ -6,6 +6,7 @@ import { use, useEffect, useId, useState } from "react";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Link } from "@/i18n/navigation";
+import { ApiError } from "@/lib/api";
 import {
   canDecide,
   CONTRACT_FORMS,
@@ -146,7 +147,11 @@ export default function ProjectPage({ params }: { params: Promise<{ id: string }
         setProject(projects.find((p) => p.id === id) ?? null);
         setContracts(list);
       })
-      .catch((err) => !cancelled && setError(toNotice(err)));
+      .catch((err) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 404) setProject(null);
+        else setError(toNotice(err));
+      });
     return () => {
       cancelled = true;
     };

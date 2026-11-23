@@ -30,6 +30,7 @@ from app.notices.calendar import MonthCalendar, Period, PeriodUnit, format_dual
 from app.notices.checklists import Checklist, checklist_for_form
 from app.notices.models import Clock, LetterDraft, NoticeDuty, PossibleEvent, Register
 from app.notices.register import (
+    UAE_TIME_BAR_NOTE,
     ContractNotFoundError,
     NoDocumentsError,
     RegisterInProgressError,
@@ -106,6 +107,8 @@ class DutyView(BaseModel):
     checklist_note: str | None
     citations: list[CitationView]
     legal_note: str | None
+    # Stable code for a fixed legal note, so the UI can say it in the user's language.
+    legal_note_code: Literal["uae_time_bar"] | None = None
     follow_on_refs: list[str]
     status: Literal["proposed", "confirmed", "rejected"]
     decided_by: str | None
@@ -189,6 +192,7 @@ def _duty_view(
         version=version,
         standard_label=STANDARD_LABEL if duty.standard_only else None,
         checklist_note=item.note if item else None,
+        legal_note_code="uae_time_bar" if duty.legal_note == UAE_TIME_BAR_NOTE else None,
         label=label,
     )
     return DutyView.model_validate(data)

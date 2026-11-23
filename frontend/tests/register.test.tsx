@@ -150,9 +150,13 @@ const params = Object.assign(Promise.resolve({ id: "c1" }), {
   value: { id: "c1" },
 });
 
-function renderPage(view: RegisterView, locale: "en" | "ar" = "en") {
+function renderPage(
+  view: RegisterView,
+  locale: "en" | "ar" = "en",
+  over: Partial<ContractView> = {},
+) {
   vi.spyOn(noticesApi, "getContract").mockResolvedValue(
-    contract({ has_general_conditions: !view.register?.gc_missing }),
+    contract({ has_general_conditions: !view.register?.gc_missing, ...over }),
   );
   vi.spyOn(noticesApi, "getRegister").mockResolvedValue(view);
   vi.spyOn(noticesApi, "listDocuments").mockResolvedValue([]);
@@ -205,6 +209,10 @@ describe("register page", () => {
     signedInAs("viewer");
     renderPage(register());
     await screen.findByText("Notice of claim");
+    // Let the role lookup settle first, so the buttons are absent because of the role.
+    await waitFor(() => expect(getAccessToken).toHaveBeenCalled());
+    await vi.mocked(getAccessToken).mock.results[0]?.value;
+    await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByRole("button", { name: en.register.confirm })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: en.register.reject })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: en.register.read })).not.toBeInTheDocument();
@@ -245,6 +253,78 @@ describe("register page", () => {
     await user.click(await screen.findByRole("button", { name: /p\. 87/ }));
     const link = screen.getByRole("link", { name: /General Conditions, p\. 87/ });
     expect(link).toHaveAttribute("href", "/documents/doc1?page=87");
+  });
+});
+
+describe("legal note and consequence", () => {
+  const UAE_SENTENCE = "UAE law may soften this time bar; check with counsel.";
+  const uaeDuty = () =>
+    duty({ legal_note: UAE_SENTENCE, legal_note_code: "uae_time_bar", consequence: "Time bar" });
+
+  it.each(["en", "ar"] as const)(
+    "a UAE-law contract shows the localised time-bar note (%s)",
+    async (locale) => {
+      signedInAs("viewer");
+      const messages = locale === "ar" ? ar : en;
+      renderPage(register({ duties: [uaeDuty()] }), locale, { governing_law: "AE" });
+      const note = await screen.findByTestId("legal-note");
+      expect(note).toHaveTextContent(messages.register.legalNote.uae_time_bar);
+      if (locale === "ar") expect(note).not.toHaveTextContent(UAE_SENTENCE);
+    },
+  );
+
+  it("shows the consequence, the awareness rule and the follow-on duties", () => {
+    wrap(
+      <RegisterTable
+        duties={[duty({ follow_on_refs: ["20.2.4"] })]}
+        canDecide={false}
+        onDecided={() => {}}
+      />,
+    );
+    expect(screen.getByText(en.register.consequence)).toBeInTheDocument();
+    expect(screen.getByText("Time bar")).toBeInTheDocument();
+    expect(screen.getByText("became aware or should have become aware")).toBeInTheDocument();
+    expect(screen.getByText("20.2.4")).toBeInTheDocument();
+    expect(screen.queryByTestId("legal-note")).not.toBeInTheDocument();
+  });
+
+  it("shows a legal note without a code as its own text", () => {
+    wrap(
+      <RegisterTable
+        duties={[duty({ legal_note: "Check the local decree.", legal_note_code: null })]}
+        canDecide={false}
+        onDecided={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("legal-note")).toHaveTextContent("Check the local decree.");
+  });
+});
+
+describe("missing records", () => {
+  it("an unknown contract shows the localised not-found message", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "getContract").mockRejectedValue(new ApiError(404, "Contract not found."));
+    vi.spyOn(noticesApi, "getRegister").mockRejectedValue(new ApiError(404, "Contract not found."));
+    wrap(
+      <Suspense fallback={null}>
+        <RegisterPage params={params} />
+      </Suspense>,
+      "ar",
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ar.register.notFound);
+    expect(alert).not.toHaveTextContent("Contract not found.");
+  });
+
+  it("a failed register says why when the code is known", async () => {
+    signedInAs("viewer");
+    renderPage(
+      register({
+        duties: [],
+        register: { ...register().register!, status: "failed", error_code: "ai_unavailable" },
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.ask.notices.ai_unavailable);
   });
 });
 
@@ -444,9 +524,12 @@ describe("localised strings", () => {
       typeof v === "object" && v !== null ? keys(v, `${prefix}${k}.`) : [`${prefix}${k}`],
     );
 
-  it.each(["projects", "register"] as const)("%s has the same keys in en and ar", (section) => {
-    expect(keys(ar[section]).sort()).toEqual(keys(en[section]).sort());
-  });
+  it.each(["projects", "register", "topbar", "ask", "documents"] as const)(
+    "%s has the same keys in en and ar",
+    (section) => {
+      expect(keys(ar[section]).sort()).toEqual(keys(en[section]).sort());
+    },
+  );
 
   it("the forbidden sentence matches the backend's", () => {
     expect(en.documents.errors.codes.forbidden).toBe("You don't have permission to do this.");

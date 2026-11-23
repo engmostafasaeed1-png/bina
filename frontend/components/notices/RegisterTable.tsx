@@ -76,6 +76,34 @@ export function RegisterTable({ duties, canDecide, onDecided, previous = false }
                     {d.trigger_text}
                   </p>
                 )}
+                {d.awareness_rule && (
+                  <p className="mt-1 text-xs text-muted">
+                    {t("awareness")} <span dir="auto">{d.awareness_rule}</span>
+                  </p>
+                )}
+                {d.consequence && (
+                  <p className="mt-1 text-xs">
+                    <span className="font-medium">{t("consequence")}</span>{" "}
+                    <span dir="auto">{d.consequence}</span>
+                  </p>
+                )}
+                {d.follow_on_refs.length > 0 && (
+                  <p className="mt-1 text-xs text-muted">
+                    {t("followOn")} <span dir="auto">{d.follow_on_refs.join(", ")}</span>
+                  </p>
+                )}
+                {(d.legal_note_code || d.legal_note) && (
+                  <p
+                    data-testid="legal-note"
+                    className="mt-1 rounded-sm border-s-4 border-s-steel bg-concrete px-2 py-1 text-xs"
+                  >
+                    {d.legal_note_code ? (
+                      t(`legalNote.${d.legal_note_code}`)
+                    ) : (
+                      <span dir="auto">{d.legal_note}</span>
+                    )}
+                  </p>
+                )}
                 <p className="mt-1 flex flex-wrap gap-1.5 text-xs">
                   {KNOWN_ROLES.includes(d.source_role) && (
                     <span className="text-muted">
