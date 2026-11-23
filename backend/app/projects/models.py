@@ -1,0 +1,79 @@
+import uuid
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKeyConstraint, Text, func, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.documents.models import Base
+
+
+class Project(Base):
+    """A construction project. Tenant-scoped by row-level security (migration 0006)."""
+
+    __tablename__ = "projects"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    name: Mapped[str] = mapped_column(Text)
+    code: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Contract(Base):
+    """A contract within a project; exactly one per project is the main contract."""
+
+    __tablename__ = "contracts"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    project_id: Mapped[uuid.UUID]
+    title: Mapped[str] = mapped_column(Text)
+    form: Mapped[str] = mapped_column(Text)
+    governing_language: Mapped[str] = mapped_column(Text)
+    governing_law: Mapped[str] = mapped_column(Text)
+    is_main: Mapped[bool] = mapped_column(server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ContractDocument(Base):
+    """Links a document to a contract with the part it plays (general conditions, ...)."""
+
+    __tablename__ = "contract_documents"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "contract_id"], ["contracts.tenant_id", "contracts.id"]),
+        ForeignKeyConstraint(["tenant_id", "document_id"], ["documents.tenant_id", "documents.id"]),
+    )
+
+    tenant_id: Mapped[uuid.UUID]
+    contract_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    document_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    role: Mapped[str] = mapped_column(Text)
+
+
+class Letter(Base):
+    """A letter (a document) filed against a contract, with the state of its reading."""
+
+    __tablename__ = "letters"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        ForeignKeyConstraint(["tenant_id", "contract_id"], ["contracts.tenant_id", "contracts.id"]),
+        ForeignKeyConstraint(["tenant_id", "document_id"], ["documents.tenant_id", "documents.id"]),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    project_id: Mapped[uuid.UUID]
+    contract_id: Mapped[uuid.UUID]
+    document_id: Mapped[uuid.UUID]
+    reading_status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

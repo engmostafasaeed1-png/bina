@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CHAR, DateTime, Text, func
+from sqlalchemy import CHAR, DateTime, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -13,6 +13,7 @@ class Document(Base):
     """An uploaded PDF. Rows are tenant-scoped by row-level security (see migration 0003)."""
 
     __tablename__ = "documents"
+    __table_args__ = (UniqueConstraint("tenant_id", "id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     tenant_id: Mapped[uuid.UUID]
