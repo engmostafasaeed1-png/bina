@@ -6,7 +6,8 @@ import { useRef, useState } from "react";
 import { Link } from "@/i18n/navigation";
 import { api, ApiError, type DocumentSummary } from "@/lib/api";
 
-import { useErrorText } from "./useErrorText";
+import { SignInAgainButton } from "./SignInAgainButton";
+import { useErrorNotice, type ErrorNotice } from "./useErrorNotice";
 
 const MAX_TITLE = 200;
 
@@ -18,10 +19,10 @@ function titleFor(name: string, fallback: string): string {
 
 export function UploadButton({ onUploaded }: { onUploaded: (doc: DocumentSummary) => void }) {
   const t = useTranslations("documents");
-  const toText = useErrorText();
+  const toNotice = useErrorNotice();
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ text: string; existingId?: string } | null>(null);
+  const [error, setError] = useState<(ErrorNotice & { existingId?: string }) | null>(null);
 
   async function onChange(e: React.ChangeEvent<HTMLInputElement>) {
     const input = e.currentTarget;
@@ -34,7 +35,7 @@ export function UploadButton({ onUploaded }: { onUploaded: (doc: DocumentSummary
       onUploaded(await api.uploadDocument(file, titleFor(file.name, t("untitled")), "contract"));
     } catch (err) {
       setError({
-        text: toText(err),
+        ...toNotice(err),
         existingId:
           err instanceof ApiError && err.code === "duplicate" ? err.existingId : undefined,
       });
@@ -69,6 +70,7 @@ export function UploadButton({ onUploaded }: { onUploaded: (doc: DocumentSummary
           className="max-w-sm rounded-sm border-s-4 border-s-urgent bg-surface p-3"
         >
           {error.text}
+          {error.signInAgain && <SignInAgainButton />}
           {error.existingId && (
             <>
               {" "}

@@ -1,6 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
+import { assertFakeAiBackend } from "./e2e/env";
 import { STORAGE_STATE } from "./e2e/paths";
+
+assertFakeAiBackend(); // fail fast: the specs must never reach the real Claude API
 
 // Needs the Docker services (db, s3, keycloak) up. `uv` must be on PATH for the backend server.
 // Browsers: set PLAYWRIGHT_BROWSERS_PATH if Chromium is not in the default location.
@@ -25,7 +28,8 @@ export default defineConfig({
       cwd: "../backend",
       url: "http://localhost:8000/health",
       env: { BINA_AI_BACKEND: "fake" },
-      reuseExistingServer: true,
+      // CI always starts a fresh backend with the env above; locally a running one is reused.
+      reuseExistingServer: !process.env.CI,
       timeout: 60_000,
     },
     {

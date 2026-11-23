@@ -49,13 +49,16 @@ for (const locale of ["en", "ar"] as const) {
   });
 }
 
-test("a PNG renamed .pdf is rejected with the backend message", async ({ page }) => {
-  await page.goto("/en/documents");
-  await page.locator("input[type=file]").setInputFiles(path.join(FIXTURES, "not_a_pdf.pdf"));
-  await expect(
-    page.getByRole("alert").filter({ hasText: "This file isn't a PDF. Upload a PDF document." }),
-  ).toBeVisible();
-});
+for (const [locale, message] of [
+  ["en", "This file isn't a PDF. Upload a PDF document."],
+  ["ar", "هذا الملف ليس بصيغة PDF. ارفع مستند PDF."],
+] as const) {
+  test(`a PNG renamed .pdf is rejected with a localised message (${locale})`, async ({ page }) => {
+    await page.goto(`/${locale}/documents`);
+    await page.locator("input[type=file]").setInputFiles(path.join(FIXTURES, "not_a_pdf.pdf"));
+    await expect(page.getByRole("alert").filter({ hasText: message })).toBeVisible();
+  });
+}
 
 test("an empty list shows the hazard-stripe empty state", async ({ page }) => {
   await page.route("**/api/documents", (route) =>

@@ -52,7 +52,16 @@
     "openExisting": "Open the existing document",
     "errors": {
       "generic": "Something went wrong. Try again.",
-      "sessionExpired": "Your session expired. Sign in again."
+      "sessionExpired": "Your session expired. Sign in again.",
+      "signInAgain": "Sign in again",
+      "codes": {
+        "not_pdf": "This file isn't a PDF. Upload a PDF document.",
+        "too_large": "This file is over 32 MB. Split it into smaller PDFs.",
+        "too_many_pages": "This file has more than 600 pages. Split it into smaller PDFs.",
+        "duplicate": "This document is already uploaded.",
+        "no_company": "Your account isn't linked to a company. Contact your administrator.",
+        "sign_in_unavailable": "The sign-in service is unavailable. Try again in a few minutes."
+      }
     },
     "untitled": "Document"
   },
@@ -70,6 +79,13 @@
     "page": "p. {page}",
     "pages": "pp. {start}–{end}",
     "citedTextFrom": "Cited text, {title}",
-    "noAnswer": "The document has no passage that answers this."
+    "notices": {
+      "no_source": "No source found in this document.",
+      "refused": "This question can't be answered by the AI. Rephrase it or ask a contracts specialist.",
+      "ai_unavailable": "The AI service is unavailable. Try again in a few minutes.",
+      "storage_unavailable": "This document can't be opened right now. Try again in a few minutes.",
+      "document_too_large": "This document is too large or complex for the AI to read. Split it into smaller PDFs.",
+      "answer_cut_off": "The answer was cut off. Ask a narrower question."
+    }
   }
 }

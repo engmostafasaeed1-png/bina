@@ -11,7 +11,15 @@ import { UploadButton } from "@/components/documents/UploadButton";
 import DocumentsPage from "@/app/[locale]/(portal)/documents/page";
 import { getAccessToken, signIn } from "@/lib/auth";
 import DocumentPage from "@/app/[locale]/(portal)/documents/[id]/page";
-import { api, ApiError, resetSignInGuard, type Citation, type QuestionView } from "@/lib/api";
+import {
+  api,
+  API_ERROR_CODES,
+  ApiError,
+  QUESTION_ERROR_CODES,
+  resetSignInGuard,
+  type Citation,
+  type QuestionView,
+} from "@/lib/api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
@@ -52,7 +60,10 @@ const view = (over: Partial<QuestionView>): QuestionView => ({
   ...over,
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.sessionStorage.clear();
+});
 
 describe("citation chips", () => {
   it("citation chip expands to cited text", async () => {
@@ -82,31 +93,69 @@ describe("citation chips", () => {
 });
 
 describe("ask panel", () => {
-  it("no_source renders notice not answer", async () => {
-    const message = "The document does not mention this.";
+  it("no_source renders the localised notice, not an answer", async () => {
+    const message = "Backend English sentence.";
     vi.spyOn(api, "ask").mockResolvedValue(view({ status: "no_source", message }));
     const user = userEvent.setup();
     wrap(<AskPanel documentId="d1" />);
     await user.type(screen.getByRole("textbox"), "What is the fee?");
     await user.click(screen.getByRole("button", { name: "Ask" }));
-    const notice = await screen.findByText(message);
+    const notice = await screen.findByText(en.ask.notices.no_source);
+    expect(en.ask.notices.no_source).toBe("No source found in this document.");
     expect(notice.closest("[data-testid=notice]")).not.toBeNull();
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
     expect(screen.queryByTestId("answer")).not.toBeInTheDocument();
   });
 
-  it("renders refused and error as notices with the backend message", async () => {
+  it("refused is localised by status, never the backend's English sentence", async () => {
+    vi.spyOn(api, "ask").mockResolvedValue(view({ status: "refused", message: "English text." }));
+    const user = userEvent.setup();
+    wrap(<AskPanel documentId="d1" />, "ar");
+    await user.type(screen.getByRole("textbox"), "س");
+    await user.click(screen.getByRole("button", { name: ar.ask.submit }));
+    expect(await screen.findByTestId("notice")).toHaveTextContent(ar.ask.notices.refused);
+    expect(screen.queryByText("English text.")).not.toBeInTheDocument();
+  });
+
+  it("no_source is localised in Arabic", async () => {
+    vi.spyOn(api, "ask").mockResolvedValue(view({ status: "no_source", message: "English." }));
+    const user = userEvent.setup();
+    wrap(<AskPanel documentId="d1" />, "ar");
+    await user.type(screen.getByRole("textbox"), "س");
+    await user.click(screen.getByRole("button", { name: ar.ask.submit }));
+    const notice = await screen.findByTestId("notice");
+    expect(notice).toHaveTextContent(ar.ask.notices.no_source);
+    expect(within(notice).getByText(ar.ask.notices.no_source)).toHaveAttribute("dir", "auto");
+  });
+
+  it.each(QUESTION_ERROR_CODES)("error code %s is localised in both languages", async (code) => {
+    for (const [locale, messages] of [
+      ["en", en],
+      ["ar", ar],
+    ] as const) {
+      vi.spyOn(api, "ask").mockResolvedValue(view({ status: "error", code, message: "English." }));
+      const user = userEvent.setup();
+      const { unmount } = wrap(<AskPanel documentId="d1" />, locale);
+      await user.type(screen.getByRole("textbox"), "Q");
+      await user.click(screen.getByRole("button", { name: messages.ask.submit }));
+      const notice = await screen.findByTestId("notice");
+      expect(notice).toHaveTextContent(messages.ask.notices[code]);
+      expect(notice).toHaveAttribute("role", "alert");
+      expect(notice).not.toHaveTextContent("English.");
+      unmount();
+    }
+  });
+
+  it("an error without a known code falls back to the backend message", async () => {
     const user = userEvent.setup();
     const ask = vi.spyOn(api, "ask");
     wrap(<AskPanel documentId="d1" />);
-    for (const [status, message] of [
-      ["refused", "I can't help with that."],
-      ["error", "Something broke upstream."],
-    ] as const) {
-      ask.mockResolvedValueOnce(view({ status, message }));
+    for (const code of [null, "brand_new_code"]) {
+      ask.mockResolvedValueOnce(view({ status: "error", code, message: "Something broke." }));
       await user.clear(screen.getByRole("textbox"));
       await user.type(screen.getByRole("textbox"), "Q");
       await user.click(screen.getByRole("button", { name: "Ask" }));
-      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(await screen.findByText("Something broke.")).toBeInTheDocument();
       expect(screen.queryByTestId("answer")).not.toBeInTheDocument();
     }
   });
@@ -156,7 +205,7 @@ describe("ask panel", () => {
     expect(parts[0]).toHaveAttribute("data-sourced", "true");
   });
 
-  it("api error message is shown verbatim", async () => {
+  it("an api error without a code shows the backend sentence", async () => {
     const detail = "Document not found.";
     vi.spyOn(api, "ask").mockRejectedValue(new ApiError(404, detail));
     const user = userEvent.setup();
@@ -184,15 +233,36 @@ describe("api client", () => {
     );
   afterEach(() => vi.unstubAllGlobals());
 
-  it("api error message is shown verbatim in the upload button", async () => {
-    const detail = "This file isn't a PDF. Upload a PDF document.";
-    stubFetch(422, { detail, code: "not_pdf" });
-    wrap(<UploadButton onUploaded={() => {}} />);
+  it.each(["not_pdf", "too_large", "too_many_pages", "duplicate"] as const)(
+    "upload error %s is localised by code in both languages",
+    async (code) => {
+      for (const [locale, messages] of [
+        ["en", en],
+        ["ar", ar],
+      ] as const) {
+        stubFetch(422, { detail: "English backend sentence.", code });
+        const { unmount } = wrap(<UploadButton onUploaded={() => {}} />, locale);
+        const input = document.querySelector("input[type=file]") as HTMLInputElement;
+        fireEvent.change(input, {
+          target: { files: [new File(["x"], "plan.pdf", { type: "application/pdf" })] },
+        });
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent(messages.documents.errors.codes[code]);
+        expect(alert).not.toHaveTextContent("English backend sentence.");
+        expect(alert).toHaveAttribute("dir", "auto");
+        unmount();
+      }
+    },
+  );
+
+  it("an unknown upload error code falls back to the backend sentence", async () => {
+    stubFetch(422, { detail: "Something new went wrong.", code: "brand_new" });
+    wrap(<UploadButton onUploaded={() => {}} />, "ar");
     const input = document.querySelector("input[type=file]") as HTMLInputElement;
     fireEvent.change(input, {
       target: { files: [new File(["x"], "plan.pdf", { type: "application/pdf" })] },
     });
-    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Something new went wrong.");
   });
 
   it("sends the bearer token and relative /api url", async () => {
@@ -358,7 +428,7 @@ describe("notice fallbacks and markup", () => {
 
   it("an answered response with no parts is a notice, not an empty answer", async () => {
     await askWith(view({ status: "answered", parts: [] }));
-    expect(await screen.findByTestId("notice")).toHaveTextContent(en.ask.noAnswer);
+    expect(await screen.findByTestId("notice")).toHaveTextContent(en.ask.notices.no_source);
     expect(screen.queryByTestId("answer")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Answer" })).not.toBeInTheDocument();
   });
@@ -448,5 +518,135 @@ describe("pages fetch once", () => {
     await screen.findByRole("heading", { name: "Main contract" });
     await settle();
     expect(get).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("auth failures that are not a session problem", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(signIn).mockClear();
+    resetSignInGuard();
+    window.history.pushState({}, "", "/");
+  });
+
+  it.each([
+    [403, "Your account isn't linked to a company. Contact your administrator.", "no_company"],
+    [503, "The sign-in service is unavailable. Try again in a few minutes.", "sign_in_unavailable"],
+  ] as const)(
+    "a %s shows its localised message and does not redirect",
+    async (status, detail, code) => {
+      window.history.pushState({}, "", "/ar/documents");
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(JSON.stringify({ detail }), { status })),
+      );
+      wrap(<DocumentsPage />, "ar");
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(ar.documents.errors.codes[code]);
+      expect(alert).not.toHaveTextContent(detail);
+      expect(signIn).not.toHaveBeenCalled();
+      expect(within(alert).queryByRole("button")).not.toBeInTheDocument();
+    },
+  );
+
+  it("the english sentences match the backend's", () => {
+    expect(en.documents.errors.codes.no_company).toBe(
+      "Your account isn't linked to a company. Contact your administrator.",
+    );
+    expect(en.documents.errors.codes.sign_in_unavailable).toBe(
+      "The sign-in service is unavailable. Try again in a few minutes.",
+    );
+  });
+});
+
+describe("sign-in loop protection", () => {
+  const MARKER = "bina.signInStartedAt";
+  const unauthorized = () =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: "Sign in to continue." }), { status: 401 }),
+      ),
+    );
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(signIn).mockClear();
+    resetSignInGuard();
+    window.history.pushState({}, "", "/");
+  });
+
+  it("the first 401 redirects and remembers that sign-in started", async () => {
+    window.history.pushState({}, "", "/en/documents");
+    unauthorized();
+    const err = await api.listDocuments().catch((e) => e);
+    expect(err.code).toBe("session_expired");
+    expect(signIn).toHaveBeenCalledTimes(1);
+    expect(window.sessionStorage.getItem(MARKER)).not.toBeNull();
+  });
+
+  it("a 401 right after returning from sign-in shows a manual sign-in action instead", async () => {
+    window.history.pushState({}, "", "/ar/documents");
+    window.sessionStorage.setItem(MARKER, String(Date.now() - 5_000)); // set before the redirect
+    unauthorized();
+    wrap(<DocumentsPage />, "ar");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ar.documents.errors.sessionExpired);
+    expect(signIn).not.toHaveBeenCalled(); // no automatic redirect: that would loop
+
+    const button = within(alert).getByRole("button", { name: ar.documents.errors.signInAgain });
+    await userEvent.setup().click(button);
+    expect(signIn).toHaveBeenCalledWith({ locale: "ar", returnTo: "/documents" });
+  });
+
+  it("an old marker does not block the automatic redirect", async () => {
+    window.history.pushState({}, "", "/en/documents");
+    window.sessionStorage.setItem(MARKER, String(Date.now() - 60 * 60 * 1000));
+    unauthorized();
+    const err = await api.listDocuments().catch((e) => e);
+    expect(err.code).toBe("session_expired");
+    expect(signIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("one successful call clears the marker, so a later 401 redirects again", async () => {
+    window.history.pushState({}, "", "/en/documents");
+    window.sessionStorage.setItem(MARKER, String(Date.now()));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("[]", { status: 200 })),
+    );
+    await api.listDocuments();
+    expect(window.sessionStorage.getItem(MARKER)).toBeNull();
+
+    unauthorized();
+    const err = await api.listDocuments().catch((e) => e);
+    expect(err.code).toBe("session_expired");
+    expect(signIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failed call does not clear the marker", async () => {
+    window.sessionStorage.setItem(MARKER, String(Date.now()));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 500 })),
+    );
+    await api.listDocuments().catch(() => {});
+    expect(window.sessionStorage.getItem(MARKER)).not.toBeNull();
+  });
+});
+
+describe("localised strings", () => {
+  it.each([
+    ["en", en],
+    ["ar", ar],
+  ] as const)("%s has a sentence for every code the UI localises", (_locale, messages) => {
+    for (const code of API_ERROR_CODES) {
+      expect(messages.documents.errors.codes[code]).toBeTruthy();
+    }
+    for (const key of [...QUESTION_ERROR_CODES, "no_source", "refused"] as const) {
+      expect(messages.ask.notices[key]).toBeTruthy();
+    }
+    expect(messages.documents.errors.signInAgain).toBeTruthy();
   });
 });

@@ -23,17 +23,38 @@ export type Citation = {
 
 export type AnswerPart = { text: string; citations: Citation[] };
 
+/** Why a question ended in status "error"; the UI says it in the user's language. */
+export const QUESTION_ERROR_CODES = [
+  "ai_unavailable",
+  "storage_unavailable",
+  "document_too_large",
+  "answer_cut_off",
+] as const;
+
 export type QuestionView = {
   id: string;
   status: "answered" | "no_source" | "refused" | "error";
   parts: AnswerPart[];
+  /** English fallback sentence from the backend. */
   message: string | null;
+  /** Set for status "error" (see QUESTION_ERROR_CODES); absent on older answers. */
+  code?: string | null;
 };
 
+/** API error codes the UI has its own (localised) sentence for. */
+export const API_ERROR_CODES = [
+  "not_pdf",
+  "too_large",
+  "too_many_pages",
+  "duplicate",
+  "no_company",
+  "sign_in_unavailable",
+] as const;
+
 /**
- * A non-2xx API response. `detail` is the backend's user-facing sentence, shown verbatim;
- * it is null when the body has no string detail (for example FastAPI validation errors),
- * so the UI shows its own generic sentence.
+ * A non-2xx API response. `detail` is the backend's English sentence: the UI shows a localised
+ * sentence for a known `code` and falls back to `detail` only when it has none. `detail` is
+ * null when the body has no string detail (for example FastAPI validation errors).
  */
 export class ApiError extends Error {
   constructor(
@@ -47,7 +68,16 @@ export class ApiError extends Error {
   }
 }
 
+/** The session ended; sign-in has been restarted automatically. */
 export const SESSION_EXPIRED = "session_expired";
+/** The session ended again right after signing in: the user restarts sign-in by hand. */
+export const SIGN_IN_AGAIN = "sign_in_again";
+
+// Set when sign-in is started; cleared by the next successful API call. A 401 while it is
+// fresh means signing in did not help (for example a token the API rejects), so redirecting
+// again would loop: the UI offers a "Sign in again" button instead.
+const SIGN_IN_MARKER = "bina.signInStartedAt";
+const SIGN_IN_LOOP_WINDOW_MS = 2 * 60 * 1000;
 
 let signingIn = false;
 
@@ -56,15 +86,41 @@ export function resetSignInGuard(): void {
   signingIn = false;
 }
 
-/** Starts sign-in again (once), returning to the current page in the current locale. */
-function restartSignIn(): void {
+function storage(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+function justSignedIn(): boolean {
+  const startedAt = Number(storage()?.getItem(SIGN_IN_MARKER));
+  return (
+    Number.isFinite(startedAt) && startedAt > 0 && Date.now() - startedAt < SIGN_IN_LOOP_WINDOW_MS
+  );
+}
+
+/** Starts sign-in (once), returning to the current page in the current locale. */
+export function signInAgain(): void {
   if (signingIn) return;
   signingIn = true;
+  storage()?.setItem(SIGN_IN_MARKER, String(Date.now()));
   const [, locale = "en", ...rest] = window.location.pathname.split("/");
   signIn({ locale, returnTo: "/" + rest.join("/") }).catch(() => {
     signingIn = false;
   });
 }
+
+/** The error for a missing or rejected session: redirects to sign-in unless that would loop. */
+function sessionError(): ApiError {
+  if (!signingIn && justSignedIn()) return new ApiError(401, null, SIGN_IN_AGAIN);
+  signInAgain(); // the only automatic sign-in start, keeping locale and page
+  return new ApiError(401, null, SESSION_EXPIRED); // never show the backend text
+}
+
+/** Codes for auth failures that are not a session problem (see backend app/auth.py). */
+const STATUS_CODES: Record<number, string> = { 403: "no_company", 503: "sign_in_unavailable" };
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
@@ -72,25 +128,22 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   try {
     token = await getAccessToken(); // rejects when there is no valid session
   } catch {
-    restartSignIn(); // the only place that starts sign-in, keeping locale and page
-    throw new ApiError(401, null, SESSION_EXPIRED);
+    throw sessionError();
   }
   headers.set("Authorization", `Bearer ${token}`);
   const res = await fetch(`/api${path}`, { ...init, headers });
-  if (res.status === 401) {
-    restartSignIn();
-    throw new ApiError(401, null, SESSION_EXPIRED); // never show the backend text
-  }
+  if (res.status === 401) throw sessionError();
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => null);
     const b = (body ?? {}) as { detail?: unknown; code?: unknown; id?: unknown };
     throw new ApiError(
       res.status,
       typeof b.detail === "string" ? b.detail : null,
-      typeof b.code === "string" ? b.code : undefined,
+      typeof b.code === "string" ? b.code : STATUS_CODES[res.status],
       typeof b.id === "string" ? b.id : undefined,
     );
   }
+  storage()?.removeItem(SIGN_IN_MARKER); // signed in and accepted: no loop
   return (await res.json()) as T;
 }
 
@@ -117,14 +170,27 @@ export const api = {
   },
 };
 
-/** The sentence to show for a failed call: the backend sentence, else a localised one. */
-export function errorText(
-  error: unknown,
-  messages: { generic: string; sessionExpired: string },
-): string {
+export type ErrorMessages = {
+  generic: string;
+  sessionExpired: string;
+  /** The localised sentence for an API error code, if there is one. */
+  byCode: (code: string) => string | undefined;
+};
+
+/** The sentence to show for a failed call: localised by code, else the backend sentence. */
+export function errorText(error: unknown, messages: ErrorMessages): string {
   if (error instanceof ApiError) {
-    if (error.code === SESSION_EXPIRED) return messages.sessionExpired;
+    if (error.code === SESSION_EXPIRED || error.code === SIGN_IN_AGAIN) {
+      return messages.sessionExpired;
+    }
+    const localised = error.code ? messages.byCode(error.code) : undefined;
+    if (localised) return localised;
     if (error.detail) return error.detail;
   }
   return messages.generic;
+}
+
+/** True when the user must restart sign-in by hand (an automatic redirect would loop). */
+export function needsManualSignIn(error: unknown): boolean {
+  return error instanceof ApiError && error.code === SIGN_IN_AGAIN;
 }

@@ -4,24 +4,25 @@ import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 
 import { DocumentList } from "@/components/documents/DocumentList";
+import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import { UploadButton } from "@/components/documents/UploadButton";
-import { useErrorText } from "@/components/documents/useErrorText";
+import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { api, type DocumentView } from "@/lib/api";
 
 export default function DocumentsPage() {
   const t = useTranslations("documents");
-  const toText = useErrorText();
+  const toNotice = useErrorNotice();
   const [documents, setDocuments] = useState<DocumentView[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ErrorNotice | null>(null);
 
   const load = useCallback(async () => {
     try {
       setDocuments(await api.listDocuments());
       setError(null);
     } catch (err) {
-      setError(toText(err));
+      setError(toNotice(err));
     }
-  }, [toText]);
+  }, [toNotice]);
 
   useEffect(() => {
     void load();
@@ -35,7 +36,8 @@ export default function DocumentsPage() {
       </div>
       {error && (
         <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
-          {error}
+          {error.text}
+          {error.signInAgain && <SignInAgainButton />}
         </p>
       )}
       {documents === null && !error && <p className="text-muted">{t("loading")}</p>}

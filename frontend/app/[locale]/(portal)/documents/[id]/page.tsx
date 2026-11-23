@@ -5,27 +5,28 @@ import { use, useEffect, useState } from "react";
 
 import { AskPanel } from "@/components/documents/AskPanel";
 import { ScannedTag } from "@/components/documents/DocumentList";
+import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
+import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Link } from "@/i18n/navigation";
-import { useErrorText } from "@/components/documents/useErrorText";
 import { api, type DocumentView } from "@/lib/api";
 
 export default function DocumentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const t = useTranslations("documents");
-  const toText = useErrorText();
+  const toNotice = useErrorNotice();
   const [doc, setDoc] = useState<DocumentView | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ErrorNotice | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     api
       .getDocument(id)
       .then((d) => !cancelled && setDoc(d))
-      .catch((err) => !cancelled && setError(toText(err)));
+      .catch((err) => !cancelled && setError(toNotice(err)));
     return () => {
       cancelled = true;
     };
-  }, [id, toText]);
+  }, [id, toNotice]);
 
   return (
     <section className="max-w-3xl space-y-6">
@@ -34,7 +35,8 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
       </Link>
       {error && (
         <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
-          {error}
+          {error.text}
+          {error.signInAgain && <SignInAgainButton />}
         </p>
       )}
       {doc && (

@@ -3,14 +3,17 @@
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
-import { api, type QuestionView } from "@/lib/api";
+import { api, QUESTION_ERROR_CODES, type QuestionView } from "@/lib/api";
 
 import { CitationList } from "./CitationList";
-import { useErrorText } from "./useErrorText";
+import { SignInAgainButton } from "./SignInAgainButton";
+import { useErrorNotice, type ErrorNotice } from "./useErrorNotice";
 
 const MAX_QUESTION = 2000;
 
 type Result = { question: string; view: QuestionView };
+
+const ERROR_CODES: readonly string[] = QUESTION_ERROR_CODES;
 
 const NOTICE_TONE: Record<string, string> = {
   no_source: "border-s-steel",
@@ -20,10 +23,10 @@ const NOTICE_TONE: Record<string, string> = {
 
 export function AskPanel({ documentId }: { documentId: string }) {
   const t = useTranslations("ask");
-  const toText = useErrorText();
+  const toNotice = useErrorNotice();
   const [question, setQuestion] = useState("");
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ErrorNotice | null>(null);
   const [result, setResult] = useState<Result | null>(null);
 
   const trimmed = question.trim();
@@ -37,7 +40,7 @@ export function AskPanel({ documentId }: { documentId: string }) {
     try {
       setResult({ question: trimmed, view: await api.ask(documentId, trimmed) });
     } catch (err) {
-      setError(toText(err));
+      setError(toNotice(err));
     } finally {
       setPending(false);
     }
@@ -81,7 +84,8 @@ export function AskPanel({ documentId }: { documentId: string }) {
           data-testid="notice"
           className="rounded-sm border-s-4 border-s-urgent bg-surface p-4"
         >
-          {error}
+          {error.text}
+          {error.signInAgain && <SignInAgainButton />}
         </div>
       )}
 
@@ -98,14 +102,24 @@ function ResultView({ result }: { result: Result }) {
   // An answer with no parts has nothing to show, so it is treated as "no source".
   const status = view.status === "answered" && view.parts.length === 0 ? "no_source" : view.status;
   if (status !== "answered") {
-    const fallback = status === "no_source" ? t("noAnswer") : tErrors("generic");
+    // Localised by status, or for errors by code; the backend's English sentence is only the
+    // fallback for an error code this UI does not know.
+    let text: string;
+    if (status === "error") {
+      text =
+        view.code && ERROR_CODES.includes(view.code)
+          ? t(`notices.${view.code}`)
+          : view.message || tErrors("generic");
+    } else {
+      text = t(`notices.${status}`);
+    }
     return (
       <div
         role={status === "error" ? "alert" : "status"}
         data-testid="notice"
         className={`rounded-sm border-s-4 bg-surface p-4 ${NOTICE_TONE[status] ?? "border-s-steel"}`}
       >
-        <p dir="auto">{view.message || fallback}</p>
+        <p dir="auto">{text}</p>
       </div>
     );
   }
