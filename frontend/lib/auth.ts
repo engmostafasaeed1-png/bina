@@ -59,11 +59,11 @@ export function createAuth(makeManager: () => UserManager) {
       const user = await get().getUser();
       return !!user && !user.expired && !!user.access_token;
     },
-    /** Returns the current access token, or starts sign-in and rejects when there is none. */
+    /** Returns the current access token, or rejects when there is no valid session.
+     * It never redirects: the caller decides how to restart sign-in (see lib/api.ts). */
     async getAccessToken(): Promise<string> {
       const user = await get().getUser();
       if (user && !user.expired && user.access_token) return user.access_token;
-      await get().signinRedirect();
       throw new Error("Not signed in");
     },
   };

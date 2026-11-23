@@ -40,18 +40,18 @@ describe("getAccessToken", () => {
     await expect(auth.getAccessToken()).resolves.toBe("tok");
   });
 
-  it("starts the sign-in redirect and rejects when there is no session", async () => {
+  it("rejects without redirecting when there is no session", async () => {
     const manager = fakeManager(null);
     const auth = createAuth(() => manager);
     await expect(auth.getAccessToken()).rejects.toThrow(/not signed in/i);
-    expect(manager.signinRedirect).toHaveBeenCalledTimes(1);
+    expect(manager.signinRedirect).not.toHaveBeenCalled();
   });
 
   it("treats an expired session as signed out", async () => {
     const manager = fakeManager({ access_token: "old", expired: true });
     const auth = createAuth(() => manager);
     await expect(auth.getAccessToken()).rejects.toThrow();
-    expect(manager.signinRedirect).toHaveBeenCalled();
+    expect(manager.signinRedirect).not.toHaveBeenCalled();
   });
 });
 

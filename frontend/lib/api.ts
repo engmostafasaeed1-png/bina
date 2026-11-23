@@ -70,9 +70,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   let token: string;
   try {
-    token = await getAccessToken(); // starts sign-in itself when there is no valid session
+    token = await getAccessToken(); // rejects when there is no valid session
   } catch {
-    restartSignIn(); // getAccessToken's own redirect carries no state; this one keeps the page
+    restartSignIn(); // the only place that starts sign-in, keeping locale and page
     throw new ApiError(401, null, SESSION_EXPIRED);
   }
   headers.set("Authorization", `Bearer ${token}`);
