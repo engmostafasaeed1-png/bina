@@ -191,6 +191,28 @@ async def create_contract(
         return await contract_view(session, contract)
 
 
+@router.get("/projects/{project_id}/contracts")
+async def list_contracts(
+    project_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
+) -> list[ContractView]:
+    """The project's contracts, main contract first, then oldest first."""
+    async with tenant_session(user.tenant_id) as session:
+        # Row-level security hides other tenants' projects, so they are a plain 404 too.
+        project = (
+            await session.execute(select(Project.id).where(Project.id == project_id))
+        ).scalar_one_or_none()
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        contracts = (
+            await session.execute(
+                select(Contract)
+                .where(Contract.project_id == project_id)
+                .order_by(Contract.is_main.desc(), Contract.created_at, Contract.id)
+            )
+        ).scalars()
+        return [await contract_view(session, c) for c in list(contracts)]
+
+
 @router.get("/contracts/{contract_id}")
 async def get_contract(
     contract_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]

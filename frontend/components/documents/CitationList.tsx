@@ -3,16 +3,19 @@
 import { useTranslations } from "next-intl";
 import { useId, useState } from "react";
 
+import { Link } from "@/i18n/navigation";
 import type { Citation } from "@/lib/api";
 
 type Props = {
   citations: Citation[];
   /** Number shown on the first chip, so numbering continues across answer parts. */
   startNumber?: number;
+  /** Also offer a link that opens the cited document at the cited page. */
+  openAtPage?: boolean;
 };
 
 /** Numbered page chips; each expands to the exact text the answer relied on. */
-export function CitationList({ citations, startNumber = 1 }: Props) {
+export function CitationList({ citations, startNumber = 1, openAtPage = false }: Props) {
   const t = useTranslations("ask");
   const baseId = useId();
   const [open, setOpen] = useState<number | null>(null);
@@ -52,6 +55,15 @@ export function CitationList({ citations, startNumber = 1 }: Props) {
           <p dir="auto" className="whitespace-pre-line">
             {active.cited_text}
           </p>
+          {openAtPage && (
+            <Link
+              href={`/documents/${encodeURIComponent(active.document_id)}?page=${active.start_page}`}
+              dir="auto"
+              className="mt-2 inline-block text-steel underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
+            >
+              {t("openAtPage", { title: active.document_title, page: active.start_page })}
+            </Link>
+          )}
         </div>
       )}
     </div>

@@ -19,7 +19,10 @@
     "search": "Search",
     "searchPlaceholder": "Search contracts and clauses",
     "notifications": "Notifications",
-    "language": "العربية"
+    "language": "العربية",
+    "allProjects": "All projects",
+    "chooseProject": "Choose a project",
+    "noProjects": "No projects yet"
   },
   "comingSoon": {
     "title": "Coming soon",
@@ -60,7 +63,8 @@
         "too_many_pages": "This file has more than 600 pages. Split it into smaller PDFs.",
         "duplicate": "This document is already uploaded.",
         "no_company": "Your account isn't linked to a company. Contact your administrator.",
-        "sign_in_unavailable": "The sign-in service is unavailable. Try again in a few minutes."
+        "sign_in_unavailable": "The sign-in service is unavailable. Try again in a few minutes.",
+        "forbidden": "You don't have permission to do this."
       }
     },
     "untitled": "Document"
@@ -86,6 +90,185 @@
       "storage_unavailable": "This document can't be opened right now. Try again in a few minutes.",
       "document_too_large": "This document is too large or complex for the AI to read. Split it into smaller PDFs.",
       "answer_cut_off": "The answer was cut off. Ask a narrower question."
+    },
+    "openAtPage": "Open {title}, p. {page}"
+  },
+  "projects": {
+    "title": "Projects",
+    "loading": "Loading projects…",
+    "columns": {
+      "name": "Name",
+      "code": "Code",
+      "created": "Created"
+    },
+    "empty": {
+      "title": "Create your first project",
+      "body": "A project holds its contracts and their notice registers."
+    },
+    "create": "New project",
+    "form": {
+      "name": "Project name",
+      "code": "Project code",
+      "submit": "Create project",
+      "cancel": "Cancel",
+      "saving": "Saving…"
+    },
+    "back": "All projects",
+    "notFound": "This project was not found.",
+    "contracts": {
+      "title": "Contracts",
+      "empty": "No contracts in this project yet.",
+      "columns": {
+        "title": "Contract",
+        "form": "Form",
+        "documents": "Documents",
+        "register": "Notice register"
+      },
+      "main": "Main contract",
+      "gcMissing": "General Conditions not uploaded",
+      "documentCount": "{count, plural, one {# document} other {# documents}}",
+      "openRegister": "Open the register",
+      "create": "New contract",
+      "form": {
+        "title": "Contract title",
+        "form": "Contract form",
+        "language": "Governing language",
+        "law": "Governing law",
+        "submit": "Create contract",
+        "cancel": "Cancel"
+      }
+    },
+    "forms": {
+      "fidic_1999_red": "FIDIC 1999 Red Book",
+      "fidic_1999_yellow": "FIDIC 1999 Yellow Book",
+      "fidic_1999_silver": "FIDIC 1999 Silver Book",
+      "fidic_2017_red": "FIDIC 2017 Red Book",
+      "fidic_2017_yellow": "FIDIC 2017 Yellow Book",
+      "fidic_2017_silver": "FIDIC 2017 Silver Book",
+      "saudi_public_works": "Saudi public works contract",
+      "other": "Other"
+    },
+    "languages": {
+      "ar": "Arabic",
+      "en": "English"
+    },
+    "laws": {
+      "SA": "Saudi Arabia",
+      "AE": "United Arab Emirates",
+      "EG": "Egypt",
+      "other": "Other"
+    }
+  },
+  "register": {
+    "title": "Notice register",
+    "loading": "Loading the register…",
+    "backToProject": "Back to the project",
+    "version": "Version {version}",
+    "read": "Read the register",
+    "reread": "Read again",
+    "reading": "Reading the contract. This can take a few minutes.",
+    "failed": "Reading the register failed. Try again.",
+    "never": {
+      "title": "No register yet",
+      "body": "Attach the contract documents, then read the register."
+    },
+    "gcMissing": {
+      "title": "General Conditions not uploaded",
+      "body": "Duties marked “standard clause” come only from the form’s checklist. Upload the General Conditions and attach them to this contract."
+    },
+    "checklistUnverified": "Checklist not verified",
+    "checklistUnverifiedHint": "The checklist for this contract form has not been reviewed yet.",
+    "noChecklist": "No built-in checklist for this contract form.",
+    "dropped": "{count, plural, one {# item without a page citation was left out.} other {# items without a page citation were left out.}}",
+    "invalid": "{count, plural, one {# item could not be read and was left out.} other {# items could not be read and were left out.}}",
+    "noDuties": "No notice duties were found.",
+    "columns": {
+      "clause": "Clause",
+      "title": "Title",
+      "kind": "Type",
+      "period": "Period",
+      "parties": "From → to",
+      "status": "Status",
+      "source": "Source",
+      "actions": "Decision"
+    },
+    "kinds": {
+      "notice_to_send": "Notice to send",
+      "claim": "Claim",
+      "reply_to_received": "Reply to a notice received"
+    },
+    "statuses": {
+      "proposed": "Proposed",
+      "confirmed": "Confirmed",
+      "rejected": "Rejected"
+    },
+    "parties": "{from} → {to}",
+    "period": {
+      "calendar_days": "{count, plural, one {# calendar day} other {# calendar days}}",
+      "working_days": "{count, plural, one {# working day} other {# working days}}",
+      "months": "{count, plural, one {# month} other {# months}}",
+      "withCalendar": "{period} ({calendar})",
+      "none": "Not stated"
+    },
+    "calendars": {
+      "hijri": "Hijri",
+      "gregorian": "Gregorian"
+    },
+    "roles": {
+      "general_conditions": "General Conditions",
+      "particular_conditions": "Particular Conditions",
+      "appendix": "Appendix / Contract Data",
+      "other": "Other"
+    },
+    "fromDocument": "From the {role}",
+    "standardOnly": "Standard clause — General Conditions not uploaded",
+    "previousTitle": "Confirmed in earlier versions",
+    "previousVersion": "Previous version (v{version})",
+    "noSource": "No source",
+    "confirm": "Confirm",
+    "reject": "Reject",
+    "confirmSubmit": "Confirm duty",
+    "rejectSubmit": "Reject duty",
+    "cancel": "Cancel",
+    "saving": "Saving…",
+    "rejectReason": "Reason for rejecting",
+    "rejectedBecause": "Reason: {reason}",
+    "form": {
+      "legend": "Period to confirm",
+      "value": "Number",
+      "unit": "Unit",
+      "calendar": "Month calendar",
+      "calendarRequired": "Choose the calendar of the months.",
+      "suggested": "Suggested: {calendar}",
+      "valueInvalid": "Enter a whole number of 1 or more.",
+      "units": {
+        "calendar_days": "Calendar days",
+        "working_days": "Working days",
+        "months": "Months"
+      }
+    },
+    "gaps": {
+      "title": "Checklist items not found",
+      "notFound": "Not found in the uploaded documents.",
+      "typical": "Typical period: {period}"
+    },
+    "documents": {
+      "title": "Contract documents",
+      "empty": "No documents attached yet.",
+      "document": "Document",
+      "role": "Role",
+      "choose": "Choose a document",
+      "attach": "Attach",
+      "detach": "Remove",
+      "pages": "{count, plural, one {# page} other {# pages}}",
+      "upload": "Upload documents"
+    },
+    "errors": {
+      "no_documents": "Attach the contract documents first.",
+      "register_in_progress": "The register of this contract is being read.",
+      "already_decided": "This duty has already been decided.",
+      "stale_version": "A newer register version exists; decide the duty there.",
+      "invalid_period": "Enter a whole number of 1 or more, and choose the calendar when the period is in months."
     }
   }
 }

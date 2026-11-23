@@ -86,6 +86,28 @@ async def test_second_contract_is_not_main(
     assert (first["is_main"], second["is_main"]) == (True, False)
 
 
+async def test_list_project_contracts_main_first(
+    client: httpx.AsyncClient, project_tenants: list[uuid.UUID]
+) -> None:
+    tenant, other = project_tenants[0], project_tenants[1]
+    project_id = await create_project(client, tenant)
+    main = await create_contract(client, tenant, project_id)
+    sub = await create_contract(client, tenant, project_id, title="Subcontract", form="other")
+
+    listed = await client.get(f"/projects/{project_id}/contracts", headers=auth(tenant, "viewer"))
+    assert listed.status_code == 200
+    assert [c["id"] for c in listed.json()] == [main["id"], sub["id"]]
+    assert listed.json()[0]["is_main"] is True
+    assert "has_general_conditions" in listed.json()[0]
+
+    hidden = await client.get(f"/projects/{project_id}/contracts", headers=auth(other, "viewer"))
+    assert hidden.status_code == 404
+    missing = await client.get(
+        f"/projects/{uuid.uuid4()}/contracts", headers=auth(tenant, "viewer")
+    )
+    assert missing.status_code == 404
+
+
 async def test_invalid_contract_form_is_rejected(
     client: httpx.AsyncClient, project_tenants: list[uuid.UUID]
 ) -> None:

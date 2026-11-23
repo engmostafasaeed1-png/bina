@@ -49,6 +49,7 @@ export const API_ERROR_CODES = [
   "duplicate",
   "no_company",
   "sign_in_unavailable",
+  "forbidden",
 ] as const;
 
 /**
@@ -122,7 +123,8 @@ function sessionError(): ApiError {
 /** Codes for auth failures that are not a session problem (see backend app/auth.py). */
 const STATUS_CODES: Record<number, string> = { 403: "no_company", 503: "sign_in_unavailable" };
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** Calls the API with the session token; a non-2xx response throws an `ApiError`. */
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   let token: string;
   try {
@@ -144,6 +146,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     );
   }
   storage()?.removeItem(SIGN_IN_MARKER); // signed in and accepted: no loop
+  if (res.status === 204) return undefined as T; // no body (for example a detach)
   return (await res.json()) as T;
 }
 

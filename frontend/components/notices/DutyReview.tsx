@@ -1,0 +1,221 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+import { useId, useState } from "react";
+
+import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
+import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import {
+  MONTH_CALENDARS,
+  noticesApi,
+  PERIOD_UNITS,
+  periodProblem,
+  useNoticeError,
+  type DutyView,
+  type MonthCalendar,
+  type PeriodUnit,
+} from "@/lib/notices-api";
+
+type Props = { duty: DutyView; onDecided: (duty: DutyView) => void };
+
+const field =
+  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-steel";
+const secondary =
+  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:opacity-50";
+// Not yellow: the view's one yellow button is the page's main action.
+const primary =
+  "rounded-sm bg-ink px-3 py-1.5 text-sm font-medium text-white hover:bg-ink/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:cursor-not-allowed disabled:opacity-50";
+
+/**
+ * Confirm (with the period, editable) or reject (with a required reason) one proposed duty.
+ * Shown only to roles that may decide; the API checks the role again.
+ */
+export function DutyReview({ duty, onDecided }: Props) {
+  const t = useTranslations("register");
+  const toNotice = useNoticeError();
+  const formId = useId();
+  const [mode, setMode] = useState<"idle" | "confirm" | "reject">("idle");
+  const [value, setValue] = useState(duty.period_value === null ? "" : String(duty.period_value));
+  const [unit, setUnit] = useState<PeriodUnit | null>(duty.period_unit);
+  // The calendar of a months period is always chosen by the person confirming it.
+  const [calendar, setCalendar] = useState<MonthCalendar | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ErrorNotice | null>(null);
+
+  const number = value.trim() === "" ? null : Number(value);
+  const problem = periodProblem(number, unit, calendar);
+
+  async function run(call: () => Promise<DutyView>) {
+    setBusy(true);
+    setError(null);
+    try {
+      onDecided(await call());
+      setMode("idle");
+    } catch (err) {
+      setError(toNotice(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const open = (next: "confirm" | "reject") => {
+    setError(null);
+    setMode(next);
+  };
+
+  if (mode === "idle") {
+    return (
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={secondary} onClick={() => open("confirm")}>
+          {t("confirm")}
+        </button>
+        <button type="button" className={secondary} onClick={() => open("reject")}>
+          {t("reject")}
+        </button>
+      </div>
+    );
+  }
+
+  const alert = error && (
+    <p
+      role="alert"
+      dir="auto"
+      className="rounded-sm border-s-4 border-s-urgent bg-surface p-2 text-sm"
+    >
+      {error.text}
+      {error.signInAgain && <SignInAgainButton />}
+    </p>
+  );
+
+  if (mode === "reject") {
+    const trimmed = reason.trim();
+    return (
+      <form
+        className="flex min-w-56 flex-col gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (trimmed) void run(() => noticesApi.rejectDuty(duty.id, trimmed));
+        }}
+      >
+        <label htmlFor={`${formId}-reason`} className="text-sm font-medium">
+          {t("rejectReason")}
+        </label>
+        <textarea
+          id={`${formId}-reason`}
+          dir="auto"
+          required
+          rows={2}
+          maxLength={2000}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          className={field}
+        />
+        {alert}
+        <div className="flex gap-2">
+          <button type="submit" className={secondary} disabled={!trimmed || busy}>
+            {busy ? t("saving") : t("rejectSubmit")}
+          </button>
+          <button type="button" className={secondary} onClick={() => setMode("idle")}>
+            {t("cancel")}
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <form
+      className="flex min-w-56 flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (problem === null && number !== null && unit !== null) {
+          void run(() =>
+            noticesApi.confirmDuty(duty.id, {
+              period_value: number,
+              period_unit: unit,
+              month_calendar: unit === "months" ? calendar : null,
+            }),
+          );
+        }
+      }}
+    >
+      <fieldset className="flex flex-col gap-2">
+        <legend className="text-sm font-medium">{t("form.legend")}</legend>
+        <div className="flex flex-wrap gap-2">
+          <label className="flex flex-col text-xs text-muted">
+            {t("form.value")}
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              step={1}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              aria-invalid={problem === "value"}
+              className={`${field} w-20 tabular-nums`}
+            />
+          </label>
+          <label className="flex flex-col text-xs text-muted">
+            {t("form.unit")}
+            <select
+              value={unit ?? ""}
+              onChange={(e) => {
+                const next = (e.target.value || null) as PeriodUnit | null;
+                setUnit(next);
+                if (next !== "months") setCalendar(null); // no calendar on day units
+              }}
+              className={field}
+            >
+              {unit === null && <option value="" />}
+              {PERIOD_UNITS.map((u) => (
+                <option key={u} value={u}>
+                  {t(`form.units.${u}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {problem === "value" && <p className="text-xs text-urgent">{t("form.valueInvalid")}</p>}
+        {unit === "months" && (
+          <fieldset className="flex flex-col gap-1">
+            <legend className="text-xs text-muted">{t("form.calendar")}</legend>
+            <div className="flex gap-3">
+              {MONTH_CALENDARS.map((c) => (
+                <label key={c} className="flex items-center gap-1 text-sm">
+                  <input
+                    type="radio"
+                    name={`${formId}-calendar`}
+                    value={c}
+                    checked={calendar === c}
+                    onChange={() => setCalendar(c)}
+                  />
+                  {t(`calendars.${c}`)}
+                </label>
+              ))}
+            </div>
+            {calendar === null && (
+              <p className="text-xs text-muted">
+                <span>{t("form.calendarRequired")}</span>
+                {duty.month_calendar && (
+                  <span className="ms-1">
+                    {t("form.suggested", { calendar: t(`calendars.${duty.month_calendar}`) })}
+                  </span>
+                )}
+              </p>
+            )}
+          </fieldset>
+        )}
+      </fieldset>
+      {alert}
+      <div className="flex gap-2">
+        <button type="submit" className={primary} disabled={problem !== null || busy}>
+          {busy ? t("saving") : t("confirmSubmit")}
+        </button>
+        <button type="button" className={secondary} onClick={() => setMode("idle")}>
+          {t("cancel")}
+        </button>
+      </div>
+    </form>
+  );
+}

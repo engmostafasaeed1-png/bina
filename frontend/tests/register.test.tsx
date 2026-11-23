@@ -1,0 +1,466 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NextIntlClientProvider } from "next-intl";
+import { Suspense } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import RegisterPage from "@/app/[locale]/(portal)/contracts/[id]/register/page";
+import { ChecklistGaps } from "@/components/notices/ChecklistGaps";
+import { DutyReview } from "@/components/notices/DutyReview";
+import { RegisterTable } from "@/components/notices/RegisterTable";
+import { ApiError } from "@/lib/api";
+import { getAccessToken } from "@/lib/auth";
+import {
+  noticesApi,
+  periodProblem,
+  rolesFromToken,
+  type ContractView,
+  type DutyView,
+  type RegisterView,
+} from "@/lib/notices-api";
+import ar from "@/messages/ar.json";
+import en from "@/messages/en.json";
+
+vi.mock("@/i18n/navigation", () => ({
+  Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
+    <a href={href as string} {...rest}>
+      {children}
+    </a>
+  ),
+  usePathname: () => "/contracts/c1/register",
+}));
+vi.mock("@/lib/auth", () => ({
+  getAccessToken: vi.fn(async () => "test-token"),
+  signIn: vi.fn(async () => {}),
+}));
+
+function wrap(ui: React.ReactElement, locale: "en" | "ar" = "en") {
+  return render(
+    <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
+      {ui}
+    </NextIntlClientProvider>,
+  );
+}
+
+/** An unsigned JWT carrying Keycloak realm roles; the UI only reads the payload. */
+function tokenWithRoles(...roles: string[]): string {
+  const part = (value: object) =>
+    btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `${part({ alg: "none" })}.${part({ realm_access: { roles } })}.sig`;
+}
+
+const signedInAs = (...roles: string[]) =>
+  vi.mocked(getAccessToken).mockImplementation(async () => tokenWithRoles(...roles));
+
+const duty = (over: Partial<DutyView> = {}): DutyView => ({
+  id: "d1",
+  register_id: "r1",
+  version: 1,
+  clause_ref: "20.2.1",
+  title: "Notice of claim",
+  kind: "notice_to_send",
+  trigger_text: "Contractor becomes aware of the event",
+  period_value: 28,
+  period_unit: "calendar_days",
+  month_calendar: null,
+  awareness_rule: "became aware or should have become aware",
+  from_party: "Contractor",
+  to_party: "Engineer",
+  consequence: "Time bar",
+  source_role: "general_conditions",
+  standard_only: false,
+  standard_label: null,
+  checklist_key: "fidic2017.20.2.1",
+  checklist_note: null,
+  citations: [
+    {
+      document_id: "doc1",
+      document_title: "General Conditions",
+      start_page: 87,
+      end_page: 87,
+      cited_text: "The Contractor shall give a Notice within 28 days.",
+    },
+  ],
+  legal_note: null,
+  follow_on_refs: [],
+  status: "proposed",
+  decided_by: null,
+  decided_at: null,
+  reject_reason: null,
+  label: null,
+  ...over,
+});
+
+const monthsDuty = () =>
+  duty({
+    id: "d2",
+    clause_ref: "14.7",
+    title: "Payment of interim certificate",
+    kind: "reply_to_received",
+    period_value: 2,
+    period_unit: "months",
+    month_calendar: "hijri",
+  });
+
+const contract = (over: Partial<ContractView> = {}): ContractView => ({
+  id: "c1",
+  project_id: "p1",
+  title: "Main works",
+  form: "fidic_2017_red",
+  governing_language: "en",
+  governing_law: "SA",
+  is_main: true,
+  documents: [
+    {
+      document_id: "doc1",
+      title: "Particular Conditions",
+      role: "particular_conditions",
+      page_count: 40,
+    },
+  ],
+  has_general_conditions: false,
+  ...over,
+});
+
+const register = (over: Partial<RegisterView> = {}): RegisterView => ({
+  contract_id: "c1",
+  register: {
+    id: "r1",
+    version: 1,
+    status: "ready",
+    error_code: null,
+    gc_missing: false,
+    uncited_count: 0,
+    invalid_count: 0,
+    model: "fake",
+    created_at: "2026-11-20T10:00:00Z",
+  },
+  duties: [duty()],
+  previous_confirmed: [],
+  unmatched_checklist: [],
+  checklist_available: true,
+  checklist_message: null,
+  checklists_verified: false,
+  ...over,
+});
+
+// A thenable React reads synchronously, so the page does not suspend.
+const params = Object.assign(Promise.resolve({ id: "c1" }), {
+  status: "fulfilled",
+  value: { id: "c1" },
+});
+
+function renderPage(view: RegisterView, locale: "en" | "ar" = "en") {
+  vi.spyOn(noticesApi, "getContract").mockResolvedValue(
+    contract({ has_general_conditions: !view.register?.gc_missing }),
+  );
+  vi.spyOn(noticesApi, "getRegister").mockResolvedValue(view);
+  vi.spyOn(noticesApi, "listDocuments").mockResolvedValue([]);
+  return wrap(
+    <Suspense fallback={null}>
+      <RegisterPage params={params} />
+    </Suspense>,
+    locale,
+  );
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.mocked(getAccessToken).mockImplementation(async () => "test-token");
+});
+
+describe("register page", () => {
+  it("register shows gc banner", async () => {
+    signedInAs("viewer");
+    renderPage(register({ register: { ...register().register!, gc_missing: true } }));
+    const banner = await screen.findByTestId("gc-banner");
+    expect(banner).toHaveTextContent(en.register.gcMissing.title);
+    expect(banner).toHaveTextContent(en.register.gcMissing.body);
+  });
+
+  it("shows no gc banner when the General Conditions are uploaded", async () => {
+    signedInAs("viewer");
+    renderPage(register());
+    await screen.findByText("Notice of claim");
+    expect(screen.queryByTestId("gc-banner")).not.toBeInTheDocument();
+  });
+
+  it("shows the gc banner in Arabic", async () => {
+    signedInAs("viewer");
+    renderPage(register({ register: { ...register().register!, gc_missing: true } }), "ar");
+    expect(await screen.findByTestId("gc-banner")).toHaveTextContent(ar.register.gcMissing.title);
+  });
+
+  it("shows the checklist badge only while checklists are unverified", async () => {
+    signedInAs("viewer");
+    const { unmount } = renderPage(register({ checklists_verified: false }));
+    expect(await screen.findByText(en.register.checklistUnverified)).toBeInTheDocument();
+    unmount();
+    renderPage(register({ checklists_verified: true }));
+    await screen.findByText("Notice of claim");
+    expect(screen.queryByText(en.register.checklistUnverified)).not.toBeInTheDocument();
+  });
+
+  it("viewer sees no confirm button", async () => {
+    signedInAs("viewer");
+    renderPage(register());
+    await screen.findByText("Notice of claim");
+    expect(screen.queryByRole("button", { name: en.register.confirm })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en.register.reject })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en.register.read })).not.toBeInTheDocument();
+  });
+
+  it("a contracts manager sees confirm and reject", async () => {
+    signedInAs("contracts_manager");
+    renderPage(register());
+    expect(await screen.findByRole("button", { name: en.register.confirm })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: en.register.reject })).toBeInTheDocument();
+  });
+
+  it("an admin sees confirm too (admin passes every role check)", async () => {
+    signedInAs("admin");
+    renderPage(register());
+    expect(await screen.findByRole("button", { name: en.register.confirm })).toBeInTheDocument();
+  });
+
+  it("shows the table columns and both calendars of the period", async () => {
+    signedInAs("viewer");
+    renderPage(register({ duties: [duty(), monthsDuty()] }));
+    await screen.findByText("Notice of claim");
+    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    expect(headers).toEqual(
+      ["clause", "title", "kind", "period", "parties", "status", "source"].map(
+        (c) => en.register.columns[c as keyof typeof en.register.columns],
+      ),
+    );
+    expect(screen.getByText("28 calendar days")).toBeInTheDocument();
+    expect(screen.getByText("2 months (Hijri)")).toBeInTheDocument();
+    expect(screen.getAllByText("Contractor → Engineer").length).toBeGreaterThan(0);
+  });
+
+  it("the source link opens the document at the cited page", async () => {
+    signedInAs("viewer");
+    renderPage(register());
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /p\. 87/ }));
+    const link = screen.getByRole("link", { name: /General Conditions, p\. 87/ });
+    expect(link).toHaveAttribute("href", "/documents/doc1?page=87");
+  });
+});
+
+describe("duty review", () => {
+  it("reject requires a reason", async () => {
+    const reject = vi
+      .spyOn(noticesApi, "rejectDuty")
+      .mockResolvedValue(duty({ status: "rejected", reject_reason: "Not a notice clause" }));
+    const onDecided = vi.fn();
+    const user = userEvent.setup();
+    wrap(<DutyReview duty={duty()} onDecided={onDecided} />);
+    await user.click(screen.getByRole("button", { name: en.register.reject }));
+    const submit = screen.getByRole("button", { name: en.register.rejectSubmit });
+    expect(submit).toBeDisabled();
+    const reason = screen.getByRole("textbox", { name: en.register.rejectReason });
+    await user.type(reason, "   ");
+    expect(submit).toBeDisabled();
+    await user.type(reason, "Not a notice clause");
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    await waitFor(() => expect(onDecided).toHaveBeenCalled());
+    expect(reject).toHaveBeenCalledWith("d1", "Not a notice clause");
+  });
+
+  it("months duty requires calendar before confirm", async () => {
+    const confirm = vi
+      .spyOn(noticesApi, "confirmDuty")
+      .mockResolvedValue({ ...monthsDuty(), status: "confirmed" });
+    const user = userEvent.setup();
+    wrap(<DutyReview duty={monthsDuty()} onDecided={() => {}} />);
+    await user.click(screen.getByRole("button", { name: en.register.confirm }));
+    const submit = screen.getByRole("button", { name: en.register.confirmSubmit });
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(en.register.form.calendarRequired)).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: en.register.calendars.hijri }));
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    expect(confirm).toHaveBeenCalledWith("d2", {
+      period_value: 2,
+      period_unit: "months",
+      month_calendar: "hijri",
+    });
+  });
+
+  it("a days duty confirms without a calendar, and the period can be corrected", async () => {
+    const confirm = vi
+      .spyOn(noticesApi, "confirmDuty")
+      .mockResolvedValue(duty({ status: "confirmed", period_value: 14 }));
+    const user = userEvent.setup();
+    wrap(<DutyReview duty={duty()} onDecided={() => {}} />);
+    await user.click(screen.getByRole("button", { name: en.register.confirm }));
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    const value = screen.getByRole("spinbutton", { name: en.register.form.value });
+    await user.clear(value);
+    expect(screen.getByRole("button", { name: en.register.confirmSubmit })).toBeDisabled();
+    await user.type(value, "14");
+    await user.click(screen.getByRole("button", { name: en.register.confirmSubmit }));
+    expect(confirm).toHaveBeenCalledWith("d1", {
+      period_value: 14,
+      period_unit: "calendar_days",
+      month_calendar: null,
+    });
+  });
+
+  it("switching a months duty to days drops the calendar", async () => {
+    const user = userEvent.setup();
+    wrap(<DutyReview duty={monthsDuty()} onDecided={() => {}} />);
+    await user.click(screen.getByRole("button", { name: en.register.confirm }));
+    await user.click(screen.getByRole("radio", { name: en.register.calendars.gregorian }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: en.register.form.unit }),
+      "working_days",
+    );
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: en.register.confirmSubmit })).toBeEnabled();
+  });
+
+  it("a 403 shows the localised forbidden message", async () => {
+    vi.spyOn(noticesApi, "rejectDuty").mockRejectedValue(
+      new ApiError(403, "You don't have permission to do this.", "forbidden"),
+    );
+    const user = userEvent.setup();
+    wrap(<DutyReview duty={duty()} onDecided={() => {}} />, "ar");
+    await user.click(screen.getByRole("button", { name: ar.register.reject }));
+    await user.type(screen.getByRole("textbox", { name: ar.register.rejectReason }), "سبب");
+    await user.click(screen.getByRole("button", { name: ar.register.rejectSubmit }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(ar.documents.errors.codes.forbidden);
+    expect(alert).not.toHaveTextContent("You don't have permission");
+  });
+
+  it("a register conflict code is localised", async () => {
+    vi.spyOn(noticesApi, "confirmDuty").mockRejectedValue(
+      new ApiError(409, "This duty has already been decided.", "already_decided"),
+    );
+    const user = userEvent.setup();
+    wrap(<DutyReview duty={duty()} onDecided={() => {}} />);
+    await user.click(screen.getByRole("button", { name: en.register.confirm }));
+    await user.click(screen.getByRole("button", { name: en.register.confirmSubmit }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.register.errors.already_decided);
+  });
+});
+
+describe("register table", () => {
+  it("decided duties show no actions, even for a contracts manager", () => {
+    wrap(
+      <RegisterTable
+        duties={[
+          duty({ status: "confirmed" }),
+          duty({ id: "d3", status: "rejected", reject_reason: "Dup" }),
+        ]}
+        canDecide
+        onDecided={() => {}}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: en.register.confirm })).not.toBeInTheDocument();
+    expect(screen.getByText(en.register.statuses.confirmed)).toBeInTheDocument();
+    expect(screen.getByText(en.register.statuses.rejected)).toBeInTheDocument();
+  });
+
+  it("labels a standard-only duty", () => {
+    wrap(
+      <RegisterTable
+        duties={[duty({ standard_only: true })]}
+        canDecide={false}
+        onDecided={() => {}}
+      />,
+    );
+    expect(screen.getByText(en.register.standardOnly)).toBeInTheDocument();
+  });
+});
+
+describe("checklist gaps", () => {
+  it("lists checklist items not found, in Arabic too", () => {
+    const gap = {
+      key: "fidic2017.4.12",
+      clause_ref: "4.12",
+      title: "Unforeseeable physical conditions",
+      kind: "notice_to_send",
+      typical_period: "As soon as practicable",
+      note: null,
+      message: "Not found in the uploaded documents.",
+    };
+    const { unmount } = wrap(<ChecklistGaps gaps={[gap]} />);
+    const list = screen.getByRole("region", { name: en.register.gaps.title });
+    expect(within(list).getByText(/4\.12/)).toBeInTheDocument();
+    expect(within(list).getByText(en.register.gaps.notFound)).toBeInTheDocument();
+    unmount();
+    wrap(<ChecklistGaps gaps={[gap]} />, "ar");
+    expect(screen.getByText(ar.register.gaps.notFound)).toBeInTheDocument();
+  });
+});
+
+describe("notices api helpers", () => {
+  it("reads realm roles from the token, and nothing from a malformed one", () => {
+    expect(rolesFromToken(tokenWithRoles("viewer", "project_user"))).toEqual([
+      "viewer",
+      "project_user",
+    ]);
+    expect(rolesFromToken("not-a-jwt")).toEqual([]);
+  });
+
+  it("validates a period the way the backend's Period does", () => {
+    expect(periodProblem(28, "calendar_days", null)).toBeNull();
+    expect(periodProblem(2, "months", "hijri")).toBeNull();
+    expect(periodProblem(0, "calendar_days", null)).toBe("value");
+    expect(periodProblem(1.5, "calendar_days", null)).toBe("value");
+    expect(periodProblem(null, "calendar_days", null)).toBe("value");
+    expect(periodProblem(3, null, null)).toBe("unit");
+    expect(periodProblem(2, "months", null)).toBe("calendar");
+    expect(periodProblem(5, "working_days", "gregorian")).toBe("calendar");
+  });
+
+  it("sends the confirm body and the register paths", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(duty()), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await noticesApi.confirmDuty("d1", {
+      period_value: 2,
+      period_unit: "months",
+      month_calendar: "gregorian",
+    });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/duties/d1/confirm");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({
+      period_value: 2,
+      period_unit: "months",
+      month_calendar: "gregorian",
+    });
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("localised strings", () => {
+  const keys = (o: object, prefix = ""): string[] =>
+    Object.entries(o).flatMap(([k, v]) =>
+      typeof v === "object" && v !== null ? keys(v, `${prefix}${k}.`) : [`${prefix}${k}`],
+    );
+
+  it.each(["projects", "register"] as const)("%s has the same keys in en and ar", (section) => {
+    expect(keys(ar[section]).sort()).toEqual(keys(en[section]).sort());
+  });
+
+  it("the forbidden sentence matches the backend's", () => {
+    expect(en.documents.errors.codes.forbidden).toBe("You don't have permission to do this.");
+  });
+});
+
+describe("navigation", () => {
+  it("keeps notices disabled and shows projects and registers under Contracts", async () => {
+    const { activeKeyForPath, buildNavItems } = await import("@/lib/nav");
+    const notices = buildNavItems((k) => k).find((i) => i.key === "notices");
+    expect(notices?.enabled).toBe(false);
+    expect(activeKeyForPath("/projects")).toBe("contracts");
+    expect(activeKeyForPath("/projects/p1")).toBe("contracts");
+    expect(activeKeyForPath("/contracts/c1/register")).toBe("contracts");
+    expect(activeKeyForPath("/projectsx")).toBeUndefined();
+  });
+});

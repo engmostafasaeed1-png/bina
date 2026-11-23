@@ -1,5 +1,7 @@
 import { useTranslations } from "next-intl";
 
+import { ProjectSwitcher } from "@/components/notices/ProjectSwitcher";
+
 import { LanguageSwitch } from "./LanguageSwitch";
 
 export function TopBar() {
@@ -7,13 +9,7 @@ export function TopBar() {
   return (
     <header className="flex h-14 items-center gap-4 bg-ink px-4 text-white">
       <span className="font-display text-lg font-medium">{t("brand.name")}</span>
-      <button
-        type="button"
-        aria-label={t("topbar.switcher")}
-        className="rounded-sm border border-white/30 px-3 py-1.5 text-sm hover:bg-white/10"
-      >
-        {t("topbar.tenant")} <span aria-hidden="true">&rsaquo;</span> {t("topbar.project")}
-      </button>
+      <ProjectSwitcher />
       <form role="search" className="ms-auto max-w-md flex-1">
         <input
           type="search"
