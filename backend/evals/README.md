@@ -47,6 +47,6 @@ only). Target before pilots rely on it: at least 95% duty recall on verified rea
 
 | Date | Model | Cases | Duty recall | Duty precision | Event recall | Due dates | Wall time |
 |------|-------|-------|-------------|----------------|--------------|-----------|-----------|
-| not yet run | `claude-opus-5-5` | synthetic set: 1 contract (13 duties), 6 letters (1 AR) | not yet run | not yet run | not yet run | not yet run | not yet run |
+| 2026-11-24 | `claude-opus-5-5` | synthetic set: 1 contract (13 duties), 6 letters (1 AR) | 13/13 (100%) | 13/13 (100%) | 5/5 (100%), 1 extra event | 10/10 (100%) | not recorded |
 
 Real answer keys verified so far: none.
