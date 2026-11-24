@@ -133,8 +133,21 @@ ENUM_VALUES: Final[dict[str, frozenset[str]]] = {
             "other",
         }
     ),
-    "doc_type": frozenset({"actual_cost", "supplier_invoice", "customer_invoice", "receipt"}),
+    "doc_type": frozenset(
+        {
+            "actual_cost",
+            "supplier_invoice",
+            "customer_invoice",
+            "receipt",
+            "supplier_credit",
+            "customer_credit",
+        }
+    ),
 }
+# Document types that reverse an earlier document: their amounts are stored negative, so sums
+# over a project net the credit off the invoice it reverses.
+CREDIT_DOC_TYPES: Final = frozenset({"supplier_credit", "customer_credit"})
+
 # The only field whose unknown value skips the row instead of becoming ``other``.
 _SKIPPABLE_ENUMS: Final = frozenset({"doc_type"})
 

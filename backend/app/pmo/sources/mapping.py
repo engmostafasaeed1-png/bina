@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.pmo.models import PmoMapping
 from app.pmo.report import ReportBuilder
-from app.pmo.sources.profiles import RECORD_FIELDS, Profile
+from app.pmo.sources.profiles import CREDIT_DOC_TYPES, RECORD_FIELDS, Profile
 from app.pmo.sources.tabular import CellValue, TabularFile, normalize_header
 
 if TYPE_CHECKING:
@@ -283,6 +283,13 @@ def map_row(
             report.skip(row_number, "no_line_id")
             return None
         values["line_id"] = key or None
+
+    if values.get("doc_type") in CREDIT_DOC_TYPES:
+        # A credit memo is exported with a positive total and its sign implied by the document
+        # type; stored as -abs() it reverses its invoice whichever way the export signs it.
+        for name in ("amount_project", "amount_txn"):
+            if values.get(name) is not None:
+                values[name] = -abs(values[name])
 
     canonical = RECORD_FIELDS[profile.record]
     return {name: value for name, value in values.items() if name in canonical}

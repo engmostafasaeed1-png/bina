@@ -367,3 +367,35 @@ def test_detect_utf16() -> None:
     assert tabular.detect_utf16(b"plain,ascii,text\n1,2,3\n") is None
     assert tabular.detect_utf16(b"a,b\x00\x01\x02") is None  # binary, not UTF-16
     assert tabular.detect_utf16("مشروع".encode("cp1256") * 20) is None
+
+
+def test_xlsx_loaded_part_cap_does_not_trust_part_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """openpyxl finds shared strings through [Content_Types].xml, so a renamed part counts."""
+    monkeypatch.setattr(tabular, "MAX_XLSX_LOADED_PART", 100_000)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/workbook.xml", b"<workbook/>")
+        archive.writestr("xl/s.xml", b"<si><t>a</t></si>" * 20_000)  # declared shared strings
+    path = tmp_path / "renamed.xlsx"
+    path.write_bytes(buffer.getvalue())
+    with pytest.raises(ImportRefused) as refused, open_tabular(path, "xlsx", known_headers=KNOWN):
+        pass
+    assert refused.value.code == "not_tabular"
+
+
+def test_xlsx_worksheet_part_may_exceed_the_loaded_part_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Worksheets are streamed, so only the ratio and total limits bound them."""
+    monkeypatch.setattr(tabular, "MAX_XLSX_LOADED_PART", 50_000)
+    rows: list[list[object]] = [["Document Number", "Amount"]]
+    rows += [[i, i] for i in range(10_000)]  # numbers only: no shared strings to grow
+    path = write_xlsx(tmp_path / "big_sheet.xlsx", rows)
+    with zipfile.ZipFile(path) as archive:
+        assert archive.getinfo("xl/worksheets/sheet1.xml").file_size > 50_000
+        others = [i for i in archive.infolist() if not i.filename.startswith("xl/worksheets/")]
+    assert all(i.file_size <= 50_000 for i in others), "fixture assumption"
+    with open_tabular(path, "xlsx", known_headers=KNOWN) as tab:
+        assert sum(1 for _ in tab.rows) == 10_000

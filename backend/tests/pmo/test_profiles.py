@@ -34,6 +34,7 @@ BUILT_IN = {
     "sap_budget",
     "b1_project_lines",
     "b1_project_budget",
+    "b1_project_commitments",
     "generic_lines",
     "generic_snapshot",
 }
@@ -98,6 +99,10 @@ def test_builtin_contents_follow_the_brief() -> None:
         "13": "customer_invoice",
         "24": "receipt",
         "30": "actual_cost",
+        "ORPC": "supplier_credit",  # credit memos reverse their invoice
+        "ORIN": "customer_credit",
+        "19": "supplier_credit",
+        "14": "customer_credit",
     }
     assert p("generic_lines").record == "any_line"  # type: ignore[union-attr]
     assert p("generic_lines").line_identity.mode == "key_or_period"  # type: ignore[union-attr]
@@ -537,3 +542,106 @@ def test_b1_numeric_object_type_codes_map_and_unlisted_ones_skip() -> None:
     assert got is not None and got["doc_type"] == "actual_cost"
     assert map_row(profile, mapping, maps, row(Decimal("22")), report, 4) is None  # a PO
     assert report.to_json()["skipped_rows"][0]["code"] == "unmapped_doc_type"
+
+
+def test_b1_credit_memo_nets_off_its_invoice() -> None:
+    profile = get_profile("b1_project_lines")
+    assert profile is not None
+    headers = [h for f in profile.fields.values() for h in f.header[:1]]
+    mapping = propose(profile, headers, None).mapping
+    maps = merged_value_maps(profile, None)
+    report = ReportBuilder()
+
+    def line(code: str, amount: str, foreign: str | None = None) -> dict[str, Any]:
+        out: dict[str, Any] = {h: None for h in headers}
+        out[str(mapping["project_code"])] = "P"
+        out[str(mapping["posting_date"])] = date(2027, 2, 3)
+        out[str(mapping["doc_type"])] = code
+        out[str(mapping["amount_project"])] = amount
+        out[str(mapping["amount_txn"])] = foreign
+        return out
+
+    rows = [
+        map_row(profile, mapping, maps, line("18", "100.00", "26.67"), report, 2),
+        map_row(profile, mapping, maps, line("19", "30.00", "8.00"), report, 3),  # positive total
+        map_row(profile, mapping, maps, line("ORPC", "-5.00"), report, 4),  # exported negative
+        map_row(profile, mapping, maps, line("14", "40.00"), report, 5),
+        map_row(profile, mapping, maps, line("13", "200.00"), report, 6),
+    ]
+    assert all(r is not None for r in rows)
+    kinds = [r["doc_type"] for r in rows if r]
+    assert kinds == [
+        "supplier_invoice",
+        "supplier_credit",
+        "supplier_credit",
+        "customer_credit",
+        "customer_invoice",
+    ]
+    supplier = sum(
+        (r["amount_project"] for r in rows if r and r["doc_type"].startswith("supplier")),
+        Decimal(0),
+    )
+    assert supplier == Decimal("65.00")  # 100 - 30 - 5
+    customer = sum(
+        (r["amount_project"] for r in rows if r and r["doc_type"].startswith("customer")),
+        Decimal(0),
+    )
+    assert customer == Decimal("160.00")  # 200 - 40
+    assert rows[1] is not None and rows[1]["amount_txn"] == Decimal("-8.00")
+    assert rows[2] is not None and rows[2]["amount_project"] == Decimal("-5.00")  # not re-flipped
+    assert rows[0] is not None and rows[0]["amount_txn"] == Decimal("26.67")
+    assert report.to_json()["counts"]["skipped"] == 0
+
+
+def test_invoice_100_and_credit_memo_30_net_to_70() -> None:
+    profile = get_profile("b1_project_lines")
+    assert profile is not None
+    headers = [h for f in profile.fields.values() for h in f.header[:1]]
+    mapping = propose(profile, headers, None).mapping
+    maps = merged_value_maps(profile, None)
+    total = Decimal(0)
+    for number, (code, amount) in enumerate([("OPCH", "100"), ("ORPC", "30")], start=2):
+        row: dict[str, Any] = {h: None for h in headers}
+        row[str(mapping["project_code"])] = "P"
+        row[str(mapping["posting_date"])] = date(2027, 2, 3)
+        row[str(mapping["doc_type"])] = code
+        row[str(mapping["amount_project"])] = amount
+        out = map_row(profile, mapping, maps, row, ReportBuilder(), number)
+        assert out is not None
+        total += out["amount_project"]
+    assert total == Decimal("70")
+
+
+def test_b1_open_purchase_orders_fixture_reads_as_commitments() -> None:
+    from pathlib import Path
+
+    from app.pmo.sources.tabular import open_tabular
+
+    profile = get_profile("b1_project_commitments")
+    assert profile is not None
+    assert (profile.status, profile.record, profile.system) == ("draft", "commitment", "sap_b1")
+    path = Path(__file__).with_name("fixtures_b1_open_po.csv")
+    report = ReportBuilder()
+    with open_tabular(path, "csv", known_headers=profile.known_headers()) as tab:
+        proposal = propose(profile, tab.headers, None)
+        assert proposal.missing_required == []
+        assert proposal.mapping["erp_ref"] == "PO Number"
+        assert proposal.mapping["amount_project"] == "Open Amount (LC)"
+        out = [
+            map_row(profile, proposal.mapping, {}, row, report, number) for number, row in tab.rows
+        ]
+    assert [o["cost_element"] if o else None for o in out] == [
+        "TWR/Civil",
+        "TWR/Civil",
+        "TWR",
+        None,
+    ]
+    first = out[0]
+    assert first is not None
+    assert first["erp_ref"] == "4001"
+    assert first["amount_project"] == Decimal("125000.50")
+    assert first["party"] == "Al Noor Steel"
+    assert first["txn_currency"] == "USD"
+    assert report.to_json()["skipped_rows"] == [
+        {"row": 5, "code": "missing_required", "detail": "project_code"}
+    ]

@@ -6,8 +6,9 @@ thing it keeps whole). An XLSX is read for its cell values only: formulas are no
 (``data_only``), external links and macros are not loaded or run (``keep_links=False``,
 ``keep_vba=False``), the XML is parsed with ``defusedxml`` (entity declarations are refused), and
 a zip is refused before it is opened when it has too many entries, would expand past
-``MAX_XLSX_UNCOMPRESSED``, holds a shared-strings or styles part past ``MAX_XLSX_LOADED_PART``
-(openpyxl loads those whole), or has a large member that deflates by more than
+``MAX_XLSX_UNCOMPRESSED``, holds any member except a worksheet past ``MAX_XLSX_LOADED_PART``
+(openpyxl loads shared strings and styles whole, and finds them by content type, so part
+names are not trusted), or has a large member that deflates by more than
 ``MAX_COMPRESSION_RATIO``.
 
 Every file problem is an ``ImportRefused``: ``no_header`` when no row looks like a header,
@@ -16,6 +17,7 @@ Every file problem is an ``ImportRefused``: ``no_header`` when no row looks like
 
 import codecs
 import csv
+import re
 import unicodedata
 import zipfile
 import zlib
@@ -43,9 +45,10 @@ HEADER_SEARCH_ROWS: Final = 20
 SNIFF_BYTES: Final = 64 * 1024
 DELIMITERS: Final = (",", ";", "\t", "|")
 MAX_XLSX_UNCOMPRESSED: Final = 4 * 1024**3  # what a 512 MB upload may legitimately expand to
-# openpyxl keeps these parts whole in memory even in read-only mode.
+# openpyxl keeps shared strings and styles whole in memory even in read-only mode, and locates
+# them through [Content_Types].xml, not by name: every member but a streamed worksheet is capped.
 MAX_XLSX_LOADED_PART: Final = 256 * 1024**2
-LOADED_PARTS: Final = frozenset({"xl/sharedStrings.xml", "xl/styles.xml"})
+STREAMED_PART: Final = re.compile(r"xl/worksheets/[^/]+\.xml")
 MAX_XLSX_ENTRIES: Final = 10_000
 # A member this big that deflates by more than the ratio is a bomb, not a spreadsheet.
 RATIO_FLOOR_BYTES: Final = 16 * 1024**2
@@ -292,7 +295,8 @@ def _check_zip(path: Path) -> None:
     if sum(item.file_size for item in infos) > MAX_XLSX_UNCOMPRESSED:
         raise ImportRefused("not_tabular")
     for item in infos:
-        if item.filename in LOADED_PARTS and item.file_size > MAX_XLSX_LOADED_PART:
+        streamed = STREAMED_PART.fullmatch(item.filename) is not None
+        if not streamed and item.file_size > MAX_XLSX_LOADED_PART:
             raise ImportRefused("not_tabular")
         if item.file_size > RATIO_FLOOR_BYTES and item.file_size > MAX_COMPRESSION_RATIO * max(
             item.compress_size, 1

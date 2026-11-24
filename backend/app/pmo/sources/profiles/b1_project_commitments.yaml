@@ -1,0 +1,23 @@
+# DRAFT: a SAP Business One query export of open purchase orders by project; verify with a real
+# export. Open orders are commitments, so the file is a snapshot: each import replaces the last.
+key: b1_project_commitments
+system: sap_b1
+record: commitment
+status: draft
+source_report: "SAP Business One query export: open purchase order lines by project"
+line_identity: {mode: snapshot, parts: []}
+decimal: "."
+date_formats: ["%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%d/%m/%y"]
+fields:
+  project_code: {header: ["Project", "Project Code", "PrjCode"], required: true}
+  phase: {header: ["Phase", "Project Phase", "Stage"]}
+  cost_element: {parts: [project_code, phase], join: "/", required: true}
+  cost_element_name: {header: ["Phase Name", "Stage Description"]}
+  erp_ref: {header: ["PO Number", "Document Number", "DocNum"]}
+  description: {header: ["Description", "Dscription", "Item Description"]}
+  party: {header: ["Vendor", "Business Partner", "BP Name", "CardName"]}
+  amount_project: {header: ["Open Amount (LC)", "Open Amount", "OpenSum"], type: amount}
+  project_currency: {header: ["Local Currency"]}
+  amount_txn: {header: ["Open Amount (FC)", "OpenSumFrgn"], type: amount}
+  txn_currency: {header: ["Currency", "Document Currency"]}
+value_maps: {}
