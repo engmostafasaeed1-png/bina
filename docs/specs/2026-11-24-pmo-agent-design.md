@@ -1,6 +1,6 @@
 # Plans 04–05 — PMO Agent (data foundation and first features) — Design
 
-Date: 2026-11-24 · Status: for owner approval · Parent: `docs/specs/2026-11-22-ai-construction-platform-design.md` · Builds on Plan 02 (notices and claims) and Plan 03 (module licensing) · Market research: `pmo-market-research.md` (owner's project folder)
+Date: 2026-11-24 · Status: APPROVED by owner 2026-11-24 · Parent: `docs/specs/2026-11-22-ai-construction-platform-design.md` · Builds on Plan 02 (notices and claims) and Plan 03 (module licensing) · Market research: `pmo-market-research.md` (owner's project folder)
 
 ## 1. Intent and why
 
