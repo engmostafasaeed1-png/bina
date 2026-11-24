@@ -4,6 +4,29 @@ Bina runs only with a signed licence file (`.bina-licence`). The vendor issues f
 vendor tool (`tools/licence`); a deployment accepts a file only when its tenant id and edition
 match. Every upload, accepted or refused, is written to the audit log.
 
+## Before the first release
+
+- [ ] Generate the vendor key pair on an offline machine (`python -m tools.licence keygen`, see
+  `backend/tools/licence/README.md`). Keep the private key offline and backed up; it never enters
+  the repo, a build machine, CI or any server.
+- [ ] Embed the public key in `RELEASE_KEYS` (`backend/app/licensing/keys.py`) and ship that
+  release. A release build (`BINA_BUILD=release`) with an empty `RELEASE_KEYS` refuses to start
+  the API and the worker, because it could never accept a licence.
+
+## Upgrading an existing deployment
+
+A deployment that ran Bina before licensing (Plan 02 data, running clocks) has no licence after
+the upgrade. Until a licence is stored, that tenant is in status "no licence":
+
+- Core (projects, documents, settings, Q&A) works.
+- Notices & Claims is closed: its pages answer `module_not_licensed`, and no AI job runs.
+- Reminder emails keep sending, and a running clock can still be marked as sent (the signed-copy
+  upload and Mark sent need only the role while there is no licence at all).
+
+So: issue a licence for every existing tenant before the upgrade, and upload it at or right after
+the upgrade (as the tenant admin in the web app, or with the `upload` command below). Then give
+seats to everyone who works in Notices & Claims.
+
 ## On-premise first run
 
 Prerequisites: `BINA_EDITION=on_premise`, the database migrated, Keycloak running with the `bina`

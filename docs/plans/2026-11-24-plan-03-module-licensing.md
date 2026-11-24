@@ -18,7 +18,7 @@
 - An upload is accepted only when the signature is valid, `tenant_id` matches, `edition` equals `BINA_EDITION`, and `issued_at` is newer than every stored licence of the tenant. Every upload, accepted or refused, is audited.
 - The real vendor private key never enters the repo or any server. The dev/test private key is committed only under `backend/tests/fixtures/licence-dev-keys/`, labelled DEV ONLY, and is never copied into a release image.
 - Dev-key trust is decided at build time only. The Docker build argument `BINA_BUILD=release` (the default in `backend/Dockerfile`) produces an image that contains only the production public keys. The dev public key and every code path that trusts it are absent from that image. No environment variable or setting can enable the dev key. Dev, CI and tests run the dev build (the source tree, where `app/licensing/_build.py` says `BUILD = "dev"`).
-- While read-only, or after `notices_claims` is dropped, the only upload allowed is a signed copy attached to a running clock (`POST /clocks/{clock_id}/signed-copy`). Every other upload, `POST /documents` included, is refused.
+- While read-only, the only upload allowed is a signed copy attached to a running clock (`POST /clocks/{clock_id}/signed-copy`); every other upload, `POST /documents` included, is refused. After `notices_claims` is dropped while the licence is active, Core `POST /documents` stays open; only notices uploads (letters) are refused, with `module_not_licensed`, and the signed-copy upload stays open.
 - No licence check needs the internet. Licensing never deletes customer data, and never removes a seat unless an admin frees it.
 - 403 bodies: `{"detail": <sentence>, "code": "module_not_licensed" | "no_seat" | "licence_expired_read_only"}`. Every denial is audited (`licence.denied`, outcome `refused`).
 - Reminder emails are never skipped, cancelled or delayed for a licence reason. Marking a clock as sent stays open in every licence state.
@@ -55,7 +55,7 @@ backend/Dockerfile backend/.dockerignore   release build                     (Ta
   warnings.py emails.py         expiry warning emails                         (Task 7)
   cli.py __main__.py            install, upload                               (Task 8)
 backend/tools/licence/          vendor CLI: keygen, issue, inspect            (Task 2)
-backend/alembic/versions/0014…0018
+backend/alembic/versions/0015…0018
 frontend/lib/{entitlements,licence-api}.ts  frontend/components/licence/…     (Tasks 9–10)
 frontend/app/[locale]/(portal)/admin/licence/page.tsx                         (Task 10)
 ```
@@ -185,8 +185,8 @@ Test commands are as in Plan 02. Tool: `uv run python -m tools.licence …` from
   - `test_only_admin_uploads_and_reads` (403 `forbidden` for contracts_manager)
   - `test_tenant_b_cannot_see_tenant_a_licence`
 - [ ] **Step 2: Run; expect FAIL.**
-- [ ] **Step 3: Implement** migration 0014, the store, the state and the router.
-- [ ] **Step 4: Run; expect PASS**; `alembic downgrade 0013 && alembic upgrade head` succeeds.
+- [ ] **Step 3: Implement** migration 0015, the store, the state and the router.
+- [ ] **Step 4: Run; expect PASS**; `alembic downgrade 0014 && alembic upgrade head` succeeds.
 - [ ] **Step 5: Commit** `feat(licensing): licence history, status and upload`
 
 ### Task 4: Seats and entitlements endpoint
