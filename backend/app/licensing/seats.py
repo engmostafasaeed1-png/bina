@@ -225,13 +225,26 @@ _MODULES_TO_POOLED = sql(
 )
 
 
+async def _has_rows(session: AsyncSession, tenant_id: uuid.UUID, *, pooled: bool) -> bool:
+    key = LicenceSeat.seat_key
+    found = await session.scalar(
+        select(LicenceSeat.user_id)
+        .where(LicenceSeat.tenant_id == tenant_id, key == POOLED if pooled else key != POOLED)
+        .limit(1)
+    )
+    return found is not None
+
+
 async def activate(session: AsyncSession, ent: Entitlements) -> None:
     """First time a licence is current: convert seats if the seat mode changed, then mark it.
 
     Locks the licence row, so concurrent first loads convert once. Nobody loses access: a pooled
-    holder gets a seat in every licensed module, and every holder of any module seat (a holder
-    only in dropped modules included; over-limit then shows as ``over_by``) gets a pooled seat.
-    Module rows for modules the new licence does not name stay, inert.
+    holder gets a seat in every module of the new licence *and* of the previous one (rows for
+    modules the new licence does not name stay inert, so a running clock of a dropped module can
+    still be marked sent), and every holder of any module seat (a holder only in dropped modules
+    included; over-limit then shows as ``over_by``) gets a pooled seat. The conversion is decided
+    from the seat rows present, so a previous licence row that no longer verifies cannot cost
+    anyone access: pooled rows are only ever left over from a pooled licence.
     """
     current = ent.current
     if current is None:
@@ -258,9 +271,24 @@ async def activate(session: AsyncSession, ent: Entitlements) -> None:
     mode = current.payload.seat_mode
     converted = 0
     modules = [m for m in MODULES if m in current.modules]
-    if previous is not None and previous.payload.seat_mode != mode and modules:
-        args = {"tenant": ent.tenant_id, "modules": modules}
+    kept: frozenset[ModuleKey] = frozenset()
+    if mode == "per_module":
+        # Without a verified previous licence its modules are unknown: keep every module any
+        # verified licence ever named.
+        kept = previous.modules if previous is not None else ent.ever_licensed
+        convert = await _has_rows(session, ent.tenant_id, pooled=True)
+    else:
+        if previous is not None:
+            convert = previous.payload.seat_mode == "per_module"
+        else:  # unverifiable previous row: per_module left module rows and no pooled ones
+            convert = previous_row is not None and not await _has_rows(
+                session, ent.tenant_id, pooled=True
+            )
+        convert = convert and await _has_rows(session, ent.tenant_id, pooled=False)
+    if convert and modules:
         if mode == "per_module":
+            targets = [m for m in MODULES if m in current.modules or m in kept]
+            args = {"tenant": ent.tenant_id, "modules": targets}
             await session.execute(_POOLED_TO_MODULES, args)
             result = await session.execute(
                 delete(LicenceSeat).where(
@@ -268,7 +296,7 @@ async def activate(session: AsyncSession, ent: Entitlements) -> None:
                 )
             )
         else:
-            await session.execute(_MODULES_TO_POOLED, args)
+            await session.execute(_MODULES_TO_POOLED, {"tenant": ent.tenant_id})
             result = await session.execute(
                 delete(LicenceSeat).where(
                     LicenceSeat.tenant_id == ent.tenant_id, LicenceSeat.seat_key.in_(modules)

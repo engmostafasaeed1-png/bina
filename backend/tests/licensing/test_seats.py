@@ -6,6 +6,7 @@ from datetime import datetime
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db import tenant_session
 from app.directory import FakeDirectory
@@ -235,6 +236,60 @@ async def test_switch_to_pooled_covers_a_holder_whose_only_seat_is_in_a_dropped_
 
     assert set(await rows(tenant)) == {("u2", "pooled"), ("u3", "pooled"), ("u3", "pmo")}
     assert await holds(tenant, "u3", "notices_claims")  # u3 keeps access; the pmo row is inert
+
+
+async def test_switch_pooled_to_per_module_keeps_previous_modules_inert(
+    lic_tenants: list[uuid.UUID],
+) -> None:
+    """A renewal that switches to per_module and drops a module keeps that module's rows, so a
+    running clock of a dropped module can still be marked sent."""
+    tenant = lic_tenants[0]
+    await accept(tenant, **POOLED)
+    await assign(tenant, "u2", "pooled")
+
+    await accept(tenant, **{**PER_MODULE, **RENEWAL, "modules": {"pmo": 1}})
+    await ent_of(tenant)
+
+    assert set(await rows(tenant)) == {("u2", "notices_claims"), ("u2", "pmo")}
+    assert await holds(tenant, "u2", "notices_claims")  # inert for writes, enough for Mark sent
+    assert await usage(tenant) == [SeatUsage("pmo", 1, 1, 0)]
+
+
+async def tamper(owner_engine: AsyncEngine, row_id: uuid.UUID) -> None:
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update licences set file_text = 'tampered' where id = :id"), {"id": row_id}
+        )
+
+
+async def test_switch_to_per_module_converts_when_previous_row_no_longer_verifies(
+    lic_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = lic_tenants[0]
+    first = await accept(tenant, **POOLED)
+    await assign(tenant, "u2", "pooled")
+    await tamper(owner_engine, first)
+
+    await accept(tenant, **{**PER_MODULE, **RENEWAL})
+    await ent_of(tenant)
+
+    assert set(await rows(tenant)) == {("u2", "notices_claims"), ("u2", "pmo")}
+    assert await holds(tenant, "u2", "notices_claims")
+
+
+async def test_switch_to_pooled_converts_when_previous_row_no_longer_verifies(
+    lic_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = lic_tenants[0]
+    first = await accept(tenant, **PER_MODULE)
+    await assign(tenant, "u2", "notices_claims")
+    await tamper(owner_engine, first)
+
+    await accept(tenant, **{**POOLED, **RENEWAL})
+    await ent_of(tenant)
+
+    assert set(await rows(tenant)) == {("u2", "pooled")}
+    assert await holds(tenant, "u2", "pmo")
 
 
 async def test_dropped_module_seats_kept_and_return_when_relicensed(

@@ -3,7 +3,7 @@
 import uuid
 from collections.abc import AsyncIterator
 from datetime import date, datetime
-from typing import Any
+from typing import Any, get_args
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -17,11 +17,12 @@ from app.db import tenant_session
 from app.directory import DirectoryUser, FakeDirectory
 from app.documents.storage import ObjectStore
 from app.licensing import state
+from app.licensing.catalogue import JOB_MODULES
 from app.licensing.jobs import job_skip_reason
 from app.mail import MemoryMailer
 from app.notices import clocks
 from app.worker.ai_jobs import latest_job_failed
-from app.worker.handlers import ON_SKIP, WorkerContext
+from app.worker.handlers import HANDLERS, ON_SKIP, WorkerContext
 from app.worker.main import run_worker
 from app.worker.queue import JobKind, claim, enqueue
 from tests.licensing.conftest import accept
@@ -277,8 +278,9 @@ async def test_job_skip_reason_by_state(tenants: list[uuid.UUID]) -> None:
     assert await job_skip_reason(other, "read_letter") == "module_not_licensed"
 
 
-def test_every_job_kind_has_a_skip_handler() -> None:
-    assert set(ON_SKIP) == {"extract_register", "read_letter", "draft_letter"}
+def test_every_job_kind_has_a_skip_handler_and_a_module() -> None:
+    # A kind missing from either map raises KeyError in _run_job and is retried forever.
+    assert set(ON_SKIP) == set(HANDLERS) == set(JOB_MODULES) == set(get_args(JobKind))
 
 
 @pytest.mark.parametrize("how", ["read_only", "dropped"])

@@ -6,7 +6,10 @@ both must pass: the guard answers 403 ``module_not_licensed``, ``licence_expired
 viewer-only user falls through to ``require_roles``.
 
 Deadlines are never switched off for a licence reason, so ``DEADLINE_EXEMPT`` routes skip the
-two licence-*state* checks (module dropped, read-only). A seat is still needed. Marking a clock
+two licence-*state* checks (module dropped, read-only). A seat is still needed, except while the
+tenant has no licence at all (status ``none``): a tenant upgraded with Plan 02 deadlines running
+must be able to mark them sent before its first licence is uploaded, so the role alone decides
+there. Marking a clock
 sent may propose follow-on clocks (``clocks.mark_sent``); that is allowed, because nobody can
 confirm them while the licence is read-only or the module is dropped (confirming is a normal
 write and is refused).
@@ -87,6 +90,8 @@ async def _refusal(user: CurrentUser, request: Request, scope: Scope, exempt: bo
                 return "module_not_licensed"
             if ent.read_only:
                 return "licence_expired_read_only"
+        if exempt and ent.status == "none":
+            return None  # the role check (require_roles) still applies
         if seats.needs_seat(user.roles) and not await seats.has_seat(
             session, ent, user.user_id, module
         ):

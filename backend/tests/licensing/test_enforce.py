@@ -371,6 +371,65 @@ async def test_mark_sent_may_propose_follow_on_clocks_but_nobody_can_confirm_the
     assert r.json()["code"] == code
 
 
+async def test_mark_sent_after_renewal_switches_to_per_module_and_drops_notices(
+    client: httpx.AsyncClient,
+    lic_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = lic_tenants[0]
+    await accept(tenant, **ONE_YEAR, modules=["notices_claims"], seats=2)
+    await seat(owner_engine, tenant, "cm", "pooled")
+    _, clock_id = await running_clock(client, owner_engine, store, tenant)
+
+    await renew(tenant, client, seat_mode="per_module", modules={"pmo": 1}, seats=None)
+
+    uploaded = await upload_signed(client, tenant, clock_id)
+    assert uploaded.status_code == 201, uploaded.text
+    sent = await mark_sent(client, tenant, clock_id, uploaded.json()["document_id"])
+    assert sent.status_code == 200, sent.text
+
+
+async def test_without_any_licence_exempt_routes_need_the_role_only(
+    client: httpx.AsyncClient,
+    lic_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """A Plan 02 tenant upgraded before its first licence: no deadline is blocked."""
+    tenant = lic_tenants[0]
+    await accept(tenant, **ONE_YEAR, modules=["notices_claims"], seats=2)
+    await seat(owner_engine, tenant, "cm", "pooled")
+    _, clock_id = await running_clock(client, owner_engine, store, tenant)
+    async with owner_engine.begin() as conn:  # back to the pre-licensing state
+        for table in ("licence_notices", "licence_seats", "licences", "licence_clock"):
+            await conn.execute(
+                text(f"delete from {table} where tenant_id = :t"),  # noqa: S608 (test tables)
+                {"t": tenant},
+            )
+
+    uploaded = await upload_signed(client, tenant, clock_id, sub="cm2")
+    assert uploaded.status_code == 201, uploaded.text
+    sent = await mark_sent(client, tenant, clock_id, uploaded.json()["document_id"], sub="cm2")
+    assert sent.status_code == 200, sent.text
+    viewer = await client.post(
+        f"/clocks/{clock_id}/sent",
+        headers=auth(tenant, "v1", "viewer"),
+        json={"sent_on": "2027-03-04", "signed_copy_document_id": str(uuid.uuid4())},
+    )
+    assert viewer.status_code == 403
+    assert viewer.json()["code"] == "forbidden"
+    denied(
+        await client.post(
+            f"/duties/{uuid.uuid4()}/confirm",
+            headers=auth(tenant, "cm2", "contracts_manager"),
+            json={},
+        ),
+        "module_not_licensed",
+        NOT_LICENSED,
+    )
+
+
 async def test_exempt_routes_still_need_a_seat(
     client: httpx.AsyncClient,
     lic_tenants: list[uuid.UUID],
