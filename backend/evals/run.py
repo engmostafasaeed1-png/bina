@@ -132,6 +132,7 @@ def _build_backend(name: str, cases: list[Case]) -> ModelBackend:
             s3_access_key="unused",
             s3_secret_key=SecretStr("unused"),
             ai_backend="claude",
+            edition="saas",
             anthropic_api_key=SecretStr(api_key),
         )
         return get_backend(settings)

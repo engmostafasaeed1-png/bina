@@ -24,6 +24,7 @@ env:
   BINA_OIDC_ISSUER: http://localhost:8080/realms/bina
   BINA_OIDC_AUDIENCE: bina-web
   BINA_AI_BACKEND: fake
+  BINA_EDITION: saas
 
 jobs:
   backend:
@@ -52,6 +53,24 @@ jobs:
         if: failure()
         working-directory: .
         run: docker compose logs --no-color db s3
+
+  # The release image must contain only production keys: no dev public key, no dev_keys module,
+  # and no private key anywhere in the application source.
+  release-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --build-arg BINA_BUILD=release -t bina-backend:release backend
+      - name: Dev key is not trusted and not present
+        run: >
+          docker run --rm bina-backend:release python -c
+          "from app.licensing.keys import trusted_keys; import importlib.util as u;
+          assert 'dev-1' not in trusted_keys();
+          assert u.find_spec('app.licensing.dev_keys') is None"
+      - name: No private key in the image
+        run: |
+          out="$(docker run --rm bina-backend:release grep -rl "PRIVATE KEY" /app || true)"
+          test -z "$out" || { echo "$out"; exit 1; }
 
   # Scripted backend: checks the harness (cases, PDFs, requests, scoring), not model accuracy.
   # The accuracy run is the manual evals-live workflow.

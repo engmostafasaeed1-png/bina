@@ -17,6 +17,7 @@ def _settings(backend: str) -> Settings:
         s3_secret_key=SecretStr("s"),
         anthropic_api_key=SecretStr("key"),
         ai_backend=backend,  # type: ignore[arg-type]
+        edition="saas",
     )
 
 

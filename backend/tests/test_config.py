@@ -12,6 +12,7 @@ def test_env_vars_with_bina_prefix_populate_settings(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("BINA_ANTHROPIC_API_KEY", "sk-test")
     monkeypatch.setenv("BINA_OIDC_ISSUER", "http://kc/realms/other")
     monkeypatch.setenv("BINA_AI_BACKEND", "claude")
+    monkeypatch.setenv("BINA_EDITION", "on_premise")
 
     settings = Settings()  # type: ignore[call-arg]
 
@@ -19,6 +20,7 @@ def test_env_vars_with_bina_prefix_populate_settings(monkeypatch: pytest.MonkeyP
     assert settings.database_owner_url == "postgresql+asyncpg://o:p@db/x"
     assert settings.oidc_issuer == "http://kc/realms/other"
     assert settings.ai_backend == "claude"
+    assert settings.edition == "on_premise"
     assert settings.s3_access_key == "s3-access"
     assert settings.s3_secret_key.get_secret_value() == "s3-secret"
     assert settings.anthropic_api_key.get_secret_value() == "sk-test"
@@ -32,6 +34,7 @@ _REQUIRED = {
     "s3_access_key": "s3-access",
     "s3_secret_key": "s3-secret",
     "ai_backend": "fake",
+    "edition": "saas",
 }
 
 
@@ -48,8 +51,8 @@ def _settings(**overrides: str | None) -> Settings:
 
 
 @pytest.mark.usefixtures("no_env")
-@pytest.mark.parametrize("missing", ["ai_backend", "s3_access_key"])
-def test_ai_backend_and_s3_access_key_have_no_default(missing: str) -> None:
+@pytest.mark.parametrize("missing", ["ai_backend", "edition", "s3_access_key"])
+def test_ai_backend_edition_and_s3_access_key_have_no_default(missing: str) -> None:
     with pytest.raises(ValidationError) as exc:
         _settings(**{missing: None})
 

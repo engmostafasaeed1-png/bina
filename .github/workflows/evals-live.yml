@@ -15,6 +15,7 @@ jobs:
         working-directory: backend
     env:
       BINA_AI_BACKEND: claude
+      BINA_EDITION: saas
       BINA_ANTHROPIC_API_KEY: ${{ secrets.BINA_ANTHROPIC_API_KEY }}
     steps:
       - uses: actions/checkout@v4

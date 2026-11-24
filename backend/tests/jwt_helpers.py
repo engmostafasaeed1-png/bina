@@ -57,6 +57,7 @@ def jwks_patched(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("BINA_S3_ACCESS_KEY", "x")
     monkeypatch.setenv("BINA_S3_SECRET_KEY", "x")
     monkeypatch.setenv("BINA_AI_BACKEND", "fake")
+    monkeypatch.setenv("BINA_EDITION", "saas")
     monkeypatch.setenv("BINA_OIDC_ISSUER", ISSUER)
     monkeypatch.setenv("BINA_OIDC_AUDIENCE", AUDIENCE)
     get_settings.cache_clear()
