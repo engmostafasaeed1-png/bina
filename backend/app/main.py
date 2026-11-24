@@ -10,6 +10,7 @@ from app.directory import KeycloakDirectory
 from app.directory import router as directory_router
 from app.documents.router import router as documents_router
 from app.documents.storage import ObjectStore
+from app.licensing.router import router as licence_router
 from app.notices.router import router as notices_router
 from app.projects.router import router as projects_router
 from app.qa.router import router as qa_router
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(ForbiddenError, forbidden_handler)
     app.include_router(directory_router)
     app.include_router(documents_router)
+    app.include_router(licence_router)
     app.include_router(notices_router)
     app.include_router(projects_router)
     app.include_router(qa_router)
