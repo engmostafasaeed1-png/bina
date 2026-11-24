@@ -315,8 +315,22 @@ def check_letterhead(data: bytes) -> bytes:
 
     Only the zip directory, ``[Content_Types].xml`` and the ``.rels`` parts (each bounded) are
     read, plus the part a removed template link belongs to; the whole file is unpacked only to
-    write it back after such a removal. The content is never logged.
+    write it back after such a removal; the rewritten file is then checked again in full, and
+    refused if any outside link but an allowed hyperlink, or any reference to a removed link,
+    is left. The content is never logged.
     """
+    templates = _inspect_letterhead(data)
+    if not templates:
+        return data
+    cleaned = _strip_templates(data, templates)
+    if _inspect_letterhead(cleaned) or _dangling_templates(cleaned, templates):
+        raise SettingsError("unsafe_content")
+    return cleaned
+
+
+def _inspect_letterhead(data: bytes) -> dict[str, set[str]]:
+    """Every check of ``check_letterhead``; returns the outside template links to remove, by
+    relationships part name (empty when there are none)."""
     if len(data) > LETTERHEAD_MAX_BYTES:
         raise SettingsError("too_large")
     try:
@@ -329,6 +343,10 @@ def check_letterhead(data: bytes) -> bytes:
             if sum(e.file_size for e in entries) > LETTERHEAD_MAX_UNPACKED_BYTES:
                 raise SettingsError("docx_too_large")
             names = {e.filename for e in entries}
+            # Part names are case-insensitive (OPC): two entries that differ only in case (or
+            # repeat a name) could be read differently by different readers.
+            if len({n.lower() for n in names}) != len(entries):
+                raise SettingsError("unsafe_content")
             if _CONTENT_TYPES_PART not in names or _MAIN_PART not in names:
                 raise SettingsError("not_docx")
             if any(n.rsplit("/", 1)[-1].lower() == "vbaproject.bin" for n in names):
@@ -351,8 +369,10 @@ def check_letterhead(data: bytes) -> bytes:
     folders = {segment for n in names for segment in n.lower().split("/")[:-1]}
     if folders.intersection(_UNSAFE_FOLDERS) or any(t in lowered for t in _UNSAFE_CONTENT_TYPES):
         raise SettingsError("unsafe_content")
-    templates = {name: ids for name, part in rels.items() if (ids := _template_links(part))}
-    return _strip_templates(data, templates) if templates else data
+    # A relationships part has no relationships of its own; one for it is never genuine.
+    if any((_source_part(n) or "").lower().endswith(_RELS_SUFFIX) for n in rels):
+        raise SettingsError("unsafe_content")
+    return {name: ids for name, part in rels.items() if (ids := _template_links(part))}
 
 
 # RuntimeError: an encrypted part; NotImplementedError: an unsupported compression method.
@@ -493,35 +513,52 @@ def _without_template_elements(part: bytes, ids: set[str]) -> bytes:
     return _TEMPLATE_ELEMENT_RE.sub(keep, text).encode("utf-8")
 
 
+def _dangling_templates(data: bytes, templates: dict[str, set[str]]) -> bool:
+    """Whether a source part of the stripped file still has an ``attachedTemplate`` element
+    pointing at a removed link (or no longer parses: ``_parse`` refuses it)."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            by_lower = {n.lower(): n for n in archive.namelist()}
+            for rels_name, ids in templates.items():
+                source = by_lower.get((_source_part(rels_name) or "").lower())
+                if source is None:
+                    continue
+                with archive.open(source) as part:
+                    root = _parse(part.read(_RELS_MAX_BYTES + 1))
+                if any(
+                    element.tag.rsplit("}", 1)[-1] == "attachedTemplate"
+                    and any(value.strip() in ids for value in element.attrib.values())
+                    for element in root.iter()
+                ):
+                    return True
+    except _ZIP_ERRORS:
+        raise SettingsError("not_docx") from None
+    return False
+
+
 def _strip_templates(data: bytes, templates: dict[str, set[str]]) -> bytes:
     """The letterhead with these outside template links removed (see ``check_letterhead``).
 
-    Each changed part is checked again: a relationships part must have no outside link left
-    but allowed hyperlinks, and its source part must still parse and refer to none of the
-    removed links; otherwise the file is refused. Every other part is copied as it is.
+    Part names are matched ignoring case, and a part already changed is changed further from
+    its changed bytes. Every other part is copied as it is. ``check_letterhead`` checks the
+    result again in full.
     """
     replaced: dict[str, bytes] = {}
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            names = set(archive.namelist())
+
+            def current(name: str) -> bytes:
+                if name in replaced:
+                    return replaced[name]
+                with archive.open(name) as part:
+                    return part.read(_RELS_MAX_BYTES + 1)
+
+            by_lower = {n.lower(): n for n in archive.namelist()}
             for rels_name, ids in templates.items():
-                with archive.open(rels_name) as part:
-                    cleaned = _without_relationships(part.read(_RELS_MAX_BYTES + 1), ids)
-                if _template_links(cleaned):
-                    raise SettingsError("unsafe_content")
-                replaced[rels_name] = cleaned
-                source = _source_part(rels_name)
-                if source is None or source not in names:
-                    continue
-                with archive.open(source) as part:
-                    stripped = _without_template_elements(part.read(_RELS_MAX_BYTES + 1), ids)
-                if any(
-                    element.tag.endswith("}attachedTemplate")
-                    and any(value.strip() in ids for value in element.attrib.values())
-                    for element in _parse(stripped).iter()
-                ):
-                    raise SettingsError("unsafe_content")
-                replaced[source] = stripped
+                replaced[rels_name] = _without_relationships(current(rels_name), ids)
+                source = by_lower.get((_source_part(rels_name) or "").lower())
+                if source is not None:
+                    replaced[source] = _without_template_elements(current(source), ids)
             out = io.BytesIO()
             with zipfile.ZipFile(out, "w") as rewritten:
                 for info in archive.infolist():
