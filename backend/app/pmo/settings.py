@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import record_event
 from app.auth import CurrentUser
 from app.db import tenant_session
+from app.pmo.mail import recompute_directions
 from app.pmo.models import PmoProject
 from app.pmo.reasons import PmoError
 from app.projects.models import Project
@@ -112,6 +113,8 @@ async def put_pmo_settings(
         row.updated_by = user.user_id
         row.updated_at = func.now()
         await session.flush()
+        if "own_organisation" in changed:  # every mail is in or out relative to the new name
+            await recompute_directions(session, project_id, new.own_organisation)
         await record_event(
             session,
             user,

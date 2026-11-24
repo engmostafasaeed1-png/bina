@@ -12,7 +12,10 @@ Overrides, holds any member not declared a worksheet by its one Override past
 strings by content type, so part names are not trusted) unless the workbook also links it as a
 worksheet and nothing else, or has a large member that deflates by more than
 ``MAX_COMPRESSION_RATIO``. A row wider than ``MAX_ROW_CELLS`` or a cell longer than
-``MAX_CELL_CHARS`` (Excel's limits) is refused as it streams, in CSV and XLSX alike.
+``MAX_CELL_CHARS`` (Excel's limits) is refused as it streams, in CSV and XLSX alike, with one
+exception: a CSV cell over the limit (a long Aconex recipient list) skips its row, counted in the
+report as ``cell_too_long``, when the caller passes a ``ReportBuilder``. The csv module's own
+field limit is raised to ``CSV_FIELD_LIMIT`` for that; a cell past it is still ``not_tabular``.
 
 Every file problem is an ``ImportRefused``: ``no_header`` when no row looks like a header,
 ``not_tabular`` when the file cannot be read as a table.
@@ -25,7 +28,7 @@ import unicodedata
 import zipfile
 import zlib
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -54,6 +57,7 @@ from openpyxl.xml.constants import (
     XLTX,
 )
 
+from app.pmo.report import ReportBuilder
 from app.pmo.runner import ImportRefused
 
 CellValue = str | Decimal | datetime | date | None
@@ -91,6 +95,8 @@ WORKBOOK_TYPES: Final = frozenset({XLSX, XLSM, XLTX, XLTM})
 # Excel's own limits: a row or cell past them is not an export, and is refused as it streams.
 MAX_ROW_CELLS: Final = 16_384
 MAX_CELL_CHARS: Final = 32_767
+CSV_FIELD_LIMIT: Final = 1024 * 1024  # characters; the csv module's default is 131,072
+csv.field_size_limit(max(csv.field_size_limit(), CSV_FIELD_LIMIT))
 # A member this big that deflates by more than the ratio is a bomb, not a spreadsheet.
 RATIO_FLOOR_BYTES: Final = 16 * 1024**2
 MAX_COMPRESSION_RATIO: Final = 200
@@ -182,13 +188,21 @@ def _clean_headers(cells: list[CellValue]) -> list[tuple[int, str]]:
 
 def _within_excel_limits(
     raw: Iterator[tuple[int, list[CellValue]]],
+    on_long_cell: Callable[[int], None] | None,
 ) -> Iterator[tuple[int, list[CellValue]]]:
-    """Refuse a row wider than Excel allows, or a cell longer, as soon as the row is read."""
+    """Refuse a row wider than Excel allows, or a cell longer, as soon as the row is read.
+
+    With ``on_long_cell`` a row with a too long cell is passed to it (its number) and left out
+    instead of refusing the file.
+    """
     for number, cells in raw:
-        if len(cells) > MAX_ROW_CELLS or any(
-            isinstance(c, str) and len(c) > MAX_CELL_CHARS for c in cells
-        ):
+        if len(cells) > MAX_ROW_CELLS:
             raise ImportRefused("not_tabular")
+        if any(isinstance(c, str) and len(c) > MAX_CELL_CHARS for c in cells):
+            if on_long_cell is None:
+                raise ImportRefused("not_tabular")
+            on_long_cell(number)
+            continue
         yield number, cells
 
 
@@ -196,9 +210,10 @@ def _build(
     raw: Iterator[tuple[int, list[CellValue]]],
     known_headers: set[str],
     warnings: list[str],
+    on_long_cell: Callable[[int], None] | None = None,
 ) -> TabularFile:
     known = {normalize_header(h) for h in known_headers}
-    raw = _within_excel_limits(raw)
+    raw = _within_excel_limits(raw, on_long_cell)
     window = list(islice(raw, HEADER_SEARCH_ROWS))
     best: tuple[int, int] | None = None  # (matches, index in window)
     for index, (_, cells) in enumerate(window):
@@ -296,7 +311,9 @@ def _csv_cell(value: str) -> CellValue:
 
 
 @contextmanager
-def _open_csv(path: Path, known_headers: set[str], encoding: str) -> Iterator[TabularFile]:
+def _open_csv(
+    path: Path, known_headers: set[str], encoding: str, report: ReportBuilder | None
+) -> Iterator[TabularFile]:
     name, warnings = _resolve_encoding(path, encoding)
     errors = "replace" if name == "cp1256" else "strict"
     with path.open("r", encoding=name, errors=errors, newline="") as handle:
@@ -315,7 +332,16 @@ def _open_csv(path: Path, known_headers: set[str], encoding: str) -> Iterator[Ta
                 yield ended + 1, [_csv_cell(cell) for cell in record]
                 ended = reader.line_num
 
-        yield _build(_guard(raw(), _CSV_ERRORS), known_headers, warnings)
+        def long_cell(number: int) -> None:
+            assert report is not None
+            report.skip(number, "cell_too_long")
+
+        yield _build(
+            _guard(raw(), _CSV_ERRORS),
+            known_headers,
+            warnings,
+            long_cell if report is not None else None,
+        )
 
 
 # --- XLSX ------------------------------------------------------------------------------
@@ -476,12 +502,16 @@ def open_tabular(
     known_headers: set[str],
     sheet_name: str | None = None,
     encoding: str = "auto",
+    report: ReportBuilder | None = None,
 ) -> Iterator[TabularFile]:
     """Open ``path`` as a table. ``known_headers`` are the column names the profile knows; the
     header row is the one of the first 20 rows that matches the most of them (earliest on a tie).
+
+    Pass ``report`` to skip, and count as ``cell_too_long``, the CSV rows that have a cell over
+    ``MAX_CELL_CHARS``; without it such a file is refused as ``not_tabular``.
     """
     opener = (
-        _open_csv(path, known_headers, encoding)
+        _open_csv(path, known_headers, encoding, report)
         if kind == "csv"
         else _open_xlsx(path, known_headers, sheet_name)
     )

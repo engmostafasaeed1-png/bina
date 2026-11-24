@@ -25,6 +25,7 @@ ReasonCode = Literal[
     "attachment_encrypted",
     "attachment_unmatched",
     "unmapped_doc_type",
+    "cell_too_long",
 ]
 
 ImportErrorCode = Literal[
@@ -68,6 +69,7 @@ RequestErrorCode = Literal[
     "import_not_awaiting_mapping",
     "update_not_found",
     "no_schedule_update",
+    "mail_not_found",
 ]
 
 MESSAGES: Final[dict[str, str]] = {
@@ -87,6 +89,7 @@ MESSAGES: Final[dict[str, str]] = {
     "attachment_encrypted": "The attachment is password protected.",
     "attachment_unmatched": "The attachment matches no row of the register.",
     "unmapped_doc_type": "The document type is not mapped.",
+    "cell_too_long": "A cell is longer than the 32,767 characters a spreadsheet cell can hold.",
     # import errors: why the whole import failed
     "already_imported": "This file was already imported into this project.",
     "wrong_file_type": "This file type is not accepted for this kind of import.",
@@ -125,6 +128,7 @@ MESSAGES: Final[dict[str, str]] = {
     "import_not_awaiting_mapping": "This import is not waiting for a column mapping.",
     "update_not_found": "Schedule update not found.",
     "no_schedule_update": "This project has no schedule update yet.",
+    "mail_not_found": "Mail not found.",
 }
 
 

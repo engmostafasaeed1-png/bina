@@ -1,10 +1,11 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Literal
 
 from sqlalchemy import (
     BigInteger,
+    Date,
     DateTime,
     ForeignKeyConstraint,
     Numeric,
@@ -13,7 +14,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.documents.models import Base
@@ -237,3 +238,68 @@ class ScheduleAssignment(_ScheduleChild):
     target_cost: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
     actual_cost: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
     remaining_cost: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+
+
+class MailItem(Base):
+    """One mail of the Aconex register, keyed by its normalised number (migration 0022)."""
+
+    __tablename__ = "mail_items"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "project_id", "mail_number"),
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "first_import_id"],
+            ["pmo_imports.tenant_id", "pmo_imports.project_id", "pmo_imports.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "last_import_id"],
+            ["pmo_imports.tenant_id", "pmo_imports.project_id", "pmo_imports.id"],
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    project_id: Mapped[uuid.UUID]
+    mail_number: Mapped[str] = mapped_column(Text)
+    mail_type_raw: Mapped[str | None] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(Text)
+    direction: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str | None] = mapped_column(Text)
+    from_user: Mapped[str | None] = mapped_column(Text)
+    from_org: Mapped[str | None] = mapped_column(Text)
+    to_users: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'::text[]"))
+    to_orgs: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'::text[]"))
+    cc: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'::text[]"))
+    sent_on: Mapped[date] = mapped_column(Date())
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime())
+    response_required_by: Mapped[date | None] = mapped_column(Date())
+    in_reply_to: Mapped[str | None] = mapped_column(Text)
+    thread_ref: Mapped[str | None] = mapped_column(Text)
+    thread_root: Mapped[str] = mapped_column(Text)
+    status_raw: Mapped[str | None] = mapped_column(Text)
+    first_import_id: Mapped[uuid.UUID]
+    last_import_id: Mapped[uuid.UUID]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MailAttachment(Base):
+    """A PDF (a Plan 01 document) linked to a mail; one row per pair."""
+
+    __tablename__ = "mail_attachments"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "mail_id"], ["mail_items.tenant_id", "mail_items.id"]),
+        ForeignKeyConstraint(["tenant_id", "document_id"], ["documents.tenant_id", "documents.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "import_id"], ["pmo_imports.tenant_id", "pmo_imports.id"]
+        ),
+    )
+
+    tenant_id: Mapped[uuid.UUID]
+    mail_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    document_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    filename: Mapped[str] = mapped_column(Text)
+    import_id: Mapped[uuid.UUID]

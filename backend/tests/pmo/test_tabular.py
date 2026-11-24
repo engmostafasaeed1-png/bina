@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from openpyxl import Workbook
 
+from app.pmo.report import ReportBuilder
 from app.pmo.runner import ImportRefused
 from app.pmo.sources import tabular
 from app.pmo.sources.tabular import open_tabular
@@ -678,3 +679,36 @@ def test_cell_longer_than_excel_allows_is_refused(
         with open_tabular(long_path, "xlsx", known_headers=KNOWN) as tab:
             list(tab.rows)
     assert error.value.code == "not_tabular"
+
+
+def test_csv_cell_over_the_limit_skips_its_row_and_is_counted(tmp_path: Path) -> None:
+    path = tmp_path / "long.csv"
+    long_cell = "L" * 40_000
+    huge_cell = "H" * 300_000  # past the csv module's own default field limit too
+    path.write_text(
+        "Document Number,Amount\nD1,1\n"
+        f"D2,{long_cell}\nD3,3\n"
+        f"D4,{huge_cell}\nD5,5\nD6,{'e' * 32_767}\n"
+    )
+    report = ReportBuilder()
+
+    with open_tabular(path, "csv", known_headers=KNOWN, report=report) as tab:
+        read = [(number, row["Document Number"]) for number, row in tab.rows]
+
+    assert read == [(2, "D1"), (4, "D3"), (6, "D5"), (7, "D6")]
+    out = report.to_json()
+    assert out["counts"]["skipped"] == 2
+    assert out["skipped_by_reason"] == {"cell_too_long": 2}
+    assert [(r["row"], r["code"]) for r in out["skipped_rows"]] == [
+        (3, "cell_too_long"),
+        (5, "cell_too_long"),
+    ]
+
+
+def test_csv_cell_over_the_limit_without_a_report_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "long.csv"
+    path.write_text("Document Number,Amount\nD1," + "L" * 32_768 + "\n")
+    with pytest.raises(ImportRefused) as refused:
+        with open_tabular(path, "csv", known_headers=KNOWN) as tab:
+            list(tab.rows)
+    assert refused.value.code == "not_tabular"

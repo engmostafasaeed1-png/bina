@@ -6,14 +6,20 @@ store them. The product never does this: the reader takes what P6 stored. No pro
 except ``app.pmo.sources.types``.
 """
 
+import csv
+import io
 import random
+import zipfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 from xml.sax.saxutils import escape
+
+from openpyxl import Workbook
+from pypdf import PdfReader, PdfWriter
 
 from app.pmo.sources.types import CriticalRule
 
@@ -894,3 +900,260 @@ def write_p6_xml_of_size(path: Path, target_bytes: int) -> Path:
             out.write(note)
         out.write("</Project>\n")
     return path
+
+
+# --- Aconex mail register and the zip of its PDFs ---------------------------------------
+
+MAIL_ORGS = ("Bina Contracting", "Al Noor Consultants", "Gulf Employer Authority", "Desert Steel")
+MAIL_TYPES = (
+    "Letter",
+    "Instruction",
+    "Site Instruction",
+    "RFI",
+    "RFI Response",
+    "Notice",
+    "Transmittal",
+    "Submittal",
+    "Minutes",
+)
+MAIL_CATEGORY = {
+    "Letter": "letter",
+    "Instruction": "instruction",
+    "Site Instruction": "site_instruction",
+    "RFI": "rfi",
+    "RFI Response": "rfi_response",
+    "Notice": "notice",
+    "Transmittal": "transmittal",
+    "Submittal": "submittal",
+    "Minutes": "minutes",
+}
+MAIL_HEADERS = (
+    "Mail No",
+    "Mail Type",
+    "Subject",
+    "From",
+    "From Organization",
+    "To",
+    "To Organization",
+    "CC",
+    "Sent Date",
+    "Response Required By",
+    "In Reply To",
+    "Thread",
+    "Status",
+    "Attachments",
+)
+MAIL_SENT_FORMAT = "%d/%m/%Y %H:%M"
+MAIL_DATE_FORMAT = "%d/%m/%Y"
+
+
+@dataclass(frozen=True)
+class PlantedTrigger:
+    """A mail that carries something Plan 05 must find: ``text`` is its subject and the text of
+    its first PDF, ``category`` the mail category the register gives it."""
+
+    mail_number: str
+    category: str
+    text: str
+
+
+@dataclass(frozen=True)
+class SynthMail:
+    mail_number: str
+    mail_type: str
+    subject: str
+    from_user: str
+    from_org: str
+    to_users: tuple[str, ...]
+    to_orgs: tuple[str, ...]
+    cc: tuple[str, ...]
+    sent_at: datetime
+    response_required_by: date | None
+    in_reply_to: str | None
+    thread_ref: str | None
+    status: str
+    attachments: tuple[str, ...]  # PDF file names
+
+    @property
+    def category(self) -> str:
+        return MAIL_CATEGORY.get(self.mail_type, "other")
+
+
+@dataclass(frozen=True)
+class SynthMailSet:
+    own_organisation: str
+    mails: tuple[SynthMail, ...]
+    triggers: tuple[PlantedTrigger, ...]
+
+
+DEFAULT_TRIGGERS = (
+    PlantedTrigger("PRJ-COR-0003", "notice", "Notice of delay: late hand-over of the site"),
+    PlantedTrigger("PRJ-COR-0008", "instruction", "Instruction to accelerate the slab works"),
+    PlantedTrigger("PRJ-COR-0012", "rfi", "RFI on the conflict between drawings A-101 and S-204"),
+)
+_TRIGGER_TYPE = {
+    "notice": "Notice",
+    "instruction": "Instruction",
+    "site_instruction": "Site Instruction",
+    "rfi": "RFI",
+    "letter": "Letter",
+}
+
+
+def aconex_mail_set(
+    n_mails: int = 24,
+    *,
+    seed: int = 11,
+    own_organisation: str = MAIL_ORGS[0],
+    triggers: Sequence[PlantedTrigger] = DEFAULT_TRIGGERS,
+) -> SynthMailSet:
+    """A register of ``n_mails`` mails numbered ``PRJ-COR-0001`` upward, one a day. Every fourth
+    mail replies to the one before it, every third is sent by ``own_organisation`` (the others
+    come from its counterparties), and every third has a PDF (two for each sixth). ``triggers``
+    set the subject and type of the mails they name."""
+    rng = random.Random(seed)
+    planted = {t.mail_number: t for t in triggers}
+    others = [o for o in MAIL_ORGS if o != own_organisation]
+    mails: list[SynthMail] = []
+    for i in range(1, n_mails + 1):
+        number = f"PRJ-COR-{i:04d}"
+        trigger = planted.get(number)
+        mail_type = (
+            _TRIGGER_TYPE[trigger.category]
+            if trigger
+            else MAIL_TYPES[rng.randrange(len(MAIL_TYPES))]
+        )
+        outgoing = i % 3 == 0
+        counterparty = others[i % len(others)]
+        sent = PROJECT_START.replace(hour=9) + timedelta(days=i, minutes=7 * i)
+        attachments: tuple[str, ...] = ()
+        if i % 3 == 0:
+            attachments = (f"{number}-main.pdf",)
+            if i % 6 == 0:
+                attachments += (f"{number}-annex.pdf",)
+        mails.append(
+            SynthMail(
+                mail_number=number,
+                mail_type=mail_type,
+                subject=trigger.text if trigger else f"{mail_type} {i}: works progress",
+                from_user=f"user{i}@{'bina' if outgoing else 'other'}.example",
+                from_org=own_organisation if outgoing else counterparty,
+                to_users=(f"to{i}@example.test", f"to{i + 1}@example.test"),
+                to_orgs=(counterparty,) if outgoing else (own_organisation, others[0]),
+                cc=(f"cc{i}@example.test",) if i % 5 == 0 else (),
+                sent_at=sent,
+                response_required_by=(sent + timedelta(days=14)).date() if i % 2 == 0 else None,
+                in_reply_to=f"PRJ-COR-{i - 1:04d}" if i % 4 == 0 else None,
+                thread_ref=None,
+                status="Open" if i % 2 else "Closed",
+                attachments=attachments,
+            )
+        )
+    return SynthMailSet(own_organisation, tuple(mails), tuple(triggers))
+
+
+def _register_row(mail: SynthMail) -> list[str]:
+    due = mail.response_required_by
+    return [
+        mail.mail_number,
+        mail.mail_type,
+        mail.subject,
+        mail.from_user,
+        mail.from_org,
+        "; ".join(mail.to_users),
+        "; ".join(mail.to_orgs),
+        "; ".join(mail.cc),
+        mail.sent_at.strftime(MAIL_SENT_FORMAT),
+        due.strftime(MAIL_DATE_FORMAT) if due else "",
+        mail.in_reply_to or "",
+        mail.thread_ref or "",
+        mail.status,
+        "; ".join(mail.attachments),
+    ]
+
+
+def aconex_register(
+    path: Path,
+    mailset: SynthMailSet,
+    *,
+    fmt: Literal["csv", "xlsx"] = "csv",
+    extra_rows: Sequence[Sequence[str]] = (),
+) -> Path:
+    """Write the register as the profile ``aconex_mail_register`` reads it. ``extra_rows`` are
+    appended as written (a repeated number, a long cell, a type nobody mapped)."""
+    rows = [_register_row(m) for m in mailset.mails] + [list(r) for r in extra_rows]
+    if fmt == "xlsx":
+        workbook = Workbook()
+        sheet = workbook.active
+        assert sheet is not None
+        sheet.append(list(MAIL_HEADERS))
+        for row in rows:
+            sheet.append(row)
+        workbook.save(path)
+        return path
+    with path.open("w", encoding="utf-8", newline="") as out:
+        writer = csv.writer(out)
+        writer.writerow(MAIL_HEADERS)
+        writer.writerows(rows)
+    return path
+
+
+def _plain_pdf(text: str, pages: int) -> bytes:
+    safe = text.encode("latin-1", "replace").decode("latin-1")
+    safe = safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    kids = " ".join(f"{3 + 2 * i} 0 R" for i in range(pages))
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {pages} >>",
+    ]
+    font = "<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>"
+    for i in range(pages):
+        objects.append(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Contents {4 + 2 * i} 0 R /Resources {font} >>"
+        )
+        stream = f"BT /F1 12 Tf 72 720 Td ({safe} - page {i + 1}) Tj ET"
+        objects.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode("latin-1")
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    ).encode()
+    return bytes(out)
+
+
+def pdf_bytes(text: str, *, pages: int = 1, password: str | None = None) -> bytes:
+    """A small PDF whose pages carry ``text`` (so its bytes, and sha256, differ per text); with a
+    ``password`` it is encrypted."""
+    plain = _plain_pdf(text, pages)
+    if password is None:
+        return plain
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(plain)))
+    writer.encrypt(password)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def aconex_zip(path: Path, mailset: SynthMailSet) -> dict[str, str]:
+    """Write the PDFs the register lists into a zip and return ``{entry name: mail number}``.
+    The PDFs of every other mail sit in a folder named after the mail, the rest carry the number
+    as the start of the file name. A planted trigger's text is the text of its first PDF."""
+    triggers = {t.mail_number: t for t in mailset.triggers}
+    placed: dict[str, str] = {}
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for index, mail in enumerate(mailset.mails):
+            for position, name in enumerate(mail.attachments):
+                trigger = triggers.get(mail.mail_number)
+                text = trigger.text if trigger and position == 0 else f"{mail.subject} {name}"
+                entry = f"{mail.mail_number}/{name}" if index % 2 else name
+                archive.writestr(entry, pdf_bytes(f"{mail.mail_number} {text}"))
+                placed[entry] = mail.mail_number
+    return placed

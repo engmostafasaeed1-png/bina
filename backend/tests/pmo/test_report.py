@@ -35,6 +35,7 @@ def test_code_sets_are_the_ones_the_plan_names() -> None:
         "attachment_encrypted",
         "attachment_unmatched",
         "unmapped_doc_type",
+        "cell_too_long",
     }
     assert set(get_args(reasons.ImportErrorCode)) == {
         "already_imported",

@@ -35,6 +35,7 @@ from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
 from app.pmo import uploads
+from app.pmo.mail_api import mail_router
 from app.pmo.models import RUNNING, PmoImport, PmoImportFile, PmoMapping, SourceKind
 from app.pmo.reasons import MESSAGES, PmoError
 from app.pmo.schedule_api import schedule_router
@@ -503,4 +504,5 @@ async def confirm_mapping(
 
 router.include_router(settings_router)
 router.include_router(schedule_router)
+router.include_router(mail_router)
 router.include_router(upload_router)
