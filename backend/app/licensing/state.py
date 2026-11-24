@@ -12,7 +12,7 @@ an on-premise server clock is set back.
 import hashlib
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
@@ -68,6 +68,8 @@ class Entitlements:
     days_left: int | None
     grace_ends_on: date | None
     dev_licence: bool
+    # False until ``seats.activate`` has run for the current licence (default: nothing to do).
+    current_activated: bool = True
 
     @property
     def read_only(self) -> bool:
@@ -157,6 +159,7 @@ async def load_state(
         (v for v in verified if v.payload.starts_on > today), key=lambda v: v.payload.starts_on
     )
     status = _status(today, current)
+    activated = {row.id: row.activated_at is not None for row in rows}
     entitlements = Entitlements(
         tenant_id=tenant_id,
         status=status,
@@ -168,9 +171,18 @@ async def load_state(
         days_left=(current.payload.ends_on - today).days if current else None,
         grace_ends_on=current.grace_ends_on if current else None,
         dev_licence=current is not None and is_dev_key(current.key_id),
+        current_activated=current is None or activated[current.row_id],
     )
     return entitlements, verified
 
 
 async def load_entitlements(session: AsyncSession, tenant_id: uuid.UUID) -> Entitlements:
-    return (await load_state(session, tenant_id))[0]
+    """The tenant's entitlements. Writes (the clock, and seat conversion the first time a
+    licence is current), so ``session`` must be a ``tenant_session``."""
+    from app.licensing.seats import activate  # seats imports this module
+
+    entitlements = (await load_state(session, tenant_id))[0]
+    if not entitlements.current_activated:
+        await activate(session, entitlements)
+        entitlements = replace(entitlements, current_activated=True)
+    return entitlements

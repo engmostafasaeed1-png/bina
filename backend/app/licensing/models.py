@@ -37,3 +37,17 @@ class LicenceClock(Base):
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     latest_seen: Mapped[date] = mapped_column(Date)
+
+
+class LicenceSeat(Base):
+    """A seat held by a user: in one module (per_module) or in the shared pool (``pooled``)."""
+
+    __tablename__ = "licence_seats"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    seat_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    assigned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    assigned_by: Mapped[str] = mapped_column(Text)
