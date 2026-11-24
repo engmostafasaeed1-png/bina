@@ -25,7 +25,7 @@
 - Roles and seats are separate checks; both must pass. A user without a seat in a module acts as a `viewer` there, `admin` included.
 - Warning emails go to tenant admins 30, 14 and 7 days before `ends_on`, on `ends_on`, at grace start and at grace end. Each is sent once per licence and step.
 - Read-only copy always says "New deadlines are no longer tracked."
-- New tables follow Plan 02's rules: `tenant_id uuid not null`, `enable_tenant_rls(table)`, composite FKs. Migrations start at `0014`.
+- New tables follow Plan 02's rules: `tenant_id uuid not null`, `enable_tenant_rls(table)`, composite FKs. Migrations start at `0015` (Plan 02 ended at `0014_signed_copies`): 0015 licences, 0016 licence_seats, 0017 jobs_skipped, 0018 licence_notices.
 
 ## Review Focus
 
@@ -144,7 +144,7 @@ Test commands are as in Plan 02. Tool: `uv run python -m tools.licence …` from
 ### Task 3: Licence store, status and upload
 
 **Files:**
-- Create: `backend/app/licensing/{models,store,state,router}.py`, `backend/alembic/versions/0014_licences.py`
+- Create: `backend/app/licensing/{models,store,state,router}.py`, `backend/alembic/versions/0015_licences.py`
 - Modify: `backend/app/main.py` (register router)
 - Test: `backend/tests/licensing/{test_store,test_state,test_licence_api}.py`, `backend/tests/licensing/conftest.py` (`issue_text(**overrides) -> str` signs with the dev key from `tests/fixtures/licence-dev-keys/`)
 
@@ -192,7 +192,7 @@ Test commands are as in Plan 02. Tool: `uv run python -m tools.licence …` from
 ### Task 4: Seats and entitlements endpoint
 
 **Files:**
-- Create: `backend/app/licensing/seats.py`, `backend/alembic/versions/0015_licence_seats.py`
+- Create: `backend/app/licensing/seats.py`, `backend/alembic/versions/0016_licence_seats.py`
 - Modify: `backend/app/licensing/{state,router}.py`
 - Test: `backend/tests/licensing/{test_seats,test_seats_api,test_me_entitlements}.py`
 
@@ -246,7 +246,7 @@ Test commands are as in Plan 02. Tool: `uv run python -m tools.licence …` from
 ### Task 5: API enforcement (`module_guard`) and test licence fixture
 
 **Files:**
-- Create: `backend/app/licensing/enforce.py`, `backend/alembic/versions/0016_signed_copies.py`
+- Create: `backend/app/licensing/enforce.py`
 - Modify: `backend/app/main.py` (exception handler), `backend/app/notices/router.py` (both routers; new signed-copy route), `backend/app/notices/clocks.py` (`mark_sent` accepts a signed copy of this clock), `backend/app/documents/router.py`, `backend/app/projects/router.py`, `backend/app/qa/router.py`, `backend/app/tenants/router.py` (both routers), `backend/app/directory.py` (router), `backend/tests/conftest.py`
 - Test: `backend/tests/licensing/test_enforce.py`
 
@@ -263,12 +263,8 @@ Test commands are as in Plan 02. Tool: `uv run python -m tools.licence …` from
   4. Module, write: `module_not_licensed` if not licensed; then `licence_expired_read_only` if read-only; then `no_seat` if the user holds a Bina role other than `viewer` and `has_seat` is false. A viewer-only user falls through to `require_roles`, which refuses with `forbidden`.
   - Each denial is audited `licence.denied` (target `route`, `request.url.path`; data `{code, scope}`) in its own transaction.
 - Signed-copy upload, the only upload open while read-only:
-  - Route: `POST /clocks/{clock_id}/signed-copy` on the notices `upload_router` (size-limited), multipart `file`, role `CAN_DECIDE`.
-  - It refuses with 409 `clock_not_running` unless the clock is `running`.
-  - It ingests the PDF with `ingest_pdf` (kind `correspondence`) and records `clock_signed_copies(tenant_id, clock_id, document_id, uploaded_by, uploaded_at)` (migration 0016; RLS; composite FKs to `clocks` and `documents`). It enqueues no job and creates no `letters` row.
-  - It returns 201 `{document_id}` and is audited `clock.signed_copy_uploaded`.
-  - `clocks.mark_sent` accepts a `signed_copy_document_id` that is a project letter or contract document (as today) or a `clock_signed_copies` row of the same clock.
-  - Plan 02's `MarkSentDialog` switches to this route in every licence state (Task 9).
+  - **Already shipped by Plan 02** (migration `0014_signed_copies`, table `signed_copies`, route `POST /clocks/{clock_id}/signed-copy` in `app/notices/router.py`, `clocks.file_signed_copy`, and `mark_sent` accepting a `signed_copies` row of the same clock). Do not create a new table or route; reuse these. Check (and add only if missing) that the route refuses with 409 `clock_not_running` unless the clock is `running`, enqueues no job, creates no `letters` row, and is audited.
+  - This task only makes the route deadline-exempt in `module_guard` and ensures `MarkSentDialog` uses it in every licence state (Task 9).
 - Applied scopes:
   - `notices_claims`: the notices router, notices `upload_router`, and the Plan 02 Task 11 draft routes.
   - `core`: documents, projects, qa, the settings routers, and directory.
