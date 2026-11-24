@@ -37,6 +37,7 @@ from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_
 from app.pmo import uploads
 from app.pmo.models import RUNNING, PmoImport, PmoImportFile, PmoMapping, SourceKind
 from app.pmo.reasons import MESSAGES, PmoError
+from app.pmo.schedule_api import schedule_router
 from app.pmo.settings import ensure_project, settings_router
 from app.pmo.sources.mapping import missing_required
 from app.pmo.sources.profiles import ENUM_VALUES, FieldType, Profile, get_profile, load_profiles
@@ -501,4 +502,5 @@ async def confirm_mapping(
 
 
 router.include_router(settings_router)
+router.include_router(schedule_router)
 router.include_router(upload_router)

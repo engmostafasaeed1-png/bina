@@ -66,6 +66,8 @@ RequestErrorCode = Literal[
     "import_not_found",
     "invalid_mapping",
     "import_not_awaiting_mapping",
+    "update_not_found",
+    "no_schedule_update",
 ]
 
 MESSAGES: Final[dict[str, str]] = {
@@ -121,6 +123,8 @@ MESSAGES: Final[dict[str, str]] = {
     "import_not_found": "Import not found.",
     "invalid_mapping": "The column mapping names a field or value map the profile does not have.",
     "import_not_awaiting_mapping": "This import is not waiting for a column mapping.",
+    "update_not_found": "Schedule update not found.",
+    "no_schedule_update": "This project has no schedule update yet.",
 }
 
 

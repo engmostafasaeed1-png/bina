@@ -1,11 +1,13 @@
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Literal
 
 from sqlalchemy import (
     BigInteger,
     DateTime,
     ForeignKeyConstraint,
+    Numeric,
     Text,
     UniqueConstraint,
     func,
@@ -109,3 +111,129 @@ class PmoMapping(Base):
     confirmed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ScheduleUpdate(Base):
+    """One P6 update of a project, keyed by its data date. Insert/select only for the runtime
+    role (migration 0021), apart from the columns the loader and the baseline flag change."""
+
+    __tablename__ = "schedule_updates"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "project_id", "data_date"),
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "import_id"],
+            ["pmo_imports.tenant_id", "pmo_imports.project_id", "pmo_imports.id"],
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID]
+    project_id: Mapped[uuid.UUID]
+    import_id: Mapped[uuid.UUID]
+    p6_project_code: Mapped[str] = mapped_column(Text)
+    p6_project_name: Mapped[str] = mapped_column(Text)
+    data_date: Mapped[datetime] = mapped_column(DateTime())
+    finish_date: Mapped[datetime | None] = mapped_column(DateTime())
+    finish_source: Mapped[str | None] = mapped_column(Text)
+    is_baseline: Mapped[bool] = mapped_column(server_default=text("false"))
+    critical_rule: Mapped[str] = mapped_column(Text)
+    critical_float_hours: Mapped[Decimal] = mapped_column(Numeric(20, 4))
+    activity_count: Mapped[int] = mapped_column(server_default=text("0"))
+    critical_count: Mapped[int] = mapped_column(server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class _ScheduleChild(Base):
+    __abstract__ = True
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    update_id: Mapped[uuid.UUID]
+
+
+def _update_key() -> ForeignKeyConstraint:
+    return ForeignKeyConstraint(
+        ["tenant_id", "update_id"], ["schedule_updates.tenant_id", "schedule_updates.id"]
+    )
+
+
+class ScheduleCalendar(_ScheduleChild):
+    __tablename__ = "schedule_calendars"
+    __table_args__ = (_update_key(),)
+
+    source_id: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    hours_per_day: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+
+
+class ScheduleWbs(_ScheduleChild):
+    __tablename__ = "schedule_wbs"
+    __table_args__ = (_update_key(),)
+
+    source_id: Mapped[str] = mapped_column(Text)
+    parent_source_id: Mapped[str | None] = mapped_column(Text)
+    code: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    path_code: Mapped[str | None] = mapped_column(Text)
+
+
+class ScheduleActivity(_ScheduleChild):
+    __tablename__ = "schedule_activities"
+    __table_args__ = (
+        UniqueConstraint("update_id", "code"),
+        UniqueConstraint("update_id", "source_id"),
+        _update_key(),
+    )
+
+    source_id: Mapped[str] = mapped_column(Text)
+    code: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    wbs_source_id: Mapped[str | None] = mapped_column(Text)
+    calendar_source_id: Mapped[str | None] = mapped_column(Text)
+    activity_type: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    total_float_hours: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    free_float_hours: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    is_critical: Mapped[bool]
+    driving_path: Mapped[bool | None]
+    original_duration_hours: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    remaining_duration_hours: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    percent_complete: Mapped[Decimal | None] = mapped_column(Numeric(7, 2))
+    percent_type: Mapped[str | None] = mapped_column(Text)
+    early_start: Mapped[datetime | None] = mapped_column(DateTime())
+    early_finish: Mapped[datetime | None] = mapped_column(DateTime())
+    late_start: Mapped[datetime | None] = mapped_column(DateTime())
+    late_finish: Mapped[datetime | None] = mapped_column(DateTime())
+    actual_start: Mapped[datetime | None] = mapped_column(DateTime())
+    actual_finish: Mapped[datetime | None] = mapped_column(DateTime())
+    target_start: Mapped[datetime | None] = mapped_column(DateTime())
+    target_finish: Mapped[datetime | None] = mapped_column(DateTime())
+
+
+class ScheduleRelationship(_ScheduleChild):
+    __tablename__ = "schedule_relationships"
+    __table_args__ = (_update_key(),)
+
+    source_id: Mapped[str | None] = mapped_column(Text)
+    pred_source_id: Mapped[str] = mapped_column(Text)
+    succ_source_id: Mapped[str] = mapped_column(Text)
+    rel_type: Mapped[str] = mapped_column(Text)
+    lag_hours: Mapped[Decimal] = mapped_column(Numeric(20, 4))
+    driving: Mapped[bool | None]
+
+
+class ScheduleAssignment(_ScheduleChild):
+    __tablename__ = "schedule_assignments"
+    __table_args__ = (_update_key(),)
+
+    activity_source_id: Mapped[str] = mapped_column(Text)
+    resource_code: Mapped[str | None] = mapped_column(Text)
+    resource_name: Mapped[str | None] = mapped_column(Text)
+    target_qty: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    target_cost: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    actual_cost: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    remaining_cost: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
