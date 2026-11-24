@@ -74,6 +74,21 @@ jobs:
           test "$rc" -eq 1   # grep: 1 = no match; 2 or 125+ = an error that must not pass
       - name: No dev key or dev build flag in any layer
         run: bash backend/scripts/check-release-image.sh bina-backend:release
+      # Proves the layer check can fail: dev key bytes in an innocently named file, followed by
+      # more than 64 KB in the same layer (the case an early-exit grep used to miss).
+      - name: Layer check detects a planted dev key
+        run: |
+          mkdir "$RUNNER_TEMP/negctl"
+          cat > "$RUNNER_TEMP/negctl/Dockerfile" <<'EOF'
+          FROM bina-backend:release
+          USER root
+          RUN printf 'MCowBQYDK2VwAyEADdvAN0HljEgekVEb5lOgs4hRLufg11vWCQTSaoMVAB8=\n' > /app/notes.txt \
+              && head -c 300000 /dev/zero | tr '\0' x > /app/zzz.txt
+          EOF
+          docker build -q -t bina-backend:negctl "$RUNNER_TEMP/negctl"
+          if bash backend/scripts/check-release-image.sh bina-backend:negctl; then
+            echo "layer check missed the planted dev key" >&2; exit 1
+          fi
 
   # Scripted backend: checks the harness (cases, PDFs, requests, scoring), not model accuracy.
   # The accuracy run is the manual evals-live workflow.

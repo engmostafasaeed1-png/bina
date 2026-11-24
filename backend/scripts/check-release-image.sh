@@ -15,10 +15,12 @@ while IFS= read -r blob; do
   if tar -tf "$blob" | grep -E -e '(^|/)dev_keys\.py$' -e '(^|/)app/.*\.pem$' -e 'dev-private\.pem'; then
     echo "forbidden file in layer $blob" >&2; bad=1
   fi
-  if tar -xOf "$blob" 2>/dev/null | grep -a -q 'MCowBQYDK2VwAyEADdvAN0Hlj'; then
+  # grep -c reads the whole stream. An early-exit `grep -q` would SIGPIPE tar and, under
+  # pipefail, report the layer clean exactly when the key sits before 64 KB+ of other content.
+  if [ "$(grep -a -c 'MCowBQYDK2VwAyEADdvAN0Hlj' < <(tar -xOf "$blob" 2>/dev/null) || true)" -gt 0 ]; then
     echo "dev public key bytes in layer $blob" >&2; bad=1
   fi
-  if tar -xOf "$blob" app/licensing/_build.py 2>/dev/null | grep -q '= "dev"'; then
+  if [ "$(grep -c '= "dev"' < <(tar -xOf "$blob" app/licensing/_build.py 2>/dev/null) || true)" -gt 0 ]; then
     echo "dev _build.py in layer $blob" >&2; bad=1
   fi
 done < <(find "$work" -type f)
