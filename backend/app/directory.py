@@ -24,6 +24,7 @@ from pydantic import BaseModel, SecretStr
 
 from app.auth import CurrentUser
 from app.config import Settings
+from app.licensing.enforce import module_guard
 from app.roles import CAN_READ, require_roles
 
 logger = logging.getLogger(__name__)
@@ -254,7 +255,9 @@ class DirectoryUserView(BaseModel):
     roles: list[str]
 
 
-router = APIRouter(prefix="/directory", tags=["directory"])
+router = APIRouter(
+    prefix="/directory", tags=["directory"], dependencies=[Depends(module_guard("core"))]
+)
 
 
 @router.get("/users", response_model=list[DirectoryUserView])

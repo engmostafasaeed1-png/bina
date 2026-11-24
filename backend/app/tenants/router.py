@@ -12,13 +12,17 @@ from app.auth import CurrentUser
 from app.db import tenant_session
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
+from app.licensing.enforce import module_guard
 from app.roles import require_roles
 from app.tenants import settings as tenant_settings
 from app.tenants.settings import LETTERHEAD_MAX_BYTES, MESSAGES, SettingsError
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/settings", tags=["settings"])
+# The guard sits on the parent router only: ``upload_router`` (letterhead) is included into it.
+router = APIRouter(
+    prefix="/settings", tags=["settings"], dependencies=[Depends(module_guard("core"))]
+)
 
 # Only the admin changes or reads settings; ``require_roles`` lets admin through.
 AdminUser = Annotated[CurrentUser, Depends(require_roles())]

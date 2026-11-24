@@ -542,6 +542,9 @@ async def mark_sent(
     Unsent steps are cancelled. Each follow-on duty named by the clock's duty that is a
     confirmed duty of the current register gets a ``proposed`` clock from ``sent_on``; a
     person confirms it before it runs. Returns those follow-on clocks.
+
+    Open in every licence state (``enforce.DEADLINE_EXEMPT``), so follow-on clocks may be proposed
+    while the licence is read-only or notices is dropped; nobody can confirm them then.
     """
     clock = await _locked_clock(session, clock_id)
     if clock.status != "running":

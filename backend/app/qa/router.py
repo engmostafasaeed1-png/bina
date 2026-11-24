@@ -8,10 +8,11 @@ from app.ai.gateway import ModelBackend
 from app.auth import CurrentUser
 from app.documents.router import get_object_store
 from app.documents.storage import ObjectStore
+from app.licensing.enforce import module_guard
 from app.qa.service import DocumentNotFoundError, QuestionView, ask_document
 from app.roles import CAN_READ, require_roles
 
-router = APIRouter(tags=["qa"])
+router = APIRouter(tags=["qa"], dependencies=[Depends(module_guard("core"))])
 
 
 def get_model_backend(request: Request) -> ModelBackend:

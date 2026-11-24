@@ -26,6 +26,16 @@ from tests.documents.conftest import oidc_patched, store, tenants
 
 __all__ = ["lic_tenants", "oidc_patched", "store", "tenants"]
 
+LICENSING_TESTS = Path(__file__).parent
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Every test in this package runs against the real licence state (see tests/conftest.py)."""
+    for item in items:
+        if LICENSING_TESTS in item.path.parents:
+            item.add_marker(pytest.mark.real_licence)
+
+
 DEV_PRIVATE_PEM = Path(__file__).parents[1] / "fixtures" / "licence-dev-keys" / "dev-private.pem"
 
 

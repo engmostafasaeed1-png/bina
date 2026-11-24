@@ -12,10 +12,11 @@ from app.audit import record_event
 from app.auth import CurrentUser
 from app.db import tenant_session
 from app.documents.models import Document
+from app.licensing.enforce import module_guard
 from app.projects.models import Contract, ContractDocument, Project
 from app.roles import CAN_DECIDE, CAN_READ, require_roles
 
-router = APIRouter(tags=["projects"])
+router = APIRouter(tags=["projects"], dependencies=[Depends(module_guard("core"))])
 
 ContractForm = Literal[
     "fidic_1999_red",

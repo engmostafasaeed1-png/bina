@@ -10,6 +10,7 @@ from app.directory import KeycloakDirectory
 from app.directory import router as directory_router
 from app.documents.router import router as documents_router
 from app.documents.storage import ObjectStore
+from app.licensing.enforce import LicenceDenied, licence_denied_handler
 from app.licensing.router import me_router as me_router
 from app.licensing.router import router as licence_router
 from app.notices.router import router as notices_router
@@ -43,6 +44,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(title="Bina", lifespan=lifespan)
     app.add_exception_handler(ForbiddenError, forbidden_handler)
+    app.add_exception_handler(LicenceDenied, licence_denied_handler)
     app.include_router(directory_router)
     app.include_router(documents_router)
     app.include_router(licence_router)

@@ -25,6 +25,7 @@ from app.documents.intake import MAX_BYTES, IntakeCode, IntakeError, discard_obj
 from app.documents.models import Document
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
+from app.licensing.enforce import module_guard
 from app.notices import clocks, drafting, letters, reasons
 from app.notices.calendar import MonthCalendar, Period, PeriodUnit, format_dual
 from app.notices.checklists import Checklist, checklist_for_form
@@ -51,7 +52,9 @@ from app.projects.models import Contract, Letter, Project
 from app.roles import CAN_DECIDE, CAN_READ, CAN_UPLOAD, require_roles
 from app.tenants.settings import LETTERHEAD_CONTENT_TYPE, get_work_settings
 
-router = APIRouter(tags=["notices"])
+# One guard on the parent router: ``upload_router`` is included into it below, so its routes
+# (letters, signed copies, the draft routes) get the same single check.
+router = APIRouter(tags=["notices"], dependencies=[Depends(module_guard("notices_claims"))])
 
 NOT_FOUND_IN_DOCUMENTS = "Not found in the uploaded documents."
 NO_CHECKLIST_MESSAGE = "No built-in checklist for this contract form."
