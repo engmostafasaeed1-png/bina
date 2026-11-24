@@ -506,3 +506,44 @@ async def test_put_stream_and_download_to_round_trip(store: ObjectStore, tmp_pat
         assert await store.get(key) == data
     finally:
         await store.delete(key)
+
+
+async def test_stale_run_refusal_does_not_fail_the_newer_runs_import(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class RefusesWhenStale:
+        async def run(self, ictx: ImportContext) -> ImportOutcome:
+            async with owner_engine.begin() as conn:  # another worker reclaims the job
+                await conn.execute(text("update jobs set attempts = attempts + 1"))
+            raise ImportRefused("no_data_date")
+
+    monkeypatch.setitem(IMPORTERS, "p6_xer", RefusesWhenStale())
+    tenant = pmo_tenants[0]
+    _, import_id = await queue_import(client, tenant, tmp_path)
+
+    await drain_jobs(worker_ctx)
+
+    body = await show(client, tenant, import_id)
+    assert body["status"] == "parsing"
+    assert [f["active"] for f in body["files"]] == [True]
+
+
+async def test_every_failure_leaves_a_report(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    _, import_id = await queue_import(client, tenant, tmp_path)
+    job = await claim(["pmo_import"])
+    assert job is not None
+
+    await ON_SKIP["pmo_import"](job, "module_not_licensed")
+
+    body = await show(client, tenant, import_id)
+    assert body["report"]["counts"]["skipped"] == 0

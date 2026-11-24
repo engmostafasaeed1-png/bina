@@ -7,26 +7,37 @@ later tasks) has no guard of its own and is included into it; ``create_app`` reg
 """
 
 import uuid
+from collections.abc import Callable, Coroutine
 from datetime import date, datetime
 from typing import Annotated, Any, ClassVar
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 
 from app.audit import record_event
-from app.auth import CurrentUser
+from app.auth import CurrentUser, current_user
 from app.db import tenant_session
 from app.documents.intake import discard_object
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
-from app.licensing.enforce import module_guard
+from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
 from app.pmo import uploads
 from app.pmo.models import RUNNING, PmoImport, PmoImportFile, SourceKind
 from app.pmo.reasons import MESSAGES, PmoError
 from app.pmo.settings import ensure_project, settings_router
-from app.roles import CAN_READ, CAN_UPLOAD, require_roles
+from app.roles import CAN_READ, CAN_UPLOAD, ForbiddenError, forbidden_handler, require_roles
 from app.worker.ai_jobs import shown_status
 from app.worker.queue import enqueue
 
@@ -44,10 +55,36 @@ async def pmo_error_handler(request: Request, exc: Exception) -> JSONResponse:
 
 
 class ImportUploadRoute(SizeLimitedRoute):
-    """Sign-in, Content-Length and size checks before Starlette parses the multipart body."""
+    """Everything that can refuse the request is checked before Starlette spools the body.
+
+    Dependencies run only after the multipart body is parsed (up to 512 MB written to disk), so
+    this wrapper verifies the token, the licence (module, read-only, seat) and the upload role
+    itself, answering the same 401 / 403 bodies as the dependencies, then the size checks of
+    ``SizeLimitedRoute``. A refused request never reads its body.
+    """
 
     max_bytes: ClassVar[int] = uploads.IMPORT_MAX_BYTES
     too_large_message: ClassVar[str] = MESSAGES["too_large"]
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[None, None, Response]]:
+        size_checked = super().get_route_handler()
+
+        async def handler(request: Request) -> Response:
+            try:
+                user = await current_user(request.headers.get("authorization"))
+                await module_guard("pmo")(request, user)
+                await require_roles(*CAN_UPLOAD)(request, user)
+            except HTTPException as exc:
+                return JSONResponse(
+                    status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers
+                )
+            except LicenceDenied as exc:
+                return await licence_denied_handler(request, exc)
+            except ForbiddenError as exc:
+                return await forbidden_handler(request, exc)
+            return await size_checked(request)
+
+        return handler
 
 
 upload_router = APIRouter(tags=["pmo"], route_class=ImportUploadRoute)

@@ -5,6 +5,7 @@ from typing import Any, BinaryIO
 import aioboto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from fastapi.concurrency import run_in_threadpool
 
 from app.config import get_settings
 
@@ -97,12 +98,33 @@ class ObjectStore:
         return found
 
     async def put_stream(self, key: str, fileobj: BinaryIO, content_type: str) -> None:
-        """Upload from an open binary file in parts, so the object is never held in memory."""
+        """Upload from an open binary file in parts, so the object is never held in memory.
+
+        The file is read in a worker thread: a large spooled file never blocks the event loop.
+        """
         s3 = await self._s3()
-        await s3.upload_fileobj(fileobj, self.bucket, key, ExtraArgs={"ContentType": content_type})
+        await s3.upload_fileobj(
+            _ThreadedFile(fileobj), self.bucket, key, ExtraArgs={"ContentType": content_type}
+        )
 
     async def download_to(self, key: str, path: Path) -> None:
         """Download an object into the file at ``path`` in parts (never the whole object)."""
         s3 = await self._s3()
-        with path.open("wb") as target:
-            await s3.download_fileobj(self.bucket, key, target)
+        target = await run_in_threadpool(path.open, "wb")
+        try:
+            await s3.download_fileobj(self.bucket, key, _ThreadedFile(target))
+        finally:
+            await run_in_threadpool(target.close)
+
+
+class _ThreadedFile:
+    """Async ``read``/``write`` over a blocking file object (aioboto3 awaits coroutines)."""
+
+    def __init__(self, fileobj: BinaryIO) -> None:
+        self._file = fileobj
+
+    async def read(self, size: int = -1) -> bytes:
+        return await run_in_threadpool(self._file.read, size)
+
+    async def write(self, data: bytes) -> int:
+        return await run_in_threadpool(self._file.write, data)

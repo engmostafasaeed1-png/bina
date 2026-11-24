@@ -621,3 +621,143 @@ async def test_pmo_routes_guarded_by_pmo_module(
     )
     assert allowed.status_code == 200
     assert (listing.status_code, listing.json()) == (200, [])
+
+
+# --- refusals before the body is read -------------------------------------------------------
+
+
+async def raw_post(path: str, headers: list[tuple[bytes, bytes]]) -> list[Any]:
+    """POST through the ASGI app with a receive() that fails the test if the body is read."""
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "scheme": "http",
+        "headers": [
+            (b"content-type", b"multipart/form-data; boundary=b"),
+            (b"content-length", b"1000"),
+            *headers,
+        ],
+        "server": ("test", 80),
+        "client": ("test", 1),
+    }
+    sent: list[Any] = []
+
+    async def receive() -> dict[str, Any]:
+        raise AssertionError("the request body was read")
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    from app.main import create_app
+
+    await create_app()(scope, receive, send)
+    return sent
+
+
+@pytest.mark.usefixtures("oidc_patched")
+@pytest.mark.parametrize(("role", "status"), [("viewer", 403), (None, 401)])
+async def test_refused_upload_never_reads_the_body(
+    pmo_tenants: list[uuid.UUID], role: str | None, status: int
+) -> None:
+    headers = (
+        []
+        if role is None
+        else [(b"authorization", f"Bearer {token(pmo_tenants[0], role)}".encode())]
+    )
+
+    sent = await raw_post(f"/projects/{uuid.uuid4()}/pmo/imports", headers)
+
+    assert sent[0]["status"] == status
+
+
+@pytest.mark.real_licence
+@pytest.mark.usefixtures("lic_tenants", "oidc_patched")
+async def test_unlicensed_upload_never_reads_the_body(
+    pmo_tenants: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(state, "now", lambda: datetime(2027, 3, 4, 9, tzinfo=UTC))
+    tenant = pmo_tenants[0]
+    await accept(tenant, modules=["notices_claims"], starts_on="2027-01-01", ends_on="2027-12-31")
+    auth_header = (b"authorization", f"Bearer {token(tenant, 'admin')}".encode())
+
+    sent = await raw_post(f"/projects/{uuid.uuid4()}/pmo/imports", [auth_header])
+
+    assert sent[0]["status"] == 403
+    assert b"module_not_licensed" in sent[1]["body"]
+
+
+# --- request validation shape ---------------------------------------------------------------
+
+
+async def test_missing_source_kind_and_bad_limit_are_detail_code_422(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+
+    no_kind = await client.post(
+        f"/projects/{project}/pmo/imports",
+        headers=bearer(tenant, CM),
+        files={"file": ("a.xer", xer_bytes(), "application/octet-stream")},
+    )
+    bad_limit = await client.get(
+        f"/projects/{project}/pmo/imports?limit=0", headers=bearer(tenant, "viewer")
+    )
+    bad_field = await client.put(
+        f"/projects/{project}/pmo/settings", headers=bearer(tenant, CM), json={"currency": 5}
+    )
+
+    for response in (no_kind, bad_limit, bad_field):
+        assert response.status_code == 422
+        assert response.json()["code"] == "invalid_option"
+        assert isinstance(response.json()["detail"], str)
+
+
+# --- an import whose job died ---------------------------------------------------------------
+
+
+async def test_dead_job_import_is_failed_and_its_file_can_be_uploaded_again(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    path = write(tmp_path, "update.xer", xer_bytes())
+    first = await upload(client, token(tenant, CM), project, "p6_xer", path)
+    async with owner_engine.begin() as conn:  # the worker died on its last attempt
+        await conn.execute(text("update pmo_imports set status = 'parsing'"))
+        await conn.execute(text("update jobs set status = 'failed'"))
+
+    again = await upload(client, token(tenant, CM), project, "p6_xer", path)
+
+    assert again.status_code == 202, again.text
+    old = await client.get(f"/pmo/imports/{first.json()['import_id']}", headers=bearer(tenant, CM))
+    body = old.json()
+    assert (body["status"], body["error_code"]) == ("failed", "interrupted")
+    assert [f["active"] for f in body["files"]] == [False]
+    assert body["report"]["counts"]["imported"] == 0  # a failed import has a report too
+    [row] = await rows(
+        owner_engine, "select status from pmo_imports where id = :i", i=first.json()["import_id"]
+    )
+    assert row.status == "failed"
+
+
+async def test_live_import_still_blocks_the_same_file(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID], tmp_path: Path
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    path = write(tmp_path, "update.xer", xer_bytes())
+    await upload(client, token(tenant, CM), project, "p6_xer", path)  # job still queued
+
+    again = await upload(client, token(tenant, CM), project, "p6_xer", path)
+
+    assert again.status_code == 409

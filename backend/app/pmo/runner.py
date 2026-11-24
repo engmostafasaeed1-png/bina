@@ -106,16 +106,22 @@ class Importer(Protocol):
 IMPORTERS: dict[SourceKind, Importer] = {}  # Tasks 5-8 register their importers here
 
 
-async def _fail_import(
+async def fail_import(
     session: AsyncSession,
     import_id: uuid.UUID,
     code: str,
     report: dict[str, Any] | None = None,
 ) -> None:
-    """Fail an import still queued or parsing, and make its files inactive (one transaction)."""
-    values: dict[str, Any] = {"status": "failed", "error_code": code, "finished_at": func.now()}
-    if report is not None:
-        values["report"] = report
+    """Fail an import still queued or parsing, and make its files inactive (one transaction).
+
+    A failed import always has a report: the one given, or an empty one.
+    """
+    values: dict[str, Any] = {
+        "status": "failed",
+        "error_code": code,
+        "finished_at": func.now(),
+        "report": report if report is not None else ReportBuilder().to_json(),
+    }
     failed = await session.execute(
         update(PmoImport)
         .where(PmoImport.id == import_id, PmoImport.status.in_(RUNNING))
@@ -133,7 +139,7 @@ async def mark_import_failed(job: ClaimedJob, code: str) -> None:
     Only an import still ``queued`` or ``parsing`` changes, so a finished one is never rewritten.
     """
     async with tenant_session(job.tenant_id) as session:
-        await _fail_import(session, job.ref_id, code)
+        await fail_import(session, job.ref_id, code)
 
 
 async def _load(job: ClaimedJob) -> tuple[PmoImport, list[PmoImportFile]] | None:
@@ -215,11 +221,14 @@ async def _steps(job: ClaimedJob, ctx: "WorkerContext") -> None:
         logger.info("Import %s: run %s abandoned, the job was reclaimed", row.id, job.attempts)
         return
     except ImportRefused as refused:
+        if not await queue.heartbeat(job):  # a newer run owns the import: it must not fail it
+            logger.info("Import %s: refusal of run %s ignored, job reclaimed", row.id, job.attempts)
+            return
         content = report.to_json()
         if refused.detail is not None:
             content["error_detail"] = refused.detail
         async with tenant_session(job.tenant_id) as session:
-            await _fail_import(session, row.id, refused.code, content)
+            await fail_import(session, row.id, refused.code, content)
         return
     await _store_outcome(job, row.id, outcome, report.to_json())
 

@@ -20,8 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import CurrentUser
 from app.documents.intake import discard_object
 from app.documents.storage import ObjectStore
-from app.pmo.models import FileRole, PmoImportFile, SourceKind
+from app.pmo.models import RUNNING, FileRole, PmoImport, PmoImportFile, SourceKind
 from app.pmo.reasons import PmoError
+from app.pmo.runner import fail_import
+from app.worker.ai_jobs import latest_job_failed
 
 IMPORT_MAX_BYTES = 512 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
@@ -140,6 +142,23 @@ async def find_active_duplicate(
     return await _duplicate_of(session, project_id, sha256)
 
 
+async def _reconcile_interrupted(session: AsyncSession, import_id: uuid.UUID) -> bool:
+    """Fail an import that still looks running but whose job ended ``failed`` or ``skipped``.
+
+    The worker leaves such an import ``parsing`` (``claim_next_job`` fails a job whose last
+    attempt died without running the handler). Users already see it as ``failed`` /
+    ``interrupted`` and are told to upload the file again, so the file must stop counting as
+    imported. Returns True when it was failed here (its files are inactive now).
+    """
+    status = (
+        await session.execute(select(PmoImport.status).where(PmoImport.id == import_id))
+    ).scalar_one_or_none()
+    if status not in RUNNING or not await latest_job_failed(session, "pmo_import", import_id):
+        return False
+    await fail_import(session, import_id, "interrupted")
+    return True
+
+
 async def _digest(upload: UploadFile) -> tuple[str, int]:
     """sha256 and size of the upload, read in 1 MB chunks; 413 as soon as it passes the limit."""
     digest = hashlib.sha256()
@@ -177,6 +196,8 @@ async def store_upload(
     """
     sha256, size = await _digest(upload)
     existing = await find_active_duplicate(session, project_id, sha256)
+    if existing is not None and await _reconcile_interrupted(session, existing):
+        existing = None  # its job died: it is failed now, with inactive files, so this may go on
     if existing is not None:
         raise PmoError(409, "already_imported", existing_import_id=str(existing))
     key = f"{user.tenant_id}/pmo/{project_id}/{import_id}/{uuid.uuid4()}"
@@ -201,11 +222,9 @@ async def store_upload(
         if ACTIVE_SHA256_INDEX not in str(exc.orig):
             raise
         winner = await _duplicate_of(session, project_id, sha256)
-        raise PmoError(
-            409,
-            "already_imported",
-            existing_import_id=str(winner) if winner is not None else None,
-        ) from None
+        if winner is None:  # the index fired, so the winner is committed and visible
+            raise
+        raise PmoError(409, "already_imported", existing_import_id=str(winner)) from None
     except BaseException:
         await discard_object(store, key)
         raise
