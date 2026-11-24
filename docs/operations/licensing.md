@@ -18,7 +18,11 @@ python -m app.licensing install --name "Acme Contracting" --country SA --admin-e
 - It refuses unless `BINA_EDITION=on_premise`.
 - It creates the tenant row (through `BINA_DATABASE_OWNER_URL`, because the runtime role can only
   read tenants), sets the user's `tenant_id` attribute and gives the user the `admin` realm role.
-- It refuses, and changes nothing, if the user already has a `tenant_id`.
+- It refuses, and changes nothing, if the user is already mapped to a tenant that is not in this database.
+- It is safe to re-run. If a run fails after the tenant was created, it prints the tenant id and
+  tells you to run the same command again; the re-run adds whatever is missing (the attribute or
+  the admin role) and exits 0 only when both are in place. If the attribute update fails, the new
+  tenant row is removed again, so nothing is left behind.
 - If a tenant already exists it prints that id and exits 0 without creating another. Pass `--new`
   to create an additional tenant on purpose.
 - It prints `Tenant id: <uuid>`. Send this id to your Bina vendor to receive your licence file.

@@ -52,7 +52,14 @@ async def created_tenants(owner_engine: AsyncEngine) -> AsyncIterator[list[uuid.
 class FakeKeycloak:
     """An httpx MockTransport handler for the master token and the bina admin API."""
 
-    def __init__(self, user_attributes: dict[str, list[str]] | None = None) -> None:
+    def __init__(
+        self,
+        user_attributes: dict[str, list[str]] | None = None,
+        roles: list[str] | None = None,
+        fail: set[str] | None = None,
+    ) -> None:
+        self.roles = roles or []
+        self.fail = fail or set()  # "PUT" / "POST": answer 500
         self.requests: list[httpx.Request] = []
         self.user: dict[str, Any] = {
             "id": USER_ID,
@@ -73,11 +80,15 @@ class FakeKeycloak:
             assert request.url.params["email"] == EMAIL
             assert request.url.params["exact"] == "true"
             return httpx.Response(200, json=[self.user])
+        if request.method in self.fail and request.url.path.startswith("/admin"):
+            return httpx.Response(500)
         if path == f"/admin/realms/bina/users/{USER_ID}" and request.method == "PUT":
             return httpx.Response(204)
         if path == "/admin/realms/bina/roles/admin":
             return httpx.Response(200, json={"id": "role-1", "name": "admin"})
         if path == f"/admin/realms/bina/users/{USER_ID}/role-mappings/realm":
+            if request.method == "GET":
+                return httpx.Response(200, json=[{"name": n} for n in self.roles])
             return httpx.Response(204)
         return httpx.Response(404)
 
@@ -143,7 +154,8 @@ async def test_install_is_idempotent_prints_existing_tenant(
     async with owner_engine.connect() as conn:
         ids = {str(r[0]) for r in await conn.execute(text("select id from tenants"))}
     assert existing in ids
-    assert fake.requests == []  # an existing tenant means nothing more is done
+    assert fake.sent("PUT", f"/users/{USER_ID}") == []  # an existing tenant: nothing changed
+    assert fake.sent("POST", "/role-mappings/realm") == []
 
 
 async def test_install_refused_on_saas_edition(
@@ -165,7 +177,7 @@ async def test_install_refuses_user_of_other_tenant(
     fake = FakeKeycloak({"tenant_id": [str(uuid.uuid4())]})
     before = await tenant_count(owner_engine)
     async with client(fake) as http:
-        with pytest.raises(InstallError, match="different tenant"):
+        with pytest.raises(InstallError, match="another tenant"):
             await cli.install(on_prem, http, "Acme", "EG", EMAIL, new=True)
     assert fake.sent("PUT", f"/users/{USER_ID}") == []
     assert await tenant_count(owner_engine) == before  # no orphan tenant row
@@ -239,12 +251,15 @@ async def test_upload_cli_refusal_exit_2(
 
 @pytest.mark.keycloak
 async def test_install_against_compose_keycloak(
-    owner_engine: AsyncEngine, created_tenants: list[uuid.UUID]
+    owner_engine: AsyncEngine,
+    created_tenants: list[uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Install against the Compose Keycloak, with a throw-away user that is deleted afterwards."""
     if not os.environ.get("KEYCLOAK_ADMIN_PASSWORD"):
         pytest.skip("KEYCLOAK_ADMIN_PASSWORD is not set")
-    os.environ.setdefault("KEYCLOAK_ADMIN", "admin")
+    if not os.environ.get("KEYCLOAK_ADMIN"):
+        monkeypatch.setenv("KEYCLOAK_ADMIN", "admin")
     settings = get_settings().model_copy(update={"edition": "on_premise"})
     base, _, realm = settings.oidc_issuer.rstrip("/").rpartition("/realms/")
     email = f"install-{uuid.uuid4().hex[:8]}@install.test"
@@ -271,3 +286,67 @@ async def test_install_against_compose_keycloak(
             assert "admin" in {r["name"] for r in roles}
         finally:
             await http.delete(f"{users}/{user_id}", headers=auth)
+
+
+async def test_install_put_failure_leaves_no_orphan_and_fails(
+    on_prem: Settings,
+    owner_engine: AsyncEngine,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    before = await tenant_count(owner_engine)
+    code = await cli.run(
+        ["install", "--name", "Acme", "--country", "SA", "--admin-email", EMAIL, "--new"],
+        on_prem,
+        http_client=lambda: client(FakeKeycloak(fail={"PUT"})),
+    )
+    assert code == 1
+    assert await tenant_count(owner_engine) == before
+    assert "Tenant id:" not in capsys.readouterr().err
+
+
+async def test_install_post_failure_then_rerun_completes(
+    on_prem: Settings,
+    created_tenants: list[uuid.UUID],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    args = ["install", "--name", "Acme", "--country", "SA", "--admin-email", EMAIL]
+    failing = FakeKeycloak(fail={"POST"})
+    code = await cli.run([*args, "--new"], on_prem, http_client=lambda: client(failing))
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "Run the same command again" in err
+    tenant = uuid.UUID(err.split("Tenant id: ")[1].split()[0])
+    created_tenants.append(tenant)
+
+    # The attribute is now set; the retry (same command, no --new) adds the missing role.
+    retry = FakeKeycloak({"tenant_id": [str(tenant)]})
+    code = await cli.run(args, on_prem, http_client=lambda: client(retry))
+    assert code == 0
+    assert f"Tenant id: {tenant}" in capsys.readouterr().out
+    assert retry.sent("PUT", f"/users/{USER_ID}") == []
+    (post,) = retry.sent("POST", "/role-mappings/realm")
+    assert json.loads(post.content) == [{"id": "role-1", "name": "admin"}]
+
+
+async def test_install_rerun_of_finished_install_changes_nothing(
+    on_prem: Settings,
+    owner_engine: AsyncEngine,
+    created_tenants: list[uuid.UUID],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async with client(FakeKeycloak()) as http:
+        tenant = await cli.install(on_prem, http, "Acme", "SA", EMAIL, new=True)
+    created_tenants.append(tenant)
+    before = await tenant_count(owner_engine)
+
+    done = FakeKeycloak({"tenant_id": [str(tenant)]}, roles=["admin"])
+    code = await cli.run(
+        ["install", "--name", "Acme", "--country", "SA", "--admin-email", EMAIL, "--new"],
+        on_prem,
+        http_client=lambda: client(done),
+    )
+    assert code == 0
+    assert f"Tenant id: {tenant}" in capsys.readouterr().out
+    assert await tenant_count(owner_engine) == before
+    assert done.sent("PUT", f"/users/{USER_ID}") == []
+    assert done.sent("POST", "/role-mappings/realm") == []

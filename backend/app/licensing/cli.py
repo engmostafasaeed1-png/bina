@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.auth import CurrentUser
@@ -30,7 +31,15 @@ _TIMEOUT_SECONDS = 15.0
 
 
 class InstallError(Exception):
-    """The install cannot proceed; the message is safe to show (it never holds a secret)."""
+    """The install cannot proceed; the message is safe to show (it never holds a secret).
+
+    ``tenant_id`` is set when a tenant row exists after the failure; re-running the same command
+    then finishes the install.
+    """
+
+    def __init__(self, message: str, tenant_id: uuid.UUID | None = None) -> None:
+        super().__init__(message)
+        self.tenant_id = tenant_id
 
 
 def admin_credentials() -> tuple[str, str]:
@@ -77,10 +86,29 @@ async def _existing_tenant(settings: Settings) -> uuid.UUID | None:
     engine = create_async_engine(settings.database_owner_url)
     try:
         async with engine.connect() as conn:
-            found = await conn.scalar(text("select id from tenants limit 1"))
+            found = await conn.scalar(text("select id from tenants order by id limit 1"))
     finally:
         await engine.dispose()
     return None if found is None else uuid.UUID(str(found))
+
+
+async def _tenant_exists(settings: Settings, tenant_id: uuid.UUID) -> bool:
+    engine = create_async_engine(settings.database_owner_url)
+    try:
+        async with engine.connect() as conn:
+            found = await conn.scalar(text("select 1 from tenants where id = :i"), {"i": tenant_id})
+    finally:
+        await engine.dispose()
+    return found is not None
+
+
+async def _delete_tenant(settings: Settings, tenant_id: uuid.UUID) -> None:
+    engine = create_async_engine(settings.database_owner_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("delete from tenants where id = :i"), {"i": tenant_id})
+    finally:
+        await engine.dispose()
 
 
 async def _insert_tenant(settings: Settings, name: str, country: str) -> uuid.UUID:
@@ -107,18 +135,18 @@ async def install(
 ) -> uuid.UUID:
     """Create the tenant and make ``admin_email`` its admin; return the tenant id.
 
-    With a tenant already present (and no ``new``) its id is returned and nothing else is done.
-    The Keycloak user is found and checked before the tenant row is inserted, so a refusal
-    leaves no orphan tenant.
+    Safe to re-run: a user already mapped to an existing tenant gets whatever is missing (the
+    attribute, the admin role) and nothing else changes. A user mapped to a tenant that does not
+    exist is refused. With an unmapped user and a tenant already present (and no ``new``) that
+    tenant's id is returned and nothing is changed. The Keycloak user is checked before the tenant
+    row is inserted; if the attribute update then fails, the new row is deleted again.
     """
     if settings.edition != "on_premise":
         raise InstallError("install runs only when BINA_EDITION=on_premise.")
-    if not new:
-        existing = await _existing_tenant(settings)
-        if existing is not None:
-            return existing
+    base, sep, realm = settings.oidc_issuer.rstrip("/").rpartition("/realms/")
+    if not sep or not base or not realm:
+        raise InstallError("BINA_OIDC_ISSUER must look like https://host/realms/<realm>.")
 
-    base, _, realm = settings.oidc_issuer.rstrip("/").rpartition("/realms/")
     token = await admin_token(http, base, *admin_credentials())
     realm_url = f"{base}/admin/realms/{realm}"
     found = (
@@ -134,22 +162,52 @@ async def install(
     if len(matches) != 1:
         raise InstallError(f"Expected exactly one Keycloak user with email {admin_email}.")
     user = matches[0]
-    attributes: dict[str, list[str]] = dict(user.get("attributes") or {})
-    if attributes.get("tenant_id"):
-        raise InstallError("That user already belongs to a different tenant; nothing was changed.")
-    role = (await _keycloak_call(http, "GET", f"{realm_url}/roles/admin", token)).json()
-
-    tenant_id = await _insert_tenant(settings, name, country)
-    attributes["tenant_id"] = [str(tenant_id)]
     user_url = f"{realm_url}/users/{user['id']}"
-    await _keycloak_call(http, "PUT", user_url, token, json={**user, "attributes": attributes})
-    await _keycloak_call(
-        http,
-        "POST",
-        f"{user_url}/role-mappings/realm",
-        token,
-        json=[{"id": role["id"], "name": role["name"]}],
-    )
+    attributes: dict[str, list[str]] = dict(user.get("attributes") or {})
+    mapped = attributes.get("tenant_id")
+
+    tenant_id: uuid.UUID
+    row_exists = True
+    if mapped:
+        try:
+            tenant_id = uuid.UUID(mapped[0]) if len(mapped) == 1 else uuid.UUID(int=0)
+        except ValueError:
+            tenant_id = uuid.UUID(int=0)
+        if not await _tenant_exists(settings, tenant_id):
+            raise InstallError(
+                "That user is already mapped to another tenant (not in this database); "
+                "nothing was changed."
+            )
+    else:
+        if not new:
+            existing = await _existing_tenant(settings)
+            if existing is not None:
+                return existing
+        tenant_id = await _insert_tenant(settings, name, country)
+
+    try:
+        if not mapped:
+            attributes["tenant_id"] = [str(tenant_id)]
+            try:
+                await _keycloak_call(
+                    http, "PUT", user_url, token, json={**user, "attributes": attributes}
+                )
+            except InstallError:
+                await _delete_tenant(settings, tenant_id)  # no orphan tenant row
+                row_exists = False
+                raise
+        roles = (await _keycloak_call(http, "GET", f"{user_url}/role-mappings/realm", token)).json()
+        if "admin" not in {r.get("name") for r in roles}:
+            role = (await _keycloak_call(http, "GET", f"{realm_url}/roles/admin", token)).json()
+            await _keycloak_call(
+                http,
+                "POST",
+                f"{user_url}/role-mappings/realm",
+                token,
+                json=[{"id": role["id"], "name": role["name"]}],
+            )
+    except InstallError as exc:
+        raise InstallError(str(exc), tenant_id if row_exists else None) from None
     return tenant_id
 
 
@@ -196,6 +254,13 @@ async def run(
                 )
         except InstallError as exc:
             print(f"Install failed: {exc}", file=sys.stderr)
+            if exc.tenant_id is not None:
+                print(f"Tenant id: {exc.tenant_id}", file=sys.stderr)
+                print(
+                    "The tenant exists but the install is unfinished. "
+                    "Run the same command again to finish it.",
+                    file=sys.stderr,
+                )
             return 1
         print(f"Tenant id: {tenant_id}")
         print(SEND_TO_VENDOR)
@@ -211,6 +276,9 @@ async def run(
     except LicenceFileError as exc:
         print(f"Licence refused: {exc.code}")
         return 2
+    except SQLAlchemyError as exc:
+        print(f"Database error: {type(exc).__name__}", file=sys.stderr)
+        return 1
     payload = accepted.payload
     state = "pending (starts later)" if accepted.pending else "accepted"
     print(
