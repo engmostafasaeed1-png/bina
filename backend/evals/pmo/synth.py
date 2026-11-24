@@ -1,4 +1,4 @@
-"""Synthetic P6 update series with planted delays, written as ``.xer`` files.
+"""Synthetic P6 update series with planted delays, written as ``.xer`` or P6 XML files.
 
 Test data only. The generator runs a small forward and backward pass over the activity network so
 the floats, dates and critical flags it writes are consistent with each other, the way P6 would
@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
+from xml.sax.saxutils import escape
 
 from app.pmo.sources.types import CriticalRule
 
@@ -682,4 +683,197 @@ def write_xer_of_size(path: Path, target_bytes: int) -> Path:
         pad = "\t".join(["%R", "1", "n" * 900])
         while out.bytes_written < target_bytes:
             out.line(pad)
+    return path
+
+
+# --- P6 XML ------------------------------------------------------------------------------
+
+XML_NAMESPACE = "http://xmlns.oracle.com/Primavera/P6/V19.12/API/BusinessObjects"
+XML_DATE_FORMAT = "%Y-%m-%dT%H:%M:%S"
+XML_STATUS = {"not_started": "Not Started", "in_progress": "In Progress", "complete": "Completed"}
+XML_TYPE = {"TT_Task": "Task Dependent", "TT_FinMile": "Finish Milestone"}
+
+
+def _xml(name: str, value: object | None) -> str:
+    """One element; ``None`` is written the way P6 writes a null, ``xsi:nil``."""
+    if value is None:
+        return f'<{name} xsi:nil="true"/>'
+    return f"<{name}>{escape(str(value))}</{name}>"
+
+
+def _xml_record(kind: str, fields: Sequence[tuple[str, object | None]]) -> str:
+    return f"<{kind}>" + "".join(_xml(k, v) for k, v in fields) + f"</{kind}>"
+
+
+def _xml_stamp(value: datetime | None) -> str | None:
+    return value.strftime(XML_DATE_FORMAT) if value else None
+
+
+def _xml_activity(
+    task_id: int, wbs_id: int, code: str, name: str, task_type: str, sched: SynthSchedule
+) -> str:
+    return _xml_record(
+        "Activity",
+        (
+            ("ObjectId", task_id),
+            ("Id", code),
+            ("Name", name),
+            ("WBSObjectId", wbs_id),
+            ("CalendarObjectId", 9000),
+            ("Type", XML_TYPE[task_type]),
+            ("Status", XML_STATUS[sched.status]),
+            ("IsCritical", str(sched.critical).lower()),
+            ("IsLongestPath", str(sched.driving).lower()),
+            ("TotalFloat", sched.total_float_hours),
+            ("FreeFloat", sched.free_float_hours),
+            ("PlannedDuration", sched.original_hours),
+            ("RemainingDuration", sched.remaining_hours),
+            ("PercentCompleteType", "Duration"),
+            ("PhysicalPercentComplete", 0),
+            ("EarlyStartDate", _xml_stamp(sched.early_start)),
+            ("EarlyFinishDate", _xml_stamp(sched.early_finish)),
+            ("LateStartDate", _xml_stamp(sched.late_start)),
+            ("LateFinishDate", _xml_stamp(sched.late_finish)),
+            ("ActualStartDate", _xml_stamp(sched.actual_start)),
+            ("ActualFinishDate", _xml_stamp(sched.actual_finish)),
+            ("PlannedStartDate", _xml_stamp(sched.target_start)),
+            ("PlannedFinishDate", _xml_stamp(sched.target_finish)),
+        ),
+    )
+
+
+def _xml_relationship(rel_id: int, pred_id: int, succ_id: int) -> str:
+    return _xml_record(
+        "Relationship",
+        (
+            ("ObjectId", rel_id),
+            ("PredecessorActivityObjectId", pred_id),
+            ("SuccessorActivityObjectId", succ_id),
+            ("Type", "Finish to Start"),
+            ("Lag", 0),
+        ),
+    )
+
+
+class _XmlFile:
+    """Writes a P6 XML document element by element, UTF-8, tracking the bytes written."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.bytes_written = 0
+
+    def __enter__(self) -> "_XmlFile":
+        self._handle = self.path.open("w", encoding="utf-8", newline="")
+        self.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+        self.write(
+            f'<APIBusinessObjects xmlns="{XML_NAMESPACE}" '
+            'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n'
+        )
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if exc[0] is None:
+            self.write("</APIBusinessObjects>\n")
+        self._handle.close()
+
+    def write(self, text: str) -> None:
+        self._handle.write(text)
+        self.bytes_written += len(text.encode("utf-8"))
+
+
+def _xml_project_head(update: SynthUpdate) -> str:
+    fields = (
+        ("ObjectId", MAIN_PROJECT_ID),
+        ("Id", update.project_code),
+        ("Name", update.project_name),
+        ("DataDate", _xml_stamp(update.data_date)),
+        ("ScheduledFinishDate", _xml_stamp(update.finish)),
+        ("CriticalActivityFloatLimit", update.critical_float_hours),
+        (
+            "CriticalActivityPathType",
+            "Longest Path" if update.critical_rule == "longest_path" else "Critical Float",
+        ),
+    )
+    return "<Project>" + "".join(_xml(k, v) for k, v in fields)
+
+
+def write_p6_xml(path: Path, update: SynthUpdate) -> Path:
+    """Write ``update`` as P6 XML with the same ids, values and flags as ``write_xer``."""
+    activities = update.activities
+    last = len(activities) - 1
+    wbs_ids = {code: 2000 + n for n, (code, _) in enumerate(update.wbs)}
+    root_code = update.wbs[0][0]
+    task_ids = {a.code: 5000 + i for i, a in enumerate(activities)}
+    resource_names = dict(RESOURCES)
+    with _XmlFile(path) as out:
+        calendar = (("ObjectId", 9000), ("Name", "Standard 5 day"), ("HoursPerDay", 8))
+        out.write(_xml_record("Calendar", calendar) + "\n")
+        out.write(_xml_project_head(update) + "\n")
+        for n, (code, name) in enumerate(update.wbs):
+            parent = None if n == 0 else wbs_ids[root_code]
+            wbs = (("ObjectId", wbs_ids[code]), ("ParentObjectId", parent), ("Code", code))
+            out.write(_xml_record("WBS", (*wbs, ("Name", name))) + "\n")
+        for i, a in enumerate(activities):
+            task_type = "TT_FinMile" if i == last else "TT_Task"
+            out.write(
+                _xml_activity(
+                    task_ids[a.code], wbs_ids[a.wbs_code], a.code, a.name, task_type,
+                    update.schedule[a.code],
+                ) + "\n"
+            )  # fmt: skip
+        rel_id = 7000
+        for a in activities:
+            for pred in a.preds:
+                out.write(_xml_relationship(rel_id, task_ids[pred], task_ids[a.code]) + "\n")
+                rel_id += 1
+        for r in update.assignments:
+            assignment = (
+                ("ActivityObjectId", task_ids[r.task_code]),
+                ("ResourceId", r.resource_code),
+                ("ResourceName", resource_names[r.resource_code]),
+                ("PlannedUnits", r.target_qty),
+                ("PlannedCost", r.target_cost),
+                ("ActualCost", r.actual_cost),
+                ("RemainingCost", r.remaining_cost),
+            )
+            out.write(_xml_record("ResourceAssignment", assignment) + "\n")
+        out.write("</Project>\n")
+    return path
+
+
+def write_p6_xml_of_size(path: Path, target_bytes: int) -> Path:
+    """One project with as many activities and relationships as fit, then padded with notes (an
+    element nobody reads) until the file is at least ``target_bytes`` long. Written element by
+    element."""
+    sched = SynthSchedule(
+        early_start=_day(10), early_finish=_day(20), late_start=_day(11), late_finish=_day(21),
+        target_start=_day(10), target_finish=_day(20), total_float_hours=Decimal(8),
+        free_float_hours=Decimal(0), actual_start=None, actual_finish=None,
+        original_hours=Decimal(80), remaining_hours=Decimal(80), status="not_started",
+        critical=False, driving=False,
+    )  # fmt: skip
+    filler = "structural works level " + "x" * 60
+
+    def activity(i: int) -> str:
+        return _xml_activity(10_000 + i, 2000, f"B{i:07d}", f"{filler} {i}", "TT_Task", sched)
+
+    row_bytes = len(activity(0)) + len(_xml_relationship(500_000, 10_000, 10_001)) + 2
+    n = max(2, int(0.95 * target_bytes / row_bytes))
+    head = SynthUpdate(
+        index=0, project_code="PRJ-BIG", project_name="Big project", data_date=_day(0),
+        next_data_date=_day(20), finish=_day(300), critical_rule="total_float",
+        critical_float_hours=Decimal(0), activities=[], schedule={}, wbs=[], assignments=[],
+    )  # fmt: skip
+    with _XmlFile(path) as out:
+        out.write(_xml_record("Calendar", (("ObjectId", 9000), ("HoursPerDay", 8))) + "\n")
+        out.write(_xml_project_head(head) + "\n")
+        out.write(_xml_record("WBS", (("ObjectId", 2000), ("Code", "PRJ-BIG"))) + "\n")
+        for i in range(n):
+            out.write(activity(i) + "\n")
+        for i in range(1, n):
+            out.write(_xml_relationship(500_000 + i, 10_000 + i - 1, 10_000 + i) + "\n")
+        note = "<Note>" + "n" * 900 + "</Note>\n"
+        while out.bytes_written < target_bytes:
+            out.write(note)
+        out.write("</Project>\n")
     return path
