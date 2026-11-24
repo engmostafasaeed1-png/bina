@@ -6,7 +6,7 @@ import { use, useCallback, useEffect, useState } from "react";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { SeatNotice } from "@/components/licence/SeatNotice";
-import { useNoticesAccess } from "@/components/licence/useAccess";
+import { useCoreAccess, useNoticesAccess } from "@/components/licence/useAccess";
 import { ChecklistGaps } from "@/components/notices/ChecklistGaps";
 import { ContractDocuments } from "@/components/notices/ContractDocuments";
 import { RegisterTable } from "@/components/notices/RegisterTable";
@@ -43,6 +43,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
   const tCodes = useTranslations("documents.errors.codes");
   const toNotice = useNoticeError();
   const { decide } = useNoticesAccess();
+  const core = useCoreAccess(); // attaching a document is a Core write
   const [contract, setContract] = useState<ContractView | null>(null);
   const [view, setView] = useState<RegisterView | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
@@ -192,7 +193,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
             </div>
           )}
 
-          <ContractDocuments contract={contract} canEdit={decide} onChange={setContract} />
+          <ContractDocuments contract={contract} canEdit={core.decide} onChange={setContract} />
 
           {summary === null && (
             <div className="max-w-xl overflow-hidden rounded-sm bg-surface">

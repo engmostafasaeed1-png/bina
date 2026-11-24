@@ -89,6 +89,34 @@ describe("licence banner", () => {
     expect(screen.getByTestId("licence-banner")).toHaveTextContent("Your licence ends today.");
   });
 
+  it("says new deadlines are no longer tracked when a renewal dropped notices, en and ar", () => {
+    const dropped = entitlements({}, { notices_claims: { licensed: false, readable: true } });
+    const english = banner(dropped);
+    const el = screen.getByTestId("licence-banner");
+    expect(el).toHaveAttribute("data-kind", "notices_dropped");
+    expect(el).toHaveTextContent("New deadlines are no longer tracked.");
+    english.unmount();
+    banner(dropped, "ar");
+    expect(screen.getByTestId("licence-banner")).toHaveTextContent(
+      ar.licence.banner.noticesDropped,
+    );
+  });
+
+  it("no notices-dropped banner when notices was never licensed, or next to read-only", () => {
+    const never = banner(
+      entitlements({}, { notices_claims: { licensed: false, readable: false } }),
+    );
+    expect(screen.queryByTestId("licence-banner")).toBeNull();
+    never.unmount();
+    banner(
+      entitlements(
+        { status: "read_only", read_only: true },
+        { notices_claims: { licensed: false, readable: true } },
+      ),
+    );
+    expect(screen.getAllByTestId("licence-banner")).toHaveLength(1); // read-only already says it
+  });
+
   it("shows the development banner next to the status banner", () => {
     banner(entitlements({ status: "read_only", read_only: true, dev_licence: true }));
     expect(screen.getAllByTestId("licence-banner")).toHaveLength(2);

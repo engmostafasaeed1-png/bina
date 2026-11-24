@@ -702,7 +702,8 @@
       "grace": "Your licence has ended. Grace period until {date}.",
       "readOnly": "Licence expired: Bina is read-only. New deadlines are no longer tracked.",
       "none": "No licence uploaded: only core features work.",
-      "dev": "Development licence — not for production"
+      "dev": "Development licence — not for production",
+      "noticesDropped": "Notices and claims is no longer in your licence: existing deadlines stay readable. New deadlines are no longer tracked."
     },
     "seatNotice": "Ask your admin for a seat. Without one you can read this module but not change it.",
     "home": {

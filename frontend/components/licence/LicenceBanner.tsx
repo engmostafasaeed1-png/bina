@@ -2,6 +2,7 @@
 
 import { useLocale, useTranslations } from "next-intl";
 
+import { isReadable } from "@/lib/entitlements";
 import { formatDual } from "@/lib/hijri";
 
 import { useEntitlements } from "./EntitlementsProvider";
@@ -36,9 +37,16 @@ export function LicenceBanner() {
   } else if (ent.status === "none" && ent.is_admin) {
     status = <Banner kind="none" icon="ⓘ" text={t("none")} />;
   }
+  // A renewal dropped Notices and claims: its data stays readable, but say plainly that a
+  // deadline arising from now on is not tracked. Read-only copy already says so.
+  const noticesDropped =
+    !ent.read_only &&
+    isReadable(ent, "notices_claims") &&
+    !ent.modules.some((m) => m.key === "notices_claims" && m.licensed);
   return (
     <>
       {status}
+      {noticesDropped && <Banner kind="notices_dropped" icon="⚠" text={t("noticesDropped")} />}
       {ent.dev_licence && <Banner kind="dev" icon="⚙" text={t("dev")} />}
     </>
   );

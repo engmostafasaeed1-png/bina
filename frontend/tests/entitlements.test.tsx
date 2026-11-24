@@ -274,6 +274,31 @@ describe("write buttons follow the seat", () => {
   });
 });
 
+describe("contract documents follow Core, not the notices seat", () => {
+  const attach = () => screen.queryByRole("button", { name: en.register.documents.attach });
+
+  it("a contracts manager without a notices seat can still attach documents", async () => {
+    signedInAs("contracts_manager");
+    renderRegister(entitlements({}, { notices_claims: { seated: false, needs_seat: true } }));
+    await screen.findByText("Notice of claim");
+    expect(attach()).toBeVisible();
+  });
+
+  it("attaching stays open after notices was dropped", async () => {
+    signedInAs("contracts_manager");
+    renderRegister(entitlements({}, { notices_claims: { licensed: false, readable: true } }));
+    await screen.findByText("Notice of claim");
+    expect(attach()).toBeVisible();
+  });
+
+  it("read-only hides attach", async () => {
+    signedInAs("contracts_manager");
+    renderRegister(entitlements({ status: "read_only", read_only: true }));
+    await screen.findByText("Notice of claim");
+    expect(attach()).toBeNull();
+  });
+});
+
 const clock = (over: Partial<ClockDetail> = {}) =>
   ({
     id: "k1",
