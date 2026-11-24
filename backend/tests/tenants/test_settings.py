@@ -789,7 +789,7 @@ async def test_stripped_letterhead_is_checked_again(
     from app.tenants import settings as settings_module
 
     if broken == "_strip_templates":
-        monkeypatch.setattr(settings_module, broken, lambda data, templates: data)
+        monkeypatch.setattr(settings_module, broken, lambda data, *plan: data)
     else:
         monkeypatch.setattr(settings_module, broken, lambda part, ids: part)
     data = docx(
@@ -801,3 +801,67 @@ async def test_stripped_letterhead_is_checked_again(
     r = await put_letterhead(client, tenant, data)
     assert (r.status_code, r.json()["code"]) == (422, "unsafe_content")
     assert await store.keys(f"tenants/{tenant}/") == []
+
+
+def _settings_with_template(prefix: str = "w") -> bytes:
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<{prefix}:settings xmlns:{prefix}="{W_NS}" xmlns:rel="{R_NS}">'
+        f'<{prefix}:zoom {prefix}:percent="100"/><{prefix}:attachedTemplate rel:id="rId1"/>'
+        f'<{prefix}:defaultTabStop {prefix}:val="720"/></{prefix}:settings>'
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    ("settings_name", "rels_name", "prefix"),
+    [
+        ("word/settings.xml", "word/_rels/settings.xml.rels", "w"),
+        ("word/Settings.xml", "word/_rels/SETTINGS.xml.rels", "wp"),
+    ],
+    ids=["plain", "case-and-prefix"],
+)
+async def test_attached_template_is_always_removed(
+    client: httpx.AsyncClient,
+    tenant: uuid.UUID,
+    store: ObjectStore,
+    settings_name: str,
+    rels_name: str,
+    prefix: str,
+) -> None:
+    # An attachedTemplate pointing at an outside link typed as an https hyperlink would pass
+    # the hyperlink rule; the element and the relationship it uses are removed all the same.
+    other = '<Relationship Id="rId2" Type="http://x/other" Target="other.xml"/>'
+    data = docx(
+        extra={
+            settings_name: _settings_with_template(prefix),
+            rels_name: _rels(_external(HYPERLINK, "https://evil.test/t.dotm", "rId1"), other),
+        }
+    )
+    r = await put_letterhead(client, tenant, data)
+    assert r.status_code == 200, r.text
+    stored = await store.get(f"tenants/{tenant}/letterhead.docx")
+    assert stored is not None and stored != data
+    with zipfile.ZipFile(io.BytesIO(stored)) as archive:
+        settings = archive.read(settings_name).decode()
+        rels = archive.read(rels_name).decode()
+    assert "attachedTemplate" not in settings
+    assert f'<{prefix}:zoom {prefix}:percent="100"/><{prefix}:defaultTabStop' in settings
+    assert "rId1" not in rels and "evil.test" not in rels and 'Id="rId2"' in rels
+
+
+async def test_footer_hyperlink_is_kept_untouched(
+    client: httpx.AsyncClient, tenant: uuid.UUID, store: ObjectStore
+) -> None:
+    plain_settings = SETTINGS_XML.replace('<w:attachedTemplate r:id="rId1"/>', "").encode()
+    data = docx(
+        extra={
+            "word/settings.xml": plain_settings,
+            "word/footer1.xml": b"<w:ftr/>",
+            "word/_rels/footer1.xml.rels": _rels(
+                _external(HYPERLINK, "https://www.example.com", "rId1")
+            ),
+        }
+    )
+    r = await put_letterhead(client, tenant, data)
+    assert r.status_code == 200, r.text
+    assert await store.get(f"tenants/{tenant}/letterhead.docx") == data

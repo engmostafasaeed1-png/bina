@@ -319,18 +319,32 @@ def check_letterhead(data: bytes) -> bytes:
     refused if any outside link but an allowed hyperlink, or any reference to a removed link,
     is left. The content is never logged.
     """
-    templates = _inspect_letterhead(data)
-    if not templates:
+    templates, settings_part = _inspect_letterhead(data)
+    if not templates and settings_part is None:
         return data
-    cleaned = _strip_templates(data, templates)
-    if _inspect_letterhead(cleaned) or _dangling_templates(cleaned, templates):
+    cleaned = _strip_templates(data, templates, settings_part)
+    again, template_left = _inspect_letterhead(cleaned)
+    if again or template_left is not None or _dangling_templates(cleaned, templates):
         raise SettingsError("unsafe_content")
     return cleaned
 
 
-def _inspect_letterhead(data: bytes) -> dict[str, set[str]]:
-    """Every check of ``check_letterhead``; returns the outside template links to remove, by
-    relationships part name (empty when there are none)."""
+_SETTINGS_PART = "word/settings.xml"
+_SETTINGS_RELS_PART = "word/_rels/settings.xml.rels"
+
+
+def _local(name: str) -> str:
+    return name.rsplit("}", 1)[-1]
+
+
+def _inspect_letterhead(data: bytes) -> tuple[dict[str, set[str]], str | None]:
+    """Every check of ``check_letterhead``. Returns the links to remove, by relationships part
+    name (empty when there are none), and the name of ``word/settings.xml`` when it has any
+    ``w:attachedTemplate`` element (``None`` otherwise).
+
+    Every ``attachedTemplate`` element is removed whatever it points at (even a link typed as
+    a hyperlink), and so is the relationship it uses when nothing else in the settings part
+    refers to that id."""
     if len(data) > LETTERHEAD_MAX_BYTES:
         raise SettingsError("too_large")
     try:
@@ -357,6 +371,12 @@ def _inspect_letterhead(data: bytes) -> dict[str, set[str]]:
             for name in sorted(n for n in names if n.lower().endswith(_RELS_SUFFIX)):
                 with archive.open(name) as part:
                     rels[name] = part.read(_RELS_MAX_BYTES + 1)
+            by_lower = {n.lower(): n for n in names}
+            settings_name = by_lower.get(_SETTINGS_PART)
+            settings: bytes | None = None
+            if settings_name is not None:
+                with archive.open(settings_name) as part:
+                    settings = part.read(_RELS_MAX_BYTES + 1)
     except _ZIP_ERRORS:
         raise SettingsError("not_docx") from None
     if len(content_types) > _CONTENT_TYPES_MAX_BYTES:
@@ -372,7 +392,24 @@ def _inspect_letterhead(data: bytes) -> dict[str, set[str]]:
     # A relationships part has no relationships of its own; one for it is never genuine.
     if any((_source_part(n) or "").lower().endswith(_RELS_SUFFIX) for n in rels):
         raise SettingsError("unsafe_content")
-    return {name: ids for name, part in rels.items() if (ids := _template_links(part))}
+    links = {name: ids for name, part in rels.items() if (ids := _template_links(part))}
+    if settings is None or settings_name is None:
+        return links, None
+    template_ids: set[str] = set()
+    other_ids: set[str] = set()
+    found = False
+    for element in _parse(settings).iter():
+        values = {v.strip() for k, v in element.attrib.items() if _local(k) == "id"}
+        if _local(element.tag) == "attachedTemplate":
+            found = True
+            template_ids |= values
+        else:
+            other_ids |= values
+    settings_rels = by_lower.get(_SETTINGS_RELS_PART)
+    unused = template_ids - other_ids
+    if settings_rels is not None and unused:
+        links[settings_rels] = links.get(settings_rels, set()) | unused
+    return links, settings_name if found else None
 
 
 # RuntimeError: an encrypted part; NotImplementedError: an unsupported compression method.
@@ -499,10 +536,13 @@ def _without_relationships(rels: bytes, ids: set[str]) -> bytes:
     return _RELATIONSHIP_RE.sub(keep, text).encode("utf-8")
 
 
-def _without_template_elements(part: bytes, ids: set[str]) -> bytes:
-    """The part with its ``attachedTemplate`` elements that point at these ids taken out."""
+def _without_template_elements(part: bytes, ids: set[str] | None) -> bytes:
+    """The part with its ``attachedTemplate`` elements that point at these ids taken out (all
+    of them when ``ids`` is ``None``)."""
 
     def keep(match: re.Match[str]) -> str:
+        if ids is None:
+            return ""
         found = _ID_ATTRIBUTE_RE.search(match.group("attrs"))
         removed = found is not None and html.unescape(found.group(2)).strip() in ids
         return "" if removed else match.group(0)
@@ -536,12 +576,14 @@ def _dangling_templates(data: bytes, templates: dict[str, set[str]]) -> bool:
     return False
 
 
-def _strip_templates(data: bytes, templates: dict[str, set[str]]) -> bytes:
+def _strip_templates(
+    data: bytes, templates: dict[str, set[str]], settings_part: str | None = None
+) -> bytes:
     """The letterhead with these outside template links removed (see ``check_letterhead``).
 
     Part names are matched ignoring case, and a part already changed is changed further from
-    its changed bytes. Every other part is copied as it is. ``check_letterhead`` checks the
-    result again in full.
+    its changed bytes. Every ``attachedTemplate`` element of ``settings_part`` is removed. Every
+    other part is copied as it is. ``check_letterhead`` checks the result again in full.
     """
     replaced: dict[str, bytes] = {}
     try:
@@ -559,6 +601,8 @@ def _strip_templates(data: bytes, templates: dict[str, set[str]]) -> bytes:
                 source = by_lower.get((_source_part(rels_name) or "").lower())
                 if source is not None:
                     replaced[source] = _without_template_elements(current(source), ids)
+            if settings_part is not None:
+                replaced[settings_part] = _without_template_elements(current(settings_part), None)
             out = io.BytesIO()
             with zipfile.ZipFile(out, "w") as rewritten:
                 for info in archive.infolist():
