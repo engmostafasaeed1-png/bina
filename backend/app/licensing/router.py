@@ -19,11 +19,11 @@ from app.directory import (
     get_directory,
     unavailable_response,
 )
-from app.licensing import seats
+from app.licensing import seats, state
 from app.licensing.catalogue import MODULES, READABLE_WHEN_DROPPED
 from app.licensing.envelope import MAX_BYTES, LicenceFileError
 from app.licensing.seats import SeatError, SeatKey, SeatUsage
-from app.licensing.state import LicenceStatus, VerifiedLicence, load_entitlements, load_state
+from app.licensing.state import LicenceStatus, VerifiedLicence, load_state
 from app.licensing.store import accept_licence, audit_refusal
 from app.roles import ForbiddenError, forbidden_handler, require_roles
 
@@ -220,7 +220,7 @@ async def get_seats(
     except DirectoryUnavailableError:
         return unavailable_response()
     async with tenant_session(user.tenant_id) as session:
-        entitlements = await load_entitlements(session, user.tenant_id)
+        entitlements = await state.load_entitlements(session, user.tenant_id)
         usage = await seats.seat_usage(session, entitlements)
         held = await seats.holders(session, user.tenant_id)
     users = [
@@ -311,7 +311,7 @@ async def my_entitlements(
     user: Annotated[CurrentUser, Depends(current_user)],
 ) -> MeEntitlementsView:
     async with tenant_session(user.tenant_id) as session:
-        ent = await load_entitlements(session, user.tenant_id)
+        ent = await state.load_entitlements(session, user.tenant_id)
         held = await seats.held_keys(session, user.tenant_id, user.user_id)
     seatable = seats.needs_seat(user.roles)
     modules = []

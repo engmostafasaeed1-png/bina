@@ -20,9 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import record_event
 from app.auth import CurrentUser
 from app.directory import BINA_ROLES, Directory
+from app.licensing import state
 from app.licensing.catalogue import MODULES, ModuleKey
 from app.licensing.models import Licence, LicenceSeat
-from app.licensing.state import Entitlements, load_entitlements, verify_row
+from app.licensing.state import Entitlements, verify_row
 
 POOLED: Final = "pooled"
 SeatKey = ModuleKey | Literal["pooled"]
@@ -147,7 +148,7 @@ async def assign(
     session: AsyncSession, user: CurrentUser, directory: Directory, user_id: str, seat_key: SeatKey
 ) -> None:
     """Give ``user_id`` a seat. Works in every licence status. Raises ``SeatError``."""
-    ent = await load_entitlements(session, user.tenant_id)
+    ent = await state.load_entitlements(session, user.tenant_id)
     _check_key(ent, seat_key)
     assert ent.current is not None  # _check_key refuses a tenant without a licence
     people = {u.user_id: u for u in await directory.users(user.tenant_id)}

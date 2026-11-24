@@ -499,7 +499,7 @@ async def _store(job: ClaimedJob, loaded: LetterInput, result: ExtractResult) ->
         )
 
 
-async def _mark_failed(job: ClaimedJob, code: str) -> None:
+async def mark_failed(job: ClaimedJob, code: str) -> None:
     await mark_row_failed(job, Letter.reading_status, RUNNING, code)
 
 
@@ -510,7 +510,7 @@ async def read_letter(job: ClaimedJob, ctx: "WorkerContext") -> None:
     letter is marked ``failed`` with a short code first. A refused or failed model answer marks
     it ``failed`` at once.
     """
-    await run_ai_job(job, lambda: _read(job, ctx), _mark_failed)
+    await run_ai_job(job, lambda: _read(job, ctx), mark_failed)
 
 
 async def _read(job: ClaimedJob, ctx: "WorkerContext") -> None:

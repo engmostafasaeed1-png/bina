@@ -9,15 +9,24 @@ from app.config import get_settings
 from app.db import check_runtime_role, get_engine
 from app.directory import KeycloakDirectory
 from app.documents.storage import ObjectStore
+from app.licensing import jobs as licence_jobs
 from app.mail import SmtpMailer
 from app.notices.reminders import send_due_reminders
-from app.worker.handlers import HANDLERS, WorkerContext
-from app.worker.queue import ClaimedJob, claim, complete, fail
+from app.worker.handlers import HANDLERS, ON_SKIP, WorkerContext
+from app.worker.queue import ClaimedJob, claim, complete, fail, skip
 
 logger = logging.getLogger(__name__)
 
 
 async def _run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
+    reason = await licence_jobs.job_skip_reason(job.tenant_id, job.kind)
+    if reason is not None:
+        # The module is not licensed (or the licence is read-only): the model is never called.
+        # The subject row shows the reason; the job ends ``skipped`` and is never retried.
+        await ON_SKIP[job.kind](job, reason)
+        await skip(job, reason)
+        logger.info("Job %s (%s) skipped: %s", job.id, job.kind, reason)
+        return
     try:
         await HANDLERS[job.kind](job, ctx)  # opens its own short tenant_session transactions
     except Exception as exc:

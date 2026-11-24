@@ -99,6 +99,22 @@ async def complete(job: ClaimedJob) -> None:
     _log_if_stale(job, result.rowcount, "completion")  # type: ignore[attr-defined]
 
 
+async def skip(job: ClaimedJob, reason: str) -> None:
+    """End the job as ``skipped`` (never retried): its module is not licensed or is read-only.
+
+    Same guard as ``complete``: only the run this worker holds is changed.
+    """
+    async with tenant_session(job.tenant_id) as session:
+        result = await session.execute(
+            text(
+                "update jobs set status = 'skipped', skip_reason = :reason, lease_until = null, "
+                f"updated_at = now() where {_CURRENT_RUN}"
+            ),
+            {"id": job.id, "attempts": job.attempts, "reason": reason},
+        )
+    _log_if_stale(job, result.rowcount, "skip")  # type: ignore[attr-defined]
+
+
 async def fail(job: ClaimedJob, error: str) -> None:
     """Requeue with exponential backoff, or mark ``failed`` after the 5th attempt.
 

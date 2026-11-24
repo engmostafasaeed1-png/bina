@@ -660,7 +660,7 @@ async def _store(
         logger.info("Draft %s ready with %d citations", draft.id, len(draft.citations))
 
 
-async def _mark_failed(job: ClaimedJob, code: str) -> None:
+async def mark_failed(job: ClaimedJob, code: str) -> None:
     await mark_row_failed(job, LetterDraft.status, RUNNING, code)
 
 
@@ -671,7 +671,7 @@ async def draft_letter(job: ClaimedJob, ctx: "WorkerContext") -> None:
     draft is marked ``failed`` with a short code first. A refused, uncited or unusable model
     answer marks it ``failed`` at once.
     """
-    await run_ai_job(job, lambda: _draft(job, ctx), _mark_failed)
+    await run_ai_job(job, lambda: _draft(job, ctx), mark_failed)
 
 
 async def _draft(job: ClaimedJob, ctx: "WorkerContext") -> None:
