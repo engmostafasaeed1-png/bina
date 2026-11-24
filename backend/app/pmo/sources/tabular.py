@@ -9,9 +9,10 @@ a zip is refused before it is opened when it has too many entries, would expand 
 ``MAX_XLSX_UNCOMPRESSED``, has duplicate member names or a part named by two content-type
 Overrides, holds any member not declared a worksheet by its one Override past
 ``MAX_XLSX_LOADED_PART`` (openpyxl loads shared strings and styles whole, and finds shared
-strings by content type, so part names are not trusted), or has a large member that deflates
-by more than
-``MAX_COMPRESSION_RATIO``.
+strings by content type, so part names are not trusted) unless the workbook also links it as a
+worksheet and nothing else, or has a large member that deflates by more than
+``MAX_COMPRESSION_RATIO``. A row wider than ``MAX_ROW_CELLS`` or a cell longer than
+``MAX_CELL_CHARS`` (Excel's limits) is refused as it streams, in CSV and XLSX alike.
 
 Every file problem is an ``ImportRefused``: ``no_header`` when no row looks like a header,
 ``not_tabular`` when the file cannot be read as a table.
@@ -19,6 +20,7 @@ Every file problem is an ``ImportRefused``: ``no_header`` when no row looks like
 
 import codecs
 import csv
+import posixpath
 import unicodedata
 import zipfile
 import zlib
@@ -45,6 +47,11 @@ from openpyxl.xml.constants import (
     ARC_STYLE,
     ARC_THEME,
     ARC_WORKBOOK,
+    REL_NS,
+    XLSM,
+    XLSX,
+    XLTM,
+    XLTX,
 )
 
 from app.pmo.runner import ImportRefused
@@ -76,6 +83,14 @@ WHOLE_LOADED_NAMES: Final = frozenset(
 )
 MAX_CONTENT_TYPES_BYTES: Final = 1024 * 1024
 MAX_XLSX_ENTRIES: Final = 10_000
+# openpyxl picks how to read a sheet from its workbook relationship type: a chartsheet link is
+# parsed whole, so only a worksheet link (plus a worksheet Override) earns the exemption.
+WORKBOOK_RELS_PART: Final = "xl/_rels/workbook.xml.rels"
+WORKSHEET_REL: Final = REL_NS + "/worksheet"
+WORKBOOK_TYPES: Final = frozenset({XLSX, XLSM, XLTX, XLTM})
+# Excel's own limits: a row or cell past them is not an export, and is refused as it streams.
+MAX_ROW_CELLS: Final = 16_384
+MAX_CELL_CHARS: Final = 32_767
 # A member this big that deflates by more than the ratio is a bomb, not a spreadsheet.
 RATIO_FLOOR_BYTES: Final = 16 * 1024**2
 MAX_COMPRESSION_RATIO: Final = 200
@@ -165,12 +180,25 @@ def _clean_headers(cells: list[CellValue]) -> list[tuple[int, str]]:
     return found
 
 
+def _within_excel_limits(
+    raw: Iterator[tuple[int, list[CellValue]]],
+) -> Iterator[tuple[int, list[CellValue]]]:
+    """Refuse a row wider than Excel allows, or a cell longer, as soon as the row is read."""
+    for number, cells in raw:
+        if len(cells) > MAX_ROW_CELLS or any(
+            isinstance(c, str) and len(c) > MAX_CELL_CHARS for c in cells
+        ):
+            raise ImportRefused("not_tabular")
+        yield number, cells
+
+
 def _build(
     raw: Iterator[tuple[int, list[CellValue]]],
     known_headers: set[str],
     warnings: list[str],
 ) -> TabularFile:
     known = {normalize_header(h) for h in known_headers}
+    raw = _within_excel_limits(raw)
     window = list(islice(raw, HEADER_SEARCH_ROWS))
     best: tuple[int, int] | None = None  # (matches, index in window)
     for index, (_, cells) in enumerate(window):
@@ -323,15 +351,10 @@ def _worksheet_parts(archive: zipfile.ZipFile) -> set[str]:
     than one Override (even by a case or slash variant): openpyxl takes the first Override of the
     type it wants, so a part declared twice can be loaded whole as shared strings. A member is
     exempt only under the name openpyxl reads (``PartName[1:]``, case-sensitive) and never when
-    openpyxl reads that name whole regardless of its type (styles, theme, workbook, rels).
+    openpyxl reads that name whole regardless of its type (styles, theme, workbook, rels), and
+    only when ``xl/_rels/workbook.xml.rels`` links it as a worksheet and as nothing else.
     """
-    try:
-        info = archive.getinfo(CONTENT_TYPES_PART)
-        if info.file_size > MAX_CONTENT_TYPES_BYTES:
-            raise ImportRefused("not_tabular")
-        root = parse_xml(archive.read(info))
-    except (KeyError, zipfile.BadZipFile, DefusedXmlException, ParseError, ValueError):
-        raise ImportRefused("not_tabular") from None
+    root = _read_small_xml(archive, CONTENT_TYPES_PART)
     seen: set[str] = set()
     found: set[str] = set()
     for element in root:
@@ -342,6 +365,8 @@ def _worksheet_parts(archive: zipfile.ZipFile) -> set[str]:
         if key in seen:
             raise ImportRefused("not_tabular")
         seen.add(key)
+        if element.get("ContentType") in WORKBOOK_TYPES and part_name != "/" + ARC_WORKBOOK:
+            raise ImportRefused("not_tabular")  # openpyxl would read the workbook elsewhere
         member = part_name[1:]
         if (
             element.get("ContentType") == WORKSHEET_TYPE
@@ -351,7 +376,41 @@ def _worksheet_parts(archive: zipfile.ZipFile) -> set[str]:
             and not member.casefold().endswith(".rels")
         ):
             found.add(member)
-    return found
+    return found & _worksheet_links(archive)
+
+
+def _read_small_xml(archive: zipfile.ZipFile, name: str) -> Any:
+    """Parse a small package part with defusedxml; an oversized or broken one is refused."""
+    try:
+        info = archive.getinfo(name)
+        if info.file_size > MAX_CONTENT_TYPES_BYTES:
+            raise ImportRefused("not_tabular")
+        return parse_xml(archive.read(info))
+    except (KeyError, zipfile.BadZipFile, DefusedXmlException, ParseError, ValueError):
+        raise ImportRefused("not_tabular") from None
+
+
+def _worksheet_links(archive: zipfile.ZipFile) -> set[str]:
+    """Members the workbook links only as worksheets, resolved as openpyxl resolves them.
+
+    A target linked by any other relationship type too (a chartsheet, a pivot cache) is left
+    out, since openpyxl may read it whole through that link. No workbook rels, no exemptions.
+    """
+    if WORKBOOK_RELS_PART not in archive.namelist():
+        return set()
+    root = _read_small_xml(archive, WORKBOOK_RELS_PART)
+    worksheet: set[str] = set()
+    other: set[str] = set()
+    for element in root:
+        if element.tag.rpartition("}")[2] != "Relationship":
+            continue
+        if element.get("TargetMode") == "External":
+            continue
+        target = element.get("Target") or ""
+        # openpyxl.packaging.relationship.get_dependents: relative to xl/, or absolute.
+        member = target[1:] if target.startswith("/") else posixpath.normpath("xl/" + target)
+        (worksheet if element.get("Type") == WORKSHEET_REL else other).add(member)
+    return worksheet - other
 
 
 def _check_zip(path: Path) -> None:

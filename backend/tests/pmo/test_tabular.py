@@ -546,3 +546,135 @@ def test_xlsx_duplicate_zip_member_names_are_refused(tmp_path: Path) -> None:
     with pytest.raises(ImportRefused) as refused:
         tabular._check_zip(path)  # the zip pre-check itself refuses, before openpyxl runs
     assert refused.value.code == "not_tabular"
+
+
+CHARTSHEET_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet"
+WORKBOOK_RELS = "xl/_rels/workbook.xml.rels"
+
+
+def _relinked(tmp_path: Path, rels_edit: bytes, extra_rel: bytes = b"") -> Path:
+    """A real workbook whose sheet1 is grown past a 100 kB cap and whose workbook rels change."""
+    rows: list[list[object]] = [["Document Number", "Amount"]]
+    rows += [[i, i] for i in range(10_000)]
+    source = write_xlsx(tmp_path / "base.xlsx", rows)
+    with zipfile.ZipFile(source) as archive:
+        rels = archive.read(WORKBOOK_RELS)
+        assert archive.getinfo("xl/worksheets/sheet1.xml").file_size > 100_000
+    worksheet_rel = b"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+    patched = rels.replace(worksheet_rel, rels_edit).replace(
+        b"</Relationships>", extra_rel + b"</Relationships>"
+    )
+    return rewrite_zip(source, tmp_path / "relinked.xlsx", {WORKBOOK_RELS: patched}, {})
+
+
+def test_xlsx_worksheet_linked_as_a_chartsheet_is_capped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """openpyxl reads a chartsheet-linked part whole, whatever its content type says."""
+    monkeypatch.setattr(tabular, "MAX_XLSX_LOADED_PART", 100_000)
+    path = _relinked(tmp_path, CHARTSHEET_REL.encode())
+    with pytest.raises(ImportRefused) as refused:
+        tabular._check_zip(path)
+    assert refused.value.code == "not_tabular"
+
+
+def test_xlsx_worksheet_also_linked_as_a_chartsheet_is_capped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tabular, "MAX_XLSX_LOADED_PART", 100_000)
+    extra = f'<Relationship Id="rX" Type="{CHARTSHEET_REL}" Target="worksheets/sheet1.xml"/>'
+    path = _relinked(
+        tmp_path,
+        b"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet",
+        extra.encode(),
+    )
+    with pytest.raises(ImportRefused) as refused:
+        tabular._check_zip(path)
+    assert refused.value.code == "not_tabular"
+
+
+def test_xlsx_worksheet_without_workbook_rels_is_capped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tabular, "MAX_XLSX_LOADED_PART", 100_000)
+    rows: list[list[object]] = [["Document Number", "Amount"]]
+    rows += [[i, i] for i in range(10_000)]
+    source = write_xlsx(tmp_path / "base.xlsx", rows)
+    path = tmp_path / "norels.xlsx"
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(path, "w") as dst:
+        for item in src.infolist():
+            if item.filename != WORKBOOK_RELS:
+                dst.writestr(item, src.read(item.filename))
+    with pytest.raises(ImportRefused) as refused:
+        tabular._check_zip(path)
+    assert refused.value.code == "not_tabular"
+
+
+def test_xlsx_workbook_part_elsewhere_is_refused(tmp_path: Path) -> None:
+    """openpyxl finds the workbook by content type; only xl/workbook.xml is accepted."""
+    source = write_xlsx(tmp_path / "base.xlsx", [["Document Number", "Amount"], ["D1", 1]])
+    with zipfile.ZipFile(source) as archive:
+        content_types = archive.read("[Content_Types].xml")
+    patched = content_types.replace(b'PartName="/xl/workbook.xml"', b'PartName="/xl/other.xml"')
+    assert patched != content_types, "fixture assumption"
+    path = rewrite_zip(
+        source, tmp_path / "wb.xlsx", {"[Content_Types].xml": patched}, {"xl/other.xml": b"<x/>"}
+    )
+    with pytest.raises(ImportRefused) as refused:
+        tabular._check_zip(path)
+    assert refused.value.code == "not_tabular"
+
+
+def test_xlsx_row_wider_than_excel_is_refused(tmp_path: Path) -> None:
+    rows: list[list[object]] = [["Document Number", "Amount"], ["D1", 1]]
+    path = write_xlsx(tmp_path / "wide.xlsx", rows)
+    with zipfile.ZipFile(path) as archive:
+        sheet = archive.read("xl/worksheets/sheet1.xml")
+    # A cell in column XFE (16,385) makes openpyxl pad the row past Excel's 16,384 columns.
+    wide = sheet.replace(b"</row></sheetData>", b'<c r="XFE3" t="n"><v>1</v></c></row></sheetData>')
+    assert wide != sheet, "fixture assumption"
+    wide_path = rewrite_zip(path, tmp_path / "wider.xlsx", {"xl/worksheets/sheet1.xml": wide}, {})
+    with pytest.raises(ImportRefused) as refused:
+        with open_tabular(wide_path, "xlsx", known_headers=KNOWN) as tab:
+            list(tab.rows)
+    assert refused.value.code == "not_tabular"
+
+
+def test_row_at_excel_width_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "edge.csv"
+    header = ["Document Number", "Amount"] + [f"c{i}" for i in range(16_382)]
+    path.write_text(",".join(header) + "\n" + ",".join(["D1", "1"] + ["x"] * 16_382) + "\n")
+    with open_tabular(path, "csv", known_headers=KNOWN) as tab:
+        assert len(list(tab.rows)) == 1
+
+
+def test_csv_row_wider_than_excel_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "wide.csv"
+    path.write_text("Document Number,Amount\nD1,1" + ",x" * 16_383 + "\n")
+    with pytest.raises(ImportRefused) as refused:
+        with open_tabular(path, "csv", known_headers=KNOWN) as tab:
+            list(tab.rows)
+    assert refused.value.code == "not_tabular"
+
+
+@pytest.mark.parametrize(("length", "refused"), [(32_767, False), (32_768, True)])
+def test_cell_longer_than_excel_allows_is_refused(
+    tmp_path: Path, length: int, refused: bool
+) -> None:
+    # openpyxl truncates text to 32,767 on write, so the long value goes into the sheet XML.
+    path = write_xlsx(tmp_path / "long.xlsx", [["Document Number", "Amount"], ["PLACEHOLDER", 1]])
+    with zipfile.ZipFile(path) as archive:
+        sheet = archive.read("xl/worksheets/sheet1.xml")
+    patched = sheet.replace(b"PLACEHOLDER", b"D" * length)
+    assert patched != sheet, "fixture assumption"
+    long_path = rewrite_zip(
+        path, tmp_path / "longer.xlsx", {"xl/worksheets/sheet1.xml": patched}, {}
+    )
+    if not refused:
+        with open_tabular(long_path, "xlsx", known_headers=KNOWN) as tab:
+            assert len(str(next(iter(tab.rows))[1]["Document Number"])) == length
+        return
+    with pytest.raises(ImportRefused) as error:
+        with open_tabular(long_path, "xlsx", known_headers=KNOWN) as tab:
+            list(tab.rows)
+    assert error.value.code == "not_tabular"
