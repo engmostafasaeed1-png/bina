@@ -82,7 +82,7 @@ async def lic_tenants(
     """Two fresh tenant ids; their licence rows are removed afterwards (before the base cleanup)."""
     yield tenants
     async with owner_engine.begin() as conn:
-        for table in ("licence_seats", "licences", "licence_clock"):
+        for table in ("licence_notices", "licence_seats", "licences", "licence_clock"):
             await conn.execute(
                 text(f"delete from {table} where tenant_id = any(:ids)"), {"ids": tenants}
             )

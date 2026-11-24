@@ -51,3 +51,17 @@ class LicenceSeat(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     assigned_by: Mapped[str] = mapped_column(Text)
+
+
+class LicenceNotice(Base):
+    """An expiry warning of one licence: claimed (``sending``), ``sent`` or ``skipped``."""
+
+    __tablename__ = "licence_notices"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID]
+    licence_row_id: Mapped[uuid.UUID]
+    step: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

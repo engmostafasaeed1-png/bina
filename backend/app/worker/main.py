@@ -10,6 +10,7 @@ from app.db import check_runtime_role, get_engine
 from app.directory import KeycloakDirectory
 from app.documents.storage import ObjectStore
 from app.licensing import jobs as licence_jobs
+from app.licensing.warnings import send_licence_warnings
 from app.mail import SmtpMailer
 from app.notices.reminders import send_due_reminders
 from app.worker.handlers import HANDLERS, ON_SKIP, WorkerContext
@@ -50,7 +51,8 @@ async def run_worker(
     once: bool = False,
     stop: asyncio.Event | None = None,
 ) -> None:
-    """Claim and run one job per loop, then send due reminders; sleep when the queue is empty.
+    """Claim and run one job per loop, then send due reminders and licence warnings; sleep when
+    the queue is empty.
 
     Claiming and ``complete``/``fail`` are each their own short transaction; none is held open
     while the handler runs.
@@ -84,6 +86,15 @@ async def run_worker(
             idle = True
             logger.warning(
                 "Sending due reminders failed with %s; retrying in %s s",
+                type(exc).__name__,
+                poll_seconds,
+            )
+        try:
+            await send_licence_warnings(ctx)
+        except Exception as exc:
+            idle = True
+            logger.warning(
+                "Sending licence warnings failed with %s; retrying in %s s",
                 type(exc).__name__,
                 poll_seconds,
             )
