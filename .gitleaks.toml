@@ -8,3 +8,10 @@ id = "anthropic-api-key"
 description = "Anthropic API key"
 regex = '''sk-ant-[a-z0-9]{2,10}-[A-Za-z0-9_\-]{20,}'''
 keywords = ["sk-ant-"]
+
+# Checklist entries have `key:` identifiers such as f17_unforeseeable_conditions;
+# the generic-api-key rule mistakes them for secrets. Only that rule, only those files.
+[[allowlists]]
+description = "notice checklist clause keys"
+targetRules = ["generic-api-key"]
+paths = ['''^backend/app/notices/checklists/[^/]+\.ya?ml$''']

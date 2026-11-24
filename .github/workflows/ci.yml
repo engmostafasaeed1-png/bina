@@ -96,7 +96,11 @@ jobs:
       CI: "true"
     steps:
       - uses: actions/checkout@v4
+      # The e2e run leaves cache entries uv's post-job prune can't remove (exit 2
+      # after all tests passed); skipping the prune only skips a cache trim.
       - uses: astral-sh/setup-uv@v5
+        with:
+          prune-cache: false
       - run: uv python install 3.12
       - uses: pnpm/action-setup@v4
         with:
