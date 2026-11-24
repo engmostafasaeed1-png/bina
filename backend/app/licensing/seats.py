@@ -217,7 +217,7 @@ _MODULES_TO_POOLED = sql(
     insert into licence_seats (tenant_id, user_id, seat_key, assigned_at, assigned_by)
     select distinct on (user_id) tenant_id, user_id, 'pooled', assigned_at, assigned_by
     from licence_seats
-    where tenant_id = :tenant and seat_key = any(cast(:modules as text[]))
+    where tenant_id = :tenant and seat_key <> 'pooled'
     order by user_id, assigned_at
     on conflict do nothing
     """
@@ -228,8 +228,9 @@ async def activate(session: AsyncSession, ent: Entitlements) -> None:
     """First time a licence is current: convert seats if the seat mode changed, then mark it.
 
     Locks the licence row, so concurrent first loads convert once. Nobody loses access: a pooled
-    holder gets a seat in every licensed module, and a holder of any seat in a licensed module
-    gets a pooled seat. Seats for modules the new licence does not name are left as they are.
+    holder gets a seat in every licensed module, and every holder of any module seat (a holder
+    only in dropped modules included; over-limit then shows as ``over_by``) gets a pooled seat.
+    Module rows for modules the new licence does not name stay, inert.
     """
     current = ent.current
     if current is None:

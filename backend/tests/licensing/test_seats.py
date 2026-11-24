@@ -222,7 +222,7 @@ async def test_switch_per_module_to_pooled_one_seat_each(lic_tenants: list[uuid.
     assert await holds(tenant, "u3", "pmo")
 
 
-async def test_switch_keeps_inert_seats_for_modules_missing_from_the_new_licence(
+async def test_switch_to_pooled_covers_a_holder_whose_only_seat_is_in_a_dropped_module(
     lic_tenants: list[uuid.UUID],
 ) -> None:
     tenant = lic_tenants[0]
@@ -233,8 +233,8 @@ async def test_switch_keeps_inert_seats_for_modules_missing_from_the_new_licence
     await accept(tenant, **{**POOLED, **RENEWAL, "modules": ["notices_claims"]})
     await ent_of(tenant)
 
-    assert set(await rows(tenant)) == {("u2", "pooled"), ("u3", "pmo")}  # u3's seat stays, unused
-    assert not await holds(tenant, "u3", "notices_claims")
+    assert set(await rows(tenant)) == {("u2", "pooled"), ("u3", "pooled"), ("u3", "pmo")}
+    assert await holds(tenant, "u3", "notices_claims")  # u3 keeps access; the pmo row is inert
 
 
 async def test_dropped_module_seats_kept_and_return_when_relicensed(
