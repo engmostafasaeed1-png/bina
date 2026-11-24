@@ -284,3 +284,86 @@ def test_xlsx_read_only_streaming_memory(tmp_path: Path) -> None:
         tracemalloc.stop()
     assert count == rows
     assert peak < 60 * 1024 * 1024
+
+
+def test_xlsx_shared_strings_part_over_the_cap_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """openpyxl loads sharedStrings.xml whole; a small zip must not declare a huge one."""
+    monkeypatch.setattr(tabular, "MAX_XLSX_LOADED_PART", 100_000)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/workbook.xml", b"<workbook/>")
+        archive.writestr("xl/sharedStrings.xml", b"<si><t>a</t></si>" * 20_000)  # 340 KB
+    path = tmp_path / "ss.xlsx"
+    path.write_bytes(buffer.getvalue())
+    assert path.stat().st_size < 10_000  # tiny on disk, huge in memory
+    with pytest.raises(ImportRefused) as refused, open_tabular(path, "xlsx", known_headers=KNOWN):
+        pass
+    assert refused.value.code == "not_tabular"
+
+
+def test_xlsx_member_with_an_absurd_compression_ratio_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tabular, "RATIO_FLOOR_BYTES", 100_000)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/workbook.xml", b"<workbook/>")
+        archive.writestr("xl/worksheets/sheet1.xml", b"a" * 5_000_000)
+    path = tmp_path / "ratio.xlsx"
+    path.write_bytes(buffer.getvalue())
+    with pytest.raises(ImportRefused) as refused, open_tabular(path, "xlsx", known_headers=KNOWN):
+        pass
+    assert refused.value.code == "not_tabular"
+
+
+def test_xlsx_with_too_many_entries_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tabular, "MAX_XLSX_ENTRIES", 5)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("xl/workbook.xml", b"<workbook/>")
+        for i in range(10):
+            archive.writestr(f"xl/junk{i}.xml", b"")
+    path = tmp_path / "many.xlsx"
+    path.write_bytes(buffer.getvalue())
+    with pytest.raises(ImportRefused) as refused, open_tabular(path, "xlsx", known_headers=KNOWN):
+        pass
+    assert refused.value.code == "not_tabular"
+
+
+def test_csv_row_numbers_are_file_line_numbers_across_multiline_cells(tmp_path: Path) -> None:
+    path = tmp_path / "ml.csv"
+    path.write_text(
+        'Title\nDocument Number,Amount,Description\n4500,1,"first line\nsecond line"\n'
+        "4501,2,x\n\n4502,3,y\n",
+        encoding="utf-8",
+    )
+    with open_tabular(path, "csv", known_headers=KNOWN) as tab:
+        assert tab.header_row == 2
+        numbers = [n for n, _ in tab.rows]
+    assert numbers == [3, 5, 7]  # the multi-line record starts on line 3; blank line 6
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-16-be"])
+def test_utf16_csv_is_detected_and_decoded(tmp_path: Path, encoding: str) -> None:
+    text = "Document Number\tAmount\tDescription\n4500\t1.5\tمشروع\n4501\t2\tx\n"
+    path = tmp_path / "u16.csv"
+    path.write_bytes(text.encode(encoding))  # "utf-16" writes a BOM, the others none
+    with open_tabular(path, "csv", known_headers=KNOWN) as tab:
+        assert tab.headers == ["Document Number", "Amount", "Description"]
+        assert tab.warnings == []
+        rows = [r for _, r in tab.rows]
+    assert rows[0] == {"Document Number": "4500", "Amount": "1.5", "Description": "مشروع"}
+    assert len(rows) == 2
+
+
+def test_detect_utf16() -> None:
+    assert tabular.detect_utf16(b"\xff\xfeA\x00") == "utf-16"
+    assert tabular.detect_utf16("a,b,c\n1,2,3\n".encode("utf-16-le")) == "utf-16-le"
+    assert tabular.detect_utf16("a,b,c\n1,2,3\n".encode("utf-16-be")) == "utf-16-be"
+    assert tabular.detect_utf16(b"plain,ascii,text\n1,2,3\n") is None
+    assert tabular.detect_utf16(b"a,b\x00\x01\x02") is None  # binary, not UTF-16
+    assert tabular.detect_utf16("مشروع".encode("cp1256") * 20) is None

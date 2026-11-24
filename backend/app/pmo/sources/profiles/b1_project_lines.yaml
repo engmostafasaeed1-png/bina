@@ -21,4 +21,16 @@ fields:
   amount_txn: {header: ["Amount (FC)", "Line Total (FC)", "TotalFrgn"], type: amount}
   txn_currency: {header: ["Currency", "Document Currency"]}
 value_maps:
-  doc_type: {OPCH: supplier_invoice, OINV: customer_invoice, ORCT: receipt, OJDT: actual_cost}
+  # Table names, and the SAP B1 object type numbers that a query on ObjType returns:
+  # 13 A/R invoice, 18 A/P invoice, 24 incoming payment, 30 journal entry. Orders (17, 22),
+  # goods receipts (20) and credit memos (14, 19) are not actual cost and stay unmapped.
+  # DRAFT: confirm the numbers with a real query export.
+  doc_type:
+    OPCH: supplier_invoice
+    OINV: customer_invoice
+    ORCT: receipt
+    OJDT: actual_cost
+    "18": supplier_invoice
+    "13": customer_invoice
+    "24": receipt
+    "30": actual_cost

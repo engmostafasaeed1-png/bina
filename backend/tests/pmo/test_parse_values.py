@@ -73,7 +73,9 @@ def test_parse_date_serial_1900_system() -> None:
     assert parse_date(Decimal("1"), []) == date(1899, 12, 31)
 
 
-@pytest.mark.parametrize("raw", ["31.02.2027", "tomorrow", Decimal("-3"), Decimal("99999999")])
+@pytest.mark.parametrize(
+    "raw", ["2027", "1", "31.02.2027", "tomorrow", Decimal("-3"), Decimal("99999999")]
+)
 def test_parse_date_garbage_raises(raw: object) -> None:
     with pytest.raises(ValueError):
         parse_date(raw, ["%d.%m.%Y"])  # type: ignore[arg-type]

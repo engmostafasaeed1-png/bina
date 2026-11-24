@@ -8,7 +8,7 @@ line_identity: {mode: key, parts: [line_id]}
 decimal: "."
 date_formats: ["%Y-%m-%d", "%d-%b-%Y", "%m/%d/%Y", "%d/%m/%Y"]
 fields:
-  line_id: {header: ["Invoice Line ID", "Invoice Line Id"]}
+  line_id: {header: ["Invoice Line ID", "Invoice Line Id"], required: true}
   erp_project: {header: ["Project Number", "Project"]}
   cost_element: {header: ["Task Number", "Task", "Contract Line"], required: true}
   cost_element_name: {header: ["Task Name", "Contract Line Name"]}

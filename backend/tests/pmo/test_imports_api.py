@@ -557,6 +557,9 @@ async def test_store_upload_race_on_unique_index_is_already_imported(
         (b"a\tb\n", "a.tsv", "csv"),
         (b"a b\n", "a.txt", "csv"),
         (b"a,b\x00\x01", "a.csv", None),
+        ("a,b\n1,2\n".encode("utf-16"), "a.csv", "csv"),  # UTF-16 "Unicode Text" is text
+        ("a,b\n1,2\n".encode("utf-16-le"), "a.csv", "csv"),
+        ("a,b\n1,2\n".encode("utf-16-be"), "a.txt", "csv"),
         (b"a,b\n", "a.docx", None),
     ],
 )

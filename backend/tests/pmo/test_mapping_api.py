@@ -46,6 +46,7 @@ class TableImporter:
 @pytest.fixture(autouse=True)
 def table_importer(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setitem(IMPORTERS, "erp", TableImporter())
+    monkeypatch.setitem(IMPORTERS, "aconex", TableImporter())
     yield
 
 
@@ -315,3 +316,43 @@ async def test_saved_mapping_stays_per_profile(
     }
     assert key == ["tenant_id", "profile_key"]
     assert tuple(rls) == (True, True)
+
+
+async def test_value_map_targets_outside_the_enum_are_refused(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    tok = token(tenant, CM)
+    path = csv_file(tmp_path, "a.csv", "Mail No,Mail Type", "ABC-1,Pigeon Post")
+    response = await upload(
+        client, tok, project, "aconex", path, profile_key="aconex_mail_register"
+    )
+    assert response.status_code == 202, response.text
+    import_id = str(response.json()["import_id"])
+    await drain_jobs(worker_ctx)
+    body = await get_import(client, tok, import_id)
+    assert body["status"] == "needs_mapping"
+    url = f"/pmo/imports/{import_id}/mapping"
+    headers = {"Authorization": f"Bearer {tok}"}
+    mapping = body["mapping_proposal"]["mapping"]
+
+    banana = await client.put(
+        url,
+        headers=headers,
+        json={"mapping": mapping, "value_maps": {"mail_type": {"Pigeon Post": "banana"}}},
+    )
+    assert banana.status_code == 422
+    assert banana.json()["code"] == "invalid_mapping"
+    assert "banana" in banana.json()["detail"]
+    assert (await get_import(client, tok, import_id))["status"] == "needs_mapping"
+
+    ok = await client.put(
+        url,
+        headers=headers,
+        json={"mapping": mapping, "value_maps": {"mail_type": {"Pigeon Post": "letter"}}},
+    )
+    assert ok.status_code == 200, ok.text

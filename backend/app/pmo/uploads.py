@@ -23,6 +23,7 @@ from app.documents.storage import ObjectStore
 from app.pmo.models import RUNNING, FileRole, PmoImport, PmoImportFile, SourceKind
 from app.pmo.reasons import PmoError
 from app.pmo.runner import fail_import
+from app.pmo.sources.tabular import detect_utf16
 from app.worker.ai_jobs import latest_job_failed
 
 IMPORT_MAX_BYTES = 512 * 1024 * 1024
@@ -72,7 +73,9 @@ def sniff(
     if name.endswith(".xml"):
         return "xml" if body.lstrip().startswith(b"<") else None
     if name.endswith(_TEXT_EXTENSIONS):
-        return "csv" if b"\x00" not in path_head else None
+        # UTF-16 text (Excel "Unicode Text") is full of NUL bytes and is read as such.
+        text = b"\x00" not in path_head or detect_utf16(path_head) is not None
+        return "csv" if text else None
     return None
 
 

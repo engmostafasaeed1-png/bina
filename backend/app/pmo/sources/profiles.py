@@ -116,6 +116,25 @@ _AMOUNT_FIELDS: Final = frozenset({"amount_project", "amount_txn", "amount", "ap
 _DATE_FIELDS: Final = frozenset(
     {"posting_date", "sent_at", "response_required_by", "created_on", "due_on"}
 )
+# The values an enum field may take. A profile's own maps and a tenant's value maps must land in
+# these sets: downstream code (and database constraints) know no other values.
+ENUM_VALUES: Final[dict[str, frozenset[str]]] = {
+    "mail_type": frozenset(
+        {
+            "letter",
+            "instruction",
+            "site_instruction",
+            "rfi",
+            "rfi_response",
+            "notice",
+            "transmittal",
+            "submittal",
+            "minutes",
+            "other",
+        }
+    ),
+    "doc_type": frozenset({"actual_cost", "supplier_invoice", "customer_invoice", "receipt"}),
+}
 # The only field whose unknown value skips the row instead of becoming ``other``.
 _SKIPPABLE_ENUMS: Final = frozenset({"doc_type"})
 
@@ -201,6 +220,9 @@ class Profile(BaseModel):
                 raise ValueError(f"value_maps: {name} is not a canonical field of the profile")
             if not mapping or not all(k.strip() and v.strip() for k, v in mapping.items()):
                 raise ValueError(f"value_maps: {name} has an empty value")
+            allowed = ENUM_VALUES.get(name)
+            if allowed is None or not set(mapping.values()) <= allowed:
+                raise ValueError(f"value_maps: {name} maps to a value that is not allowed")
         for name, spec in self.fields.items():
             if spec.on_unknown == "skip" and name not in _SKIPPABLE_ENUMS:
                 raise ValueError(f"{name}: only doc_type can skip an unknown value")
@@ -251,6 +273,15 @@ def _check_identity(profile: Profile) -> None:
     needs_parts = identity.mode in ("key", "key_or_period")
     if needs_parts != bool(identity.parts):
         raise ValueError(f"line_identity mode {identity.mode} and its parts do not fit")
+    if identity.mode == "key_or_period" and len(identity.parts) != 1:
+        raise ValueError("key_or_period takes exactly one identity part")
+    if identity.mode == "key":
+        # A line_id must not depend on which optional columns a tenant mapped, so every part of
+        # a key is required: a row without one is skipped, never given a different id.
+        for part in identity.parts:
+            declared = profile.fields.get(part)
+            if declared is not None and not declared.required:
+                raise ValueError(f"line_identity part {part} must be required")
 
 
 def parse_profile(text: str) -> Profile:

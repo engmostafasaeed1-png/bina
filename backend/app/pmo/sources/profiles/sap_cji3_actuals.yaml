@@ -10,7 +10,7 @@ date_formats: ["%d.%m.%Y", "%Y-%m-%d"]
 fields:
   document_number: {header: ["Document Number", "DocumentNo", "Ref. document number"], required: true}
   posting_row: {header: ["Posting Row", "Posting row", "Item", "Line Item"], required: true}
-  fiscal_year: {header: ["Fiscal Year", "Year"]}
+  fiscal_year: {header: ["Fiscal Year", "Year"], required: true}
   erp_project: {header: ["Project Definition", "Project"]}
   cost_element: {header: ["WBS Element", "Object"], required: true}
   cost_element_name: {header: ["Cost Elem. Descr.", "Cost Element Descr.", "Cost Element Name"]}

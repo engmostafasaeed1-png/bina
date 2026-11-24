@@ -15,6 +15,7 @@ from app.pmo.sources.mapping import (
     propose,
 )
 from app.pmo.sources.profiles import (
+    ENUM_VALUES,
     RECORD_FIELDS,
     Profile,
     get_profile,
@@ -93,6 +94,10 @@ def test_builtin_contents_follow_the_brief() -> None:
         "OINV": "customer_invoice",
         "ORCT": "receipt",
         "OJDT": "actual_cost",
+        "18": "supplier_invoice",  # numeric Object Type codes
+        "13": "customer_invoice",
+        "24": "receipt",
+        "30": "actual_cost",
     }
     assert p("generic_lines").record == "any_line"  # type: ignore[union-attr]
     assert p("generic_lines").line_identity.mode == "key_or_period"  # type: ignore[union-attr]
@@ -114,6 +119,7 @@ def test_builtin_contents_follow_the_brief() -> None:
         "other",
     }
     assert aconex.line_identity is None
+    assert all(set(m.values()) <= ENUM_VALUES[f] for f, m in aconex.value_maps.items())
     unifier = p("unifier_bp")
     assert unifier is not None and unifier.record == "unifier_record"
     assert "status" not in unifier.value_maps  # Unifier statuses are free text
@@ -282,7 +288,7 @@ def test_map_row_reads_sap_text_formats_and_builds_line_id() -> None:
     assert report.to_json()["counts"]["skipped"] == 0
 
 
-def test_map_row_optional_identity_part_may_be_blank() -> None:
+def test_blank_identity_part_skips_the_row_instead_of_changing_the_id() -> None:
     profile = get_profile("sap_cji3_actuals")
     assert profile is not None
     row: dict[str, Any] = {
@@ -292,10 +298,66 @@ def test_map_row_optional_identity_part_may_be_blank() -> None:
         "WBS Element": "P1",
         "Posting Date": "03.02.2027",
     }
-    out = map_row(
-        profile, cji3_mapping(), merged_value_maps(profile, None), row, ReportBuilder(), 2
+    report = ReportBuilder()
+    assert map_row(profile, cji3_mapping(), {}, row, report, 2) is None
+    assert report.to_json()["skipped_rows"] == [
+        {"row": 2, "code": "missing_required", "detail": "fiscal_year"}
+    ]
+
+
+def test_line_id_does_not_depend_on_which_columns_are_mapped() -> None:
+    """Every identity part of a key is required, so the same line has one id or is skipped."""
+    for key in ("sap_cji3_actuals", "fusion_actuals", "fusion_billing"):
+        profile = get_profile(key)
+        assert profile is not None and profile.line_identity is not None
+        assert profile.line_identity.mode == "key"
+        assert all(profile.fields[p].required for p in profile.line_identity.parts)
+    profile = get_profile("sap_cji3_actuals")
+    assert profile is not None
+    without_year = propose(
+        profile, ["Document Number", "Posting Row", "WBS Element", "Posting Date"], None
     )
-    assert out is not None and out["line_id"] == "4500|1"
+    assert "fiscal_year" in without_year.missing_required  # asked for, never silently dropped
+
+
+def test_key_mode_with_an_optional_part_is_rejected() -> None:
+    raw = base()
+    raw["record"] = "any_line"
+    raw["line_identity"] = {"mode": "key", "parts": ["document_number"]}
+    raw["fields"] = {
+        "cost_element": {"header": ["WBS"], "required": True},
+        "posting_date": {"header": ["Date"], "required": True},
+        "document_number": {"header": ["Doc"]},
+    }
+    with pytest.raises(ValidationError, match="document_number"):
+        Profile.model_validate(raw)
+    raw["line_identity"] = {"mode": "key_or_period", "parts": ["document_number", "cost_element"]}
+    with pytest.raises(ValidationError, match="exactly one"):
+        Profile.model_validate(raw)
+
+
+def test_line_id_parts_keep_their_slots_and_escape_the_separator() -> None:
+    raw = base()
+    raw["record"] = "any_line"
+    raw["line_identity"] = {"mode": "key", "parts": ["part_a", "part_b"]}
+    raw["fields"] = {
+        "cost_element": {"header": ["WBS"], "required": True},
+        "posting_date": {"header": ["Date"], "required": True},
+        "part_a": {"header": ["A"], "required": True},
+        "part_b": {"header": ["B"], "required": True},
+    }
+    profile = Profile.model_validate(raw)
+    mapping = propose(profile, ["WBS", "Date", "A", "B"], None).mapping
+
+    def line_id(a: str, b: str) -> str:
+        row: dict[str, Any] = {"WBS": "x", "Date": "2027-02-03", "A": a, "B": b}
+        out = map_row(profile, mapping, {}, row, ReportBuilder(), 2)
+        assert out is not None
+        return str(out["line_id"])
+
+    assert line_id("a|b", "c") != line_id("a", "b|c")
+    assert line_id("a", "b") == "a|b"
+    assert line_id("a" + chr(92), "b") != line_id("a", chr(92) + "b")
 
 
 @pytest.mark.parametrize(
@@ -426,7 +488,7 @@ def test_generic_lines_key_or_period() -> None:
     assert without is not None and without["line_id"] is None  # the loader treats it as period
 
 
-def test_key_mode_without_an_identity_skips_no_line_id() -> None:
+def test_key_mode_without_an_identity_is_skipped_with_a_reason() -> None:
     profile = get_profile("fusion_actuals")
     assert profile is not None
     headers = [f.header[0] for f in profile.fields.values() if f.header]
@@ -436,4 +498,42 @@ def test_key_mode_without_an_identity_skips_no_line_id() -> None:
     row[str(mapping["posting_date"])] = "2027-02-03"
     report = ReportBuilder()
     assert map_row(profile, mapping, {}, row, report, 8) is None
-    assert report.to_json()["skipped_rows"][0]["code"] == "no_line_id"
+    assert report.to_json()["skipped_rows"][0]["code"] == "missing_required"  # line_id is required
+
+
+def test_profile_value_map_target_outside_the_enum_is_rejected() -> None:
+    raw = base()
+    raw["record"] = "aconex_mail"
+    raw["line_identity"] = None
+    raw["fields"] = {
+        "mail_number": {"header": ["No"], "required": True},
+        "mail_type": {"header": ["Type"]},
+    }
+    raw["value_maps"] = {"mail_type": {"Letter": "letter"}}
+    Profile.model_validate(raw)
+    raw["value_maps"] = {"mail_type": {"Letter": "banana"}}
+    with pytest.raises(ValidationError, match="not allowed"):
+        Profile.model_validate(raw)
+
+
+def test_b1_numeric_object_type_codes_map_and_unlisted_ones_skip() -> None:
+    profile = get_profile("b1_project_lines")
+    assert profile is not None
+    headers = [h for f in profile.fields.values() for h in f.header[:1]]
+    mapping = propose(profile, headers, None).mapping
+    maps = merged_value_maps(profile, None)
+    report = ReportBuilder()
+
+    def row(code: object) -> dict[str, Any]:
+        out: dict[str, Any] = {h: None for h in headers}
+        out[str(mapping["project_code"])] = "P"
+        out[str(mapping["posting_date"])] = date(2027, 2, 3)
+        out[str(mapping["doc_type"])] = code
+        return out
+
+    got = map_row(profile, mapping, maps, row(Decimal("18")), report, 2)
+    assert got is not None and got["doc_type"] == "supplier_invoice"
+    got = map_row(profile, mapping, maps, row("30"), report, 3)
+    assert got is not None and got["doc_type"] == "actual_cost"
+    assert map_row(profile, mapping, maps, row(Decimal("22")), report, 4) is None  # a PO
+    assert report.to_json()["skipped_rows"][0]["code"] == "unmapped_doc_type"

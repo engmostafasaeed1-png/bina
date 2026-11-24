@@ -36,6 +36,7 @@ _ARABIC_THOUSANDS: Final = "٬"
 _MINUS: Final = {ord("−"): "-", ord("–"): "-", ord("‏"): None, ord("‎"): None}
 _SPACES: Final = {ord(c): None for c in "     "}
 _EXCEL_EPOCH: Final = date(1899, 12, 30)  # serial 1 is 1900-01-01 once the 1900 leap bug is paid
+MIN_TEXT_SERIAL: Final = 20_000  # 1954; below it a number in text is no date
 _MAX_SERIAL: Final = 2_958_465  # 9999-12-31
 
 
@@ -119,7 +120,9 @@ def parse_date(raw: CellValue, formats: list[str]) -> date | None:
             except ValueError:
                 continue
     if re.fullmatch(r"\d{1,7}(\.\d+)?", text):  # an Excel serial exported as text
-        return _from_serial(Decimal(text))
+        serial = Decimal(text)
+        if serial >= MIN_TEXT_SERIAL:  # a bare year such as 2027 is not a date
+            return _from_serial(serial)
     raise ValueError("date is not in a known format")
 
 
@@ -155,6 +158,10 @@ def cell_text(value: object) -> str:
     if isinstance(value, date):
         return value.isoformat()
     return str(value).strip()
+
+
+def _escaped(part: str) -> str:
+    return part.replace("\\", "\\\\").replace("|", "\\|")
 
 
 def missing_required(profile: Profile, mapping: dict[str, str | None]) -> list[str]:
@@ -214,10 +221,6 @@ def merged_value_maps(profile: Profile, saved: SavedMapping | None) -> dict[str,
         for source, target in combined.items():
             lookup[normalize_header(source)] = target
         merged[name] = lookup
-    if saved:
-        for name, theirs in saved.value_maps.items():
-            if name not in merged:
-                merged[name] = {normalize_header(k): v for k, v in theirs.items()} | theirs
     return merged
 
 
@@ -273,14 +276,13 @@ def map_row(
 
     identity = profile.line_identity
     if identity is not None and identity.mode in ("key", "key_or_period"):
-        key = "|".join(t for p in identity.parts if (t := cell_text(values.get(p))))
-        if key:
-            values["line_id"] = key
-        elif identity.mode == "key":
+        # Every slot keeps its position and "|" inside a part is escaped, so two different
+        # lines never share an id. Key parts are required, so none is blank in key mode.
+        key = "|".join(_escaped(cell_text(values.get(p))) for p in identity.parts)
+        if identity.mode == "key" and not key.replace("|", ""):
             report.skip(row_number, "no_line_id")
             return None
-        else:
-            values["line_id"] = None
+        values["line_id"] = key or None
 
     canonical = RECORD_FIELDS[profile.record]
     return {name: value for name, value in values.items() if name in canonical}

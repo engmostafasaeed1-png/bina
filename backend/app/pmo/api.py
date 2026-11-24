@@ -39,7 +39,7 @@ from app.pmo.models import RUNNING, PmoImport, PmoImportFile, PmoMapping, Source
 from app.pmo.reasons import MESSAGES, PmoError
 from app.pmo.settings import ensure_project, settings_router
 from app.pmo.sources.mapping import missing_required
-from app.pmo.sources.profiles import FieldType, Profile, get_profile, load_profiles
+from app.pmo.sources.profiles import ENUM_VALUES, FieldType, Profile, get_profile, load_profiles
 from app.pmo.sources.tabular import normalize_header
 from app.roles import CAN_READ, CAN_UPLOAD, ForbiddenError, forbidden_handler, require_roles
 from app.worker.ai_jobs import shown_status
@@ -402,9 +402,15 @@ def _checked_mapping(
     mappable = profile.mappable()
     unknown = sorted(set(body.mapping) - set(mappable))
     bad_maps = sorted(set(body.value_maps) - set(profile.value_maps))
+    off_list = sorted(
+        f"{name}={target}"
+        for name, maps in body.value_maps.items()
+        for target in set(maps.values())
+        if target not in ENUM_VALUES.get(name, frozenset())
+    )
     too_many = sum(len(m) for m in body.value_maps.values()) > MAX_VALUE_MAP_ENTRIES
-    if unknown or bad_maps or too_many:
-        names = ", ".join(unknown + bad_maps)
+    if unknown or bad_maps or off_list or too_many:
+        names = ", ".join(unknown + bad_maps + off_list)
         raise PmoError(422, "invalid_mapping", f"{MESSAGES['invalid_mapping']} ({names})")
     actual: dict[str, str] = {}
     for header in headers:

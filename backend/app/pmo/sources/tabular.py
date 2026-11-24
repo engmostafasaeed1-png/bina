@@ -5,7 +5,10 @@ on a text stream, XLSX through ``openpyxl`` in read-only mode (the shared-string
 thing it keeps whole). An XLSX is read for its cell values only: formulas are not evaluated
 (``data_only``), external links and macros are not loaded or run (``keep_links=False``,
 ``keep_vba=False``), the XML is parsed with ``defusedxml`` (entity declarations are refused), and
-a zip that would expand past ``MAX_XLSX_UNCOMPRESSED`` is refused before it is opened.
+a zip is refused before it is opened when it has too many entries, would expand past
+``MAX_XLSX_UNCOMPRESSED``, holds a shared-strings or styles part past ``MAX_XLSX_LOADED_PART``
+(openpyxl loads those whole), or has a large member that deflates by more than
+``MAX_COMPRESSION_RATIO``.
 
 Every file problem is an ``ImportRefused``: ``no_header`` when no row looks like a header,
 ``not_tabular`` when the file cannot be read as a table.
@@ -40,6 +43,13 @@ HEADER_SEARCH_ROWS: Final = 20
 SNIFF_BYTES: Final = 64 * 1024
 DELIMITERS: Final = (",", ";", "\t", "|")
 MAX_XLSX_UNCOMPRESSED: Final = 4 * 1024**3  # what a 512 MB upload may legitimately expand to
+# openpyxl keeps these parts whole in memory even in read-only mode.
+MAX_XLSX_LOADED_PART: Final = 256 * 1024**2
+LOADED_PARTS: Final = frozenset({"xl/sharedStrings.xml", "xl/styles.xml"})
+MAX_XLSX_ENTRIES: Final = 10_000
+# A member this big that deflates by more than the ratio is a bomb, not a spreadsheet.
+RATIO_FLOOR_BYTES: Final = 16 * 1024**2
+MAX_COMPRESSION_RATIO: Final = 200
 _CHUNK: Final = 1024 * 1024
 
 _READ_ERRORS: Final = (
@@ -100,11 +110,14 @@ def _is_blank(cell: CellValue) -> bool:
     return cell is None
 
 
-def _guard[T](source: Iterator[T]) -> Iterator[T]:
+_CSV_ERRORS: Final = (csv.Error, UnicodeError)
+
+
+def _guard[T](source: Iterator[T], errors: tuple[type[Exception], ...]) -> Iterator[T]:
     """Turn the errors of a damaged file, raised while reading, into ``not_tabular``."""
     try:
         yield from source
-    except _READ_ERRORS:
+    except errors:
         raise ImportRefused("not_tabular") from None
 
 
@@ -160,6 +173,27 @@ def _build(
 # --- CSV -------------------------------------------------------------------------------
 
 
+def detect_utf16(head: bytes) -> str | None:
+    """``utf-16`` (BOM present: the codec reads it), ``utf-16-le`` / ``utf-16-be`` (no BOM, but
+    ASCII characters leave NUL bytes at every other position), or ``None``.
+
+    Excel's "Unicode Text" export is UTF-16LE with a BOM. The same check lets the upload sniff
+    accept such a file although it contains NUL bytes.
+    """
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return "utf-16"
+    pairs = len(head) // 2
+    if pairs < 4:
+        return None
+    even = head[0 : pairs * 2 : 2].count(0)  # first byte of each pair
+    odd = head[1 : pairs * 2 : 2].count(0)
+    if odd >= pairs // 10 and even <= odd // 50:
+        return "utf-16-le"
+    if even >= pairs // 10 and odd <= even // 50:
+        return "utf-16-be"
+    return None
+
+
 def _resolve_encoding(path: Path, encoding: str) -> tuple[str, list[str]]:
     if encoding != "auto":
         try:
@@ -167,6 +201,10 @@ def _resolve_encoding(path: Path, encoding: str) -> tuple[str, list[str]]:
         except LookupError:
             raise ImportRefused("not_tabular") from None
         return encoding, []
+    with path.open("rb") as handle:
+        utf16 = detect_utf16(handle.read(SNIFF_BYTES))
+    if utf16 is not None:
+        return utf16, []
     decoder = codecs.getincrementaldecoder("utf-8-sig")()
     try:
         with path.open("rb") as handle:
@@ -213,10 +251,14 @@ def _open_csv(path: Path, known_headers: set[str], encoding: str) -> Iterator[Ta
         reader = csv.reader(handle, delimiter=delimiter)
 
         def raw() -> Iterator[tuple[int, list[CellValue]]]:
-            for number, record in enumerate(reader, start=1):
-                yield number, [_csv_cell(cell) for cell in record]
+            ended = 0
+            for record in reader:
+                # The row number is the file line the record starts on: a quoted cell may span
+                # several lines, and a report must point at the line a person sees.
+                yield ended + 1, [_csv_cell(cell) for cell in record]
+                ended = reader.line_num
 
-        yield _build(_guard(raw()), known_headers, warnings)
+        yield _build(_guard(raw(), _CSV_ERRORS), known_headers, warnings)
 
 
 # --- XLSX ------------------------------------------------------------------------------
@@ -242,11 +284,20 @@ def _check_zip(path: Path) -> None:
     try:
         with zipfile.ZipFile(path) as archive:
             names = set(archive.namelist())
-            total = sum(item.file_size for item in archive.infolist())
+            infos = archive.infolist()
     except (zipfile.BadZipFile, OSError):
         raise ImportRefused("not_tabular") from None
-    if "xl/workbook.xml" not in names or total > MAX_XLSX_UNCOMPRESSED:
+    if "xl/workbook.xml" not in names or len(infos) > MAX_XLSX_ENTRIES:
         raise ImportRefused("not_tabular")
+    if sum(item.file_size for item in infos) > MAX_XLSX_UNCOMPRESSED:
+        raise ImportRefused("not_tabular")
+    for item in infos:
+        if item.filename in LOADED_PARTS and item.file_size > MAX_XLSX_LOADED_PART:
+            raise ImportRefused("not_tabular")
+        if item.file_size > RATIO_FLOOR_BYTES and item.file_size > MAX_COMPRESSION_RATIO * max(
+            item.compress_size, 1
+        ):
+            raise ImportRefused("not_tabular")
 
 
 @contextmanager
@@ -276,7 +327,7 @@ def _open_xlsx(
             for number, cells in enumerate(sheet.iter_rows(values_only=True), start=1):
                 yield number, [_xlsx_cell(cell) for cell in cells]
 
-        yield _build(_guard(raw()), known_headers, [])
+        yield _build(_guard(raw(), _READ_ERRORS), known_headers, [])
     finally:
         workbook.close()
 
