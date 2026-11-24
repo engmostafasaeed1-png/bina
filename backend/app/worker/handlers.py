@@ -1,0 +1,38 @@
+"""Job handlers by kind and the context they get.
+
+The worker holds no transaction while a handler runs. A handler opens its own short
+``tenant_session(job.tenant_id)`` transaction for each step (load under RLS, call the model with
+no connection held, store results in a new transaction), as ``app.qa.service`` does.
+"""
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from app.ai.gateway import ModelBackend
+from app.directory import Directory
+from app.documents.storage import ObjectStore
+from app.mail import Mailer
+from app.notices.drafting import draft_letter
+from app.notices.letters import read_letter
+from app.notices.register import extract_register
+from app.worker.queue import ClaimedJob, JobKind
+
+
+@dataclass
+class WorkerContext:
+    """Process-wide services shared by every handler."""
+
+    store: ObjectStore
+    backend: ModelBackend
+    directory: Directory
+    mailer: Mailer
+
+
+Handler = Callable[[ClaimedJob, WorkerContext], Awaitable[None]]
+
+# Later tasks register their handlers here; the worker only claims kinds that have one.
+HANDLERS: dict[JobKind, Handler] = {
+    "extract_register": extract_register,
+    "read_letter": read_letter,
+    "draft_letter": draft_letter,
+}

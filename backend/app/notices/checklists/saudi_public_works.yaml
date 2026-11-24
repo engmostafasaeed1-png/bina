@@ -1,0 +1,116 @@
+# Notice and claim duties of the Saudi government public works contract (the standard form used
+# under the Government Tenders and Procurement Law and its Implementing Regulations).
+# Written in Bina's own words as a list of what to look for. Article numbers and periods that
+# were not confirmed against the current official form carry "unverified — check" in the note.
+# Unverified until the owner's contracts/QS reviewer signs it off (set verified_by then).
+verified: false
+verified_by: null
+items:
+  - key: sp_extension_request
+    clause_ref: "Extension of the contract period"
+    title: Contractor's request to extend the time for completion
+    kind: claim
+    typical_period: null
+    follow_on: []
+    note: >-
+      Request with reasons when the delay is not the contractor's fault (agency instructions,
+      additional work, suspension, force majeure, late site handover). Article number and any
+      deadline for the request: unverified — check.
+  - key: sp_additional_cost_claim
+    clause_ref: "Contractor's claims"
+    title: Claim for compensation or additional cost
+    kind: claim
+    typical_period: null
+    follow_on: []
+    note: >-
+      Written claim to the agency with supporting documents for costs the agency's actions
+      caused. Whether the form sets a time limit: unverified — check.
+  - key: sp_variation_order
+    clause_ref: "Variations (increase or decrease of work)"
+    title: Written change order and the contractor's response
+    kind: reply_to_received
+    typical_period: null
+    follow_on: [sp_extension_request]
+    note: >-
+      The agency may increase or reduce the work within a limit of the contract value by
+      written order; the contractor prices it and asks for any extra time. Limit percentage,
+      article number and response period: unverified — check.
+  - key: sp_site_handover_delay
+    clause_ref: "Site handover"
+    title: Notice of late site handover
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [sp_extension_request]
+    note: >-
+      Record the handover date in writing and notify delay in handing over the site, as the
+      basis for extra time. Article number: unverified — check.
+  - key: sp_suspension_by_agency
+    clause_ref: "Suspension of work"
+    title: Suspension of the work by the agency
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [sp_extension_request, sp_additional_cost_claim]
+    note: >-
+      Record the suspension and its end in writing to support extra time and cost. Article
+      number and any notice period: unverified — check.
+  - key: sp_force_majeure
+    clause_ref: "Force majeure"
+    title: Notice of force majeure or emergency circumstances
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [sp_extension_request]
+    note: >-
+      Prompt written notice of the event and its effect on the work. Article number and the
+      notice period: unverified — check.
+  - key: sp_price_adjustment
+    clause_ref: "Price changes"
+    title: Request for price adjustment after changes in material prices or fees
+    kind: claim
+    typical_period: null
+    follow_on: []
+    note: >-
+      Request when prices of main materials, duties or fees change beyond the threshold the
+      regulations set. Threshold, article number and deadline: unverified — check.
+  - key: sp_late_payment
+    clause_ref: "Payments"
+    title: Claim for late payment of certified amounts
+    kind: claim
+    typical_period: null
+    follow_on: []
+    note: "Article number and any period after which a claim may be made: unverified — check."
+  - key: sp_delay_penalty_objection
+    clause_ref: "Delay penalties"
+    title: Objection to delay penalties
+    kind: reply_to_received
+    typical_period: null
+    follow_on: [sp_grievance]
+    note: >-
+      Answer the agency's notice of delay penalties with the reasons the delay is excusable.
+      Article number and response period: unverified — check.
+  - key: sp_default_warning_reply
+    clause_ref: "Withdrawal of work / termination"
+    title: Reply to the agency's warning before withdrawal of the work
+    kind: reply_to_received
+    typical_period: "15 calendar_days"
+    follow_on: []
+    note: >-
+      The agency warns in writing before withdrawing the work or terminating; the contractor
+      must remedy or answer within the warning period. Period and article number: unverified —
+      check.
+  - key: sp_completion_notice
+    clause_ref: "Provisional handover"
+    title: Notice that the work is complete and request for provisional handover
+    kind: notice_to_send
+    typical_period: null
+    follow_on: []
+    note: "Article number and the agency's period to inspect: unverified — check."
+  - key: sp_grievance
+    clause_ref: "Grievances"
+    title: Grievance against an agency decision
+    kind: notice_to_send
+    typical_period: "30 calendar_days"
+    follow_on: []
+    note: >-
+      Grievance to the competent committee against the agency's decision. The law sets a short
+      period counted from notification of the decision; the exact period and article number:
+      unverified — check.

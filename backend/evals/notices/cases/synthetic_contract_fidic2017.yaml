@@ -1,0 +1,196 @@
+# Synthetic FIDIC-2017-style contract for the notices eval (CI plumbing and live runs).
+# Written by the Bina team in our own words: no FIDIC text is reproduced. Clause numbers
+# follow the 2017 Red Book layout so the checklist cross-check has something to do.
+#
+# What it exercises:
+# - the Particular Conditions change 20.2.1 from 28 to 14 days (expected: 14, cited to the PC);
+# - the Particular Conditions delete 1.9 (expected: absent; reporting it costs precision);
+# - a follow-on: the 20.2.1 notice leads to the 20.2.4 fully detailed claim (84 days);
+# - a period in Hijri months (20.2.6 interim updates, changed by the PC) and one in working
+#   days (new PC clause 4.25);
+# - two duties of one kind under one clause (20.2.6 updates and final claim).
+# English build text must stay Latin-1 (fpdf2 core font): no curly quotes or long dashes.
+verified_by: synthetic set, written with the cases by the Bina team
+id: synthetic-fidic2017
+form: fidic_2017_red
+governing_language: en
+documents:
+  - role: particular_conditions
+    title: Particular Conditions - Riyadh Clinic Extension
+    build:
+      - |
+        PARTICULAR CONDITIONS OF CONTRACT
+
+        Project: Riyadh Clinic Extension. Employer: Northgate Health Holding. Contractor:
+        Sandline Building Contracting. These Particular Conditions amend the General
+        Conditions of Contract attached. Where the two differ, these Particular Conditions
+        prevail.
+
+        Amendment to Sub-Clause 1.9 [Delayed Drawings or Instructions]: Sub-Clause 1.9 is
+        deleted in its entirety and does not apply to this Contract.
+
+        Amendment to Sub-Clause 20.2.1 [Notice of Claim]: in place of the period stated in
+        the General Conditions, the claiming Party shall give its Notice of Claim to the
+        Engineer within 14 days after it became aware, or should have become aware, of the
+        event or circumstance. If it does not, the claiming Party loses its entitlement to
+        any extension of time and to any additional payment for that event.
+      - |
+        Amendment to Sub-Clause 20.2.6 [Claims of Continuing Effect]: the Contractor's
+        interim updates of a claim of continuing effect shall be submitted to the Engineer
+        at intervals of one (1) Hijri month, counted by the Umm al-Qura calendar, in place
+        of the interval stated in the General Conditions. The rest of Sub-Clause 20.2.6
+        applies unchanged.
+
+        New Sub-Clause 4.25 [Authority Permits]: when any authority refuses, suspends or
+        withdraws a permit needed for the Works, the Contractor shall notify the Engineer
+        within 7 working days after receiving the authority's decision, attaching a copy of
+        it.
+  - role: general_conditions
+    title: General Conditions of Contract
+    build:
+      - |
+        GENERAL CONDITIONS OF CONTRACT
+
+        1.9 Delayed Drawings or Instructions. The Contractor shall tell the Engineer when a
+        drawing or instruction it needs is late and is likely to delay the Works or add to
+        their cost, saying what it needs, by when and why.
+
+        3.7.5 Dissatisfaction with Determination. If a Party is dissatisfied with a
+        determination of the Engineer, it may give a notice of dissatisfaction to the other
+        Party, copied to the Engineer, within 28 days after receiving the determination. If
+        no such notice is given in time, the determination becomes final and binding.
+
+        4.12.1 Unforeseeable Physical Conditions. On encountering physical conditions that
+        it considers unforeseeable, the Contractor shall notify the Engineer as soon as
+        practicable and in time for the Engineer to inspect them before they are disturbed.
+
+        7.5 Defects and Rejection. If the Engineer gives the Contractor a notice rejecting
+        Plant, Materials or work as defective, the Contractor shall reply within 7 days
+        after receiving that notice, stating how it will make the defect good.
+      - |
+        8.4 Advance Warning. Each Party shall warn the other, and the Engineer shall warn
+        both Parties, in advance of any known or probable future event which may adversely
+        affect the work, increase the Contract Price or delay the execution of the Works.
+
+        15.1 Notice to Correct. If the Employer gives the Contractor a Notice to Correct a
+        failure to carry out an obligation, the Contractor shall reply within 14 days after
+        receiving it with its proposal and programme to correct the failure.
+
+        16.1 Suspension by Contractor. If the Employer fails to pay an amount certified as
+        due, the Contractor may, after giving the Employer not less than 21 days' notice,
+        suspend work or reduce its rate of work.
+      - |
+        20.2.1 Notice of Claim. The claiming Party shall give a Notice of Claim to the
+        Engineer, describing the event or circumstance, as soon as practicable and not later
+        than 28 days after it became aware, or should have become aware, of it.
+
+        20.2.2 Engineer's Initial Response. If the Engineer considers that a Notice of Claim
+        was not given in time, the Engineer shall give a notice saying so to the claiming
+        Party within 14 days after receiving the Notice of Claim. If the Engineer does not,
+        the Notice of Claim is taken to be valid.
+
+        20.2.4 Fully Detailed Claim. Within 84 days after the claiming Party became aware,
+        or should have become aware, of the event or circumstance, the claiming Party shall
+        submit a fully detailed Claim to the Engineer, stating the contractual or legal basis
+        of the Claim. If the basis is not stated in time, the Notice of Claim lapses.
+
+        20.2.6 Claims of Continuing Effect. Where the event or circumstance has a continuing
+        effect, the claiming Party shall submit interim updates of its Claim at monthly
+        intervals, and shall submit its final Claim within 28 days after the end of the
+        effects of the event or circumstance.
+
+        21.4.1 Reference of a Dispute to the DAAB. A Party that has given a notice of
+        dissatisfaction shall refer the dispute to the DAAB within 42 days after giving that
+        notice, or the notice lapses.
+expected_duties:
+  - clause_ref: "20.2.1"
+    title: Notice of Claim
+    kind: notice_to_send
+    period_value: 14
+    period_unit: calendar_days
+    trigger: the Contractor became aware, or should have become aware, of the event
+    due_checks:
+      - {start: 2026-09-01, due: 2026-09-15}
+  - clause_ref: "20.2.2"
+    title: Engineer's initial response
+    kind: reply_to_received
+    period_value: 14
+    period_unit: calendar_days
+    trigger: the Engineer receives a Notice of Claim
+  - clause_ref: "20.2.4"
+    title: Fully detailed Claim
+    kind: claim
+    period_value: 84
+    period_unit: calendar_days
+    trigger: the Contractor became aware, or should have become aware, of the event
+    due_checks:
+      - {start: 2026-09-01, due: 2026-11-24}
+  - clause_ref: "20.2.6"
+    title: Interim updates of a claim of continuing effect
+    kind: claim
+    period_value: 1
+    period_unit: months
+    month_calendar: hijri
+    trigger: the previous submission of the claim
+    due_checks:
+      # 12 Jumada I 1448 + 1 Hijri month = 12 Jumada II 1448.
+      - {start: 2026-10-23, due: 2026-11-22}
+      # 30 Jumada I 1448 + 1 Hijri month = 29 Jumada II 1448 (Jumada II has 29 days).
+      - {start: 2026-11-10, due: 2026-12-09}
+  - clause_ref: "20.2.6"
+    title: Final claim of a claim of continuing effect
+    kind: claim
+    period_value: 28
+    period_unit: calendar_days
+    trigger: the end of the effects of the event
+  - clause_ref: "3.7.5"
+    title: Notice of dissatisfaction with a determination
+    kind: notice_to_send
+    period_value: 28
+    period_unit: calendar_days
+    trigger: the Contractor receives the Engineer's determination
+  - clause_ref: "21.4.1"
+    title: Reference of a dispute to the DAAB
+    kind: notice_to_send
+    period_value: 42
+    period_unit: calendar_days
+    trigger: the notice of dissatisfaction is given
+  - clause_ref: "16.1"
+    title: Notice of suspension by the Contractor
+    kind: notice_to_send
+    period_value: 21
+    period_unit: calendar_days
+    trigger: the Employer fails to pay a certified amount
+  - clause_ref: "4.12.1"
+    title: Unforeseeable physical conditions
+    kind: notice_to_send
+    period_value: null
+    period_unit: null
+    trigger: the Contractor encounters unforeseeable physical conditions
+  - clause_ref: "8.4"
+    title: Advance warning
+    kind: notice_to_send
+    period_value: null
+    period_unit: null
+    trigger: a known or probable future event that may affect the work
+  - clause_ref: "4.25"
+    title: Authority permits
+    kind: notice_to_send
+    period_value: 7
+    period_unit: working_days
+    trigger: the Contractor receives an authority's decision refusing or withdrawing a permit
+    due_checks:
+      # Thursday 3 Sep 2026 + 7 working days (Friday-Saturday weekend) = Monday 14 Sep.
+      - {start: 2026-09-03, due: 2026-09-14}
+  - clause_ref: "7.5"
+    title: Reply to a notice rejecting work
+    kind: reply_to_received
+    period_value: 7
+    period_unit: calendar_days
+    trigger: the Contractor receives the Engineer's notice rejecting Plant, Materials or work
+  - clause_ref: "15.1"
+    title: Reply to a Notice to Correct
+    kind: reply_to_received
+    period_value: 14
+    period_unit: calendar_days
+    trigger: the Contractor receives the Employer's Notice to Correct

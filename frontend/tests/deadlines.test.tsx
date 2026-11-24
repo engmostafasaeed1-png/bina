@@ -1,0 +1,1098 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NextIntlClientProvider } from "next-intl";
+import { Suspense } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import ClockPage from "@/app/[locale]/(portal)/notices/[id]/page";
+import DeadlinesPage from "@/app/[locale]/(portal)/notices/page";
+import { hasHazardEdge } from "@/components/notices/DeadlineList";
+import { localToday } from "@/components/notices/MarkSentDialog";
+import { ApiError } from "@/lib/api";
+import { getAccessToken } from "@/lib/auth";
+import { formatDual } from "@/lib/hijri";
+import {
+  noticesApi,
+  type ClockDetail,
+  type ContractView,
+  type DeadlineView,
+  type DirectoryUser,
+  type DraftView,
+  type DutyView,
+  type EventView,
+  type RegisterView,
+} from "@/lib/notices-api";
+import ar from "@/messages/ar.json";
+import en from "@/messages/en.json";
+
+vi.mock("@/i18n/navigation", () => ({
+  Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
+    <a href={href as string} {...rest}>
+      {children}
+    </a>
+  ),
+  usePathname: () => "/notices",
+}));
+vi.mock("@/lib/auth", () => ({
+  getAccessToken: vi.fn(async () => "test-token"),
+  signIn: vi.fn(async () => {}),
+}));
+
+function wrap(ui: React.ReactElement, locale: "en" | "ar" = "en") {
+  return render(
+    <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
+      {ui}
+    </NextIntlClientProvider>,
+  );
+}
+
+/** An unsigned JWT carrying Keycloak realm roles; the UI only reads the payload. */
+function tokenWithRoles(...roles: string[]): string {
+  const part = (value: object) =>
+    btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `${part({ alg: "none" })}.${part({ realm_access: { roles } })}.sig`;
+}
+
+const signedInAs = (...roles: string[]) =>
+  vi.mocked(getAccessToken).mockImplementation(async () => tokenWithRoles(...roles));
+
+const thenable = <T,>(value: T) =>
+  Object.assign(Promise.resolve(value), { status: "fulfilled", value });
+
+const urgencyOf = (days: number): DeadlineView["urgency"] =>
+  days < 0 ? "overdue" : days <= 7 ? "le7" : days <= 14 ? "le14" : "later";
+
+/** A deadline due `days` from 2027-03-10. */
+const deadline = (days: number, over: Partial<DeadlineView> = {}): DeadlineView => {
+  const due = new Date(Date.UTC(2027, 2, 10 + days)).toISOString().slice(0, 10);
+  return {
+    id: `k${days}`,
+    contract_id: "c1",
+    duty_id: "d1",
+    clause_ref: "20.2.1",
+    title: `Notice of claim ${days}`,
+    kind: "notice_to_send",
+    event_id: "e1",
+    parent_clock_id: null,
+    status: "running",
+    start_date: "2027-03-03",
+    start_reason: "Event date",
+    due_date: due,
+    owner_user_id: "kc-ali",
+    days_left: days,
+    urgency: urgencyOf(days),
+    due_dual_en: formatDual(due, "en"),
+    due_dual_ar: formatDual(due, "ar"),
+    explanation_en: `event 3 Mar 2027 + 28 calendar days = ${formatDual(due, "en")}`,
+    explanation_ar: `الحدث 3 مارس 2027م + 28 يومًا تقويميًا = ${formatDual(due, "ar")}`,
+    falls_on_non_working_day: false,
+    ...over,
+  };
+};
+
+const detail = (over: Partial<ClockDetail> = {}): ClockDetail => ({
+  ...deadline(20, { id: "k1", title: "Notice of claim" }),
+  sent_on: null,
+  signed_copy_document_id: null,
+  withdraw_reason: null,
+  created_by: "kc-ali",
+  created_at: "2027-03-04T09:00:00Z",
+  steps: [],
+  history: [],
+  timezone: "Asia/Riyadh",
+  ...over,
+});
+
+const users: DirectoryUser[] = [
+  { user_id: "kc-ali", name: "Ali Hassan", email: "ali@example.com", roles: ["contracts_manager"] },
+  { user_id: "kc-sara", name: "Sara Noor", email: "sara@example.com", roles: ["project_user"] },
+];
+
+const contract: ContractView = {
+  id: "c1",
+  project_id: "p1",
+  title: "Main works",
+  form: "fidic_2017_red",
+  governing_language: "en",
+  governing_law: "SA",
+  is_main: true,
+  documents: [],
+  has_general_conditions: true,
+};
+
+const duty: DutyView = {
+  id: "d1",
+  register_id: "r1",
+  version: 1,
+  clause_ref: "20.2.1",
+  title: "Notice of claim",
+  kind: "notice_to_send",
+  trigger_text: null,
+  period_value: 28,
+  period_unit: "calendar_days",
+  month_calendar: null,
+  awareness_rule: null,
+  from_party: "Contractor",
+  to_party: "Engineer",
+  consequence: "The claim is time-barred.",
+  source_role: "general_conditions",
+  standard_only: false,
+  standard_label: null,
+  checklist_key: null,
+  checklist_note: null,
+  citations: [
+    {
+      document_id: "gc",
+      document_title: "General Conditions",
+      start_page: 88,
+      end_page: 88,
+      cited_text: "The Contractor shall give notice within 28 days.",
+    },
+  ],
+  legal_note: null,
+  follow_on_refs: ["20.2.4"],
+  status: "confirmed",
+  decided_by: "kc-ali",
+  decided_at: "2027-01-01T00:00:00Z",
+  reject_reason: null,
+};
+
+const register: RegisterView = {
+  contract_id: "c1",
+  register: null,
+  duties: [duty],
+  previous_confirmed: [],
+  unmatched_checklist: [],
+  checklist_available: true,
+  checklist_message: null,
+  checklists_verified: true,
+};
+
+const event: EventView = {
+  id: "e1",
+  letter_id: "l1",
+  contract_id: "c1",
+  duty_id: "d1",
+  duty_clause_ref: "20.2.1",
+  kind: "trigger",
+  what: "The Engineer instructed a suspension of Level 3.",
+  event_date: "2027-03-03",
+  event_date_display: null,
+  event_date_text: null,
+  confidence: "high",
+  citations: [
+    {
+      document_id: "doc9",
+      document_title: "Letter 7",
+      start_page: 1,
+      end_page: 1,
+      cited_text: "We instruct you to suspend all works on Level 3.",
+    },
+  ],
+  source: "ai",
+  status: "confirmed",
+  decided_by: "kc-ali",
+  decided_at: "2027-03-04T09:00:00Z",
+  dismiss_reason: null,
+  created_at: "2027-03-04T09:00:00Z",
+};
+
+const draft = (over: Partial<DraftView> = {}): DraftView => ({
+  id: "dr1",
+  clock_id: "k1",
+  language: "en",
+  version: 1,
+  status: "ready",
+  error_code: null,
+  reference: "BIN-001",
+  addressee: "The Engineer",
+  subject: "Notice of claim under 20.2.1",
+  body: "We give notice under Sub-Clause 20.2.1.\n\nRegards",
+  clause_ref: "20.2.1",
+  clause_title: "Notice of claim",
+  citations: [],
+  model: "fake",
+  created_by: "kc-ali",
+  created_at: "2027-03-05T09:00:00Z",
+  sent: false,
+  ...over,
+});
+
+/** Mocks every call the clock page makes; returns the getClock spy. */
+function mockClockPage(clock: ClockDetail, drafts: DraftView[] = []) {
+  vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+  vi.spyOn(noticesApi, "getContract").mockResolvedValue(contract);
+  vi.spyOn(noticesApi, "getRegister").mockResolvedValue(register);
+  vi.spyOn(noticesApi, "listEvents").mockResolvedValue([event]);
+  vi.spyOn(noticesApi, "listDrafts").mockResolvedValue(drafts);
+  return vi.spyOn(noticesApi, "getClock").mockResolvedValue(clock);
+}
+
+function renderClockPage(locale: "en" | "ar" = "en") {
+  return wrap(
+    <Suspense fallback={null}>
+      <ClockPage params={thenable({ id: "k1" })} />
+    </Suspense>,
+    locale,
+  );
+}
+
+async function openTab(name: string) {
+  await userEvent.click(await screen.findByRole("tab", { name }));
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.mocked(getAccessToken).mockImplementation(async () => "test-token");
+});
+
+describe("deadlines home", () => {
+  it("deadlines sorted and labelled with words", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([
+      deadline(20),
+      deadline(-2),
+      deadline(10, { falls_on_non_working_day: true }),
+      deadline(3),
+      deadline(0),
+    ]);
+    wrap(<DeadlinesPage />);
+
+    const list = await screen.findByTestId("deadline-list");
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((r) => r.dataset.testid)).toEqual([
+      "deadline-k-2",
+      "deadline-k0",
+      "deadline-k3",
+      "deadline-k10",
+      "deadline-k20",
+    ]);
+    const words = (row: HTMLElement) => [
+      within(row).getByTestId("urgency").textContent,
+      within(row).getByTestId("days-left").textContent,
+    ];
+    expect(words(rows[0])).toEqual(["⛔Overdue", "Overdue by 2 days"]);
+    expect(words(rows[1])).toEqual(["⚠Due within 7 days", "Due today"]);
+    expect(words(rows[2])).toEqual(["⚠Due within 7 days", "3 days left"]);
+    expect(words(rows[3])).toEqual(["⏳Due within 14 days", "10 days left"]);
+    expect(words(rows[4])).toEqual(["○More than 14 days", "20 days left"]);
+    // Both calendars, the stored calculation, the warning and the owner's name.
+    expect(rows[2]).toHaveTextContent(formatDual("2027-03-13", "en"));
+    expect(rows[2]).toHaveTextContent(/13 Mar 2027 \(\d+ \S+ 1448\)/);
+    expect(rows[2]).toHaveTextContent("event 3 Mar 2027 + 28 calendar days");
+    expect(rows[2]).toHaveTextContent("Owner: Ali Hassan");
+    expect(within(rows[3]).getByTestId("non-working-day")).toHaveTextContent(
+      en.deadlines.nonWorkingDay,
+    );
+    expect(within(rows[2]).queryByTestId("non-working-day")).toBeNull();
+    expect(within(rows[0]).getByRole("link")).toHaveAttribute("href", "/notices/k-2");
+  });
+
+  it("hazard edge only on 7 days or less", async () => {
+    expect([-1, 0, 7, 8].map(hasHazardEdge)).toEqual([false, true, true, false]);
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([
+      deadline(-1),
+      deadline(0),
+      deadline(7),
+      deadline(8),
+      deadline(30),
+    ]);
+    wrap(<DeadlinesPage />);
+    await screen.findByTestId("deadline-list");
+    const hazard = (id: string) => within(screen.getByTestId(id)).queryByTestId("hazard-edge");
+    expect(hazard("deadline-k0")).not.toBeNull();
+    expect(hazard("deadline-k7")).not.toBeNull();
+    expect(hazard("deadline-k-1")).toBeNull();
+    expect(hazard("deadline-k8")).toBeNull();
+    expect(hazard("deadline-k30")).toBeNull();
+    // Overdue is red, with words, not the hazard edge.
+    const overdue = screen.getByTestId("deadline-k-1");
+    expect(overdue.className).toContain("border-urgent");
+    expect(within(overdue).getByTestId("urgency").className).toContain("bg-urgent");
+    expect(within(overdue).getByTestId("days-left")).toHaveTextContent("Overdue by 1 day");
+  });
+
+  it("shows the dates and words in Arabic", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([deadline(3), deadline(-2)]);
+    wrap(<DeadlinesPage />, "ar");
+    const row = await screen.findByTestId("deadline-k3");
+    expect(row).toHaveTextContent(formatDual("2027-03-13", "ar"));
+    expect(row).toHaveTextContent("الحدث 3 مارس 2027م");
+    expect(row).not.toHaveTextContent("event 3 Mar");
+    expect(within(row).getByTestId("urgency")).toHaveTextContent(ar.deadlines.urgency.le7);
+    expect(within(row).getByTestId("days-left")).toHaveTextContent("بقيت 3 أيام");
+    expect(within(screen.getByTestId("deadline-k-2")).getByTestId("days-left")).toHaveTextContent(
+      "متأخر يومين",
+    );
+  });
+
+  it("puts proposed follow-ons in a Needs confirmation group, confirmed with an owner", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    const follow = deadline(84, {
+      id: "f1",
+      status: "proposed",
+      clause_ref: "20.2.4",
+      title: "Fully detailed claim",
+      event_id: null,
+      parent_clock_id: "k3",
+      start_reason: "Notice under 20.2.1 marked sent",
+    });
+    const list = vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([deadline(3), follow]);
+    const confirm = vi
+      .spyOn(noticesApi, "confirmClock")
+      .mockResolvedValue(detail({ ...follow, status: "running" }));
+    wrap(<DeadlinesPage />);
+
+    const group = await screen.findByTestId("needs-confirmation");
+    expect(screen.getByRole("heading", { name: en.deadlines.needsConfirmation })).toBeVisible();
+    expect(within(group).getByTestId("deadline-f1")).toHaveTextContent("Fully detailed claim");
+    expect(within(group).getByTestId("deadline-f1")).toHaveTextContent(
+      "Notice under 20.2.1 marked sent",
+    );
+    expect(within(screen.getByTestId("deadline-list")).queryByTestId("deadline-f1")).toBeNull();
+
+    await userEvent.click(within(group).getByRole("button", { name: en.deadlines.confirm }));
+    const owner = await within(group).findByLabelText(en.events.form.owner);
+    expect(owner).toHaveValue("kc-ali"); // the parent's owner, kept unless changed
+    await userEvent.click(within(group).getByRole("button", { name: en.deadlines.confirmSubmit }));
+    expect(confirm).toHaveBeenCalledWith("f1", null);
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    // The card moves on reload; the confirmation is still said on the page.
+    expect(await screen.findByTestId("confirmed-note")).toHaveTextContent(
+      formatDual(follow.due_date, "en"),
+    );
+  });
+
+  it("confirming a follow-on with another owner sends that owner", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    const follow = deadline(84, { id: "f1", status: "proposed" });
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([follow]);
+    const confirm = vi
+      .spyOn(noticesApi, "confirmClock")
+      .mockResolvedValue(detail({ ...follow, status: "running" }));
+    wrap(<DeadlinesPage />);
+    await userEvent.click(await screen.findByRole("button", { name: en.deadlines.confirm }));
+    await userEvent.selectOptions(await screen.findByLabelText(en.events.form.owner), "kc-sara");
+    await userEvent.click(screen.getByRole("button", { name: en.deadlines.confirmSubmit }));
+    expect(confirm).toHaveBeenCalledWith("f1", "kc-sara");
+  });
+
+  it("a viewer sees the group but no confirm button", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([
+      deadline(84, { id: "f1", status: "proposed" }),
+    ]);
+    wrap(<DeadlinesPage />);
+    const group = await screen.findByTestId("needs-confirmation");
+    await waitFor(() => expect(within(group).queryByRole("button")).toBeNull());
+    expect(screen.getByText(en.deadlines.empty)).toBeVisible();
+  });
+
+  it("a refused call shows the localised forbidden sentence", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listDeadlines").mockRejectedValue(
+      new ApiError(403, "You don't have permission to do this.", "forbidden"),
+    );
+    wrap(<DeadlinesPage />, "ar");
+    expect(await screen.findByRole("alert")).toHaveTextContent(ar.documents.errors.codes.forbidden);
+  });
+});
+
+describe("clock detail", () => {
+  it("general tab shows the duty, event, both dates, calculation, warning and owner", async () => {
+    signedInAs("viewer");
+    mockClockPage(detail({ falls_on_non_working_day: true }));
+    renderClockPage();
+    const general = await screen.findByTestId("general");
+    await waitFor(() => expect(general).toHaveTextContent(event.what));
+    expect(general).toHaveTextContent("Clause 20.2.1: Notice of claim");
+    expect(general).toHaveTextContent("28 calendar days");
+    expect(general).toHaveTextContent("The claim is time-barred.");
+    expect(general).toHaveTextContent(formatDual("2027-03-03", "en"));
+    expect(general).toHaveTextContent(formatDual("2027-03-30", "en"));
+    expect(within(general).getByTestId("calculation")).toHaveTextContent(
+      "event 3 Mar 2027 + 28 calendar days",
+    );
+    expect(within(general).getByTestId("non-working-day")).toBeVisible();
+    await waitFor(() => expect(general).toHaveTextContent("Ali Hassan"));
+    expect(screen.getByText(en.clock.readOnly)).toBeVisible();
+    expect(screen.queryByRole("button", { name: en.clock.actions.markSent })).toBeNull();
+  });
+
+  it("shows the Arabic calculation and dates in Arabic", async () => {
+    signedInAs("viewer");
+    mockClockPage(detail());
+    renderClockPage("ar");
+    const general = await screen.findByTestId("general");
+    expect(within(general).getByTestId("calculation")).toHaveTextContent("الحدث 3 مارس 2027م");
+    expect(general).toHaveTextContent(formatDual("2027-03-03", "ar"));
+  });
+
+  it("arrow keys move the selection and the focus between tabs", async () => {
+    signedInAs("viewer");
+    mockClockPage(detail());
+    renderClockPage();
+    const general = await screen.findByRole("tab", { name: en.clock.tabs.general });
+    general.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    const evidence = screen.getByRole("tab", { name: en.clock.tabs.evidence });
+    expect(evidence).toHaveAttribute("aria-selected", "true");
+    expect(evidence).toHaveFocus();
+    expect(evidence).toHaveAttribute("aria-controls", screen.getByRole("tabpanel").id);
+    expect(general).not.toHaveAttribute("aria-controls");
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(general).toHaveFocus();
+  });
+
+  it("evidence tab shows the clause and the letter citations", async () => {
+    signedInAs("viewer");
+    mockClockPage(detail());
+    renderClockPage();
+    await openTab(en.clock.tabs.evidence);
+    const evidence = await screen.findByTestId("evidence");
+    await waitFor(() => expect(evidence).toHaveTextContent(en.clock.evidence.event));
+    expect(evidence).toHaveTextContent(en.clock.evidence.duty);
+    expect(within(evidence).getByRole("button", { name: /88/ })).toBeVisible();
+    expect(within(evidence).getAllByRole("button")).toHaveLength(2);
+  });
+
+  it("history lists skipped steps with reason", async () => {
+    signedInAs("viewer");
+    const step = (id: string, over: Partial<ClockDetail["steps"][number]>) => ({
+      id,
+      generation: 1,
+      step: "d14" as const,
+      send_at: "2027-03-16T05:00:00Z",
+      status: "pending" as const,
+      reason: null,
+      attempts: 0,
+      sent_at: null,
+      ...over,
+    });
+    mockClockPage(
+      detail({
+        steps: [
+          step("s1", { step: "d14", status: "skipped", reason: "clock started after this step" }),
+          step("s2", {
+            step: "d7",
+            status: "sent",
+            reason: "resent after interruption",
+            attempts: 2,
+            sent_at: "2027-03-23T05:01:00Z",
+          }),
+          step("s3", {
+            step: "d3",
+            status: "cancelled",
+            reason: "start date changed; an earlier attempt may have been delivered",
+          }),
+          step("s4", { step: "d1", status: "failed", reason: "owner has no email address" }),
+          step("s5", { step: "new_deadline", status: "pending", generation: 2 }),
+        ],
+        history: [
+          {
+            at: "2027-03-04T09:00:00Z",
+            actor_id: "kc-ali",
+            action: "clock.started",
+            outcome: "ok",
+            data: { due_date: "2027-03-30" },
+          },
+          {
+            at: "2027-03-05T09:00:00Z",
+            actor_id: "kc-ali",
+            action: "clock.start_edited",
+            outcome: "ok",
+            data: {
+              old_start_date: "2027-03-03",
+              start_date: "2027-03-05",
+              cancelled_steps: 3,
+              old_due_date: "2027-03-30",
+              due_date: "2027-04-01",
+              reason: "The letter was received a day later",
+            },
+          },
+          {
+            at: "2027-03-06T09:00:00Z",
+            actor_id: "system:worker",
+            action: "clock.something_new",
+            outcome: "ok",
+            data: null,
+          },
+        ],
+      }),
+    );
+    renderClockPage();
+    await openTab(en.clock.tabs.history);
+    const history = await screen.findByTestId("history");
+
+    const row = (id: string) => within(history).getByTestId(`step-${id}`);
+    expect(row("s1")).toHaveTextContent(en.clock.history.stepKinds.d14);
+    expect(row("s1")).toHaveTextContent(en.clock.history.stepStatuses.skipped);
+    expect(within(row("s1")).getByTestId("step-reason")).toHaveTextContent(
+      "clock started after this step",
+    );
+    expect(row("s2")).toHaveTextContent(en.clock.history.stepStatuses.sent);
+    expect(row("s2")).toHaveTextContent("resent after interruption");
+    expect(row("s3")).toHaveTextContent(en.clock.history.stepStatuses.cancelled);
+    expect(row("s3")).toHaveTextContent(
+      "start date changed; an earlier attempt may have been delivered",
+    );
+    expect(row("s4")).toHaveTextContent(en.clock.history.stepStatuses.failed);
+    expect(row("s4")).toHaveTextContent("owner has no email address");
+    expect(row("s5")).toHaveTextContent(en.clock.history.stepKinds.new_deadline);
+    expect(row("s5")).toHaveTextContent("Schedule 2");
+
+    const audit = within(history).getByTestId("audit");
+    expect(audit).toHaveTextContent(en.clock.history.actions.started);
+    expect(audit).toHaveTextContent(en.clock.history.actions.start_edited);
+    expect(audit).toHaveTextContent("The letter was received a day later");
+    expect(audit).toHaveTextContent(
+      `${formatDual("2027-03-30", "en")} → ${formatDual("2027-04-01", "en")}`,
+    );
+    expect(audit).toHaveTextContent(
+      `${formatDual("2027-03-03", "en")} → ${formatDual("2027-03-05", "en")}`,
+    );
+    expect(audit).toHaveTextContent("3 unsent reminders cancelled");
+    expect(audit).toHaveTextContent("clock.something_new");
+    // Times are the tenant's: 05:00 UTC is 08:00 in Riyadh, whatever the device's zone.
+    expect(within(history).getByTestId("time-zone")).toHaveTextContent("Asia/Riyadh");
+    expect(row("s1")).toHaveTextContent(`${formatDual("2027-03-16", "en")} 08:00`);
+    await waitFor(() => expect(audit).toHaveTextContent("Ali Hassan"));
+  });
+
+  it("history step labels are localised and reasons kept as given in Arabic", async () => {
+    signedInAs("viewer");
+    mockClockPage(
+      detail({
+        steps: [
+          {
+            id: "s1",
+            generation: 1,
+            step: "d14",
+            send_at: "2027-03-16T05:00:00Z",
+            status: "skipped",
+            reason: "clock started after this step",
+            attempts: 0,
+            sent_at: null,
+          },
+        ],
+      }),
+    );
+    renderClockPage("ar");
+    await openTab(ar.clock.tabs.history);
+    const row = await screen.findByTestId("step-s1");
+    expect(row).toHaveTextContent(ar.clock.history.stepKinds.d14);
+    expect(row).toHaveTextContent(ar.clock.history.stepStatuses.skipped);
+    expect(row).toHaveTextContent("clock started after this step");
+  });
+});
+
+describe("clock actions", () => {
+  async function openMarkSent() {
+    signedInAs("contracts_manager");
+    mockClockPage(detail());
+    renderClockPage();
+    const button = await screen.findByRole("button", { name: en.clock.actions.markSent });
+    await waitFor(() => expect(button).toBeEnabled()); // once the project is known
+    await userEvent.click(button);
+  }
+
+  it("mark sent requires signed copy", async () => {
+    await openMarkSent();
+    const upload = vi.spyOn(noticesApi, "uploadSignedCopy").mockResolvedValue("doc-signed");
+    const letters = vi.spyOn(noticesApi, "uploadLetter");
+    const follow = detail({ id: "f1", status: "proposed", clause_ref: "20.2.4", title: "Claim" });
+    const sent = detail({ status: "sent", sent_on: "2026-03-09" });
+    const mark = vi
+      .spyOn(noticesApi, "markClockSent")
+      .mockResolvedValue({ clock: sent, follow_ons: [follow] });
+    const submit = screen.getByRole("button", { name: en.clock.markSent.submit });
+
+    expect(submit).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(en.clock.markSent.sentOn), "2026-03-09");
+    expect(screen.getByTestId("sent-dual")).toHaveTextContent(formatDual("2026-03-09", "en"));
+    expect(submit).toBeDisabled(); // a date alone is not enough
+    expect(screen.getByText(en.clock.markSent.signedCopyRequired)).toBeVisible();
+
+    const file = new File(["%PDF-1.7"], "signed.pdf", { type: "application/pdf" });
+    await userEvent.upload(screen.getByLabelText(en.clock.markSent.signedCopy), file);
+    expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+
+    await waitFor(() => expect(mark).toHaveBeenCalledWith("k1", "2026-03-09", "doc-signed"));
+    // Its own route: a project document, not a letter.
+    expect(upload).toHaveBeenCalledWith("k1", file, "Signed notice, clause 20.2.1");
+    expect(letters).not.toHaveBeenCalled();
+    expect(await screen.findByText(/One follow-on clock was proposed/)).toBeVisible();
+    expect(
+      within(screen.getByTestId("needs-confirmation")).getByTestId("deadline-f1"),
+    ).toBeVisible();
+  });
+
+  it("a future sent date is refused, also when the server says so", async () => {
+    await openMarkSent();
+    const submit = screen.getByRole("button", { name: en.clock.markSent.submit });
+    await userEvent.upload(
+      screen.getByLabelText(en.clock.markSent.signedCopy),
+      new File(["%PDF"], "s.pdf", { type: "application/pdf" }),
+    );
+    await userEvent.type(screen.getByLabelText(en.clock.markSent.sentOn), "2999-01-01");
+    expect(screen.getByText(en.clock.markSent.sentFuture)).toBeVisible();
+    expect(submit).toBeDisabled();
+
+    // The device's today may be ahead of tenant time: the API's 422 is localised.
+    vi.spyOn(noticesApi, "uploadSignedCopy").mockResolvedValue("doc-signed");
+    const mark = vi
+      .spyOn(noticesApi, "markClockSent")
+      .mockRejectedValue(
+        new ApiError(422, "The sent date cannot be in the future.", "sent_in_future"),
+      );
+    const input = screen.getByLabelText(en.clock.markSent.sentOn);
+    await userEvent.clear(input);
+    await userEvent.type(input, localToday());
+    await userEvent.click(submit);
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.clock.errors.sent_in_future);
+    // A retry reuses the uploaded copy.
+    await userEvent.click(submit);
+    await waitFor(() => expect(mark).toHaveBeenCalledTimes(2));
+    expect(noticesApi.uploadSignedCopy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["duplicate_elsewhere", 409],
+    ["clock_not_running", 409],
+    ["not_pdf", 422],
+  ] as const)(
+    "a refused signed copy (%s) is localised and not marked sent",
+    async (code, status) => {
+      await openMarkSent();
+      vi.spyOn(noticesApi, "uploadSignedCopy").mockRejectedValue(
+        new ApiError(status, "Server words.", code),
+      );
+      const mark = vi.spyOn(noticesApi, "markClockSent");
+      await userEvent.type(screen.getByLabelText(en.clock.markSent.sentOn), "2026-03-09");
+      await userEvent.upload(
+        screen.getByLabelText(en.clock.markSent.signedCopy),
+        new File(["%PDF"], "s.pdf", { type: "application/pdf" }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: en.clock.markSent.submit }));
+      const expected =
+        code === "not_pdf" ? en.documents.errors.codes.not_pdf : en.clock.errors[code];
+      expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+      expect(screen.getByRole("alert")).not.toHaveTextContent("Server words.");
+      expect(mark).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a 409 when marking sent is localised", async () => {
+    await openMarkSent();
+    vi.spyOn(noticesApi, "uploadSignedCopy").mockResolvedValue("doc-signed");
+    vi.spyOn(noticesApi, "markClockSent").mockRejectedValue(
+      new ApiError(409, "Not possible.", "invalid_state"),
+    );
+    await userEvent.type(screen.getByLabelText(en.clock.markSent.sentOn), "2026-03-09");
+    await userEvent.upload(
+      screen.getByLabelText(en.clock.markSent.signedCopy),
+      new File(["%PDF"], "s.pdf", { type: "application/pdf" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: en.clock.markSent.submit }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.clock.errors.invalid_state);
+  });
+
+  it("a contract that can't be read is said, and mark sent stays disabled", async () => {
+    signedInAs("contracts_manager");
+    mockClockPage(detail());
+    vi.mocked(noticesApi.getContract).mockRejectedValue(
+      new ApiError(403, "You don't have permission to do this.", "forbidden"),
+    );
+    renderClockPage("ar");
+    expect(await screen.findByRole("alert")).toHaveTextContent(ar.documents.errors.codes.forbidden);
+    expect(screen.getByRole("button", { name: ar.clock.actions.markSent })).toBeDisabled();
+    expect(screen.getByTestId("general")).toBeVisible(); // the rest of the page is still there
+  });
+
+  it("withdraw needs a reason", async () => {
+    signedInAs("contracts_manager");
+    const get = mockClockPage(detail());
+    const withdraw = vi
+      .spyOn(noticesApi, "withdrawClock")
+      .mockResolvedValue(detail({ status: "withdrawn", withdraw_reason: "Settled" }));
+    renderClockPage();
+    await userEvent.click(await screen.findByRole("button", { name: en.clock.actions.withdraw }));
+    const submit = screen.getByRole("button", { name: en.clock.actions.withdrawSubmit });
+    expect(submit).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(en.clock.actions.withdrawReason), "   ");
+    expect(submit).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(en.clock.actions.withdrawReason), "Settled");
+    await userEvent.click(submit);
+    expect(withdraw).toHaveBeenCalledWith("k1", "Settled");
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  });
+
+  it("edit start date needs a date and a reason, then shows the new calculation", async () => {
+    signedInAs("contracts_manager");
+    mockClockPage(detail());
+    const edited = detail({
+      start_date: "2027-03-04",
+      due_date: "2027-04-01",
+      due_dual_en: formatDual("2027-04-01", "en"),
+      explanation_en: "event 4 Mar 2027 + 28 calendar days = 1 Apr 2027",
+    });
+    const edit = vi.spyOn(noticesApi, "editClockStart").mockResolvedValue(edited);
+    renderClockPage();
+    await userEvent.click(await screen.findByRole("button", { name: en.clock.actions.editStart }));
+    const submit = screen.getByRole("button", { name: en.clock.actions.editSubmit });
+    const date = screen.getByLabelText(en.clock.actions.newStart);
+    expect(date).toHaveValue("2027-03-03");
+    expect(submit).toBeDisabled(); // no reason yet
+    await userEvent.clear(date);
+    await userEvent.type(date, "2027-03-04");
+    await userEvent.type(screen.getByLabelText(en.clock.actions.editReason), "Received later");
+    await userEvent.click(submit);
+    expect(edit).toHaveBeenCalledWith("k1", "2027-03-04", "Received later");
+    expect(await screen.findByTestId("action-note")).toHaveTextContent(
+      "event 4 Mar 2027 + 28 calendar days = 1 Apr 2027",
+    );
+    expect(screen.getByTestId("action-note")).toHaveTextContent(formatDual("2027-04-01", "en"));
+  });
+
+  it("a withdrawn clock can be reopened, and offers no drafting", async () => {
+    signedInAs("contracts_manager");
+    const get = mockClockPage(detail({ status: "withdrawn", withdraw_reason: "Settled" }));
+    const reopen = vi.spyOn(noticesApi, "reopenClock").mockResolvedValue(detail());
+    renderClockPage();
+    expect(await screen.findByTestId("general")).toHaveTextContent("Settled");
+    expect(screen.queryByRole("button", { name: en.clock.actions.markSent })).toBeNull();
+    expect(screen.queryByRole("button", { name: en.clock.actions.withdraw })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: en.clock.actions.reopen }));
+    expect(reopen).toHaveBeenCalledWith("k1");
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+
+    await openTab(en.clock.tabs.draft);
+    expect(screen.getByText(en.draft.withdrawn)).toBeVisible();
+    expect(screen.queryByRole("button", { name: en.draft.generate })).toBeNull();
+    expect(noticesApi.listDrafts).not.toHaveBeenCalled();
+  });
+
+  it("a refused action shows the localised forbidden sentence", async () => {
+    signedInAs("contracts_manager");
+    mockClockPage(detail({ status: "withdrawn" }));
+    vi.spyOn(noticesApi, "reopenClock").mockRejectedValue(
+      new ApiError(403, "You don't have permission to do this.", "forbidden"),
+    );
+    renderClockPage("ar");
+    await userEvent.click(await screen.findByRole("button", { name: ar.clock.actions.reopen }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(ar.documents.errors.codes.forbidden);
+  });
+
+  it("an unknown clock shows the localised not-found sentence", async () => {
+    signedInAs("viewer");
+    mockClockPage(detail()).mockRejectedValue(new ApiError(404, "Clock not found."));
+    renderClockPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.clock.notFound);
+  });
+});
+
+describe("letter draft", () => {
+  it("download link points to docx", async () => {
+    signedInAs("contracts_manager");
+    mockClockPage(detail(), [draft()]);
+    renderClockPage();
+    await openTab(en.clock.tabs.draft);
+    const link = await screen.findByRole("link", { name: en.draft.download });
+    expect(link).toHaveAttribute("href", "/api/drafts/dr1.docx");
+    expect(screen.getByTestId("draft-not-sent")).toHaveTextContent("Draft — not sent");
+    expect(screen.getByTestId("draft-body")).toHaveTextContent("We give notice under");
+  });
+
+  it("a sent clock's draft has no 'not sent' label", async () => {
+    signedInAs("contracts_manager");
+    mockClockPage(detail({ status: "sent", sent_on: "2026-03-09" }), [draft({ sent: true })]);
+    renderClockPage();
+    await openTab(en.clock.tabs.draft);
+    expect(await screen.findByText(en.draft.markedSent)).toBeVisible();
+    expect(screen.queryByTestId("draft-not-sent")).toBeNull();
+  });
+
+  it("generates in the contract language or the other one, polling until ready", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    signedInAs("contracts_manager");
+    mockClockPage(detail());
+    const generating = draft({ id: "dr2", status: "generating", language: "ar", body: null });
+    const request = vi.spyOn(noticesApi, "requestDraft").mockResolvedValue(generating);
+    renderClockPage();
+    await openTab(en.clock.tabs.draft);
+
+    const language = await screen.findByLabelText(en.draft.language);
+    await waitFor(() => expect(language).toHaveValue("en")); // the contract's language
+    expect(screen.getByRole("option", { name: "English (contract language)" })).toBeVisible();
+    await userEvent.selectOptions(language, "ar");
+    await userEvent.click(screen.getByRole("button", { name: en.draft.generate }));
+    expect(request).toHaveBeenCalledWith("k1", "ar");
+    expect(await screen.findByText(en.draft.generating)).toBeVisible();
+
+    const list = vi.mocked(noticesApi.listDrafts);
+    list.mockResolvedValueOnce([generating]);
+    list.mockResolvedValue([{ ...generating, status: "ready", body: "نص الخطاب" }]);
+    const calls = list.mock.calls.length;
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3000)));
+    expect(list.mock.calls.length).toBe(calls + 1);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3000)));
+    expect(await screen.findByTestId("draft-body")).toHaveTextContent("نص الخطاب");
+    const done = list.mock.calls.length;
+    await act(async () => void (await vi.advanceTimersByTimeAsync(9000)));
+    expect(list.mock.calls.length).toBe(done); // stopped once ready
+  });
+
+  it("polling stops after 15 minutes and on unmount", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    signedInAs("contracts_manager");
+    const generating = draft({ status: "generating", body: null });
+    mockClockPage(detail(), [generating]);
+    const view = renderClockPage();
+    await openTab(en.clock.tabs.draft);
+    await screen.findByText(en.draft.generating);
+    const list = vi.mocked(noticesApi.listDrafts);
+    for (let i = 0; i < 310; i++) {
+      await act(async () => void (await vi.advanceTimersByTimeAsync(3000))); // re-armed per load
+    }
+    expect(await screen.findByText(en.draft.stillGenerating)).toBeVisible();
+    const after = list.mock.calls.length;
+    await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+    expect(list.mock.calls.length).toBe(after);
+
+    await userEvent.click(screen.getByRole("button", { name: en.draft.checkAgain }));
+    expect(list.mock.calls.length).toBe(after + 1);
+    view.unmount();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+    expect(list.mock.calls.length).toBe(after + 1);
+  });
+
+  it("a failed draft shows its code localised, no_source its own sentence", async () => {
+    signedInAs("contracts_manager");
+    mockClockPage(detail(), [
+      draft({ id: "a", status: "failed", error_code: "no_source", body: null }),
+      draft({ id: "b", version: 2, status: "failed", error_code: "timeout", body: null }),
+      draft({ id: "c", version: 3, status: "failed", error_code: "mystery", body: null }),
+      draft({ id: "d", version: 4, status: "failed", error_code: "internal_error", body: null }),
+    ]);
+    renderClockPage();
+    await openTab(en.clock.tabs.draft);
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.draft.failed.no_source);
+    const versions = screen.getByTestId("draft-versions");
+    await userEvent.click(within(versions).getByRole("button", { name: /Version 2/ }));
+    expect(screen.getByRole("alert")).toHaveTextContent(en.draft.failed.timeout);
+    await userEvent.click(within(versions).getByRole("button", { name: /Version 3/ }));
+    expect(screen.getByRole("alert")).toHaveTextContent(en.draft.failed.generic);
+    expect(screen.getByRole("alert")).not.toHaveTextContent("mystery");
+    await userEvent.click(within(versions).getByRole("button", { name: /Version 4/ }));
+    expect(screen.getByRole("alert")).toHaveTextContent(en.draft.failed.internal_error);
+  });
+
+  it("editing a ready draft saves a new version, and the versions are listed", async () => {
+    signedInAs("contracts_manager");
+    mockClockPage(detail(), [draft()]);
+    const saved = draft({ id: "dr3", version: 2, model: null, subject: "Notice (revised)" });
+    const edit = vi.spyOn(noticesApi, "editDraft").mockResolvedValue(saved);
+    renderClockPage();
+    await openTab(en.clock.tabs.draft);
+    await userEvent.click(await screen.findByRole("button", { name: en.draft.edit }));
+    const subject = screen.getByLabelText(en.draft.subject);
+    await userEvent.clear(subject);
+    const save = screen.getByRole("button", { name: en.draft.save });
+    expect(save).toBeDisabled();
+    await userEvent.type(subject, "Notice (revised)");
+    await userEvent.click(save);
+    expect(edit).toHaveBeenCalledWith("dr1", {
+      addressee: "The Engineer",
+      subject: "Notice (revised)",
+      body: "We give notice under Sub-Clause 20.2.1.\n\nRegards",
+    });
+    const versions = await screen.findByTestId("draft-versions");
+    const items = within(versions).getAllByRole("button");
+    expect(items.map((b) => b.textContent)).toEqual([
+      expect.stringContaining("Version 2, English"),
+      expect.stringContaining("Version 1, English"),
+    ]);
+    expect(items[0]).toHaveTextContent(en.draft.byPerson);
+    expect(items[1]).toHaveTextContent(en.draft.byAi);
+    expect(screen.getByRole("link", { name: en.draft.download })).toHaveAttribute(
+      "href",
+      "/api/drafts/dr3.docx",
+    );
+  });
+
+  it("a draft already being made is a localised 409", async () => {
+    signedInAs("contracts_manager");
+    mockClockPage(detail());
+    vi.spyOn(noticesApi, "requestDraft").mockRejectedValue(
+      new ApiError(409, "This letter is being drafted.", "draft_in_progress"),
+    );
+    renderClockPage("ar");
+    await openTab(ar.clock.tabs.draft);
+    const generate = await screen.findByRole("button", { name: ar.draft.generate });
+    await waitFor(() => expect(generate).toBeEnabled());
+    await userEvent.click(generate);
+    expect(await screen.findByRole("alert")).toHaveTextContent(ar.draft.errors.draft_in_progress);
+  });
+
+  it("viewers and project users see no drafting", async () => {
+    signedInAs("project_user");
+    mockClockPage(detail(), [draft()]);
+    renderClockPage();
+    await openTab(en.clock.tabs.draft);
+    expect(await screen.findByText(en.draft.readOnly)).toBeVisible();
+    expect(noticesApi.listDrafts).not.toHaveBeenCalled();
+  });
+});
+
+describe("strings and navigation", () => {
+  const keys = (o: object, prefix = ""): string[] =>
+    Object.entries(o).flatMap(([k, v]) =>
+      typeof v === "object" && v !== null ? keys(v, `${prefix}${k}.`) : [`${prefix}${k}`],
+    );
+
+  it.each(["deadlines", "clock", "draft"] as const)(
+    "%s has the same keys in en and ar",
+    (section) => {
+      expect(keys(ar[section]).sort()).toEqual(keys(en[section]).sort());
+    },
+  );
+
+  it("the draft label is the constraint's wording", () => {
+    expect(en.draft.notSent).toBe("Draft — not sent");
+  });
+
+  it("enables the notices menu item; the home screen and clocks belong to it", async () => {
+    const { activeKeyForPath, buildNavItems, COMING_SOON_SLUGS } = await import("@/lib/nav");
+    const notices = buildNavItems((k) => k).find((i) => i.key === "notices");
+    expect(notices).toMatchObject({ enabled: true, href: "/notices" });
+    expect(COMING_SOON_SLUGS).not.toContain("notices");
+    // The disabled Overview item no longer points at the home screen.
+    expect(buildNavItems((k) => k).find((i) => i.key === "overview")).toMatchObject({
+      enabled: false,
+      href: "/overview",
+    });
+    expect(COMING_SOON_SLUGS).toContain("overview");
+    expect(activeKeyForPath("/")).toBe("notices");
+    expect(activeKeyForPath("/notices")).toBe("notices");
+    expect(activeKeyForPath("/notices/k1")).toBe("notices");
+  });
+});
+
+describe("failed reminders and system reasons", () => {
+  const failedStep = {
+    id: "s1",
+    generation: 1,
+    step: "d14" as const,
+    send_at: "2027-03-16T05:00:00Z",
+    status: "failed" as const,
+    reason: "email send failed (SMTPDataError); gave up after 5 attempts",
+    reason_codes: [{ code: "send_failed" }, { code: "gave_up", count: 5 }],
+    attempts: 5,
+    sent_at: null,
+  };
+
+  it("a deadline row warns in words and an icon when a reminder gave up", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([
+      deadline(3, { failed_reminders: 1 }),
+      deadline(10),
+    ]);
+    const { unmount } = wrap(<DeadlinesPage />);
+    const row = await screen.findByTestId("deadline-k3");
+    expect(within(row).getByTestId("reminder-failed")).toHaveTextContent(
+      "A reminder could not be sent — check History",
+    );
+    expect(within(row).getByTestId("reminder-failed")).toHaveTextContent("✉✕");
+    expect(within(screen.getByTestId("deadline-k10")).queryByTestId("reminder-failed")).toBeNull();
+    unmount();
+
+    wrap(<DeadlinesPage />, "ar");
+    expect(
+      within(await screen.findByTestId("deadline-k3")).getByTestId("reminder-failed"),
+    ).toHaveTextContent("تعذّر إرسال تذكير — راجع السجل");
+  });
+
+  it("the clock page warns on its General tab", async () => {
+    signedInAs("viewer");
+    mockClockPage(detail({ failed_reminders: 2, steps: [failedStep] }));
+    renderClockPage();
+    const general = await screen.findByTestId("general");
+    expect(within(general).getByTestId("reminder-failed")).toHaveTextContent(
+      "2 reminders could not be sent — check History",
+    );
+  });
+
+  it("system reasons are said in Arabic from their codes; a person's words stay", async () => {
+    signedInAs("viewer");
+    mockClockPage(
+      detail({
+        start_reason: "Event date",
+        start_reason_code: { code: "event_date" },
+        steps: [
+          failedStep,
+          {
+            ...failedStep,
+            id: "s2",
+            step: "d7",
+            status: "pending",
+            reason:
+              "email send failed (TimeoutError) (attempt 2); will retry; " +
+              "an earlier attempt may have been delivered",
+            reason_codes: [
+              { code: "send_failed", attempt: 2 },
+              { code: "will_retry" },
+              { code: "maybe_delivered" },
+            ],
+          },
+          { ...failedStep, id: "s3", step: "d3", reason: "cancelled by hand", reason_codes: null },
+        ],
+      }),
+    );
+    renderClockPage("ar");
+    const general = await screen.findByTestId("general");
+    expect(within(general).getByTestId("start-reason")).toHaveTextContent("تاريخ الحدث");
+    expect(general).not.toHaveTextContent("Event date");
+
+    await openTab(ar.clock.tabs.history);
+    const reason = async (id: string) =>
+      within(await screen.findByTestId(`step-${id}`)).getByTestId("step-reason");
+    expect(await reason("s1")).toHaveTextContent(
+      "تعذّر إرسال البريد؛ توقفت المحاولات بعد 5 محاولات",
+    );
+    expect(await reason("s2")).toHaveTextContent(
+      "تعذّر إرسال البريد (المحاولة 2)؛ ستُعاد المحاولة؛ ربما وصلت محاولة سابقة",
+    );
+    expect(await reason("s3")).toHaveTextContent("cancelled by hand");
+  });
+
+  it("a follow-on's start reason is said in English from its code", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([
+      deadline(84, {
+        id: "f1",
+        status: "proposed",
+        event_id: null,
+        parent_clock_id: "k3",
+        start_reason: "Notice under 20.2.1 marked sent",
+        start_reason_code: { code: "follow_on", clause_ref: "20.2.1" },
+      }),
+    ]);
+    wrap(<DeadlinesPage />, "ar");
+    expect(await screen.findByTestId("deadline-f1")).toHaveTextContent(
+      "سُجّل إرسال الإشعار بموجب البند 20.2.1",
+    );
+  });
+});

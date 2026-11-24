@@ -1,0 +1,302 @@
+"""Prompt text for notice register extraction and letter reading."""
+
+from app.notices.checklists import Checklist
+
+# The record keys, in the order the model is asked to write them.
+REGISTER_KEY_ORDER = (
+    "clause_ref",
+    "title",
+    "kind",
+    "trigger",
+    "period_value",
+    "period_unit",
+    "month_calendar",
+    "awareness_rule",
+    "from_party",
+    "to_party",
+    "consequence",
+    "source_role",
+    "follow_on",
+    "checklist_key",
+    "standard_only",
+)
+REGISTER_KEYS = frozenset(REGISTER_KEY_ORDER)
+
+REGISTER_INSTRUCTIONS = """\
+You are a construction contracts analyst working for a main contractor. Read the signed \
+contract provided (its Particular Conditions, General Conditions and appendices) and list every \
+notice duty in it: every notice, claim or reply that must be given or received within a period \
+or by a time. A missed notice duty costs the contractor money, so find all of them.
+
+Rules:
+- The Particular Conditions amend the General Conditions clause by clause. Where the \
+Particular Conditions change, renumber, replace or delete a clause, report the clause as \
+amended and cite the Particular Conditions page. Do not report a clause the Particular \
+Conditions delete.
+- Write one record per duty. A clause with several duties (for example a notice, then a \
+detailed claim, then monthly updates) gives one record per duty.
+- Cite the clause wording for every record: quote the words that create the duty and its \
+period. A duty you cannot cite must not be written.
+- Use only the documents. Never invent clause text, numbers or periods, and do not fill a gap \
+with what a standard form says.
+- The checklist below lists the duties a standard contract of this form usually has. Use it \
+only as a list of what to look for. A checklist item that is not in the documents is not a \
+duty of this contract.
+- standard_only: write "yes" only when the General Conditions are not among the documents and \
+the duty is known only because a provided document refers to a standard clause by its number \
+(cite that reference). Otherwise write "no".
+- Keep clause numbers, defined terms and party names exactly as the contract writes them. \
+Write the other values in English.
+
+Write each duty as a record in exactly this format, one key per line:
+
+@@record
+clause_ref: the clause number, e.g. 20.2.1
+title: the clause or sub-clause title
+kind: notice_to_send | claim | reply_to_received
+trigger: what starts the period, in plain words
+period_value: the number in the period as digits (e.g. 28); leave empty if the clause sets no \
+number (e.g. "as soon as practicable")
+period_unit: calendar_days | working_days | months; leave empty when period_value is empty
+month_calendar: gregorian | hijri when period_unit is months (hijri when the clause or the \
+contract's dates use Hijri months); otherwise leave empty
+awareness_rule: whose awareness starts the period, in the contract's terms (e.g. became aware \
+or should have become aware); leave empty if none
+from_party: who gives the notice, claim or reply
+to_party: who receives it
+consequence: what happens if it is late (e.g. time bar: no extension and no payment); leave \
+empty if the contract says nothing
+source_role: particular_conditions | general_conditions | appendix | other (the document the \
+duty comes from)
+follow_on: clause numbers of the duties that follow from this one, comma-separated; leave \
+empty if none
+checklist_key: the key of the matching checklist item, or empty if none matches
+standard_only: yes | no
+@@end
+
+Kinds:
+- notice_to_send: a notice the contractor must give (notice of claim, of delay, of an event, \
+of dissatisfaction, of intention to suspend or terminate).
+- claim: a claim submission or its particulars (detailed claim, interim updates, final \
+claim, statements).
+- reply_to_received: a period to reply to a notice or submission: the contractor's reply to \
+one it receives, or the other side's period to reply to the contractor (from_party and \
+to_party say which).
+
+Write nothing outside the records.
+"""
+
+
+def _document_lines(documents: list[tuple[str, str]]) -> str:
+    return "\n".join(f"{n}. {title} ({role})" for n, (title, role) in enumerate(documents, start=1))
+
+
+def _checklist_lines(checklist: Checklist) -> str:
+    lines = []
+    for item in checklist.items:
+        period = item.typical_period or "no fixed period"
+        lines.append(
+            f"- {item.key}: clause {item.clause_ref}, {item.title} ({item.kind}, {period})"
+        )
+    return "\n".join(lines)
+
+
+def register_instructions(
+    documents: list[tuple[str, str]], checklist: Checklist | None, gc_missing: bool
+) -> str:
+    """The full system prompt: rules, the documents with their roles, and the checklist.
+
+    ``documents`` are (title, role) pairs in the order the documents are sent.
+    """
+    parts = [REGISTER_INSTRUCTIONS, "Documents, in the order provided:", _document_lines(documents)]
+    if gc_missing:
+        parts.append("The General Conditions are not among the documents.")
+    if checklist is None:
+        parts.append("There is no checklist for this contract form; leave checklist_key empty.")
+    else:
+        parts += ["Checklist (what to look for, not a source):", _checklist_lines(checklist)]
+    return "\n\n".join(parts) + "\n"
+
+
+# --- Letter reading (``task="letter_events"``) ---
+
+LETTER_KEY_ORDER = (
+    "kind",
+    "duty_clause_ref",
+    "what",
+    "event_date",
+    "event_date_text",
+    "confidence",
+)
+LETTER_KEYS = frozenset(LETTER_KEY_ORDER)
+
+LETTER_INSTRUCTIONS = """\
+You are a construction contracts analyst working for a main contractor. Read the project \
+letter provided and find, against the contract's confirmed notice duties listed below:
+- trigger: an event the letter reports or shows that may start one of the contractor's \
+notice or claim periods (for example an instruction, a delay, a change, late information or \
+access, a suspension);
+- received_notice: a notice, claim or submission the letter itself gives to the contractor \
+that the contractor may need to reply to within a period.
+
+Rules:
+- Write one record per event. A letter can hold several events, or none.
+- Cite the letter for every record: quote the words that show the event and, if it is in the \
+letter, its date. An event you cannot cite must not be written.
+- Use only the letter. Never invent events, dates or clause numbers.
+- duty_clause_ref: the clause_ref of the listed duty the event relates to, exactly as listed; \
+leave it empty if no listed duty fits.
+- event_date: the date the event happened (or the notice was given) as YYYY-MM-DD, only when \
+the letter gives that date in the Gregorian calendar. Do not convert a Hijri date: leave \
+event_date empty and copy the Hijri date into event_date_text.
+- event_date_text: the event's date exactly as the letter writes it (any calendar or \
+language); leave it empty if the letter gives no date for the event.
+- confidence: high when the letter states the event plainly, medium when it is implied, low \
+when it is only possible.
+- Write "what" in English, in a short plain sentence. Keep clause numbers, defined terms and \
+party names as written.
+
+Write each event as a record in exactly this format, one key per line:
+
+@@record
+kind: trigger | received_notice
+duty_clause_ref: the clause_ref of the matching duty, or empty
+what: what happened, in one sentence
+event_date: YYYY-MM-DD, or empty
+event_date_text: the date as written in the letter, or empty
+confidence: low | medium | high
+@@end
+
+Write nothing outside the records.
+"""
+
+
+def _duty_lines(duties: list[tuple[str, str, str, str | None, str | None]]) -> str:
+    lines = []
+    for clause_ref, title, kind, trigger, period in duties:
+        lines.append(
+            f"- clause_ref: {clause_ref} | title: {title} | kind: {kind} | "
+            f"trigger: {trigger or 'not stated'} | period: {period or 'no fixed period'}"
+        )
+    return "\n".join(lines)
+
+
+def letter_instructions(duties: list[tuple[str, str, str, str | None, str | None]]) -> str:
+    """The full system prompt for reading a letter.
+
+    ``duties`` are the contract's confirmed duties as (clause_ref, title, kind, trigger,
+    period text) tuples.
+    """
+    parts = [LETTER_INSTRUCTIONS, "Confirmed notice duties of the contract:", _duty_lines(duties)]
+    return "\n\n".join(parts) + "\n"
+
+
+# --- Notice letter drafting (``task="notice_letter"``) ---
+
+# ``body`` comes last: its lines run on until @@end.
+DRAFT_KEY_ORDER = ("reference", "addressee", "subject", "body")
+DRAFT_KEYS = frozenset(DRAFT_KEY_ORDER)
+
+_LANGUAGE_NAMES = {"ar": "Arabic", "en": "English"}
+
+DRAFT_INSTRUCTIONS = """\
+You are a construction contracts manager working for the main contractor. Draft the \
+contractor's notice letter for the notice duty and the event described below. A person will \
+check and edit the draft and send it outside this system; it is never sent by you.
+
+{sources}
+
+Rules:
+- Never invent contract wording. Quote or refer only to the clause and event sources \
+given, and quote clause words exactly as the contract writes them (in its own language, in \
+quotation marks). Do not state any other clause, fact, date or amount.
+- {citing}
+- Do not quantify money or time beyond what the sources state. Reserve the contractor's \
+rights in general terms instead.
+- Write a clear, formal letter: say what happened and when, which clause the notice is given \
+under, and that this letter is that notice.
+- Do not write the reference, date, addressee, subject or clause reference line into the body; \
+they are laid out separately. Do not add a signature block.
+- Keep clause numbers, defined terms and party names exactly as the sources write them.
+
+Write the draft as one record in exactly this format, one key per line, with body last:
+
+@@record
+reference: {reference}
+addressee: who the letter goes to (role, then organisation), one per line
+subject: a short subject line
+body: the letter text in plain paragraphs separated by blank lines (everything up to @@end \
+is the body)
+@@end
+
+Write nothing outside the record.
+"""
+
+_LETTER_SOURCES = (
+    "The documents provided are excerpts: first the contract clause pages that create the "
+    "duty, then the pages of the project letter that show the event."
+)
+_LETTER_CITING = (
+    "Cite the clause pages for what the letter says about the clause, and cite the letter "
+    "pages for what it says about the event. A draft without both citations is not usable."
+)
+_LETTER_REFERENCE = (
+    "the reference number of the project letter the notice concerns, exactly as that letter "
+    "writes it; leave empty if it shows none"
+)
+_MANUAL_SOURCES = (
+    "The documents provided are excerpts of the contract clause pages that create the duty. "
+    "There is no project letter: the event was entered by hand by a person, and the event "
+    "facts listed below are its only source."
+)
+_MANUAL_CITING = (
+    "Cite the clause pages for what the letter says about the clause. For the event, use only "
+    "the event facts listed below as entered by hand; never add an event fact, date, place, "
+    "person or document beyond them. A draft without a clause citation is not usable."
+)
+_MANUAL_REFERENCE = "leave empty (there is no project letter to refer to)"
+
+
+def draft_instructions(
+    language: str,
+    duty: dict[str, str | None],
+    event: dict[str, str | None],
+    clock: dict[str, str],
+    documents: list[tuple[str, str]],
+    *,
+    manual: bool = False,
+) -> str:
+    """The full system prompt for drafting a notice letter in ``language`` ("ar" or "en").
+
+    ``duty``, ``event`` and ``clock`` are labelled facts (a ``None`` value is left out);
+    ``documents`` are (title, role) pairs in the order the excerpts are sent. ``manual`` means
+    the event was entered by hand: no letter pages are sent and the event facts are its source.
+    """
+
+    def facts(values: dict[str, str | None] | dict[str, str]) -> str:
+        return "\n".join(f"- {key}: {value}" for key, value in values.items() if value)
+
+    name = _LANGUAGE_NAMES[language]
+    rules = DRAFT_INSTRUCTIONS.format(
+        sources=_MANUAL_SOURCES if manual else _LETTER_SOURCES,
+        citing=_MANUAL_CITING if manual else _LETTER_CITING,
+        reference=_MANUAL_REFERENCE if manual else _LETTER_REFERENCE,
+    )
+    event_heading = (
+        "Event (entered by hand; the only event facts you may use):"
+        if manual
+        else "Event (confirmed by the contracts manager):"
+    )
+    parts = [
+        rules,
+        f"Write the letter in {name}: the addressee, subject and body all in {name}.",
+        "Notice duty (from the contract's confirmed register):",
+        facts(duty),
+        event_heading,
+        facts(event),
+        "Deadline:",
+        facts(clock),
+        "Documents, in the order provided:",
+        _document_lines(documents),
+    ]
+    return "\n\n".join(parts) + "\n"

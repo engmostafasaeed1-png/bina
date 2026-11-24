@@ -4,17 +4,22 @@ version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "aioboto3>=15.5.0",
+    "aiosmtplib>=5.0",
     "alembic>=1.20.1",
     "anthropic>=2.12.0",
     "asyncpg>=0.32.0",
     "fastapi>=0.115",
+    # <3: frontend/lib/hijri.ts embeds this Umm al-Qura table (tests/notices/test_hijri_table.py).
+    "hijridate>=2.6.0,<3",
     "httpx>=0.28.1",
     "pydantic-settings>=2.16.3",
     "pyjwt[crypto]>=2.15.1",
     "pypdf>=7.1.1",
+    "python-docx>=1.2.0",
     "python-multipart>=0.0.34",
     "pyyaml>=6.0.4",
     "sqlalchemy[asyncio]>=2.0",
+    "tzdata>=2025.2",
     "uvicorn[standard]>=0.32",
 ]
 
@@ -30,12 +35,21 @@ dev = [
     "types-pyyaml>=6.0.12.20261122",
     "pillow>=13.0.0",
 ]
+# Eval-only: Arabic text shaping for the notice-eval PDFs. Not a runtime dependency and not a
+# default group: install it with `uv sync --group evals` (the eval CI jobs and the Docker test
+# runner do).
+evals = [
+    "uharfbuzz>=0.50.0",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-markers = ["live: hits the real Anthropic API; needs BINA_ANTHROPIC_API_KEY"]
+markers = [
+    "live: hits the real Anthropic API; needs BINA_ANTHROPIC_API_KEY",
+    "keycloak: hits the Compose Keycloak; skipped when it is not reachable",
+]
 
 [tool.ruff]
 line-length = 100

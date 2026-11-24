@@ -1,3 +1,5 @@
+# Backing services only. The job worker is not a service here: run it on the host, from
+# backend/, with `uv run python -m app.worker` (Ctrl+C or SIGTERM stops it after the current job).
 services:
   db:
     image: pgvector/pgvector:pg16
@@ -49,6 +51,10 @@ services:
       KC_HEALTH_ENABLED: "true"
       ALI_PASSWORD: ${ALI_PASSWORD:-dev-ali-password}
       SARA_PASSWORD: ${SARA_PASSWORD:-dev-sara-password}
+      PAT_PASSWORD: ${PAT_PASSWORD:-dev-pat-password}
+      VIC_PASSWORD: ${VIC_PASSWORD:-dev-vic-password}
+      # Secret of the confidential client bina-directory (realm import only; see .env.example).
+      BINA_DIRECTORY_CLIENT_SECRET: ${BINA_DIRECTORY_CLIENT_SECRET:-}
     ports:
       - "8080:8080"
     volumes:
@@ -59,6 +65,14 @@ services:
       timeout: 5s
       retries: 30
       start_period: 30s
+
+  mail:
+    # Local test mailbox for reminder emails (SMTP 1025, web UI and API 8025). Production uses
+    # the customer's or company's mail server through the same SMTP settings.
+    image: axllent/mailpit:v1.34.0
+    ports:
+      - "1025:1025"
+      - "8025:8025"
 
 volumes:
   db-data:

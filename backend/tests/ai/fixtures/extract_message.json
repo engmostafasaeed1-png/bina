@@ -1,0 +1,52 @@
+{
+  "stop_reason": "end_turn",
+  "model": "claude-opus-5-5",
+  "usage": {"input_tokens": 120, "output_tokens": 80},
+  "content": [
+    {"type": "text", "text": "Here are the records I found.\n\n", "citations": null},
+    {"type": "text", "text": "@@record\nkind: delay\ndate: 2026-03-02\n", "citations": null},
+    {
+      "type": "text",
+      "text": "summary: Possession of site delayed by 12 days\n",
+      "citations": [
+        {
+          "type": "page_location",
+          "cited_text": "possession of the site was delayed",
+          "document_index": 0,
+          "document_title": "Letter",
+          "start_page_number": 2,
+          "end_page_number": 3
+        }
+      ]
+    },
+    {"type": "text", "text": "@@end\n\nA note between records.\n\n@@record\nkind: instruction\n", "citations": null},
+    {
+      "type": "text",
+      "text": "summary: Uncited instruction\n@@end\n",
+      "citations": null
+    },
+    {"type": "text", "text": "@@record\nkind: payment\nkind: ignored duplicate\n", "citations": null},
+    {
+      "type": "text",
+      "text": "summary: Interim payment late\n@@end\n",
+      "citations": [
+        {
+          "type": "page_location",
+          "cited_text": "payment was due on 5 May",
+          "document_index": 0,
+          "document_title": "Letter",
+          "start_page_number": 4,
+          "end_page_number": 5
+        },
+        {
+          "type": "page_location",
+          "cited_text": "payment was due on 5 May",
+          "document_index": 0,
+          "document_title": "Letter",
+          "start_page_number": 4,
+          "end_page_number": 5
+        }
+      ]
+    }
+  ]
+}

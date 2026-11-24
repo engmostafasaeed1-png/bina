@@ -29,6 +29,20 @@ class Settings(BaseSettings):
     s3_secret_key: SecretStr
     oidc_issuer: str = "http://localhost:8080/realms/bina"
     oidc_audience: str = "bina-web"
+    # Confidential Keycloak client whose service account may only view and query users
+    # (realm-management view-users, query-users): the read-only user directory.
+    directory_client_id: str = "bina-directory"
+    # Empty means "not configured": the directory then reports itself unavailable (503).
+    directory_client_secret: SecretStr = SecretStr("")
+    # Where people open Bina; links in reminder emails point here.
+    public_app_url: str = "http://localhost:3000"
+    # Reminder emails over SMTP (dev: the Compose Mailpit, no auth, no TLS).
+    smtp_host: str = "localhost"
+    smtp_port: int = 1025
+    smtp_from: str = "Bina <reminders@bina.test>"
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_starttls: bool = False
     anthropic_api_key: SecretStr = SecretStr("")
     # No default: a deployment that forgot it must not silently serve scripted fake answers.
     ai_backend: Literal["claude", "fake"]

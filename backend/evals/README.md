@@ -37,3 +37,16 @@ which confirms the exclusive `end_page_number` mapping.
 
 These cases use one short contract. Re-run on longer pilot documents before trusting latency or
 the request-size limit at scale, and add a row here each time.
+
+## Notices: duty and event accuracy
+
+The notice register and letter reading have their own eval, `evals/notices/` (see its
+README): duty recall and precision per contract, event recall per letter, and due-date
+correctness. CI runs `python -m evals.notices.run --backend fake --min-recall 1.0` (plumbing
+only). Target before pilots rely on it: at least 95% duty recall on verified real answer keys.
+
+| Date | Model | Cases | Duty recall | Duty precision | Event recall | Due dates | Wall time |
+|------|-------|-------|-------------|----------------|--------------|-----------|-----------|
+| 2026-11-24 | `claude-opus-5-5` | synthetic set: 1 contract (13 duties), 6 letters (1 AR) | 13/13 (100%) | 13/13 (100%) | 5/5 (100%), 1 extra event | 10/10 (100%) | not recorded |
+
+Real answer keys verified so far: none.

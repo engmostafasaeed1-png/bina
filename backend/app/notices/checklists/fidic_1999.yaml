@@ -1,0 +1,163 @@
+# Notice and claim duties a standard FIDIC 1999 contract (Red, Yellow and Silver Books) contains.
+# Written in Bina's own words as a list of what to look for; no FIDIC text is reproduced.
+# Clause numbers follow the Red Book; Yellow and Silver use the same numbers for these clauses.
+# Unverified until the owner's contracts/QS reviewer signs it off (set verified_by then).
+verified: false
+verified_by: null
+items:
+  - key: f99_claim_notice
+    clause_ref: "20.1"
+    title: Notice of a Contractor's claim
+    kind: notice_to_send
+    typical_period: "28 calendar_days"
+    follow_on: [f99_detailed_claim]
+    note: >-
+      Counted from when the Contractor became aware, or should have become aware, of the event.
+      A late notice can bar the claim for time and money.
+  - key: f99_detailed_claim
+    clause_ref: "20.1"
+    title: Fully detailed claim
+    kind: claim
+    typical_period: "42 calendar_days"
+    follow_on: [f99_interim_claims, f99_engineer_response]
+    note: Counted from the same awareness date, unless the Engineer agrees another period.
+  - key: f99_interim_claims
+    clause_ref: "20.1"
+    title: Monthly interim claims for a continuing event
+    kind: claim
+    typical_period: "1 months gregorian"
+    follow_on: [f99_final_claim]
+    note: Interim claims at monthly intervals while the effect continues.
+  - key: f99_final_claim
+    clause_ref: "20.1"
+    title: Final claim after a continuing event ends
+    kind: claim
+    typical_period: "28 calendar_days"
+    follow_on: []
+    note: Counted from the end of the effects of the event.
+  - key: f99_engineer_response
+    clause_ref: "20.1"
+    title: Engineer's response to a detailed claim
+    kind: reply_to_received
+    typical_period: "42 calendar_days"
+    follow_on: []
+    note: The Engineer's period to approve or disapprove with comments.
+  - key: f99_delayed_drawings
+    clause_ref: "1.9"
+    title: Delayed drawings or instructions
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f99_claim_notice]
+    note: Tell the Engineer a drawing or instruction is late; time and cost go through 20.1.
+  - key: f99_unforeseeable_conditions
+    clause_ref: "4.12"
+    title: Unforeseeable physical conditions
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f99_claim_notice]
+    note: As soon as practicable after discovery.
+  - key: f99_fossils
+    clause_ref: "4.24"
+    title: Fossils and other finds
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f99_claim_notice]
+    note: Prompt notice of the find; delay and cost go through 20.1.
+  - key: f99_testing_delayed
+    clause_ref: "7.4"
+    title: Testing delayed by the Employer's side
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f99_claim_notice]
+    note: Delay or cost from late tests caused by the Employer's side is claimed through 20.1.
+  - key: f99_extension_of_time
+    clause_ref: "8.4"
+    title: Extension of Time for Completion
+    kind: notice_to_send
+    typical_period: "28 calendar_days"
+    follow_on: [f99_detailed_claim]
+    note: The extension is claimed through the claim procedure, starting with the 20.1 notice.
+  - key: f99_suspension_consequences
+    clause_ref: "8.9"
+    title: Consequences of suspension ordered by the Engineer
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f99_claim_notice]
+    note: Delay and cost from an instructed suspension are claimed through 20.1.
+  - key: f99_variation_proposal
+    clause_ref: "13.3"
+    title: Variation procedure — Contractor's proposal or objection
+    kind: notice_to_send
+    typical_period: null
+    follow_on: []
+    note: As soon as practicable after a request for a proposal, or notice if unable to comply.
+  - key: f99_change_in_legislation
+    clause_ref: "13.7"
+    title: Adjustments for changes in legislation
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f99_claim_notice]
+    note: Delay or cost from a change in the laws of the country is claimed through 20.1.
+  - key: f99_statement_at_completion
+    clause_ref: "14.10"
+    title: Statement at completion
+    kind: claim
+    typical_period: "84 calendar_days"
+    follow_on: [f99_final_statement]
+    note: Counted from the Taking-Over Certificate.
+  - key: f99_final_statement
+    clause_ref: "14.11"
+    title: Draft final statement
+    kind: claim
+    typical_period: "56 calendar_days"
+    follow_on: []
+    note: Counted from the Performance Certificate.
+  - key: f99_suspension_by_contractor
+    clause_ref: "16.1"
+    title: Contractor's notice before suspending or slowing work
+    kind: notice_to_send
+    typical_period: "21 calendar_days"
+    follow_on: [f99_claim_notice]
+    note: Minimum notice before suspending for non-payment or a missing certificate.
+  - key: f99_termination_by_contractor
+    clause_ref: "16.2"
+    title: Contractor's notice of termination
+    kind: notice_to_send
+    typical_period: "14 calendar_days"
+    follow_on: []
+    note: Notice period before termination takes effect, for the listed Employer defaults.
+  - key: f99_employer_risks
+    clause_ref: "17.4"
+    title: Consequences of the Employer's risks
+    kind: notice_to_send
+    typical_period: null
+    follow_on: [f99_claim_notice]
+    note: Prompt notice of loss or damage from an Employer's risk; claim through 20.1.
+  - key: f99_force_majeure
+    clause_ref: "19.2"
+    title: Notice of Force Majeure
+    kind: notice_to_send
+    typical_period: "14 calendar_days"
+    follow_on: [f99_force_majeure_claim]
+    note: Counted from when the party became aware, or should have become aware, of the event.
+  - key: f99_force_majeure_claim
+    clause_ref: "19.4"
+    title: Claim for the consequences of Force Majeure
+    kind: claim
+    typical_period: null
+    follow_on: [f99_claim_notice]
+    note: Time and listed costs are claimed through 20.1.
+  - key: f99_dab_decision
+    clause_ref: "20.4"
+    title: Dispute Adjudication Board decision
+    kind: reply_to_received
+    typical_period: "84 calendar_days"
+    follow_on: [f99_nod_dab_decision]
+    note: The DAB's period to give its decision after a referral.
+  - key: f99_nod_dab_decision
+    clause_ref: "20.4"
+    title: Notice of dissatisfaction with a DAB decision
+    kind: notice_to_send
+    typical_period: "28 calendar_days"
+    follow_on: []
+    note: Without it the DAB decision becomes final and binding.
