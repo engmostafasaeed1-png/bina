@@ -146,6 +146,7 @@ async def test_needs_mapping_then_confirm_requeues_and_is_remembered(
     queued = await get_import(client, tok, import_id)
     assert queued["status"] == "queued"
     assert queued["mapping_proposal"] is None
+    assert queued["report"] is None  # the stopped run's report is not the new run's
 
     await drain_jobs(worker_ctx)
     done = await get_import(client, tok, import_id)

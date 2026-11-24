@@ -9,7 +9,7 @@ later tasks) has no guard of its own and is included into it; ``create_app`` reg
 import uuid
 from collections.abc import Callable, Coroutine
 from datetime import date, datetime
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any, ClassVar, Literal
 
 from fastapi import (
     APIRouter,
@@ -23,7 +23,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -43,6 +43,7 @@ from app.pmo.settings import ensure_project, settings_router
 from app.pmo.sources.mapping import missing_required
 from app.pmo.sources.profiles import ENUM_VALUES, FieldType, Profile, get_profile, load_profiles
 from app.pmo.sources.tabular import normalize_header
+from app.pmo.unifier_api import unifier_router
 from app.roles import CAN_READ, CAN_UPLOAD, ForbiddenError, forbidden_handler, require_roles
 from app.worker.ai_jobs import shown_status
 from app.worker.queue import enqueue
@@ -113,8 +114,8 @@ class ImportOptions(BaseModel):
     is_baseline: bool | None = None
     p6_project_code: str | None = None
     encoding: str | None = None
-    bp_type: str | None = None
-    bp_category: str | None = None
+    bp_type: Annotated[str | None, StringConstraints(max_length=100)] = None
+    bp_category: Literal["change_order", "variation", "rfi", "other"] | None = None
     sheet_name: str | None = None
 
 
@@ -207,6 +208,8 @@ async def create_import(
         }
     )
     planned = await uploads.plan_files(kind, file, attachments)
+    if kind == "unifier" and options.bp_type is None:  # the records' process type names them
+        raise PmoError(422, "bp_type_required")
     import_id = uuid.uuid4()
     stored: list[str] = []
     try:
@@ -485,7 +488,13 @@ async def confirm_mapping(
         await session.execute(
             update(PmoImport)
             .where(PmoImport.id == import_id)
-            .values(status="queued", mapping_proposal=None, error_code=None, finished_at=None)
+            .values(
+                status="queued",
+                mapping_proposal=None,
+                error_code=None,
+                finished_at=None,
+                report=None,
+            )
         )
         await enqueue(session, user.tenant_id, "pmo_import", import_id)
         await record_event(
@@ -505,4 +514,5 @@ async def confirm_mapping(
 router.include_router(settings_router)
 router.include_router(schedule_router)
 router.include_router(mail_router)
+router.include_router(unifier_router)
 router.include_router(upload_router)

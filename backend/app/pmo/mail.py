@@ -30,7 +30,6 @@ cap the rest are skipped. A zip inside the zip is never opened.
 
 import asyncio
 import io
-import json
 import re
 import unicodedata
 import uuid
@@ -54,10 +53,10 @@ from app.pmo.models import MailAttachment, MailItem
 from app.pmo.reasons import ReasonCode
 from app.pmo.runner import (
     IMPORTERS,
-    ImportAbandoned,
     ImportContext,
     ImportOutcome,
     ImportRefused,
+    commit_point,
 )
 from app.pmo.schedule import lock_pmo_project
 from app.pmo.sources.mapping import (
@@ -193,25 +192,6 @@ async def _creator(session: AsyncSession, ictx: ImportContext) -> str:
         )
     ).scalar_one()
     return created_by
-
-
-async def _commit_point(session: AsyncSession, ictx: ImportContext, *, done: bool) -> None:
-    """Run in every transaction that commits records: prove this run is still the job's current
-    run (a stale run raises ``ImportAbandoned`` and rolls back) and store the running report with
-    those records, so a failure later still reports what is in history. With ``done`` the import
-    ends (``done``) in the same transaction."""
-    await ictx.heartbeat(force=True)
-    ending = ", status = 'done', finished_at = now()" if done else ""
-    current = await session.execute(
-        text(
-            "update pmo_imports set report = cast(:r as jsonb)"
-            + ending
-            + " where id = :i and status = 'parsing'"
-        ),
-        {"i": ictx.import_id, "r": json.dumps(ictx.report.to_json())},
-    )
-    if not current.rowcount:  # type: ignore[attr-defined]
-        raise ImportAbandoned(str(ictx.import_id))
 
 
 # Roots of the mail whose thread is not simply its own: the walk starts at every mail with an
@@ -381,7 +361,7 @@ async def load_mail(
     if batch:
         await _flush(session, ictx, batch)
     await recompute_threads(session, ictx.project_id)
-    await _commit_point(session, ictx, done=end_import)
+    await commit_point(session, ictx, done=end_import)
 
 
 # --- the zip of PDFs -------------------------------------------------------------------
@@ -553,7 +533,7 @@ async def attach_zip(
                             session, ictx, user, archive, info, start + offset, mails, state
                         )
                         await ictx.heartbeat()
-                    await _commit_point(session, ictx, done=start == starts[-1] and end_import)
+                    await commit_point(session, ictx, done=start == starts[-1] and end_import)
             except BaseException:
                 for key in state.created:  # the rows of this batch rolled back
                     await discard_object(ictx.store, key)

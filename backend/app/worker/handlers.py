@@ -20,6 +20,7 @@ from app.notices.register import extract_register
 from app.notices.register import mark_failed as mark_register_failed
 from app.pmo import mail as _mail  # noqa: F401  (registers the Aconex importer)
 from app.pmo import schedule as _schedule  # noqa: F401  (registers the P6 importers)
+from app.pmo import unifier as _unifier  # noqa: F401  (registers the Unifier importer)
 from app.pmo.runner import mark_import_failed, run_import
 from app.worker.queue import ClaimedJob, JobKind
 

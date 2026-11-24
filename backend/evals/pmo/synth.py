@@ -1157,3 +1157,119 @@ def aconex_zip(path: Path, mailset: SynthMailSet) -> dict[str, str]:
                 archive.writestr(entry, pdf_bytes(f"{mail.mail_number} {text}"))
                 placed[entry] = mail.mail_number
     return placed
+
+
+# --- Unifier business-process records ---------------------------------------------------
+
+UNIFIER_HEADERS = (
+    "Record No",
+    "Title",
+    "Status",
+    "Creation Date",
+    "Due Date",
+    "Amount",
+    "Approved Amount",
+    "Currency",
+    "Cost Code",
+    "References",
+    "Aconex Mail No",
+)
+UNIFIER_DATE_FORMAT = "%Y-%m-%d"
+UNIFIER_MAIL_REFS = ("PRJ-COR-0003", "PRJ-COR-0008", "PRJ-COR-0012")  # the planted triggers
+UNIFIER_STATUSES = ("Draft", "Under Review", "Approved", "Rejected")
+
+
+@dataclass(frozen=True)
+class SynthRecord:
+    """One business-process record as the export lists it."""
+
+    record_number: str
+    title: str
+    status: str
+    created_on: date
+    due_on: date | None
+    amount: Decimal
+    approved_amount: Decimal | None
+    currency: str
+    cost_code: str
+    references: tuple[str, ...]
+    aconex_mail_ref: str | None
+
+
+def unifier_records(
+    n_records: int = 12,
+    *,
+    prefix: str = "CO",
+    seed: int = 5,
+    mail_numbers: Sequence[str] = UNIFIER_MAIL_REFS,
+) -> tuple[SynthRecord, ...]:
+    """``n_records`` records numbered ``<prefix>-001`` upward. Every third names a mail of the
+    Aconex register (cycling through ``mail_numbers``), every second carries an approved amount
+    and every fourth two references. Amounts have cents, so a float would lose them."""
+    rng = random.Random(seed)
+    records: list[SynthRecord] = []
+    for i in range(1, n_records + 1):
+        created = PROJECT_START.date() + timedelta(days=9 * i)
+        amount = Decimal(rng.randrange(10_000, 9_000_000)) + Decimal(rng.randrange(100)) / 100
+        records.append(
+            SynthRecord(
+                record_number=f"{prefix}-{i:03d}",
+                title=f"{prefix} {i}: additional works, level {i}",
+                status=UNIFIER_STATUSES[i % len(UNIFIER_STATUSES)],
+                created_on=created,
+                due_on=created + timedelta(days=30) if i % 2 else None,
+                amount=amount,
+                approved_amount=(amount * Decimal("0.8")).quantize(Decimal("0.01"))
+                if i % 2 == 0
+                else None,
+                currency="SAR",
+                cost_code=f"CC-{100 + i % 5}",
+                references=(f"{prefix}-REF-{i}", f"DWG-{i}") if i % 4 == 0 else (),
+                aconex_mail_ref=mail_numbers[(i // 3) % len(mail_numbers)]
+                if mail_numbers and i % 3 == 0
+                else None,
+            )
+        )
+    return tuple(records)
+
+
+def _unifier_row(record: SynthRecord) -> list[str]:
+    return [
+        record.record_number,
+        record.title,
+        record.status,
+        record.created_on.strftime(UNIFIER_DATE_FORMAT),
+        record.due_on.strftime(UNIFIER_DATE_FORMAT) if record.due_on else "",
+        f"{record.amount:,.2f}",
+        f"{record.approved_amount:,.2f}" if record.approved_amount is not None else "",
+        record.currency,
+        record.cost_code,
+        "; ".join(record.references),
+        record.aconex_mail_ref or "",
+    ]
+
+
+def unifier_export(
+    path: Path,
+    records: Sequence[SynthRecord],
+    *,
+    fmt: Literal["csv", "xlsx"] = "csv",
+    extra_rows: Sequence[Sequence[str]] = (),
+) -> Path:
+    """Write the records as the profile ``unifier_bp`` reads them. ``extra_rows`` are appended as
+    written (a repeated number, a long cell, a bad amount)."""
+    rows = [_unifier_row(r) for r in records] + [list(r) for r in extra_rows]
+    if fmt == "xlsx":
+        workbook = Workbook()
+        sheet = workbook.active
+        assert sheet is not None
+        sheet.append(list(UNIFIER_HEADERS))
+        for row in rows:
+            sheet.append(row)
+        workbook.save(path)
+        return path
+    with path.open("w", encoding="utf-8", newline="") as out:
+        writer = csv.writer(out)
+        writer.writerow(UNIFIER_HEADERS)
+        writer.writerows(rows)
+    return path

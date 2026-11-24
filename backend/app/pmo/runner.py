@@ -28,6 +28,7 @@ retry finds it ended (``_load`` returns ``None``) and does nothing, and ``_store
 no-op (it only updates a ``parsing`` row).
 """
 
+import json
 import logging
 import tempfile
 import time
@@ -36,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from sqlalchemy import cast, func, select, update
+from sqlalchemy import cast, func, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -106,6 +107,28 @@ class ImportContext:
         self._last_beat = time.monotonic()
         if not await queue.heartbeat(self.job):
             raise ImportAbandoned(str(self.job.id))
+
+
+async def commit_point(session: AsyncSession, ictx: ImportContext, *, done: bool) -> None:
+    """Run in every transaction of an importer that commits records, just before it commits.
+
+    It proves this run is still the job's current run (a forced heartbeat, then an update of
+    ``pmo_imports`` ``where status = 'parsing'``; a stale run raises ``ImportAbandoned`` and its
+    transaction rolls back) and stores the running report with the records, so a failure later
+    still reports what is in history. With ``done`` the import also ends (``done``) here.
+    """
+    await ictx.heartbeat(force=True)
+    ending = ", status = 'done', finished_at = now()" if done else ""
+    current = await session.execute(
+        text(
+            "update pmo_imports set report = cast(:r as jsonb)"
+            + ending
+            + " where id = :i and status = 'parsing'"
+        ),
+        {"i": ictx.import_id, "r": json.dumps(ictx.report.to_json())},
+    )
+    if not current.rowcount:  # type: ignore[attr-defined]
+        raise ImportAbandoned(str(ictx.import_id))
 
 
 class Importer(Protocol):

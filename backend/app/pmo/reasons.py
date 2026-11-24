@@ -70,6 +70,8 @@ RequestErrorCode = Literal[
     "update_not_found",
     "no_schedule_update",
     "mail_not_found",
+    "record_not_found",
+    "bp_type_required",
 ]
 
 MESSAGES: Final[dict[str, str]] = {
@@ -129,6 +131,8 @@ MESSAGES: Final[dict[str, str]] = {
     "update_not_found": "Schedule update not found.",
     "no_schedule_update": "This project has no schedule update yet.",
     "mail_not_found": "Mail not found.",
+    "record_not_found": "Change record not found.",
+    "bp_type_required": "Enter the business process type of the records, such as Change Order.",
 }
 
 

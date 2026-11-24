@@ -303,3 +303,45 @@ class MailAttachment(Base):
     document_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     filename: Mapped[str] = mapped_column(Text)
     import_id: Mapped[uuid.UUID]
+
+
+class UnifierRecord(Base):
+    """One Unifier business-process record, keyed by type and normalised number (migration 0023)."""
+
+    __tablename__ = "unifier_records"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "project_id", "bp_type", "record_number"),
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "first_import_id"],
+            ["pmo_imports.tenant_id", "pmo_imports.project_id", "pmo_imports.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "last_import_id"],
+            ["pmo_imports.tenant_id", "pmo_imports.project_id", "pmo_imports.id"],
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    project_id: Mapped[uuid.UUID]
+    bp_type: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(Text)
+    record_number: Mapped[str] = mapped_column(Text)
+    title: Mapped[str | None] = mapped_column(Text)
+    status_raw: Mapped[str | None] = mapped_column(Text)
+    created_on: Mapped[date | None] = mapped_column(Date())
+    due_on: Mapped[date | None] = mapped_column(Date())
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    approved_amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    currency: Mapped[str | None] = mapped_column(Text)
+    cost_code: Mapped[str | None] = mapped_column(Text)
+    references: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'::text[]"))
+    aconex_mail_ref: Mapped[str | None] = mapped_column(Text)
+    first_import_id: Mapped[uuid.UUID]
+    last_import_id: Mapped[uuid.UUID]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
