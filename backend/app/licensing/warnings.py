@@ -4,21 +4,24 @@ Each licence has six steps: 30, 14 and 7 days before ``ends_on``, ``ends_on`` it
 day of the grace period and the first read-only day. A step is sent once per licence. When
 several are due and unsent (the worker was down, or the licence was uploaded late) only the
 latest goes out; the earlier ones are recorded ``skipped``. Only the tenant's current licence is
-looked at, so a renewal ends the old licence's warnings.
+looked at. When a renewal has been uploaded that starts no later than the day after the current
+licence ends (no gap in coverage), the current licence's steps are recorded ``skipped`` with
+the reason "renewal uploaded" instead of being sent; with a gap, they go on.
 
 Sending follows the reminder pattern (``app.notices.reminders``): no database transaction is open
 while the email is sent.
 
-1. Claim: commit a ``licence_notices`` row with status ``sending``. The unique key on
-   ``(licence_row_id, step)`` means exactly one of several workers gets the claim.
+1. Claim: commit a ``licence_notices`` row with status ``sending`` and a 10 minute lease. The
+   unique key on ``(licence_row_id, step)`` means exactly one of several workers gets the claim.
 2. Send, with no transaction open (bounded by the mailer's own timeout).
 3. Record the outcome: ``sent``; or, when the send failed so that the mail may still have been
-   delivered (a timeout, a dropped connection), also ``sent`` with a reason, because a second
-   email is worse than a missed warning at this point; or, when it definitely did not go out,
-   delete the claim so the next run tries again.
+   delivered (a timeout, a dropped connection), also ``sent`` with a reason; or, when it
+   definitely did not go out, delete the claim so the next run tries again.
 
-A claim whose outcome could not be recorded (the database went away, the worker was stopped)
-stays ``sending`` and is never taken again: the warning goes out at most once.
+A claim whose outcome could not be recorded (the worker died or was stopped, the release failed,
+the database went away) stays ``sending`` until its lease runs out. The next run then claims it
+again and sends it, recorded "resent after interruption": a duplicate warning beats a missed one
+(as for reminders, Plan 02).
 
 Recipients are the directory users with role ``admin`` and a usable email. A tenant with none is
 logged by tenant id and nothing is recorded, so it is tried again on the next run. Logs carry ids
@@ -29,9 +32,12 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import Insert, insert
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.dml import ReturningInsert, ReturningUpdate
 
 from app.config import get_settings
 from app.db import get_engine, tenant_session
@@ -47,7 +53,10 @@ logger = logging.getLogger(__name__)
 
 RUN_EVERY = timedelta(minutes=15)
 ADMIN_ROLE = "admin"
+LEASE_MINUTES = 10  # as for reminder steps (migration 0012)
 SUPERSEDED_REASON = "superseded by a later step"
+RENEWED_REASON = "renewal uploaded"
+RESENT_REASON = "resent after interruption"
 MAYBE_DELIVERED_REASON = "may have been delivered; the send failed with {error}"
 
 # Not "global state" in the sense of data: when this process last looked (see the wrapper).
@@ -77,6 +86,7 @@ class _Claim:
     step: Step
     facts: WarningFacts
     addresses: list[str]
+    resent: bool = False
 
 
 async def _licence_tenants() -> list[uuid.UUID]:
@@ -113,9 +123,45 @@ def _notice(
     """Insert a notice row unless the licence already has one for ``step``."""
     return (
         insert(LicenceNotice)
-        .values(tenant_id=tenant_id, licence_row_id=row_id, step=step, status=status, reason=reason)
+        .values(
+            tenant_id=tenant_id,
+            licence_row_id=row_id,
+            step=step,
+            status=status,
+            reason=reason,
+            lease_until=_lease() if status == "sending" else None,
+        )
         .on_conflict_do_nothing(index_elements=["licence_row_id", "step"])
     )
+
+
+def _lease() -> Any:
+    return func.now() + func.make_interval(0, 0, 0, 0, 0, LEASE_MINUTES)
+
+
+async def _skip(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    row_id: uuid.UUID,
+    steps: list[Step],
+    stale: set[Step],
+    reason: str,
+) -> None:
+    """Record ``steps`` as skipped; a step whose claim has expired is turned into a skip."""
+    for step in steps:
+        if step in stale:
+            await session.execute(
+                update(LicenceNotice)
+                .where(
+                    LicenceNotice.licence_row_id == row_id,
+                    LicenceNotice.step == step,
+                    LicenceNotice.status == "sending",
+                    LicenceNotice.lease_until < func.now(),
+                )
+                .values(status="skipped", reason=reason, lease_until=None)
+            )
+        else:
+            await session.execute(_notice(tenant_id, row_id, step, "skipped", reason))
 
 
 async def _claim(ctx: WorkerContext, tenant_id: uuid.UUID) -> _Claim | None:
@@ -128,31 +174,55 @@ async def _claim(ctx: WorkerContext, tenant_id: uuid.UUID) -> _Claim | None:
             return None
         payload = current.payload
         due = due_steps(payload.ends_on, payload.grace_days, entitlements.today)
-        recorded = set(
-            await session.scalars(
-                select(LicenceNotice.step).where(LicenceNotice.licence_row_id == current.row_id)
+        rows = (
+            await session.execute(
+                select(
+                    LicenceNotice.step,
+                    LicenceNotice.status,
+                    (LicenceNotice.lease_until < func.now()).label("expired"),
+                ).where(LicenceNotice.licence_row_id == current.row_id)
             )
-        )
+        ).all()
+        # A claim whose lease has run out is an interrupted send: it counts as unsent again.
+        stale: set[Step] = {r.step for r in rows if r.status == "sending" and r.expired}
+        recorded = {r.step for r in rows} - stale
         unsent = [step for step in due if step not in recorded]
         if not unsent:
             return None
         row_id, today = current.row_id, entitlements.today
         ends_on, grace_days = payload.ends_on, payload.grace_days
+        renewed = any(
+            p.payload.starts_on <= ends_on + timedelta(days=1) for p in entitlements.pending
+        )
+        if renewed:
+            await _skip(session, tenant_id, row_id, unsent, stale, RENEWED_REASON)
+            return None
 
     addresses = await _admin_addresses(ctx, tenant_id)  # no transaction open while it is read
     if addresses is None:
         return None
 
     latest, superseded = unsent[-1], unsent[:-1]
+    resent = latest in stale
 
     async with tenant_session(tenant_id) as session:
-        for step in superseded:
-            await session.execute(_notice(tenant_id, row_id, step, "skipped", SUPERSEDED_REASON))
-        notice_id = (
-            await session.execute(
-                _notice(tenant_id, row_id, latest, "sending").returning(LicenceNotice.id)
+        await _skip(session, tenant_id, row_id, superseded, stale, SUPERSEDED_REASON)
+        claim_stmt: ReturningUpdate[uuid.UUID] | ReturningInsert[uuid.UUID]
+        if resent:
+            claim_stmt = (
+                update(LicenceNotice)
+                .where(
+                    LicenceNotice.licence_row_id == row_id,
+                    LicenceNotice.step == latest,
+                    LicenceNotice.status == "sending",
+                    LicenceNotice.lease_until < func.now(),
+                )
+                .values(lease_until=_lease(), reason=RESENT_REASON)
+                .returning(LicenceNotice.id)
             )
-        ).scalar_one_or_none()
+        else:
+            claim_stmt = _notice(tenant_id, row_id, latest, "sending").returning(LicenceNotice.id)
+        notice_id = (await session.execute(claim_stmt)).scalar_one_or_none()
     if notice_id is None:
         return None  # another worker has it
     facts = WarningFacts(
@@ -161,7 +231,7 @@ async def _claim(ctx: WorkerContext, tenant_id: uuid.UUID) -> _Claim | None:
         days_left=(ends_on - today).days,
         public_app_url=get_settings().public_app_url,
     )
-    return _Claim(notice_id, latest, facts, addresses)
+    return _Claim(notice_id, latest, facts, addresses, resent)
 
 
 async def _record_sent(
@@ -171,7 +241,7 @@ async def _record_sent(
         await session.execute(
             update(LicenceNotice)
             .where(LicenceNotice.id == notice_id)
-            .values(status="sent", sent_at=when, reason=reason)
+            .values(status="sent", sent_at=when, reason=reason, lease_until=None)
         )
 
 
@@ -182,6 +252,10 @@ async def _release(tenant_id: uuid.UUID, notice_id: uuid.UUID) -> None:
                 LicenceNotice.id == notice_id, LicenceNotice.status == "sending"
             )
         )
+
+
+def _with_resent(reason: str, claim: _Claim) -> str:
+    return f"{RESENT_REASON}; {reason}" if claim.resent else reason
 
 
 async def _warn_tenant(ctx: WorkerContext, tenant_id: uuid.UUID, when: datetime) -> int:
@@ -204,7 +278,7 @@ async def _warn_tenant(ctx: WorkerContext, tenant_id: uuid.UUID, when: datetime)
                 tenant_id,
                 claim.notice_id,
                 when,
-                MAYBE_DELIVERED_REASON.format(error=error),
+                _with_resent(MAYBE_DELIVERED_REASON.format(error=error), claim),
             )
         else:
             logger.warning(
@@ -215,7 +289,7 @@ async def _warn_tenant(ctx: WorkerContext, tenant_id: uuid.UUID, when: datetime)
             )
             await _release(tenant_id, claim.notice_id)
         return 0
-    await _record_sent(tenant_id, claim.notice_id, when)
+    await _record_sent(tenant_id, claim.notice_id, when, RESENT_REASON if claim.resent else None)
     logger.info(
         "Licence warning %s sent for tenant %s to %d admins",
         claim.step,

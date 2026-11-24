@@ -230,9 +230,9 @@ async def test_two_concurrent_runs_send_once(
 
 
 class FailingMailer(MemoryMailer):
-    def __init__(self, failure: Exception) -> None:
+    def __init__(self, failure: BaseException) -> None:
         super().__init__()
-        self.failure: Exception | None = failure
+        self.failure: BaseException | None = failure
 
     async def send(self, to: list[str], subject: str, text: str, html: str) -> None:
         if self.failure is not None:
@@ -397,3 +397,150 @@ async def test_throttle_runs_at_most_every_fifteen_minutes(
     set_today(monkeypatch, D14)  # something new is due, but it is too soon to look
     assert await send_licence_warnings(ctx, now=start + timedelta(minutes=14)) == 0
     assert await send_licence_warnings(ctx, now=start + timedelta(minutes=15)) == 1
+
+
+# --- interrupted sends: the lease -----------------------------------------------------------
+
+
+class Died(BaseException):
+    """Stands for a worker that dies mid-send: not an ``Exception``, so nothing records it."""
+
+
+async def expire_claims(owner_engine: AsyncEngine, tenant: uuid.UUID) -> None:
+    """Make every unfinished claim of ``tenant`` look 11 minutes old."""
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update licence_notices set lease_until = now() - interval '1 minute' "
+                "where tenant_id = :t and status = 'sending'"
+            ),
+            {"t": tenant},
+        )
+
+
+async def test_worker_dying_after_the_claim_is_recovered_after_the_lease(
+    lic_tenants: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch, owner_engine: AsyncEngine
+) -> None:
+    tenant = lic_tenants[0]
+    dying = FailingMailer(Died())
+    ctx = context(admins(tenant), dying)
+    await licence_ending_2026(tenant, monkeypatch)
+    set_today(monkeypatch, D7)
+    with pytest.raises(Died):
+        await run(ctx, D7)
+    assert (await notices(tenant))["d7"][0] == "sending"
+
+    mailer = MemoryMailer()
+    ctx = context(admins(tenant), mailer)
+    assert await run(ctx, D7) == 0  # the lease has not run out: the claim is still its owner's
+    assert mailer.sent == []
+    await expire_claims(owner_engine, tenant)
+    assert await run(ctx, D7) == 1
+    assert await run(ctx, D7) == 0
+    assert [m.subject for m in mailer.sent] == ["Bina licence ends in 7 days"]
+    assert (await notices(tenant))["d7"] == ("sent", "resent after interruption")
+
+
+async def test_cancelled_send_is_recovered_after_the_lease(
+    lic_tenants: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch, owner_engine: AsyncEngine
+) -> None:
+    tenant = lic_tenants[0]
+    ctx = context(admins(tenant), FailingMailer(asyncio.CancelledError()))
+    await licence_ending_2026(tenant, monkeypatch)
+    set_today(monkeypatch, D0)
+    with pytest.raises(asyncio.CancelledError):
+        await run(ctx, D0)
+    mailer = MemoryMailer()
+    ctx = context(admins(tenant), mailer)
+    await expire_claims(owner_engine, tenant)
+    assert await run(ctx, D0) == 1
+    assert [m.subject for m in mailer.sent] == ["Bina licence ends today"]
+    assert (await notices(tenant))["d0"] == ("sent", "resent after interruption")
+
+
+async def test_definite_failure_whose_release_fails_is_recovered_by_the_lease(
+    lic_tenants: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch, owner_engine: AsyncEngine
+) -> None:
+    tenant = lic_tenants[0]
+    ctx = context(admins(tenant), FailingMailer(ConnectionRefusedError("down")))
+    await licence_ending_2026(tenant, monkeypatch)
+    set_today(monkeypatch, D14)
+
+    async def broken_release(tenant_id: uuid.UUID, notice_id: uuid.UUID) -> None:
+        raise ConnectionError("database went away")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(warnings, "_release", broken_release)
+        assert await run(ctx, D14) == 0
+    assert (await notices(tenant))["d14"][0] == "sending"
+    mailer = MemoryMailer()
+    ctx = context(admins(tenant), mailer)
+    await expire_claims(owner_engine, tenant)
+    assert await run(ctx, D14) == 1
+    assert (await notices(tenant))["d14"] == ("sent", "resent after interruption")
+
+
+async def test_expired_claim_of_an_earlier_step_is_superseded_by_a_later_one(
+    lic_tenants: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch, owner_engine: AsyncEngine
+) -> None:
+    tenant = lic_tenants[0]
+    await licence_ending_2026(tenant, monkeypatch)
+    set_today(monkeypatch, D14)
+    with pytest.raises(Died):
+        await run(context(admins(tenant), FailingMailer(Died())), D14)
+    await expire_claims(owner_engine, tenant)
+    mailer = MemoryMailer()
+    set_today(monkeypatch, D7)
+    assert await run(context(admins(tenant), mailer), D7) == 1
+    assert [m.subject for m in mailer.sent] == ["Bina licence ends in 7 days"]
+    recorded = await notices(tenant)
+    assert recorded["d14"] == ("skipped", "superseded by a later step")
+    assert recorded["d7"][0] == "sent"
+
+
+# --- renewals --------------------------------------------------------------------------------
+
+
+async def test_pending_renewal_without_a_gap_stops_the_old_steps(
+    lic_tenants: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = lic_tenants[0]
+    mailer = MemoryMailer()
+    ctx = context(admins(tenant), mailer)
+    await licence_ending_2026(tenant, monkeypatch)
+    await accept(
+        tenant,
+        licence_id="LIC-2027-001",
+        issued_at="2026-06-02T00:00:00+00:00",
+        starts_on="2027-01-01",  # the day after the current licence ends
+        ends_on="2027-12-31",
+    )
+    set_today(monkeypatch, D7)
+    assert await run(ctx, D7) == 0
+    assert mailer.sent == []
+    assert await notices(tenant) == dict.fromkeys(
+        ("d30", "d14", "d7"), ("skipped", "renewal uploaded")
+    )
+    set_today(monkeypatch, D0)  # a step that falls due later is skipped too
+    assert await run(ctx, D0) == 0
+    assert (await notices(tenant))["d0"] == ("skipped", "renewal uploaded")
+    assert mailer.sent == []
+
+
+async def test_pending_renewal_with_a_gap_keeps_the_warnings_going(
+    lic_tenants: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = lic_tenants[0]
+    mailer = MemoryMailer()
+    ctx = context(admins(tenant), mailer)
+    await licence_ending_2026(tenant, monkeypatch)
+    await accept(
+        tenant,
+        licence_id="LIC-2027-001",
+        issued_at="2026-06-02T00:00:00+00:00",
+        starts_on="2027-01-02",  # a day with no licence in between
+        ends_on="2027-12-31",
+    )
+    set_today(monkeypatch, D7)
+    assert await run(ctx, D7) == 1
+    assert [m.subject for m in mailer.sent] == ["Bina licence ends in 7 days"]

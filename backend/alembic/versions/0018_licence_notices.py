@@ -5,9 +5,10 @@ Revises: 0017
 
 One row per (licence row, step), so each step is recorded once. ``sending`` is a claim: the
 worker commits it before it sends the email (no transaction is open during SMTP) and then marks
-it ``sent``; a send that definitely failed deletes the claim so the next run retries. A claim is
-never taken twice, so a warning is sent at most once. ``skipped`` marks an earlier step that a
-later one replaced.
+it ``sent``; a send that definitely failed deletes the claim so the next run retries. The claim
+holds a 10 minute lease (``lease_until``, as in 0012): a claim still ``sending`` after that was
+interrupted, and the next run takes it again and resends it ("a duplicate beats a missed
+warning"). ``skipped`` marks a step that a later one replaced, or that a renewal made pointless.
 
 The composite foreign key to ``licences (tenant_id, id)`` uses the unique key from 0015. There is
 no foreign key to ``tenants``, as for every other table of the notices and licensing code.
@@ -56,6 +57,7 @@ def upgrade() -> None:
         sa.Column("status", sa.Text(), nullable=False),
         sa.Column("reason", sa.Text(), nullable=True),
         sa.Column("sent_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("lease_until", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(
             ["tenant_id", "licence_row_id"],
             ["licences.tenant_id", "licences.id"],
