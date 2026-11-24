@@ -8,3 +8,4 @@ e2e/*.png
 next-env.d.ts
 e2e/screenshots/
 e2e/.auth/
+e2e/.notices/
