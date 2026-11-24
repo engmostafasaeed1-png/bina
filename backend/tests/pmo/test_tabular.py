@@ -15,6 +15,11 @@ from app.pmo.runner import ImportRefused
 from app.pmo.sources import tabular
 from app.pmo.sources.tabular import open_tabular
 
+CONTENT_TYPES = (
+    b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    b'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.'
+    b'openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'
+)
 KNOWN = {"Document Number", "Amount", "Posting Date", "WBS Element"}
 
 
@@ -255,6 +260,7 @@ def test_xlsx_zip_bomb_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("xl/workbook.xml", b"a" * 1_000_000)
+        archive.writestr("[Content_Types].xml", CONTENT_TYPES)
     path = tmp_path / "zb.xlsx"
     path.write_bytes(buffer.getvalue())
     with pytest.raises(ImportRefused) as refused, open_tabular(path, "xlsx", known_headers=KNOWN):
@@ -294,6 +300,7 @@ def test_xlsx_shared_strings_part_over_the_cap_is_refused(
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("xl/workbook.xml", b"<workbook/>")
+        archive.writestr("[Content_Types].xml", CONTENT_TYPES)
         archive.writestr("xl/sharedStrings.xml", b"<si><t>a</t></si>" * 20_000)  # 340 KB
     path = tmp_path / "ss.xlsx"
     path.write_bytes(buffer.getvalue())
@@ -310,6 +317,7 @@ def test_xlsx_member_with_an_absurd_compression_ratio_is_refused(
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("xl/workbook.xml", b"<workbook/>")
+        archive.writestr("[Content_Types].xml", CONTENT_TYPES)
         archive.writestr("xl/worksheets/sheet1.xml", b"a" * 5_000_000)
     path = tmp_path / "ratio.xlsx"
     path.write_bytes(buffer.getvalue())
@@ -325,6 +333,7 @@ def test_xlsx_with_too_many_entries_is_refused(
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr("xl/workbook.xml", b"<workbook/>")
+        archive.writestr("[Content_Types].xml", CONTENT_TYPES)
         for i in range(10):
             archive.writestr(f"xl/junk{i}.xml", b"")
     path = tmp_path / "many.xlsx"
@@ -377,6 +386,7 @@ def test_xlsx_loaded_part_cap_does_not_trust_part_names(
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("xl/workbook.xml", b"<workbook/>")
+        archive.writestr("[Content_Types].xml", CONTENT_TYPES)
         archive.writestr("xl/s.xml", b"<si><t>a</t></si>" * 20_000)  # declared shared strings
     path = tmp_path / "renamed.xlsx"
     path.write_bytes(buffer.getvalue())
@@ -399,3 +409,45 @@ def test_xlsx_worksheet_part_may_exceed_the_loaded_part_cap(
     assert all(i.file_size <= 50_000 for i in others), "fixture assumption"
     with open_tabular(path, "xlsx", known_headers=KNOWN) as tab:
         assert sum(1 for _ in tab.rows) == 10_000
+
+
+def test_xlsx_shared_strings_hidden_under_the_worksheets_path_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worksheet exemption follows the declared content type, not the path."""
+    monkeypatch.setattr(tabular, "MAX_XLSX_LOADED_PART", 100_000)
+    source = write_xlsx(tmp_path / "base.xlsx", [["Document Number", "Amount"], ["D1", 1]])
+    with zipfile.ZipFile(source) as archive:
+        content_types = archive.read("[Content_Types].xml")
+    sst = (
+        b'<Override PartName="/xl/worksheets/ss.xml" ContentType="application/vnd.'
+        b'openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+    )
+    patched = content_types.replace(b"</Types>", sst + b"</Types>")
+    path = rewrite_zip(
+        source,
+        tmp_path / "hidden.xlsx",
+        {"[Content_Types].xml": patched},
+        {"xl/worksheets/ss.xml": b"<si><t>a</t></si>" * 20_000},
+    )
+    with pytest.raises(ImportRefused) as refused, open_tabular(path, "xlsx", known_headers=KNOWN):
+        pass
+    assert refused.value.code == "not_tabular"
+
+
+@pytest.mark.parametrize("content_types", [None, b"<Types", b"x" * 2_000_000])
+def test_xlsx_without_a_usable_content_types_part_is_refused(
+    tmp_path: Path, content_types: bytes | None
+) -> None:
+    source = write_xlsx(tmp_path / "base.xlsx", [["Document Number", "Amount"], ["D1", 1]])
+    path = tmp_path / "noct.xlsx"
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(path, "w") as dst:
+        for item in src.infolist():
+            if item.filename == "[Content_Types].xml":
+                if content_types is not None:
+                    dst.writestr(item, content_types)
+                continue
+            dst.writestr(item, src.read(item.filename))
+    with pytest.raises(ImportRefused) as refused, open_tabular(path, "xlsx", known_headers=KNOWN):
+        pass
+    assert refused.value.code == "not_tabular"
