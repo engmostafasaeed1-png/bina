@@ -4,6 +4,7 @@ import uuid
 from dataclasses import dataclass
 
 from sqlalchemy import func, select
+from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import record_event
@@ -25,7 +26,7 @@ class AcceptedLicence:
     pending: bool  # starts after today: accepted, but not yet the current licence
 
 
-async def _audit_refusal(user: CurrentUser, code: str, licence_id: str | None) -> None:
+async def audit_refusal(user: CurrentUser, code: str, licence_id: str | None) -> None:
     # Its own transaction: the caller's rolls back with the error, the refusal must stay.
     data: dict[str, str] = {"code": code}
     if licence_id is not None:
@@ -51,6 +52,10 @@ async def accept_licence(
     ``envelope``/``payload`` or ``wrong_tenant``, ``wrong_edition``, ``not_newer``,
     ``duplicate_licence_id``.
     """
+    # One upload per tenant at a time: the "newer than every stored licence" check must not race.
+    await session.execute(
+        sql("select pg_advisory_xact_lock(hashtextextended(:t, 0))"), {"t": str(user.tenant_id)}
+    )
     licence_id: str | None = None
     try:
         key_id, raw = decode(text, trusted_keys())
@@ -73,7 +78,7 @@ async def accept_licence(
         if same_id:
             raise LicenceFileError("duplicate_licence_id")
     except LicenceFileError as exc:
-        await _audit_refusal(user, exc.code, licence_id)
+        await audit_refusal(user, exc.code, licence_id)
         raise
 
     row = Licence(

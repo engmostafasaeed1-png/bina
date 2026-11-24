@@ -1,5 +1,6 @@
 """Accepting licence files: checks, storage and audit."""
 
+import asyncio
 import uuid
 from datetime import datetime
 from typing import Any
@@ -188,3 +189,74 @@ async def test_licence_rows_cannot_be_changed_or_deleted_by_the_app(
                 await session.execute(text(statement))
     async with tenant_session(tenant) as session:  # activated_at alone may be set
         await session.execute(text("update licences set activated_at = now()"))
+
+
+async def test_future_start_is_accepted_as_pending(lic_tenants: list[uuid.UUID]) -> None:
+    tenant = lic_tenants[0]
+    first = await accept(tenant, issue_text(tenant_id=tenant, licence_id="L-1"))
+    renewal = await accept(
+        tenant,
+        issue_text(
+            tenant_id=tenant,
+            licence_id="L-2",
+            starts_on="2027-01-01",
+            ends_on="2027-12-31",
+            issued_at="2026-05-01T00:00:00+00:00",
+        ),
+    )
+
+    assert first.pending is False
+    assert renewal.pending is True
+
+
+async def test_racing_uploads_only_one_wins_and_none_crash(
+    lic_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = lic_tenants[0]
+    # Same issued_at, different ids: only one may be stored. Same id, different issued_at: ditto.
+    files = [
+        issue_text(tenant_id=tenant, licence_id="L-A"),
+        issue_text(tenant_id=tenant, licence_id="L-B"),
+        issue_text(tenant_id=tenant, licence_id="L-A", issued_at="2026-02-01T00:00:00+00:00"),
+        issue_text(tenant_id=tenant, licence_id="L-A", issued_at="2026-03-01T00:00:00+00:00"),
+    ]
+    results = await asyncio.gather(*(accept(tenant, f) for f in files), return_exceptions=True)
+
+    failures = [r for r in results if isinstance(r, Exception)]
+    assert all(isinstance(f, LicenceFileError) for f in failures), failures
+    assert {f.code for f in failures if isinstance(f, LicenceFileError)} <= {
+        "not_newer",
+        "duplicate_licence_id",
+    }
+    async with owner_engine.connect() as conn:
+        rows = list(
+            await conn.execute(
+                text("select licence_id, issued_at from licences where tenant_id = :t"),
+                {"t": tenant},
+            )
+        )
+    assert len(rows) == len(results) - len(failures)
+    assert len({r.licence_id for r in rows}) == len(rows)
+    assert len({r.issued_at for r in rows}) == len(rows)  # every stored one is strictly newer
+    refused = [r for r in await audit(owner_engine, tenant) if r.action == "licence.refused"]
+    assert len(refused) == len(failures)
+
+
+async def test_other_tenant_sees_no_rows_through_rls(lic_tenants: list[uuid.UUID]) -> None:
+    a, b = lic_tenants
+    await accept(a, issue_text(tenant_id=a))
+    async with tenant_session(a) as session:
+        assert await session.scalar(text("select count(*) from licences")) == 1
+        assert await session.scalar(text("select count(*) from licence_clock")) == 1
+
+    async with tenant_session(b) as session:  # no where clause: only row-level security filters
+        assert await session.scalar(text("select count(*) from licences")) == 0
+        assert await session.scalar(text("select count(*) from licence_clock")) == 0
+        await session.execute(text("update licence_clock set latest_seen = '2099-01-01'"))
+    async with tenant_session(a) as session:  # b's update touched nothing of a's
+        seen = await session.scalar(text("select latest_seen from licence_clock"))
+    assert seen == NOW.date()
+
+    with pytest.raises(DBAPIError, match="permission denied"):
+        async with tenant_session(a) as session:
+            await session.execute(text("delete from licence_clock"))

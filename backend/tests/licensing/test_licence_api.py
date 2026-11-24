@@ -157,12 +157,64 @@ async def test_refusal_is_422_with_code_and_audited(
     assert [tuple(row) for row in rows] == [("licence.refused", "refused")] * 2
 
 
-async def test_oversize_upload_refused(
-    client: httpx.AsyncClient, lic_tenants: list[uuid.UUID]
+async def refusals(owner_engine: AsyncEngine, tenant: uuid.UUID) -> list[Any]:
+    async with owner_engine.connect() as conn:
+        return [
+            tuple(row)
+            for row in await conn.execute(
+                text(
+                    "select outcome, data from audit_events "
+                    "where tenant_id = :t and action = 'licence.refused' order by id"
+                ),
+                {"t": tenant},
+            )
+        ]
+
+
+async def test_slightly_oversize_file_refused_422_and_audited(
+    client: httpx.AsyncClient, lic_tenants: list[uuid.UUID], owner_engine: AsyncEngine
 ) -> None:
     r = await upload(client, lic_tenants[0], "x" * (64 * 1024 + 1))
-    assert r.status_code in (413, 422)
-    assert r.json()["code"] in ("too_large", "not_a_licence")
+
+    assert (r.status_code, r.json()["code"]) == (422, "not_a_licence")
+    assert await refusals(owner_engine, lic_tenants[0]) == [("refused", {"code": "not_a_licence"})]
+
+
+async def test_declared_oversize_upload_413_and_audited(
+    client: httpx.AsyncClient, lic_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = lic_tenants[0]
+    r = await upload(client, tenant, "x" * (200 * 1024))
+
+    assert (r.status_code, r.json()["code"]) == (413, "too_large")
+    assert await refusals(owner_engine, tenant) == [("refused", {"code": "too_large"})]
+
+
+async def test_upload_without_content_length_411_and_audited(
+    client: httpx.AsyncClient, lic_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = lic_tenants[0]
+
+    async def body() -> AsyncIterator[bytes]:
+        yield b"x"
+
+    r = await client.post(
+        "/licence",
+        headers={**auth(tenant, "admin"), "Content-Type": "multipart/form-data; boundary=b"},
+        content=body(),
+    )
+
+    assert (r.status_code, r.json()["code"]) == (411, "length_required")
+    assert await refusals(owner_engine, tenant) == [("refused", {"code": "length_required"})]
+
+
+async def test_oversize_upload_by_non_admin_is_not_audited_as_a_licence_refusal(
+    client: httpx.AsyncClient, lic_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    r = await upload(client, lic_tenants[0], "x" * (200 * 1024), "viewer")
+
+    assert r.status_code == 403
+    assert await refusals(owner_engine, lic_tenants[0]) == []
 
 
 async def test_only_admin_uploads_and_reads(

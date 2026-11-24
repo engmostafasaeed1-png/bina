@@ -1,29 +1,62 @@
 """Licence API (admin only): upload a licence file, read the status and the history."""
 
+from collections.abc import Callable, Coroutine
 from datetime import date, datetime
-from typing import Annotated, ClassVar
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
-from app.auth import CurrentUser
+from app.auth import CurrentUser, current_user
 from app.config import Settings, get_settings
 from app.db import tenant_session
-from app.documents.router import SizeLimitedRoute
 from app.licensing.envelope import MAX_BYTES, LicenceFileError
 from app.licensing.state import LicenceStatus, VerifiedLicence, load_state
-from app.licensing.store import accept_licence
+from app.licensing.store import accept_licence, audit_refusal
 from app.roles import require_roles
 
 TOO_LARGE_MESSAGE = "This file is over 64 KB. Upload the .bina-licence file you were sent."
+LENGTH_REQUIRED_MESSAGE = "Send the request with a Content-Length header."
+_MULTIPART_OVERHEAD = 16 * 1024
 
 
-class LicenceUploadRoute(SizeLimitedRoute):
-    """The documents upload checks (sign-in, Content-Length) at the licence file limit."""
+class LicenceUploadRoute(APIRoute):
+    """Refuse a missing or oversize body before Starlette spools it, and audit that refusal.
 
-    max_bytes: ClassVar[int] = MAX_BYTES
-    too_large_message: ClassVar[str] = TOO_LARGE_MESSAGE
+    Dependencies run only after the body is parsed, so this wraps the handler: it signs the
+    caller in itself, and for an admin writes ``licence.refused`` (``too_large`` or
+    ``length_required``) before answering 413 or 411. Anyone else falls through to the normal
+    checks (401, or 403 from ``require_roles``).
+    """
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[None, None, Response]]:
+        original = super().get_route_handler()
+
+        async def handler(request: Request) -> Response:
+            if request.method != "POST":
+                return await original(request)
+            declared = request.headers.get("content-length", "")
+            if declared.isdigit() and int(declared) <= MAX_BYTES + _MULTIPART_OVERHEAD:
+                return await original(request)
+            try:
+                user = await current_user(request.headers.get("authorization"))
+            except HTTPException as exc:
+                return JSONResponse(
+                    status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers
+                )
+            if "admin" not in user.roles:
+                return await original(request)
+            code, status, message = (
+                ("too_large", 413, TOO_LARGE_MESSAGE)
+                if declared.isdigit()
+                else ("length_required", 411, LENGTH_REQUIRED_MESSAGE)
+            )
+            await audit_refusal(user, code, None)
+            return JSONResponse(status_code=status, content={"detail": message, "code": code})
+
+        return handler
 
 
 router = APIRouter(prefix="/licence", tags=["licence"], route_class=LicenceUploadRoute)
