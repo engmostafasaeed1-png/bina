@@ -21,6 +21,7 @@ from app.pmo.settings import ensure_project
 from app.roles import CAN_READ, require_roles
 
 LIST_LIMIT = 200
+THREAD_LIMIT = 200  # mails shown of one thread
 
 mail_router = APIRouter(tags=["pmo"])
 
@@ -200,6 +201,7 @@ async def get_mail(
             select(MailItem)
             .where(MailItem.project_id == mail.project_id, MailItem.thread_root == mail.thread_root)
             .order_by(MailItem.sent_on, MailItem.sent_at.nulls_last(), MailItem.mail_number)
+            .limit(THREAD_LIMIT)
         )
         return MailDetail(
             **_view(mail, count).model_dump(),

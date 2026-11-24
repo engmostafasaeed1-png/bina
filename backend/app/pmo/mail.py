@@ -181,7 +181,7 @@ def _prepare(
         "sent_at": _timestamp(raw.get(sent_header), profile.date_formats) if sent_header else None,
         "response_required_by": values.get("response_required_by"),
         "in_reply_to": normalize_number(replies_to) if replies_to else None,
-        "thread_ref": values.get("thread_ref"),
+        "thread_ref": normalize_number(values["thread_ref"]) if values.get("thread_ref") else None,
         "status_raw": values.get("status"),
     }
 
@@ -195,14 +195,18 @@ async def _creator(session: AsyncSession, ictx: ImportContext) -> str:
     return created_by
 
 
-async def _end_import(session: AsyncSession, ictx: ImportContext) -> None:
-    """End the import (``done`` with its report) in the caller's transaction, if this run is
-    still the job's current run."""
+async def _commit_point(session: AsyncSession, ictx: ImportContext, *, done: bool) -> None:
+    """Run in every transaction that commits records: prove this run is still the job's current
+    run (a stale run raises ``ImportAbandoned`` and rolls back) and store the running report with
+    those records, so a failure later still reports what is in history. With ``done`` the import
+    ends (``done``) in the same transaction."""
     await ictx.heartbeat(force=True)
+    ending = ", status = 'done', finished_at = now()" if done else ""
     current = await session.execute(
         text(
-            "update pmo_imports set status = 'done', finished_at = now(), "
-            "report = cast(:r as jsonb) where id = :i and status = 'parsing'"
+            "update pmo_imports set report = cast(:r as jsonb)"
+            + ending
+            + " where id = :i and status = 'parsing'"
         ),
         {"i": ictx.import_id, "r": json.dumps(ictx.report.to_json())},
     )
@@ -283,9 +287,13 @@ async def _flush(
     """Insert the new mails of ``batch`` (keyed by number) and update the changed ones."""
     columns = [getattr(MailItem, f) for f in _FIELDS]
     found = await session.execute(
-        select(MailItem.id, MailItem.mail_number, *columns).where(
-            MailItem.project_id == ictx.project_id, MailItem.mail_number.in_(list(batch))
-        )
+        select(
+            MailItem.id,
+            MailItem.mail_number,
+            MailItem.first_import_id,
+            MailItem.last_import_id,
+            *columns,
+        ).where(MailItem.project_id == ictx.project_id, MailItem.mail_number.in_(list(batch)))
     )
     existing = {row.mail_number: row for row in found}
     new: list[dict[str, Any]] = []
@@ -305,11 +313,19 @@ async def _flush(
                     "last_import_id": ictx.import_id,
                 }
             )
-        elif any(getattr(row, name) != fields[name] for name in _FIELDS):
+            continue
+        # A retry after a partial commit finds this import's own rows: they count as they did
+        # the first time (created here: imported; last changed here: updated).
+        differs = any(getattr(row, name) != fields[name] for name in _FIELDS)
+        if differs:
             update_fields = {k: v for k, v in fields.items() if k != "mail_number"}
             changed.append(
                 {"id": row.id, **update_fields, "last_import_id": ictx.import_id, "updated_at": now}
             )
+        if row.first_import_id == ictx.import_id:
+            ictx.report.imported()
+        elif differs or row.last_import_id == ictx.import_id:
+            ictx.report.updated()
         else:
             ictx.report.unchanged()
     if new:
@@ -317,7 +333,6 @@ async def _flush(
         ictx.report.imported(len(new))
     if changed:
         await session.execute(update(MailItem), changed)
-        ictx.report.updated(len(changed))
 
 
 async def load_mail(
@@ -366,8 +381,7 @@ async def load_mail(
     if batch:
         await _flush(session, ictx, batch)
     await recompute_threads(session, ictx.project_id)
-    if end_import:
-        await _end_import(session, ictx)
+    await _commit_point(session, ictx, done=end_import)
 
 
 # --- the zip of PDFs -------------------------------------------------------------------
@@ -433,7 +447,10 @@ async def _attach_entry(
     mails: Mapping[str, uuid.UUID],
     state: _ZipState,
 ) -> None:
-    report, name = ictx.report, info.filename
+    report = ictx.report
+    # Some Windows zippers write a backslash as the separator; names are never paths here, so
+    # read it as one (traversal is still refused below).
+    name = info.filename.replace("\\", "/")
     if index >= MAX_ENTRIES or state.exhausted:
         report.skip(None, "attachment_too_large", name)
         return
@@ -458,12 +475,12 @@ async def _attach_entry(
         state.exhausted = True
         report.skip(None, "attachment_too_large", name)
         return
-    try:
-        data = await asyncio.to_thread(_read_entry, archive, info)
-    except RuntimeError:  # a password protected zip entry
+    if info.flag_bits & 0x1:  # a password protected zip entry
         report.skip(None, "attachment_encrypted", name)
         return
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError):
+    try:
+        data = await asyncio.to_thread(_read_entry, archive, info)
+    except (RuntimeError, zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError):
         report.skip(None, "not_pdf", name)
         return
     if data is None:
@@ -536,10 +553,7 @@ async def attach_zip(
                             session, ictx, user, archive, info, start + offset, mails, state
                         )
                         await ictx.heartbeat()
-                    if start == starts[-1] and end_import:
-                        await _end_import(session, ictx)
-                    else:
-                        await ictx.heartbeat(force=True)
+                    await _commit_point(session, ictx, done=start == starts[-1] and end_import)
             except BaseException:
                 for key in state.created:  # the rows of this batch rolled back
                     await discard_object(ictx.store, key)

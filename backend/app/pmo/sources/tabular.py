@@ -15,7 +15,8 @@ worksheet and nothing else, or has a large member that deflates by more than
 ``MAX_CELL_CHARS`` (Excel's limits) is refused as it streams, in CSV and XLSX alike, with one
 exception: a CSV cell over the limit (a long Aconex recipient list) skips its row, counted in the
 report as ``cell_too_long``, when the caller passes a ``ReportBuilder``. The csv module's own
-field limit is raised to ``CSV_FIELD_LIMIT`` for that; a cell past it is still ``not_tabular``.
+field limit is raised to ``CSV_FIELD_LIMIT`` around each read for that; a cell past it is still
+``not_tabular``.
 
 Every file problem is an ``ImportRefused``: ``no_header`` when no row looks like a header,
 ``not_tabular`` when the file cannot be read as a table.
@@ -96,7 +97,6 @@ WORKBOOK_TYPES: Final = frozenset({XLSX, XLSM, XLTX, XLTM})
 MAX_ROW_CELLS: Final = 16_384
 MAX_CELL_CHARS: Final = 32_767
 CSV_FIELD_LIMIT: Final = 1024 * 1024  # characters; the csv module's default is 131,072
-csv.field_size_limit(max(csv.field_size_limit(), CSV_FIELD_LIMIT))
 # A member this big that deflates by more than the ratio is a bomb, not a spreadsheet.
 RATIO_FLOOR_BYTES: Final = 16 * 1024**2
 MAX_COMPRESSION_RATIO: Final = 200
@@ -154,6 +154,20 @@ class TabularFile:
     def sample_rows(self, n: int = 5) -> list[dict[str, CellValue]]:
         """The first ``n`` data rows, still available from ``rows`` afterwards."""
         return [row for _, row in self.rows.peek(n)]
+
+
+def _records(reader: Iterator[list[str]]) -> Iterator[list[str]]:
+    """The records of a csv reader, read with ``CSV_FIELD_LIMIT`` as the field limit. The limit
+    is a process-wide setting of the csv module, so it is raised only around each read."""
+    while True:
+        previous = csv.field_size_limit(max(csv.field_size_limit(), CSV_FIELD_LIMIT))
+        try:
+            record = next(reader)
+        except StopIteration:
+            return
+        finally:
+            csv.field_size_limit(previous)
+        yield record
 
 
 def _is_blank(cell: CellValue) -> bool:
@@ -326,7 +340,7 @@ def _open_csv(
 
         def raw() -> Iterator[tuple[int, list[CellValue]]]:
             ended = 0
-            for record in reader:
+            for record in _records(reader):
                 # The row number is the file line the record starts on: a quoted cell may span
                 # several lines, and a report must point at the line a person sees.
                 yield ended + 1, [_csv_cell(cell) for cell in record]

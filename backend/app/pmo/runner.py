@@ -36,7 +36,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from sqlalchemy import func, select, update
+from sqlalchemy import cast, func, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import tenant_session
@@ -122,13 +123,18 @@ async def fail_import(
 ) -> None:
     """Fail an import still queued or parsing, and make its files inactive (one transaction).
 
-    A failed import always has a report: the one given, or an empty one.
+    A failed import always has a report: the one given, else the one it stored while it ran
+    (importers that commit in steps keep their running report), else an empty one.
     """
     values: dict[str, Any] = {
         "status": "failed",
         "error_code": code,
         "finished_at": func.now(),
-        "report": report if report is not None else ReportBuilder().to_json(),
+        "report": (
+            report
+            if report is not None
+            else func.coalesce(PmoImport.report, cast(ReportBuilder().to_json(), JSONB))
+        ),
     }
     failed = await session.execute(
         update(PmoImport)

@@ -1,5 +1,6 @@
 """The CSV / XLSX reader: header detection, delimiters, encodings, streaming, safe XLSX."""
 
+import csv
 import io
 import re
 import tracemalloc
@@ -691,9 +692,12 @@ def test_csv_cell_over_the_limit_skips_its_row_and_is_counted(tmp_path: Path) ->
         f"D4,{huge_cell}\nD5,5\nD6,{'e' * 32_767}\n"
     )
     report = ReportBuilder()
+    limit_before = csv.field_size_limit()
 
     with open_tabular(path, "csv", known_headers=KNOWN, report=report) as tab:
         read = [(number, row["Document Number"]) for number, row in tab.rows]
+
+    assert csv.field_size_limit() == limit_before  # raised only while reading
 
     assert read == [(2, "D1"), (4, "D3"), (6, "D5"), (7, "D6")]
     out = report.to_json()

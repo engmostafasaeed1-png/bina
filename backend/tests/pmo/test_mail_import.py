@@ -674,14 +674,15 @@ async def test_zip_skips_non_pdf_encrypted_oversize_unmatched_with_reasons(
         archive.writestr("loose/other.pdf", pdf_bytes("loose"))
         archive.writestr("../PRJ-COR-0003/evil.pdf", pdf_bytes("evil"))
         archive.writestr("/PRJ-COR-0003/absolute.pdf", pdf_bytes("absolute"))
-        archive.writestr("PRJ-COR-0003\\win.pdf", pdf_bytes("win"))
+        archive.writestr("PRJ-COR-0003\\win.pdf", pdf_bytes("win"))  # a separator
+        archive.writestr(".." + "\\PRJ-COR-0003\\evil2.pdf", pdf_bytes("evil2"))
         archive.writestr("PRJ-COR-0003/../PRJ-COR-0006/up.pdf", pdf_bytes("up"))
 
     done = await run_mail_import(client, worker_ctx, tenant, project, register, path)
 
     assert done["status"] == "done", done
     report = done["report"]
-    assert report["extra"] == {"attachments_linked": 1}
+    assert report["extra"] == {"attachments_linked": 2}
     assert report["skipped_by_reason"] == {
         "not_pdf": 3,
         "attachment_encrypted": 1,
@@ -695,9 +696,14 @@ async def test_zip_skips_non_pdf_encrypted_oversize_unmatched_with_reasons(
     assert skipped["PRJ-COR-0009/big.pdf"] == "attachment_too_large"
     assert skipped["PRJ-COR-0012/bomb.pdf"] == "attachment_too_large"
     assert skipped["../PRJ-COR-0003/evil.pdf"] == "attachment_unmatched"
-    assert await links_of(owner_engine, project) == {("PRJ-COR-0003", "good.pdf")}
-    names = await rows(owner_engine, "select title from documents where tenant_id = :t", t=tenant)
-    assert [n.title for n in names] == ["good.pdf"]
+    assert await links_of(owner_engine, project) == {
+        ("PRJ-COR-0003", "good.pdf"),
+        ("PRJ-COR-0003", "win.pdf"),
+    }
+    names = await rows(
+        owner_engine, "select title from documents where tenant_id = :t order by title", t=tenant
+    )
+    assert [n.title for n in names] == ["good.pdf", "win.pdf"]
 
 
 async def test_zip_entry_and_size_caps_skip_the_rest(
@@ -861,3 +867,153 @@ async def test_zip_batches_commit_and_a_retry_finishes_the_rest(
         owner_engine, "select count(*) as n from documents where tenant_id = :t", t=tenant
     )
     assert documents[0].n == 120
+
+
+async def test_zip_entry_with_the_encryption_flag_is_skipped_unread(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    register = aconex_register(tmp_path / "r.csv", aconex_mail_set(4, triggers=()))
+    path = tmp_path / "pdfs.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("PRJ-COR-0003/locked.pdf", b"not readable without a password")
+        archive.writestr("PRJ-COR-0003/open.pdf", pdf_bytes("open"))
+    raw = bytearray(path.read_bytes())
+    central = raw.index(b"PK\x01\x02")  # the first entry's central directory header
+    raw[central + 8] |= 0x1  # general purpose flag bit 0: encrypted
+    path.write_bytes(bytes(raw))
+
+    done = await run_mail_import(client, worker_ctx, tenant, project, register, path)
+
+    assert done["status"] == "done", done
+    assert done["report"]["skipped_by_reason"] == {"attachment_encrypted": 1}
+    assert done["report"]["extra"] == {"attachments_linked": 1}
+    assert await links_of(owner_engine, project) == {("PRJ-COR-0003", "open.pdf")}
+
+
+async def upload_with_mapping(
+    client: httpx.AsyncClient,
+    ctx: WorkerContext,
+    tenant: uuid.UUID,
+    project: uuid.UUID,
+    register: Path,
+    archive: Path,
+) -> str:
+    """Upload register and zip, confirm the mapping, and stop before the job runs again."""
+    response = await upload(
+        client, token(tenant, CM, sub=ALICE), project, "aconex", register, attachments=archive
+    )
+    import_id = str(response.json()["import_id"])
+    await drain_jobs(ctx)
+    body = await shown(client, tenant, import_id)
+    assert body["status"] == "needs_mapping", body
+    put = await client.put(
+        f"/pmo/imports/{import_id}/mapping",
+        headers=bearer(tenant, CM, sub=ALICE),
+        json={"mapping": body["mapping_proposal"]["mapping"], "value_maps": {}},
+    )
+    assert put.status_code == 200, put.text
+    return import_id
+
+
+def zip_of_120(path: Path) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        for i in range(120):
+            archive.writestr(f"PRJ-COR-0003/n{i:03d}.pdf", pdf_bytes(f"document {i}"))
+    return path
+
+
+async def test_retry_after_a_partial_commit_counts_the_same_as_a_clean_run(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    before = aconex_mail_set(2, triggers=())
+    await run_mail_import(
+        client, worker_ctx, tenant, project, aconex_register(tmp_path / "a.csv", before)
+    )
+    # this import creates mails 3 and 4, changes mail 2 and leaves mail 1 alone
+    after = with_mails(aconex_mail_set(4, triggers=()), status={2: "Superseded"})
+    register = aconex_register(tmp_path / "b.csv", after)
+    archive = zip_of_120(tmp_path / "pdfs.zip")
+    real_ingest = intake.ingest_pdf
+    calls = 0
+
+    async def dying(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 60:  # in the second batch of 50
+            raise RuntimeError("worker died")
+        return await real_ingest(*args, **kwargs)
+
+    monkeypatch.setattr("app.pmo.mail.ingest_pdf", dying)
+    response = await upload(
+        client, token(tenant, CM, sub=ALICE), project, "aconex", register, attachments=archive
+    )
+    import_id = str(response.json()["import_id"])
+    await drain_jobs(worker_ctx)
+    interrupted = await shown(client, tenant, import_id)
+    assert interrupted["status"] == "parsing"
+    assert interrupted["report"]["counts"]["imported"] == 2  # stored with the register commit
+
+    monkeypatch.setattr("app.pmo.mail.ingest_pdf", real_ingest)
+    async with owner_engine.begin() as conn:
+        await conn.execute(text("update jobs set run_after = now()"))
+    await drain_jobs(worker_ctx)
+
+    done = await shown(client, tenant, import_id)
+    assert done["status"] == "done", done
+    assert done["report"]["counts"] == {
+        "imported": 2,
+        "updated": 1,
+        "unchanged": 1,
+        "skipped": 0,
+        "unmapped": 0,
+    }
+    assert done["report"]["extra"] == {"attachments_linked": 70, "attachments_already_linked": 50}
+
+
+async def test_final_attempt_failure_keeps_the_report_of_what_was_committed(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    register = aconex_register(tmp_path / "r.csv", aconex_mail_set(4, triggers=()))
+    archive = zip_of_120(tmp_path / "pdfs.zip")
+    import_id = await upload_with_mapping(client, worker_ctx, tenant, project, register, archive)
+    real_ingest = intake.ingest_pdf
+
+    async def dying(session: Any, store: Any, user: Any, title: str, *rest: Any) -> Any:
+        if title >= "n050.pdf":  # every run: the second batch fails
+            raise RuntimeError("worker died")
+        return await real_ingest(session, store, user, title, *rest)
+
+    monkeypatch.setattr("app.pmo.mail.ingest_pdf", dying)
+    for _ in range(8):
+        await drain_jobs(worker_ctx)
+        if (await shown(client, tenant, import_id))["status"] == "failed":
+            break
+        async with owner_engine.begin() as conn:
+            await conn.execute(text("update jobs set run_after = now()"))
+
+    failed = await shown(client, tenant, import_id)
+    assert (failed["status"], failed["error_code"]) == ("failed", "internal_error")
+    assert failed["report"]["counts"]["imported"] == 4  # the register that is in history
+    extra = failed["report"]["extra"]
+    assert extra.get("attachments_linked", 0) + extra.get("attachments_already_linked", 0) == 50
+    assert len(await links_of(owner_engine, project)) == 50
