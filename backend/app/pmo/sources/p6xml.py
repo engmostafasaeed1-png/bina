@@ -616,7 +616,7 @@ class _Listing:
     bad_heads: dict[int, BadValue]
 
 
-def _list_projects(path: Path, project_code: str | None) -> _Listing:
+def _list_projects(path: Path, project_code: str | None, default_code: str | None) -> _Listing:
     candidates: list[tuple[int, P6Project]] = []
     codes_by_no: dict[int, str] = {}
     bad_heads: dict[int, BadValue] = {}
@@ -632,7 +632,9 @@ def _list_projects(path: Path, project_code: str | None) -> _Listing:
             bad_heads[node.project] = bad  # the second pass counts it
     if projects == 0:
         raise refuse_file("no_project")
-    index = choose_index([p.code for _, p in candidates], project_code, list(codes_by_no.values()))
+    index = choose_index(
+        [p.code for _, p in candidates], project_code, list(codes_by_no.values()), default_code
+    )
     return _Listing(candidates[index][0], candidates[index][1], codes_by_no, bad_heads)
 
 
@@ -641,6 +643,7 @@ def read_p6_xml(
     *,
     project_code: str | None,
     report: ReportBuilder,
+    default_code: str | None = None,
 ) -> Iterator[P6Item]:
     """Yield the chosen project first, then its calendars (global ones and its own), WBS,
     activities, relationships and assignments in file order.
@@ -650,7 +653,7 @@ def read_p6_xml(
     is counted as skipped (``other_project``), as is a record outside any project (other than a
     calendar).
     """
-    listing = _list_projects(path, project_code)
+    listing = _list_projects(path, project_code, default_code)
     chosen = listing.chosen
     yielded_project = False
     waiting: list[P6Calendar] = []  # applicable calendars the file lists before the project

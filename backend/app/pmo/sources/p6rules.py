@@ -93,17 +93,25 @@ def share(done: Decimal, total: Decimal) -> Decimal | None:
     return min(HUNDRED, max(ZERO, done / total * HUNDRED)).quantize(_CENT)
 
 
-def choose_index(codes: list[str], project_code: str | None, seen_codes: list[str]) -> int:
+def choose_index(
+    codes: list[str],
+    project_code: str | None,
+    seen_codes: list[str],
+    default_code: str | None = None,
+) -> int:
     """The index in ``codes`` (the valid candidates' codes) of the project to read.
 
     ``seen_codes`` lists every project code in the file, including a project whose record was
-    skipped, so the user is offered what the file holds.
+    skipped, so the user is offered what the file holds. ``default_code`` (the project's code from
+    earlier updates) picks the project of a file that holds several when none is named; it never
+    overrides ``project_code``, and a file with one project is read whatever its code.
     """
     if not codes:
         raise refuse_file("no_valid_project")
     if project_code is None and len(codes) == 1:
         return 0
-    matches = [i for i, code in enumerate(codes) if code == project_code]
+    wanted = project_code if project_code is not None else default_code
+    matches = [i for i, code in enumerate(codes) if code == wanted]
     if len(matches) == 1:
         return matches[0]
     raise ImportRefused("choose_p6_project", {"codes": seen_codes})

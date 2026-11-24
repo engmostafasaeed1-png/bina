@@ -13,7 +13,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db import tenant_session
-from app.pmo import schedule
+from app.pmo import runner, schedule
 from app.pmo.report import ReportBuilder
 from app.pmo.runner import ImportContext
 from app.pmo.sources.types import P6Activity
@@ -53,12 +53,13 @@ async def import_update(
     tmp_path: Path,
     *,
     kind: str = "p6_xer",
+    extra_projects: int = 0,
     **options: Any,
 ) -> dict[str, Any]:
     """Upload one synthetic update, run the worker, and return the import as the API shows it."""
     path = tmp_path / f"{uuid.uuid4().hex}.{'xer' if kind == 'p6_xer' else 'xml'}"
     if kind == "p6_xer":
-        write_xer(path, update)
+        write_xer(path, update, extra_projects=extra_projects)
     else:
         write_p6_xml(path, update)
     response = await upload(client, token(tenant, CM), project, kind, path, **options)
@@ -474,6 +475,8 @@ async def test_relationship_to_missing_activity_skipped_unknown_activity(
     # the row of a predecessor that is not in the file, and one whose successor is not
     lines.insert(at + 2, b"%R\t9990\t5000\t99999\t1001\t1001\tPR_FS\t0\r")
     lines.insert(at + 3, b"%R\t9991\t99998\t5000\t1001\t1001\tPR_FS\t0\r")
+    at = next(i for i, line in enumerate(lines) if line.startswith(b"%T\tTASKRSRC"))
+    lines.insert(at + 2, b"%R\t9980\t99997\t1001\t3000\t8\t100\t0\t0\t100\r")  # no such task
     path.write_bytes(b"\n".join(lines))
     response = await upload(client, token(tenant, CM), project, "p6_xer", path)
     await drain_jobs(worker_ctx)
@@ -484,8 +487,9 @@ async def test_relationship_to_missing_activity_skipped_unknown_activity(
     ).json()
 
     assert shown["status"] == "done", shown
-    assert shown["report"]["skipped_by_reason"] == {"unknown_activity": 2}
+    assert shown["report"]["skipped_by_reason"] == {"unknown_activity": 3}
     assert shown["report"]["extra"]["relationships"] == sum(len(a.preds) for a in update.activities)
+    assert shown["report"]["extra"]["assignments"] == len(update.assignments)
     (dangling,) = (
         await rows(
             owner_engine,
@@ -660,3 +664,77 @@ def test_the_importers_are_registered() -> None:
     from app.pmo.runner import IMPORTERS
 
     assert set(IMPORTERS) >= {"p6_xer", "p6_xml"}
+
+
+async def test_a_crash_after_the_load_commits_leaves_the_import_done(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    original = runner._store_outcome
+
+    async def crash(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("worker died after the commit")
+
+    monkeypatch.setattr(runner, "_store_outcome", crash)
+    update = p6_update_series(n_updates=1, n_activities=40)[0]
+    first = await import_update(client, worker_ctx, tenant, project, update, tmp_path)
+    assert first["status"] == "done", first  # the load transaction ended it
+    assert first["report"]["counts"]["imported"] == 40
+
+    monkeypatch.setattr(runner, "_store_outcome", original)
+    async with owner_engine.begin() as conn:
+        await conn.execute(text("update jobs set run_after = now()"))
+    await drain_jobs(worker_ctx)  # the retried job finds the import ended
+
+    shown = (
+        await client.get(f"/pmo/imports/{first['id']}", headers=bearer(tenant, "viewer"))
+    ).json()
+    assert (shown["status"], shown["error_code"]) == ("done", None)
+    assert shown["report"] == first["report"]
+    assert shown["result_ref"] == first["result_ref"]
+    assert len(await updates_of(client, tenant, project)) == 1
+
+
+async def test_multi_project_file_defaults_to_the_projects_p6_code(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    series = p6_update_series(n_updates=3, n_activities=40)
+
+    asked = await import_update(
+        client, worker_ctx, tenant, project, series[0], tmp_path, extra_projects=1
+    )
+    assert (asked["status"], asked["error_code"]) == ("failed", "choose_p6_project")
+    chosen = await import_update(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        series[0],
+        tmp_path,
+        extra_projects=1,
+        p6_project_code=series[0].project_code,
+    )
+    assert chosen["status"] == "done", chosen
+
+    again = await import_update(
+        client, worker_ctx, tenant, project, series[1], tmp_path, extra_projects=1
+    )
+    assert again["status"] == "done", again  # no option: the settled code picks the project
+    (_, second) = await updates_of(client, tenant, project)
+    assert second["activity_count"] == 40
+    named = await import_update(
+        client, worker_ctx, tenant, project, series[2], tmp_path, extra_projects=1,
+        p6_project_code="PRJ-X1",
+    )  # fmt: skip
+    assert (named["status"], named["error_code"]) == ("failed", "p6_project_mismatch")

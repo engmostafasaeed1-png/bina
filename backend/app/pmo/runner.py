@@ -18,6 +18,14 @@ An importer that loads records in one long transaction must call
 ``pmo_imports`` ``where status = 'parsing'``: a run that went stale between its last heartbeat
 and its commit then rolls back. ``queue.heartbeat`` commits in its own short transaction, so
 the lease extension never waits for the load transaction.
+
+A loader must also end the import in that same transaction: set ``status = 'done'``, the report
+and ``result_ref`` (``update pmo_imports ... where status = 'parsing'``) next to its records.
+Otherwise a crash after the commit but before ``_store_outcome`` leaves records whose import
+still reads ``parsing``; the retried job would load again (refused as a duplicate, or doubling
+rows) and end the import ``failed`` over data that is in history. With the import ``done`` the
+retry finds it ended (``_load`` returns ``None``) and does nothing, and ``_store_outcome`` is a
+no-op (it only updates a ``parsing`` row).
 """
 
 import logging

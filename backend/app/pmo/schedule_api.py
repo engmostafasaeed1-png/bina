@@ -47,6 +47,7 @@ class ActivityView(BaseModel):
     name: str
     wbs_source_id: str | None
     wbs_code: str | None
+    wbs_path_code: str | None
     activity_type: str | None
     status: str
     total_float_hours: float | None
@@ -86,7 +87,8 @@ class BaselineIn(BaseModel):
 
 
 _COLUMNS = (
-    "a.id, a.source_id, a.code, a.name, a.wbs_source_id, w.code as wbs_code, a.activity_type, "
+    "a.id, a.source_id, a.code, a.name, a.wbs_source_id, w.code as wbs_code, "
+    "w.path_code as wbs_path_code, a.activity_type, "
     "a.status, a.total_float_hours, a.free_float_hours, a.is_critical, a.driving_path, "
     "a.original_duration_hours, a.remaining_duration_hours, a.percent_complete, a.percent_type, "
     "a.early_start, a.early_finish, a.late_start, a.late_finish, a.actual_start, "
@@ -100,10 +102,11 @@ _FROM = (
     "and c.source_id = a.calendar_source_id"
 )
 _ORDER = "order by a.early_start nulls last, a.code"
-# The WBS element with this code and every element below it (paths start with the root's code).
+# The WBS element with this path code and every element below it. A short code is only unique
+# among siblings, so the path (codes from the root, joined by ".") is the identity.
 _WBS_BELOW = (
     "a.wbs_source_id in (select e.source_id from schedule_wbs e join schedule_wbs t "
-    "on t.update_id = e.update_id and t.code = :wbs where e.update_id = a.update_id "
+    "on t.update_id = e.update_id and t.path_code = :wbs where e.update_id = a.update_id "
     "and (e.path_code = t.path_code or starts_with(e.path_code, t.path_code || '.')))"
 )
 
@@ -190,8 +193,10 @@ async def get_activities(
     limit: Annotated[int, Query(ge=1, le=LIST_LIMIT)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> ActivityPage:
-    """One update's activities, in early-start order. ``wbs`` is a WBS element code: its
-    activities and those of every element below it."""
+    """One update's activities, in early-start order. ``wbs`` selects a WBS element and
+    every element below it: it is the element's ``wbs_path_code`` as the list shows it (a short
+    code repeats under other parents). ``critical`` means ``is_critical`` only; the
+    critical-path route also includes the driving path."""
     where = ["a.update_id = :u"]
     params: dict[str, Any] = {"u": update_id, "hpd": DEFAULT_HOURS_PER_DAY}
     if critical is not None:

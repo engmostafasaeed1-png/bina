@@ -6,6 +6,8 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.worker.handlers import WorkerContext
 from evals.pmo.synth import p6_update_series
@@ -89,9 +91,10 @@ async def test_activities_filters_critical_search_and_wbs(
     ] == 0  # a literal, not a wildcard
     assert (await activities(client, tenant, update_id, q="no-such-thing"))["total"] == 0
 
-    wbs_code = target["wbs_code"]
-    by_wbs = await activities(client, tenant, update_id, wbs=wbs_code, limit=200)
-    assert by_wbs["total"] == len([a for a in everything if a["wbs_code"] == wbs_code]) > 0
+    path = target["wbs_path_code"]
+    assert path.endswith(target["wbs_code"])
+    by_wbs = await activities(client, tenant, update_id, wbs=path, limit=200)
+    assert by_wbs["total"] == len([a for a in everything if a["wbs_path_code"] == path]) > 0
     root = await activities(client, tenant, update_id, wbs="PRJ-SYN", limit=200)
     assert root["total"] == 40  # the root WBS element holds every package below it
 
@@ -150,3 +153,51 @@ async def test_patch_baseline_moves_the_flag_and_needs_upload_rights(
         json={"is_baseline": True},
     )
     assert (unknown.status_code, unknown.json()["code"]) == (404, "update_not_found")
+
+
+async def test_wbs_filter_tells_sibling_elements_with_one_short_code_apart(
+    client: httpx.AsyncClient,
+    loaded: tuple[uuid.UUID, uuid.UUID, list[dict[str, Any]]],
+    owner_engine: AsyncEngine,
+) -> None:
+    """P6 keeps a WBS short code unique only among siblings: ENG under two parents."""
+    tenant, _, listed = loaded
+    update_id = uuid.UUID(listed[-1]["id"])
+    items = (await activities(client, tenant, str(update_id), limit=2))["items"]
+    async with owner_engine.begin() as conn:
+        root = (
+            await conn.execute(
+                text(
+                    "select source_id, path_code from schedule_wbs where update_id = :u "
+                    "and parent_source_id is null"
+                ),
+                {"u": update_id},
+            )
+        ).one()
+        for n, item in enumerate(items):
+            parent, child = f"X{n}P", f"X{n}C"
+            for source, up, code, path in (
+                (parent, root.source_id, f"P{n}", f"{root.path_code}.P{n}"),
+                (child, parent, "ENG", f"{root.path_code}.P{n}.ENG"),
+            ):
+                await conn.execute(
+                    text(
+                        "insert into schedule_wbs (tenant_id, update_id, source_id, "
+                        "parent_source_id, code, name, path_code) "
+                        "values (:t, :u, :s, :p, :c, 'x', :path)"
+                    ),
+                    {"t": tenant, "u": update_id, "s": source, "p": up, "c": code, "path": path},
+                )
+            await conn.execute(
+                text("update schedule_activities set wbs_source_id = :w where id = :i"),
+                {"w": child, "i": uuid.UUID(item["id"])},
+            )
+
+    for n, item in enumerate(items):
+        path = f"{root.path_code}.P{n}.ENG"
+        found = await activities(client, tenant, str(update_id), wbs=path)
+        assert [a["code"] for a in found["items"]] == [item["code"]]
+        assert found["items"][0]["wbs_path_code"] == path
+        under = await activities(client, tenant, str(update_id), wbs=f"{root.path_code}.P{n}")
+        assert [a["code"] for a in under["items"]] == [item["code"]]
+    assert (await activities(client, tenant, str(update_id), wbs="ENG"))["total"] == 0

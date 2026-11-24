@@ -230,11 +230,14 @@ def _project(row: dict[str, str]) -> _Candidate:
 
 
 def _choose(
-    candidates: list[_Candidate], project_code: str | None, seen_codes: list[str]
+    candidates: list[_Candidate],
+    project_code: str | None,
+    seen_codes: list[str],
+    default_code: str | None,
 ) -> _Candidate:
     """The project to read; ``seen_codes`` lists every project code in the file."""
     codes = [c.project.code for c in candidates]
-    return candidates[choose_index(codes, project_code, seen_codes)]
+    return candidates[choose_index(codes, project_code, seen_codes, default_code)]
 
 
 def _calendar(row: dict[str, str]) -> P6Calendar:
@@ -381,6 +384,7 @@ def read_xer(
     encoding: XerEncoding,
     project_code: str | None,
     report: ReportBuilder,
+    default_code: str | None = None,
 ) -> Iterator[P6Item]:
     """Yield the chosen project first, then its calendars, WBS, activities, relationships and
     assignments in file order.
@@ -406,7 +410,7 @@ def read_xer(
     assignments_started = False
 
     def choose_project() -> P6Project:
-        chosen = _choose(candidates, project_code, project_codes)
+        chosen = _choose(candidates, project_code, project_codes, default_code)
         if chosen.data_date_from_next:
             report.warn("data_date_from_next_data_date")
         return chosen.project

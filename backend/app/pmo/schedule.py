@@ -15,6 +15,7 @@ read, so an update uploaded late takes its place in the history.
 """
 
 import dataclasses
+import json
 import uuid
 from collections.abc import Iterable, Iterator
 from datetime import date, datetime, time
@@ -32,7 +33,6 @@ from app.db import tenant_session
 from app.pmo.models import (
     PmoProject,
     ScheduleActivity,
-    ScheduleAssignment,
     ScheduleCalendar,
     ScheduleUpdate,
     ScheduleWbs,
@@ -72,6 +72,18 @@ _STAGE = Table(
     Column("rel_type", Text),
     Column("lag_hours", Numeric(20, 4)),
     Column("driving", Boolean),
+)
+_ASG_STAGE = Table(
+    "schedule_asg_stage",
+    MetaData(),
+    Column("seq", Integer),
+    Column("activity_source_id", Text),
+    Column("resource_code", Text),
+    Column("resource_name", Text),
+    Column("target_qty", Numeric(20, 4)),
+    Column("target_cost", Numeric(20, 4)),
+    Column("actual_cost", Numeric(20, 4)),
+    Column("remaining_cost", Numeric(20, 4)),
 )
 
 
@@ -290,8 +302,10 @@ class _Loader:
                 }
             )
         elif isinstance(item, P6Assignment):
-            self.assignments.append(self._row(item, _ASSIGNMENT_FIELDS))
             self.assignment_count += 1
+            self.assignments.append(
+                {"seq": self.assignment_count, **{n: getattr(item, n) for n in _ASSIGNMENT_FIELDS}}
+            )
         self.since_beat += 1
         if self.since_beat >= BATCH:
             await self.flush()
@@ -303,11 +317,13 @@ class _Loader:
             (ScheduleCalendar, self.calendars),
             (ScheduleWbs, self.wbs),
             (ScheduleActivity, self.activities),
-            (ScheduleAssignment, self.assignments),
         ):
             if rows:
                 await self.session.execute(insert(model), rows)
                 rows.clear()
+        if self.assignments:
+            await self.session.execute(insert(_ASG_STAGE), self.assignments)
+            self.assignments.clear()
         if self.relationships:
             await self.session.execute(insert(_STAGE), self.relationships)
             self.relationships.clear()
@@ -371,6 +387,38 @@ async def _insert_relationships(
     async for row in stream:
         ictx.report.skip(
             row.seq, "unknown_activity", f"{row.pred_source_id} > {row.succ_source_id}"[:80]
+        )
+    return int(inserted.rowcount)  # type: ignore[attr-defined]
+
+
+async def _insert_assignments(
+    session: AsyncSession, ictx: ImportContext, update_id: uuid.UUID
+) -> int:
+    """Insert the staged assignments whose activity is in the update; count the others."""
+    known = (
+        "exists (select 1 from schedule_activities a where a.update_id = :u "
+        "and a.source_id = s.activity_source_id)"
+    )
+    inserted = await session.execute(
+        text(
+            "insert into schedule_assignments (tenant_id, update_id, activity_source_id, "
+            "resource_code, resource_name, target_qty, target_cost, actual_cost, remaining_cost) "
+            "select :t, :u, s.activity_source_id, s.resource_code, s.resource_name, s.target_qty, "
+            f"s.target_cost, s.actual_cost, s.remaining_cost from schedule_asg_stage s "
+            f"where {known} order by s.seq"
+        ),
+        {"t": ictx.tenant_id, "u": update_id},
+    )
+    stream = await session.stream(
+        text(
+            "select s.seq, s.activity_source_id from schedule_asg_stage s "
+            f"where not {known} order by s.seq"
+        ).execution_options(yield_per=BATCH),
+        {"u": update_id},
+    )
+    async for row in stream:
+        ictx.report.skip(
+            row.seq, "unknown_activity", f"assignment to {row.activity_source_id}"[:80]
         )
     return int(inserted.rowcount)  # type: ignore[attr-defined]
 
@@ -455,6 +503,14 @@ async def load_p6(session: AsyncSession, ictx: ImportContext, items: Iterable[P6
             "driving boolean) on commit drop"
         )
     )
+    await session.execute(
+        text(
+            "create temporary table schedule_asg_stage (seq integer, activity_source_id text, "
+            "resource_code text, resource_name text, target_qty numeric(20,4), "
+            "target_cost numeric(20,4), actual_cost numeric(20,4), remaining_cost numeric(20,4)) "
+            "on commit drop"
+        )
+    )
 
     loader = _Loader(session, ictx, tenant_id, update_id)
     for item in chain(buffered, iterator):
@@ -462,6 +518,7 @@ async def load_p6(session: AsyncSession, ictx: ImportContext, items: Iterable[P6
     await loader.flush()
 
     relationships = await _insert_relationships(session, ictx, update_id)
+    assignments = await _insert_assignments(session, ictx, update_id)
     await session.execute(_PATH_CODES, {"u": update_id})
     source: str | None
     if project.scheduled_finish is not None:
@@ -498,12 +555,18 @@ async def load_p6(session: AsyncSession, ictx: ImportContext, items: Iterable[P6
     report.imported(loader.activity_count)
     report.extra("relationships", relationships)
     report.extra("wbs", loader.wbs_count)
-    report.extra("assignments", loader.assignment_count)
+    report.extra("assignments", assignments)
 
+    # The import ends ``done`` with its report in this same transaction, so a crash after the
+    # commit leaves a finished import (the retried job finds it ended and does nothing), never a
+    # committed update under an import that later fails.
     await ictx.heartbeat(force=True)
     current = await session.execute(
-        text("update pmo_imports set result_ref = :u where id = :i and status = 'parsing'"),
-        {"u": update_id, "i": ictx.import_id},
+        text(
+            "update pmo_imports set status = 'done', result_ref = :u, finished_at = now(), "
+            "report = cast(:r as jsonb) where id = :i and status = 'parsing'"
+        ),
+        {"u": update_id, "i": ictx.import_id, "r": json.dumps(report.to_json())},
     )
     if not current.rowcount:  # type: ignore[attr-defined]
         raise ImportAbandoned(str(ictx.import_id))
@@ -519,19 +582,35 @@ class P6Importer:
     def __init__(self, kind: Literal["p6_xer", "p6_xml"]) -> None:
         self.kind = kind
 
-    def _items(self, ictx: ImportContext) -> Iterator[P6Item]:
+    def _items(self, ictx: ImportContext, default_code: str | None) -> Iterator[P6Item]:
         path = ictx.files["primary"]
         code = ictx.options.get("p6_project_code") or None
         if self.kind == "p6_xml":
-            return read_p6_xml(path, project_code=code, report=ictx.report)
+            return read_p6_xml(
+                path, project_code=code, report=ictx.report, default_code=default_code
+            )
         wanted = str(ictx.options.get("encoding") or "auto").strip().lower()
         encoding = next((e for e in XER_ENCODINGS if e == wanted), None)
         if encoding is None:
             raise refuse_file("unknown_encoding", encoding=wanted[:40])
-        return read_xer(path, encoding=encoding, project_code=code, report=ictx.report)
+        return read_xer(
+            path,
+            encoding=encoding,
+            project_code=code,
+            report=ictx.report,
+            default_code=default_code,
+        )
 
     async def run(self, ictx: ImportContext) -> ImportOutcome:
-        items = self._items(ictx)
+        async with tenant_session(ictx.tenant_id) as session:
+            # a file with several projects is read as the project of the earlier updates
+            settled: str | None = (
+                await session.execute(
+                    text("select p6_project_code from pmo_projects where project_id = :p"),
+                    {"p": ictx.project_id},
+                )
+            ).scalar_one_or_none()
+        items = self._items(ictx, settled)
         async with tenant_session(ictx.tenant_id) as session:
             update_id = await load_p6(session, ictx, items)
         return ImportOutcome("done", result_ref=update_id)
