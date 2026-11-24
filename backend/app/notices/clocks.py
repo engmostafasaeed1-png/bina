@@ -19,7 +19,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import case, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import record_event
@@ -49,8 +49,15 @@ SKIPPED_REASON = "clock started after this step"
 START_CHANGED_REASON = "start date changed"
 NOTICE_SENT_REASON = "notice sent"
 WITHDRAWN_REASON = "clock withdrawn"
-# Steps not yet out. A step being sent right now ("sending") is left to the worker to finish.
-UNSENT = ("pending", "failed")
+# Added to a step's reason in every later state once an attempt may have reached recipients.
+MAYBE_DELIVERED_NOTE = "an earlier attempt may have been delivered"
+# System-written start reasons (a start-date change stores the person's own reason instead).
+EVENT_DATE_REASON = "Event date"
+ENTERED_REASON = "Entered when confirming"
+FOLLOW_ON_REASON = "Notice under {clause_ref} marked sent"
+# Steps not yet out. A step being sent right now ("sending") is left to the worker to finish;
+# a "failed" step gave up for good and keeps its reason (ruling R26).
+UNSENT = ("pending",)
 
 
 def now() -> datetime:
@@ -220,10 +227,19 @@ async def _schedule(
 
 
 async def _cancel_unsent(session: AsyncSession, clock_id: uuid.UUID, reason: str) -> int:
+    """Cancel the clock's ``pending`` steps with ``reason``. A step an earlier attempt may have
+    reached the recipients with keeps that note; ``failed`` and ``sending`` steps are left."""
     result = await session.execute(
         update(ReminderStep)
         .where(ReminderStep.clock_id == clock_id, ReminderStep.status.in_(UNSENT))
-        .values(status="cancelled", reason=reason, lease_until=None)
+        .values(
+            status="cancelled",
+            reason=case(
+                (ReminderStep.maybe_delivered, f"{reason}; {MAYBE_DELIVERED_NOTE}"),
+                else_=reason,
+            ),
+            lease_until=None,
+        )
         .returning(ReminderStep.id)
     )
     return len(result.all())
@@ -250,8 +266,8 @@ async def _current_duty(
 ) -> NoticeDuty:
     """A confirmed duty of the contract that belongs to its current register.
 
-    The current register is the latest version with confirmed duties; a confirmed duty of an
-    older version is refused as stale rather than mixed in.
+    The current register is the version ``letters.current_register`` names (ruling R25); a
+    confirmed duty of another version is refused as stale rather than mixed in.
     """
     duty = (
         await session.execute(
@@ -324,7 +340,7 @@ async def confirm_event(
         event_id=event.id,
         parent_clock_id=None,
         start_date=start,
-        start_reason="Event date" if start == event.event_date else "Entered when confirming",
+        start_reason=EVENT_DATE_REASON if start == event.event_date else ENTERED_REASON,
         **_stored_due(due),
         owner_user_id=owner,
         status="running",
@@ -579,7 +595,7 @@ async def mark_sent(
             event_id=None,
             parent_clock_id=clock.id,
             start_date=sent_on,
-            start_reason=f"Notice under {duty.clause_ref} marked sent",
+            start_reason=FOLLOW_ON_REASON.format(clause_ref=duty.clause_ref),
             **_stored_due(due),
             owner_user_id=clock.owner_user_id,
             status="proposed",

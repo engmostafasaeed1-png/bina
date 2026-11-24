@@ -276,7 +276,8 @@
     "legalNote": {
       "uae_time_bar": "UAE law may soften this time bar; check with counsel."
     },
-    "notFound": "This contract was not found."
+    "notFound": "This contract was not found.",
+    "inUse": "Version {latest} is still under review, so version {current} stays in use for letters, events and deadlines until every duty of version {latest} is confirmed or rejected."
   },
   "letters": {
     "title": "Letters",
@@ -449,7 +450,8 @@
     "confirmSubmit": "Start the clock",
     "cancel": "Cancel",
     "saving": "Saving…",
-    "confirmed": "Clock started. Due {date}."
+    "confirmed": "Clock started. Due {date}.",
+    "reminderFailed": "{count, plural, one {A reminder could not be sent — check History} other {# reminders could not be sent — check History}}"
   },
   "clock": {
     "loading": "Loading the deadline…",
@@ -602,6 +604,30 @@
       "not_found": "This deadline was not found.",
       "clock_not_running": "A signed copy can only be added while the clock is running. Reload the page.",
       "duplicate_elsewhere": "This file is already uploaded outside this project. Upload the signed copy of this notice."
+    },
+    "reasons": {
+      "separator": "; ",
+      "attempt": "{text} (attempt {number})",
+      "event_date": "Event date",
+      "entered_when_confirming": "Entered when confirming",
+      "follow_on": "Notice under {clause} marked sent",
+      "started_after_step": "Clock started after this step",
+      "start_changed": "Start date changed",
+      "notice_sent": "Notice sent",
+      "withdrawn": "Clock withdrawn",
+      "not_running": "Clock no longer running",
+      "maybe_delivered": "An earlier attempt may have been delivered",
+      "resent": "Resent after interruption",
+      "owner_missing": "Owner not found in the user directory",
+      "owner_no_email": "Owner has no email address",
+      "no_recipients": "No recipients",
+      "directory_unavailable": "User directory unavailable",
+      "send_failed": "Email send failed",
+      "worker_error": "Worker error",
+      "will_retry": "Will retry",
+      "gave_up": "{count, plural, one {Gave up after # attempt} other {Gave up after # attempts}}",
+      "interrupted_last_attempt": "Interrupted on the last attempt",
+      "may_not_have_been_sent": "It may or may not have been sent"
     }
   },
   "draft": {

@@ -3,16 +3,14 @@
 `build_pdfs.py` renders the Arabic synthetic letter with this font, using HarfBuzz text shaping
 (`uharfbuzz`, in the `evals` dependency group).
 
-Expected file: `IBMPlexSansArabic-Regular.ttf` (IBM Plex Sans Arabic, Regular, TrueType).
-Source: the IBM Plex project (github.com/IBM/plex), licensed under the SIL Open Font License
-1.1. Add the OFL licence text next to it as `OFL.txt` when the file is added.
-
-**The font file is not in git yet; it is to be added.** Until then:
-
-- English cases build with fpdf2's core fonts and run as normal.
-- The Arabic letter case is skipped with a message saying the font is missing.
-- Tests that need the Arabic PDF are skipped, not failed.
+The font is in git: `IBMPlexSansArabic-Regular.ttf` (IBM Plex Sans Arabic, Regular, TrueType),
+from the IBM Plex project (github.com/IBM/plex), licensed under the SIL Open Font License 1.1,
+with the licence text next to it as `OFL.txt`. It is the default font, so the Arabic case runs
+everywhere, CI included, with no font to install.
 
 Another Arabic TrueType font can be used instead with `--font PATH` or the `BINA_EVAL_FONT`
-environment variable (CI installs Noto Naskh Arabic from `fonts-noto-core` this way).
+environment variable. If the chosen font file is missing, the English cases still run, the
+Arabic letter case is skipped with a message, and tests that need the Arabic PDF are skipped,
+not failed.
+
 Shaping also needs `uharfbuzz`, from the `evals` dependency group (`uv sync --group evals`).

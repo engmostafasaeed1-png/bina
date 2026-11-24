@@ -36,6 +36,18 @@ export function UrgencyBadge({ urgency }: { urgency: Urgency }) {
   );
 }
 
+/** A reminder of this clock gave up: said in words with an icon, never colour alone. */
+export function ReminderFailedWarning({ count }: { count: number | undefined }) {
+  const t = useTranslations("deadlines");
+  if (!count) return null;
+  return (
+    <p data-testid="reminder-failed" role="status" className="text-sm font-medium text-urgent">
+      <span aria-hidden="true">✉✕ </span>
+      {t("reminderFailed", { count })}
+    </p>
+  );
+}
+
 /** "3 days left", "Due today" or "Overdue by 2 days". */
 export function useDaysLeftText(): (daysLeft: number) => string {
   const t = useTranslations("deadlines");
@@ -92,6 +104,7 @@ export function DeadlineSummary({ clock, ownerName }: SummaryProps) {
           {t("nonWorkingDay")}
         </p>
       )}
+      <ReminderFailedWarning count={clock.failed_reminders} />
       {ownerName && <p className="text-xs text-muted">{t("owner", { name: ownerName })}</p>}
     </div>
   );

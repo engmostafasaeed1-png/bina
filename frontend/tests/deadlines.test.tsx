@@ -988,3 +988,111 @@ describe("strings and navigation", () => {
     expect(activeKeyForPath("/notices/k1")).toBe("notices");
   });
 });
+
+describe("failed reminders and system reasons", () => {
+  const failedStep = {
+    id: "s1",
+    generation: 1,
+    step: "d14" as const,
+    send_at: "2027-03-16T05:00:00Z",
+    status: "failed" as const,
+    reason: "email send failed (SMTPDataError); gave up after 5 attempts",
+    reason_codes: [{ code: "send_failed" }, { code: "gave_up", count: 5 }],
+    attempts: 5,
+    sent_at: null,
+  };
+
+  it("a deadline row warns in words and an icon when a reminder gave up", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([
+      deadline(3, { failed_reminders: 1 }),
+      deadline(10),
+    ]);
+    const { unmount } = wrap(<DeadlinesPage />);
+    const row = await screen.findByTestId("deadline-k3");
+    expect(within(row).getByTestId("reminder-failed")).toHaveTextContent(
+      "A reminder could not be sent — check History",
+    );
+    expect(within(row).getByTestId("reminder-failed")).toHaveTextContent("✉✕");
+    expect(within(screen.getByTestId("deadline-k10")).queryByTestId("reminder-failed")).toBeNull();
+    unmount();
+
+    wrap(<DeadlinesPage />, "ar");
+    expect(
+      within(await screen.findByTestId("deadline-k3")).getByTestId("reminder-failed"),
+    ).toHaveTextContent("تعذّر إرسال تذكير — راجع السجل");
+  });
+
+  it("the clock page warns on its General tab", async () => {
+    signedInAs("viewer");
+    mockClockPage(detail({ failed_reminders: 2, steps: [failedStep] }));
+    renderClockPage();
+    const general = await screen.findByTestId("general");
+    expect(within(general).getByTestId("reminder-failed")).toHaveTextContent(
+      "2 reminders could not be sent — check History",
+    );
+  });
+
+  it("system reasons are said in Arabic from their codes; a person's words stay", async () => {
+    signedInAs("viewer");
+    mockClockPage(
+      detail({
+        start_reason: "Event date",
+        start_reason_code: { code: "event_date" },
+        steps: [
+          failedStep,
+          {
+            ...failedStep,
+            id: "s2",
+            step: "d7",
+            status: "pending",
+            reason:
+              "email send failed (TimeoutError) (attempt 2); will retry; " +
+              "an earlier attempt may have been delivered",
+            reason_codes: [
+              { code: "send_failed", attempt: 2 },
+              { code: "will_retry" },
+              { code: "maybe_delivered" },
+            ],
+          },
+          { ...failedStep, id: "s3", step: "d3", reason: "cancelled by hand", reason_codes: null },
+        ],
+      }),
+    );
+    renderClockPage("ar");
+    const general = await screen.findByTestId("general");
+    expect(within(general).getByTestId("start-reason")).toHaveTextContent("تاريخ الحدث");
+    expect(general).not.toHaveTextContent("Event date");
+
+    await openTab(ar.clock.tabs.history);
+    const reason = async (id: string) =>
+      within(await screen.findByTestId(`step-${id}`)).getByTestId("step-reason");
+    expect(await reason("s1")).toHaveTextContent(
+      "تعذّر إرسال البريد؛ توقفت المحاولات بعد 5 محاولات",
+    );
+    expect(await reason("s2")).toHaveTextContent(
+      "تعذّر إرسال البريد (المحاولة 2)؛ ستُعاد المحاولة؛ ربما وصلت محاولة سابقة",
+    );
+    expect(await reason("s3")).toHaveTextContent("cancelled by hand");
+  });
+
+  it("a follow-on's start reason is said in English from its code", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([
+      deadline(84, {
+        id: "f1",
+        status: "proposed",
+        event_id: null,
+        parent_clock_id: "k3",
+        start_reason: "Notice under 20.2.1 marked sent",
+        start_reason_code: { code: "follow_on", clause_ref: "20.2.1" },
+      }),
+    ]);
+    wrap(<DeadlinesPage />, "ar");
+    expect(await screen.findByTestId("deadline-f1")).toHaveTextContent(
+      "سُجّل إرسال الإشعار بموجب البند 20.2.1",
+    );
+  });
+});

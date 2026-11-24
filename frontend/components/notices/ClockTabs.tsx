@@ -8,8 +8,9 @@ import { Link } from "@/i18n/navigation";
 import { formatDualDateTimeInZone } from "@/lib/hijri";
 import type { ClockDetail, DutyView, EventView, HistoryView, StepView } from "@/lib/notices-api";
 
-import { UrgencyBadge, useDaysLeftText } from "./DeadlineList";
+import { ReminderFailedWarning, UrgencyBadge, useDaysLeftText } from "./DeadlineList";
 import { useDualDate } from "./EventReview";
+import { useReasonText } from "./reasonText";
 
 export const CLOCK_TABS = ["general", "evidence", "draft", "history"] as const;
 export type ClockTab = (typeof CLOCK_TABS)[number];
@@ -112,12 +113,18 @@ function GeneralPanel({ clock, duty, event, ownerNames }: PanelProps & Pick<Prop
   const dual = useDualDate();
   const daysText = useDaysLeftText();
   const periodText = usePeriodText();
+  const reasonText = useReasonText();
   const ar = locale === "ar";
   const dateOf = (iso: string) => dual(iso) ?? td("dateOutOfRange");
   const period = duty ? periodText(duty) : null;
 
   return (
     <dl className="space-y-4" data-testid="general">
+      {(clock.failed_reminders ?? 0) > 0 && (
+        <Row label={t("tabs.history")}>
+          <ReminderFailedWarning count={clock.failed_reminders} />
+        </Row>
+      )}
       <Row label={t("general.duty")}>
         <p className="font-medium">
           {t("general.clause", { clause: clock.clause_ref, title: clock.title })}
@@ -163,7 +170,13 @@ function GeneralPanel({ clock, duty, event, ownerNames }: PanelProps & Pick<Prop
       <Row label={t("general.start")}>
         <p className="tabular-nums">{dateOf(clock.start_date)}</p>
         <p className="text-muted">
-          {t("general.startReason")} <bdi>{clock.start_reason}</bdi>
+          {t("general.startReason")}{" "}
+          <bdi data-testid="start-reason">
+            {reasonText(
+              clock.start_reason,
+              clock.start_reason_code ? [clock.start_reason_code] : null,
+            )}
+          </bdi>
         </p>
       </Row>
       <Row label={t("general.due")}>
@@ -257,8 +270,9 @@ export function useZonedTimestamp(timeZone: string): (timestamp: string) => stri
 }
 
 /**
- * Every reminder step with its status and the backend's reason as given (skipped, cancelled
- * and failed steps included), then the clock's audit trail.
+ * Every reminder step with its status and reason (skipped, cancelled and failed steps
+ * included; a system reason in the user's language, anything else as given), then the
+ * clock's audit trail.
  */
 export function HistoryPanel({
   clock,
@@ -335,6 +349,8 @@ function StepRow({
   when: (timestamp: string) => string;
 }) {
   const t = useTranslations("clock.history");
+  const reasonText = useReasonText();
+  const reason = reasonText(step.reason, step.reason_codes);
   return (
     <tr data-testid={`step-${step.id}`} className="border-t border-line align-top">
       <td className="p-2">
@@ -355,7 +371,7 @@ function StepRow({
         )}
       </td>
       <td className="p-2" data-testid="step-reason">
-        {step.reason && <bdi>{step.reason}</bdi>}
+        {reason && <bdi>{reason}</bdi>}
       </td>
       <td className="p-2 tabular-nums">{step.attempts}</td>
     </tr>

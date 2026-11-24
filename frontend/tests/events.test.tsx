@@ -842,6 +842,19 @@ describe("helpers and strings", () => {
     expect(currentConfirmedDuties(register({ duties: [], previous_confirmed: [] }))).toEqual([]);
   });
 
+  it("current confirmed duties follow the version the backend names (R25)", () => {
+    // Version 2 is still under review: version 1 stays in use, not v2 partly confirmed.
+    const reviewing = register({
+      duties: [duty({ id: "n1", version: 2 }), duty({ id: "n2", version: 2, status: "proposed" })],
+      previous_confirmed: [duty({ id: "old", version: 1 })],
+      current_version: 1,
+    });
+    expect(currentConfirmedDuties(reviewing).map((d) => d.id)).toEqual(["old"]);
+    expect(currentConfirmedDuties({ ...reviewing, current_version: 2 }).map((d) => d.id)).toEqual([
+      "n1",
+    ]);
+  });
+
   const keys = (o: object, prefix = ""): string[] =>
     Object.entries(o).flatMap(([k, v]) =>
       typeof v === "object" && v !== null ? keys(v, `${prefix}${k}.`) : [`${prefix}${k}`],

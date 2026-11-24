@@ -174,6 +174,27 @@ afterEach(() => {
 });
 
 describe("register page", () => {
+  it("names the version in use while a newer one is under review", async () => {
+    signedInAs("viewer");
+    const latest = { ...register().register!, version: 2 };
+    const { unmount } = renderPage(register({ register: latest, current_version: 1 }));
+    expect(await screen.findByTestId("current-version")).toHaveTextContent(
+      "Version 2 is still under review, so version 1 stays in use",
+    );
+    unmount();
+    renderPage(register({ register: latest, current_version: 1 }), "ar");
+    expect(await screen.findByTestId("current-version")).toHaveTextContent(
+      "الإصدار 2 قيد المراجعة، لذا يبقى الإصدار 1 مستخدمًا",
+    );
+  });
+
+  it("says nothing about versions when the latest one is in use", async () => {
+    signedInAs("viewer");
+    renderPage(register({ current_version: 1 }));
+    await screen.findByText("Notice of claim");
+    expect(screen.queryByTestId("current-version")).not.toBeInTheDocument();
+  });
+
   it("register shows gc banner", async () => {
     signedInAs("viewer");
     renderPage(register({ register: { ...register().register!, gc_missing: true } }));

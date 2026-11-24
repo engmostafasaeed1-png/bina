@@ -441,3 +441,53 @@ async def test_settings_change_never_recomputes_existing_clocks(
     assert r.status_code == 201, r.text
     assert r.json()["due_date"] == recomputed.due.isoformat()
     assert r.json()["explanation_en"] == recomputed.explanation_en
+
+
+async def test_failed_reminder_is_surfaced_with_reason_codes(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """A step that gave up shows on Deadlines and on the clock (R26); reasons carry codes."""
+    tenant = register_tenants[0]
+    seeded, notice, _ = await chained(owner_engine, store, tenant)
+    event_id = await add_event(owner_engine, seeded, notice, date(2027, 3, 3))
+    r = await confirm(client, tenant, event_id)
+    assert r.status_code == 201, r.text
+    clock = r.json()
+    assert clock["failed_reminders"] == 0
+    assert clock["start_reason"] == "Event date"  # the text stays, the code is added
+    assert clock["start_reason_code"] == {
+        "code": "event_date",
+        "attempt": None,
+        "count": None,
+        "clause_ref": None,
+    }
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update reminder_steps set status = 'failed', attempts = 5, "
+                "reason = 'email send failed (SMTPDataError); gave up after 5 attempts' "
+                "where clock_id = :c and step = 'd14'"
+            ),
+            {"c": clock["id"]},
+        )
+
+    [listed] = (await client.get("/deadlines", headers=auth(tenant, "viewer"))).json()
+    assert (listed["id"], listed["failed_reminders"]) == (clock["id"], 1)
+    detail = (await client.get(f"/clocks/{clock['id']}", headers=auth(tenant, "viewer"))).json()
+    assert detail["failed_reminders"] == 1
+    d14 = next(s for s in detail["steps"] if s["step"] == "d14")
+    assert d14["reason"] == "email send failed (SMTPDataError); gave up after 5 attempts"
+    assert [c["code"] for c in d14["reason_codes"]] == ["send_failed", "gave_up"]
+    assert d14["reason_codes"][1]["count"] == 5
+    assert all(s["reason_codes"] is None for s in detail["steps"] if s["step"] != "d14")
+
+    # Withdrawing the clock leaves the failed step failed, so the clock page still warns.
+    r = await client.post(
+        f"/clocks/{clock['id']}/withdraw",
+        headers=auth(tenant, "contracts_manager"),
+        json={"reason": "Settled."},
+    )
+    assert (r.status_code, r.json()["failed_reminders"]) == (200, 1)

@@ -9,6 +9,7 @@ import { noticesApi, useClockError, type ClockDetail, type DeadlineView } from "
 import { byDueDate, DeadlineCard } from "./DeadlineList";
 import { Alert, field, primary, secondary, useDualDate } from "./EventReview";
 import { OwnerPicker } from "./OwnerPicker";
+import { useReasonText } from "./reasonText";
 
 type Props = {
   /** Proposed follow-on clocks. */
@@ -45,13 +46,16 @@ export function FollowOnProposals({ clocks, canDecide, ownerNames, onConfirmed }
 function ProposedStart({ clock }: { clock: DeadlineView }) {
   const t = useTranslations("deadlines");
   const dual = useDualDate();
+  const reasonText = useReasonText();
   return (
     <p className="mt-1 text-xs text-muted">
       <span className="tabular-nums">
         {t("starts", { date: dual(clock.start_date) ?? t("dateOutOfRange") })}
       </span>
       {" · "}
-      <bdi>{clock.start_reason}</bdi>
+      <bdi>
+        {reasonText(clock.start_reason, clock.start_reason_code ? [clock.start_reason_code] : null)}
+      </bdi>
     </p>
   );
 }

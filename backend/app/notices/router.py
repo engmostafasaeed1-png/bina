@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, computed_field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,10 +25,18 @@ from app.documents.intake import MAX_BYTES, IntakeCode, IntakeError, discard_obj
 from app.documents.models import Document
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
-from app.notices import clocks, drafting, letters
+from app.notices import clocks, drafting, letters, reasons
 from app.notices.calendar import MonthCalendar, Period, PeriodUnit, format_dual
 from app.notices.checklists import Checklist, checklist_for_form
-from app.notices.models import Clock, LetterDraft, NoticeDuty, PossibleEvent, Register
+from app.notices.models import (
+    Clock,
+    LetterDraft,
+    NoticeDuty,
+    PossibleEvent,
+    Register,
+    ReminderStep,
+)
+from app.notices.reasons import ReasonCode
 from app.notices.register import (
     UAE_TIME_BAR_NOTE,
     ContractNotFoundError,
@@ -133,6 +141,9 @@ class RegisterView(BaseModel):
     latest: RegisterSummary | None = Field(serialization_alias="register")
     duties: list[DutyView]
     previous_confirmed: list[DutyView]
+    # The version whose confirmed duties are in use (letters, events, clocks): the latest one
+    # with confirmed duties and none left to review, else the latest with confirmed duties.
+    current_version: int | None
     unmatched_checklist: list[ChecklistGap]
     checklist_available: bool
     checklist_message: str | None
@@ -289,6 +300,7 @@ async def get_register(
                     if (item := checklist.item(key)) is not None
                 ]
 
+        current = await letters.current_register(session, contract_id)
         duties.sort(key=lambda d: (natural_key(d.clause_ref), d.kind, str(d.id)))
         previous.sort(key=lambda d: (natural_key(d.clause_ref), -d.version, str(d.id)))
         return RegisterView(
@@ -296,6 +308,7 @@ async def get_register(
             latest=summary,
             duties=duties,
             previous_confirmed=previous,
+            current_version=None if current is None else current[1],
             unmatched_checklist=gaps,
             checklist_available=checklist is not None,
             checklist_message=None if checklist is not None else NO_CHECKLIST_MESSAGE,
@@ -961,6 +974,12 @@ class StepView(BaseModel):
     attempts: int
     sent_at: datetime | None
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def reason_codes(self) -> list[ReasonCode] | None:
+        """The reason as stable codes the UI says in the user's language; None: show the text."""
+        return reasons.step_reason_codes(self.reason)
+
 
 class HistoryView(BaseModel):
     at: datetime
@@ -991,6 +1010,14 @@ class DeadlineView(BaseModel):
     explanation_en: str
     explanation_ar: str
     falls_on_non_working_day: bool
+    # Reminder steps that gave up (status "failed"), so a row can warn: check History.
+    failed_reminders: int
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def start_reason_code(self) -> ReasonCode | None:
+        """The start reason as a stable code when the system wrote it; None: a person's words."""
+        return reasons.start_reason_code(self.start_reason)
 
 
 class ClockView(DeadlineView):
@@ -1009,7 +1036,9 @@ class SentView(BaseModel):
     follow_ons: list[ClockView]
 
 
-def _deadline_data(clock: Clock, duty: NoticeDuty, on: date) -> dict[str, Any]:
+def _deadline_data(
+    clock: Clock, duty: NoticeDuty, on: date, failed_reminders: int
+) -> dict[str, Any]:
     data: dict[str, Any] = {
         column: getattr(clock, column)
         for column in (
@@ -1032,6 +1061,7 @@ def _deadline_data(clock: Clock, duty: NoticeDuty, on: date) -> dict[str, Any]:
     }
     data.update(clause_ref=duty.clause_ref, title=duty.title, kind=duty.kind)
     data.update(asdict(clocks.facts(clock, on)))
+    data["failed_reminders"] = failed_reminders
     return data
 
 
@@ -1047,7 +1077,9 @@ async def _clock_view(
     rows = await clocks.history_of(session, clock.id) if history else []
     return ClockView.model_validate(
         {
-            **_deadline_data(clock, duty, clocks.today(tz)),
+            **_deadline_data(
+                clock, duty, clocks.today(tz), sum(s.status == "failed" for s in steps)
+            ),
             "steps": [StepView.model_validate(s, from_attributes=True) for s in steps],
             "history": [HistoryView.model_validate(r, from_attributes=True) for r in rows],
             "timezone": tz.key,
@@ -1169,8 +1201,16 @@ async def list_deadlines(
     async with tenant_session(user.tenant_id) as session:
         tz, _ = await get_work_settings(session, user.tenant_id)
         on = clocks.today(tz)
+        failed: dict[uuid.UUID, int] = {
+            clock_id: count
+            for clock_id, count in await session.execute(
+                select(ReminderStep.clock_id, func.count())
+                .where(ReminderStep.status == "failed")
+                .group_by(ReminderStep.clock_id)
+            )
+        }
         return [
-            DeadlineView.model_validate(_deadline_data(clock, duty, on))
+            DeadlineView.model_validate(_deadline_data(clock, duty, on, failed.get(clock.id, 0)))
             for clock, duty in await clocks.open_clocks(session)
         ]
 

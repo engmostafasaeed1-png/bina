@@ -493,3 +493,85 @@ async def test_letterhead_size_limit_enforced_before_reading(
     r = await put_letterhead(client, tenant, big)
     assert (r.status_code, r.json()["code"]) == (413, "too_large")
     assert await store.keys(f"tenants/{tenant}/") == []
+
+
+def _rels(*relationships: str) -> bytes:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + "".join(relationships)
+        + "</Relationships>"
+    ).encode()
+
+
+STYLES_REL = '<Relationship Id="rId1" Type="http://x/styles" Target="styles.xml"/>'
+TEMPLATE_REL = (
+    '<Relationship Id="rId9" Type="http://x/attachedTemplate" '
+    'Target="https://evil.test/t.dotm" TargetMode="{mode}"/>'
+)
+ACTIVEX_TYPES = CONTENT_TYPES.replace(
+    "</Types>",
+    '<Override PartName="/word/x.xml" ContentType="application/vnd.ms-office.activeX+xml"/>'
+    "</Types>",
+)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        docx(extra={"word/activeX/activeX1.xml": b"<ax/>"}),
+        docx(extra={"word/ActiveX/activeX1.bin": b"\0"}),
+        docx(extra={"word/embeddings/oleObject1.bin": b"\0"}),
+        docx(extra={"word/embeddings/Microsoft_Excel_Worksheet.xlsx": b"\0"}),
+        docx(extra={"[Content_Types].xml": ACTIVEX_TYPES.replace("{main}", DOCX_MAIN).encode()}),
+        docx(extra={"word/_rels/settings.xml.rels": _rels(TEMPLATE_REL.format(mode="External"))}),
+        # Character references and case do not hide an outside target.
+        docx(
+            extra={
+                "word/_rels/header1.xml.rels": _rels(
+                    STYLES_REL, TEMPLATE_REL.format(mode="&#69;xternal")
+                )
+            }
+        ),
+        docx(extra={"_rels/.rels": _rels(TEMPLATE_REL.format(mode=" EXTERNAL "))}),
+        # A relationships part that declares a DTD, or does not parse, is refused too.
+        docx(extra={"word/_rels/document.xml.rels": b'<!DOCTYPE r [<!ENTITY a "b">]><r/>'}),
+        docx(extra={"word/_rels/document.xml.rels": b"<Relationships"}),
+    ],
+    ids=[
+        "activex",
+        "activex-case",
+        "ole-object",
+        "embedded-workbook",
+        "activex-content-type",
+        "external-template",
+        "external-char-ref",
+        "external-package-rel",
+        "rels-dtd",
+        "rels-unparsable",
+    ],
+)
+async def test_letterhead_refuses_active_or_outside_content(
+    client: httpx.AsyncClient,
+    tenant: uuid.UUID,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    data: bytes,
+) -> None:
+    r = await put_letterhead(client, tenant, data)
+    assert (r.status_code, r.json()["code"]) == (422, "unsafe_content")
+    assert await store.keys(f"tenants/{tenant}/") == []
+    assert await audit_rows(owner_engine, tenant) == []
+
+
+async def test_letterhead_with_internal_relationships_is_accepted(
+    client: httpx.AsyncClient, tenant: uuid.UUID
+) -> None:
+    data = docx(
+        extra={
+            "word/_rels/document.xml.rels": _rels(STYLES_REL, TEMPLATE_REL.format(mode="Internal")),
+            "word/media/logo.png": b"\x89PNG",
+        }
+    )
+    r = await put_letterhead(client, tenant, data)
+    assert r.status_code == 200, r.text

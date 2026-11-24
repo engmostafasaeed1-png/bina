@@ -16,7 +16,9 @@ with an expired lease, and leases them for 10 minutes. A reclaimed expired lease
 "resent after interruption": the worker that held it may have sent the email before it died,
 and a duplicate beats a missed reminder. An expired lease on the 5th attempt is not tried a
 6th time: it is marked ``failed`` with a reason, so the step is never silently dropped. That
-sweep skips locked rows too, so it never waits for (or overwrites) a send in progress.
+sweep skips locked rows too, so it never waits for (or overwrites) a send in progress. The
+reclaim itself also takes expired leases below 5 attempts only, so a row the sweep passed by
+(locked at that moment) is never tried a 6th time either.
 
 ``reminder_steps.maybe_delivered`` records, for good, that an earlier attempt may have reached
 the recipients (a reclaimed lease, or a send that timed out or was cut off after it started).
@@ -62,7 +64,7 @@ begin
    where r.id in (
            select c.id from reminder_steps as c
             where (c.status = 'pending' and c.send_at <= now())
-               or (c.status = 'sending' and c.lease_until < now())
+               or (c.status = 'sending' and c.lease_until < now() and c.attempts < 5)
             order by c.send_at
             limit greatest(max_rows, 0)
             for update skip locked)

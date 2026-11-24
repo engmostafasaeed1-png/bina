@@ -57,13 +57,20 @@ LEASE_MINUTES = 10  # as in claim_due_reminders
 RECIPIENT_ROLE = "contracts_manager"
 
 RESENT_REASON = "resent after interruption"
-MAYBE_DELIVERED_NOTE = "an earlier attempt may have been delivered"
+MAYBE_DELIVERED_NOTE = clocks.MAYBE_DELIVERED_NOTE
 OWNER_MISSING_REASON = "owner not found in directory"
 OWNER_NO_EMAIL_REASON = "owner has no email address"
 NO_RECIPIENTS_REASON = "no recipients"
 NOT_RUNNING_REASON = "clock no longer running"
 START_CHANGED_REASON = clocks.START_CHANGED_REASON
 DIRECTORY_DOWN = "user directory unavailable"
+SEND_FAILED_REASON = "email send failed"  # followed by the error class: "(SMTPException)"
+WORKER_ERROR_REASON = "worker error"  # likewise
+WILL_RETRY_REASON = "will retry"
+GAVE_UP_REASON = "gave up after {attempts} attempts"
+# Written by claim_due_reminders (migration 0012) when the 5th attempt's lease runs out.
+INTERRUPTED_LAST_REASON = "interrupted on the last attempt"
+MAY_NOT_HAVE_BEEN_SENT_NOTE = "it may or may not have been sent"
 
 
 @dataclass(frozen=True)
@@ -312,10 +319,10 @@ async def _record_failure(
         main = (
             cause
             if cause == NO_RECIPIENTS_REASON
-            else f"{cause}; gave up after {claimed.attempts} attempts"
+            else f"{cause}; {GAVE_UP_REASON.format(attempts=claimed.attempts)}"
         )
     else:
-        main = f"{cause} (attempt {claimed.attempts}); will retry"
+        main = f"{cause} (attempt {claimed.attempts}); {WILL_RETRY_REASON}"
     flag = ReminderStep.maybe_delivered | maybe_delivered
     async with tenant_session(claimed.tenant_id) as session:
         result = await session.execute(
@@ -373,7 +380,7 @@ async def send_step(claimed: ClaimedStep, ctx: WorkerContext) -> bool:
         return await _send(claimed, recipients, ctx.mailer, attempt)
     except _SendFailed as exc:
         await _record_failure(
-            claimed, f"email send failed ({exc.cause})", maybe_delivered=exc.maybe_delivered
+            claimed, f"{SEND_FAILED_REASON} ({exc.cause})", maybe_delivered=exc.maybe_delivered
         )
         return False
     except Exception as exc:
@@ -387,7 +394,7 @@ async def send_step(claimed: ClaimedStep, ctx: WorkerContext) -> bool:
         )
         await _record_failure(
             claimed,
-            f"worker error ({type(exc).__name__})",
+            f"{WORKER_ERROR_REASON} ({type(exc).__name__})",
             maybe_delivered=attempt.mailer_accepted,
         )
         return False

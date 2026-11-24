@@ -849,3 +849,16 @@ async def test_owner_without_email_is_noted_and_managers_emailed(
     assert "Omar Owner" in mail.text
     row = await step_row(owner_engine, clock_id, "d14")
     assert (row.status, row.reason) == ("sent", "owner has no email address")
+
+
+async def test_reclaim_never_takes_a_6th_attempt(owner_engine: AsyncEngine) -> None:
+    """The reclaim branch itself is bounded at 5 attempts, not only the sweep before it: a
+    5th-attempt step the sweep passed by (locked at that moment) is never leased again."""
+    async with owner_engine.connect() as conn:
+        definition = (
+            await conn.execute(
+                text("select pg_get_functiondef('claim_due_reminders(int)'::regprocedure)")
+            )
+        ).scalar_one()
+    reclaim = "(c.status = 'sending' and c.lease_until < now() and c.attempts < 5)"
+    assert reclaim in " ".join(definition.split())

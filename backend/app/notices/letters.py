@@ -32,6 +32,7 @@ from app.documents.storage import ObjectStore
 from app.notices.calendar import ascii_digits, parse_hijri_text
 from app.notices.models import NoticeDuty, PossibleEvent, Register
 from app.notices.prompts import LETTER_KEYS, letter_instructions
+from app.notices.register import natural_key
 from app.projects.models import Contract, Letter, Project
 from app.worker.ai_jobs import JobStepError, mark_row_failed, run_ai_job, shown_status
 from app.worker.queue import ClaimedJob, enqueue
@@ -103,19 +104,45 @@ def period_text(duty: NoticeDuty) -> str | None:
     return f"{duty.period_value} {words[0] if duty.period_value == 1 else words[1]}"
 
 
-async def confirmed_duties(session: AsyncSession, contract_id: uuid.UUID) -> list[NoticeDuty]:
-    """The confirmed duties of the contract's latest register version that has any."""
-    register_id = (
+async def current_register(
+    session: AsyncSession, contract_id: uuid.UUID
+) -> tuple[uuid.UUID, int] | None:
+    """The id and version of the contract's current register version (ruling R25), or
+    ``None`` before any duty is confirmed.
+
+    It is the latest version with confirmed duties and no ``proposed`` duty left. While a newer
+    version is still under review, the previous complete version stays current, so its
+    confirmed duties are not retired before the review is finished. When no version is
+    complete, it is the latest version with confirmed duties.
+    """
+    confirmed = (
+        select(NoticeDuty.id)
+        .where(NoticeDuty.register_id == Register.id, NoticeDuty.status == "confirmed")
+        .exists()
+    )
+    under_review = (
+        select(NoticeDuty.id)
+        .where(NoticeDuty.register_id == Register.id, NoticeDuty.status == "proposed")
+        .exists()
+    )
+    row = (
         await session.execute(
-            select(Register.id)
-            .join(NoticeDuty, NoticeDuty.register_id == Register.id)
-            .where(Register.contract_id == contract_id, NoticeDuty.status == "confirmed")
-            .order_by(Register.version.desc())
+            select(Register.id, Register.version)
+            .where(Register.contract_id == contract_id, confirmed)
+            .order_by(under_review.asc(), Register.version.desc())
             .limit(1)
         )
-    ).scalar_one_or_none()
-    if register_id is None:
+    ).one_or_none()
+    return None if row is None else (row.id, row.version)
+
+
+async def confirmed_duties(session: AsyncSession, contract_id: uuid.UUID) -> list[NoticeDuty]:
+    """The confirmed duties of the contract's current register version (``current_register``):
+    the duties letters are read against, events confirmed on and follow-ons proposed from."""
+    current = await current_register(session, contract_id)
+    if current is None:
         return []
+    register_id = current[0]
     rows = await session.execute(
         select(NoticeDuty)
         .where(NoticeDuty.register_id == register_id, NoticeDuty.status == "confirmed")
@@ -247,9 +274,10 @@ class LetterInput:
 
 
 def duty_order(duties: Iterable[LetterDuty]) -> list[LetterDuty]:
-    """The duties by clause_ref, then id, as ``confirmed_duties`` orders them; the prompt
-    lists them in this order."""
-    return sorted(duties, key=lambda d: (d.clause_ref, str(d.id)))
+    """The order the prompt lists the duties in: by clause number as people read it (20.2.2
+    before 20.2.10, as the register page sorts them), then by id, so the same duties always
+    give the same prompt."""
+    return sorted(duties, key=lambda d: (natural_key(d.clause_ref), str(d.id)))
 
 
 def build_request(loaded: LetterInput, pdf_bytes: bytes) -> ExtractRequest:

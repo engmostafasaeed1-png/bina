@@ -122,6 +122,12 @@ export type RegisterView = {
   register: RegisterSummary | null;
   duties: DutyView[];
   previous_confirmed: DutyView[];
+  /**
+   * The version whose confirmed duties are in use (letters, events, clocks): the latest one
+   * with confirmed duties and none left to review, else the latest with confirmed duties.
+   * Optional for responses from before it existed.
+   */
+  current_version?: number | null;
   unmatched_checklist: ChecklistGap[];
   checklist_available: boolean;
   checklist_message: string | null;
@@ -249,7 +255,19 @@ export type DeadlineView = ClockView & {
   /** Set for a follow-on clock proposed when its parent was marked sent. */
   parent_clock_id: string | null;
   start_reason: string;
+  /** Set when the system wrote the start reason, so it can be said in the user's language. */
+  start_reason_code?: ReasonCode | null;
   urgency: Urgency;
+  /** Reminder steps of this clock that gave up ("failed"): the row warns, see History. */
+  failed_reminders?: number;
+};
+
+/** A stable code for one part of a reason Bina wrote itself (backend notices/reasons.py). */
+export type ReasonCode = {
+  code: string;
+  attempt?: number | null;
+  count?: number | null;
+  clause_ref?: string | null;
 };
 
 export const STEP_KINDS = ["d14", "d7", "d3", "d1", "overdue", "new_deadline"] as const;
@@ -262,7 +280,10 @@ export const STEP_STATUSES = [
   "failed",
 ] as const;
 
-/** A reminder step. `reason` is the backend's own words, shown as given. */
+/**
+ * A reminder step. `reason` is the backend's own words; `reason_codes` says the same in
+ * stable codes (null when a part is not a known phrase: then the words are shown as given).
+ */
 export type StepView = {
   id: string;
   generation: number;
@@ -270,6 +291,7 @@ export type StepView = {
   send_at: string;
   status: (typeof STEP_STATUSES)[number];
   reason: string | null;
+  reason_codes?: ReasonCode[] | null;
   attempts: number;
   sent_at: string | null;
 };
@@ -502,14 +524,15 @@ function saveBlob(blob: Blob, filename: string): void {
 
 /**
  * The contract's current confirmed duties, as the backend reads letters and confirms events
- * against them: those of the latest register version that has any confirmed duty.
+ * against them: those of the version the backend names as current (`current_version`). An
+ * older response without it falls back to the latest version with a confirmed duty.
  */
 export function currentConfirmedDuties(view: RegisterView): DutyView[] {
   const confirmed = [...view.duties, ...view.previous_confirmed].filter(
     (d) => d.status === "confirmed",
   );
-  const latest = Math.max(...confirmed.map((d) => d.version));
-  return confirmed.filter((d) => d.version === latest);
+  const current = view.current_version ?? Math.max(...confirmed.map((d) => d.version));
+  return confirmed.filter((d) => d.version === current);
 }
 
 // --- Periods: the same rule as the backend's calendar.Period ------------------------------

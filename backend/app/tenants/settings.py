@@ -16,6 +16,7 @@ import zipfile
 from datetime import date
 from functools import lru_cache
 from typing import Any, Literal
+from xml.etree import ElementTree
 from zoneinfo import ZoneInfo, available_timezones
 
 from sqlalchemy import ARRAY, Date, Integer, Text, delete, select
@@ -41,6 +42,12 @@ LETTERHEAD_MAX_ENTRIES = 1000
 _CONTENT_TYPES_PART = "[Content_Types].xml"
 _MAIN_PART = "word/document.xml"
 _CONTENT_TYPES_MAX_BYTES = 1024 * 1024
+# Active or outside content that would be copied into every draft letter: ActiveX controls,
+# embedded (OLE) objects, and any relationship whose target is outside the file.
+_UNSAFE_FOLDERS = ("activex", "embeddings")
+_UNSAFE_CONTENT_TYPES = (b"activex", b"oleobject")
+_RELS_SUFFIX = ".rels"
+_RELS_MAX_BYTES = 1024 * 1024
 
 SettingsCode = Literal[
     "invalid_timezone",
@@ -51,6 +58,7 @@ SettingsCode = Literal[
     "not_docx",
     "macro_not_allowed",
     "docx_too_large",
+    "unsafe_content",
 ]
 
 MESSAGES: dict[SettingsCode, str] = {
@@ -65,6 +73,10 @@ MESSAGES: dict[SettingsCode, str] = {
     "not_docx": "This file isn't a Word document. Upload a .docx file.",
     "macro_not_allowed": "This Word file contains macros. Save it as a plain .docx and upload it.",
     "docx_too_large": "This Word file unpacks to too much content. Upload a simpler letterhead.",
+    "unsafe_content": (
+        "This Word file contains controls, embedded objects or links to outside files. "
+        "Remove them, save it as a plain .docx and upload it."
+    ),
 }
 _STATUS: dict[SettingsCode, int] = {"not_found": 404, "too_large": 413}
 
@@ -288,10 +300,11 @@ def letterhead_key(tenant_id: uuid.UUID) -> str:
 
 
 def check_letterhead(data: bytes) -> None:
-    """Refuse anything but a plain, macro-free ``.docx`` of bounded unpacked size.
+    """Refuse anything but a plain, macro-free ``.docx`` of bounded unpacked size, with no
+    ActiveX controls, embedded objects or relationships to outside targets.
 
-    Only the zip directory and ``[Content_Types].xml`` (bounded) are read; no part is unpacked
-    otherwise. The content is never logged.
+    Only the zip directory, ``[Content_Types].xml`` and the ``.rels`` parts (each bounded) are
+    read; no part is unpacked otherwise. The content is never logged.
     """
     if len(data) > LETTERHEAD_MAX_BYTES:
         raise SettingsError("too_large")
@@ -311,6 +324,10 @@ def check_letterhead(data: bytes) -> None:
                 raise SettingsError("macro_not_allowed")
             with archive.open(_CONTENT_TYPES_PART) as part:
                 content_types = part.read(_CONTENT_TYPES_MAX_BYTES + 1)
+            rels = []
+            for name in sorted(n for n in names if n.lower().endswith(_RELS_SUFFIX)):
+                with archive.open(name) as part:
+                    rels.append(part.read(_RELS_MAX_BYTES + 1))
     # RuntimeError: an encrypted part; NotImplementedError: an unsupported compression method.
     except (
         zipfile.BadZipFile,
@@ -327,6 +344,29 @@ def check_letterhead(data: bytes) -> None:
     lowered = content_types.lower()
     if b"macroenabled" in lowered or b"vbaproject" in lowered:
         raise SettingsError("macro_not_allowed")
+    folders = {segment for n in names for segment in n.lower().split("/")[:-1]}
+    if folders.intersection(_UNSAFE_FOLDERS) or any(t in lowered for t in _UNSAFE_CONTENT_TYPES):
+        raise SettingsError("unsafe_content")
+    for part_bytes in rels:
+        if _has_external_target(part_bytes):
+            raise SettingsError("unsafe_content")
+
+
+def _has_external_target(rels: bytes) -> bool:
+    """Whether a relationships part points outside the file (``TargetMode="External"``).
+
+    The part is parsed (so an attribute written with character references still counts); one
+    that is too large, declares a DTD or does not parse is refused like an external one.
+    """
+    if len(rels) > _RELS_MAX_BYTES or b"<!doctype" in rels.lower():
+        return True
+    try:
+        root = ElementTree.fromstring(rels)
+    except ElementTree.ParseError:
+        return True
+    return any(
+        (element.get("TargetMode") or "").strip().lower() == "external" for element in root.iter()
+    )
 
 
 async def set_letterhead(

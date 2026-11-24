@@ -119,12 +119,13 @@ async def test_reading_creates_proposed_events_with_citations(
     register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
 ) -> None:
     seeded = await seed_contract(owner_engine, store, register_tenants[0])
-    # Version 1 has an old confirmed duty; version 2 is the one the model must see (R-T7b).
+    # Version 1 has an old confirmed duty; version 2, fully reviewed, is the one the model must
+    # see (R-T7b, R25).
     await add_register(owner_engine, seeded, [("99.9", "notice_to_send", "confirmed")])
     [duty_id, _] = await add_register(
         owner_engine,
         seeded,
-        [("20.2.1", "notice_to_send", "confirmed"), ("8.5", "claim", "proposed")],
+        [("20.2.1", "notice_to_send", "confirmed"), ("8.5", "claim", "rejected")],
         version=2,
     )
     letter_id, doc_id = await seed_letter(owner_engine, store, seeded)

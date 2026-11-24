@@ -119,6 +119,7 @@ async def test_register_read_shows_duties_checklist_gaps_and_verification(
     assert gaps["f17_detailed_claim"]["clause_ref"] == "20.2.4"
     assert gaps["f17_detailed_claim"]["message"] == "Not found in the uploaded documents."
     assert body["previous_confirmed"] == []
+    assert body["current_version"] is None  # nothing confirmed yet
     # Saudi law: no legal note, so no code either.
     assert all(d["legal_note"] is None and d["legal_note_code"] is None for d in body["duties"])
 
@@ -409,6 +410,12 @@ async def test_reextract_is_new_version_and_keeps_confirmed(
     assert kept["id"] == old_duty["id"]
     assert (kept["status"], kept["period_value"], kept["version"]) == ("confirmed", 28, 1)
     assert kept["label"] == "Previous version"
+    # Version 1 stays in use while version 2 is under review (R25), then version 2 takes over.
+    assert second["current_version"] == 1
+    r = await client.post(f"/duties/{new_duty['id']}/confirm", headers=headers, json={})
+    assert r.status_code == 200, r.text
+    got = await client.get(f"/contracts/{seeded.contract_id}/register", headers=headers)
+    assert got.json()["current_version"] == 2
 
     # A duty still proposed in an older version can no longer be decided.
     r = await client.post(

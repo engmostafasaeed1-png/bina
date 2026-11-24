@@ -147,6 +147,14 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
                   </span>
                 )}
               </p>
+              {summary &&
+                view.current_version != null &&
+                view.current_version !== summary.version && (
+                  <p data-testid="current-version" role="status" className="mt-2 text-sm">
+                    <span aria-hidden="true">ⓘ </span>
+                    {t("inUse", { current: view.current_version, latest: summary.version })}
+                  </p>
+                )}
             </div>
             {decide && (
               <button

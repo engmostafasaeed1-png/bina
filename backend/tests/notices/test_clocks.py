@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db import tenant_session
 from app.documents.storage import ObjectStore
-from app.notices import clocks
+from app.notices import clocks, letters
 from app.notices.clocks import ClockError
 from tests.notices.conftest import (
     SeededContract,
@@ -573,3 +573,172 @@ async def test_clocks_force_row_level_security(owner_engine: AsyncEngine) -> Non
             ("clocks", True, True),
             ("reminder_steps", True, True),
         ]
+
+
+# --- Failed reminder history survives clock actions (ruling R26) ---------------------------
+
+GAVE_UP = "email send failed (SMTPDataError); gave up after 5 attempts"
+RETRYING = (
+    "email send failed (TimeoutError) (attempt 1); will retry; "
+    "an earlier attempt may have been delivered"
+)
+NOTE = "an earlier attempt may have been delivered"
+
+
+async def _fail_d14_and_retry_d7(owner_engine: AsyncEngine, clock_id: uuid.UUID) -> None:
+    """The 14-day step gave up; the 7-day step is retrying after a send that may have gone."""
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update reminder_steps set status = 'failed', attempts = 5, reason = :r "
+                "where clock_id = :c and step = 'd14'"
+            ),
+            {"c": clock_id, "r": GAVE_UP},
+        )
+        await conn.execute(
+            text(
+                "update reminder_steps set attempts = 1, maybe_delivered = true, reason = :r "
+                "where clock_id = :c and step = 'd7'"
+            ),
+            {"c": clock_id, "r": RETRYING},
+        )
+
+
+@pytest.mark.parametrize(
+    ("action", "reason"),
+    [
+        (
+            lambda s, u, c, docs: clocks.withdraw(s, u, c, "Settled on site."),
+            "clock withdrawn",
+        ),
+        (
+            lambda s, u, c, docs: clocks.mark_sent(
+                s, u, c, date(2027, 3, 4), docs["general_conditions"]
+            ),
+            "notice sent",
+        ),
+        (
+            lambda s, u, c, docs: clocks.edit_start(
+                s, u, c, date(2027, 3, 1), "Letter dated 1 March."
+            ),
+            "start date changed",
+        ),
+    ],
+    ids=["withdraw", "mark_sent", "edit_start"],
+)
+async def test_clock_action_keeps_failed_step_and_maybe_delivered_note(
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    action: Any,
+    reason: str,
+) -> None:
+    tenant = register_tenants[0]
+    seeded, _, _, clock_id = await started(owner_engine, store, tenant)
+    await _fail_d14_and_retry_d7(owner_engine, clock_id)
+
+    async with tenant_session(tenant) as session:
+        await action(session, make_user(tenant), clock_id, seeded.documents)
+
+    first = {
+        r.step: (r.status, r.reason)
+        for r in await steps_of(owner_engine, clock_id)
+        if r.generation == 1
+    }
+    assert first == {
+        "d14": ("failed", GAVE_UP),  # a step that gave up stays failed, its reason intact
+        "d7": ("cancelled", f"{reason}; {NOTE}"),  # the note survives the cancel
+        "d3": ("cancelled", reason),
+        "d1": ("cancelled", reason),
+        "overdue": ("cancelled", reason),
+    }
+
+
+# --- The current register version (ruling R25) ---------------------------------------------
+
+
+async def _confirm(tenant: uuid.UUID, event_id: uuid.UUID) -> Any:
+    async with tenant_session(tenant) as session:
+        return await clocks.confirm_event(
+            session,
+            make_user(tenant),
+            event_id,
+            start_date=None,
+            owner_user_id="kc",
+            directory=owners(tenant),
+        )
+
+
+async def _current_ids(tenant: uuid.UUID, contract_id: uuid.UUID) -> set[uuid.UUID]:
+    async with tenant_session(tenant) as session:
+        return {d.id for d in await letters.confirmed_duties(session, contract_id)}
+
+
+async def test_partly_reviewed_new_version_keeps_the_previous_one_current(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = register_tenants[0]
+    seeded, v1_notice, v1_claim = await contract_with_chain(owner_engine, store, tenant)
+    # Version 2 is under review: its 20.2.1 is confirmed, its 20.2.4 not yet decided.
+    v2_notice, _ = await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.1", "notice_to_send", "confirmed"), ("20.2.4", "claim", "proposed")],
+        version=2,
+    )
+
+    assert await _current_ids(tenant, seeded.contract_id) == {v1_notice, v1_claim}
+    async with tenant_session(tenant) as session:
+        current = await letters.current_register(session, seeded.contract_id)
+    assert current is not None and current[1] == 1
+    # Events on version 1 duties still start clocks; version 2's duty waits for its review.
+    clock = await _confirm(tenant, await add_event(owner_engine, seeded, v1_notice, EVENT_DAY))
+    assert clock.duty_id == v1_notice
+    with pytest.raises(ClockError) as exc:
+        await _confirm(tenant, await add_event(owner_engine, seeded, v2_notice, EVENT_DAY))
+    assert (exc.value.status_code, exc.value.code) == (409, "stale_duty")
+
+
+async def test_finishing_the_review_makes_the_new_version_current(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = register_tenants[0]
+    seeded, v1_notice, _ = await contract_with_chain(owner_engine, store, tenant)
+    v2_notice, v2_claim = await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.1", "notice_to_send", "confirmed"), ("20.2.4", "claim", "proposed")],
+        version=2,
+    )
+    v1_event = await add_event(owner_engine, seeded, v1_notice, EVENT_DAY)
+    async with owner_engine.begin() as conn:  # the reviewer rejects the last proposed duty
+        await conn.execute(
+            text(
+                "update notice_duties set status = 'rejected', decided_by = 'cm-1', "
+                "decided_at = now(), reject_reason = 'Deleted by the PC.' where id = :d"
+            ),
+            {"d": v2_claim},
+        )
+
+    assert await _current_ids(tenant, seeded.contract_id) == {v2_notice}
+    clock = await _confirm(tenant, await add_event(owner_engine, seeded, v2_notice, EVENT_DAY))
+    assert clock.duty_id == v2_notice
+    with pytest.raises(ClockError) as exc:
+        await _confirm(tenant, v1_event)
+    assert (exc.value.status_code, exc.value.code) == (409, "stale_duty")
+
+
+async def test_first_version_partly_confirmed_is_usable(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = register_tenants[0]
+    seeded = await seed_contract(owner_engine, store, tenant)
+    notice, _ = await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.1", "notice_to_send", "confirmed"), ("20.2.4", "claim", "proposed")],
+    )
+
+    assert await _current_ids(tenant, seeded.contract_id) == {notice}
+    clock = await _confirm(tenant, await add_event(owner_engine, seeded, notice, EVENT_DAY))
+    assert clock.status == "running"

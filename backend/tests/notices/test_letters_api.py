@@ -353,10 +353,10 @@ async def test_manual_event(
 ) -> None:
     tenant = register_tenants[0]
     seeded, [old_duty, _] = await confirmed_contract(owner_engine, store, tenant)
-    [duty_id, proposed] = await add_register(
+    [duty_id, rejected] = await add_register(
         owner_engine,
         seeded,
-        [("20.2.1", "notice_to_send", "confirmed"), ("3.7.3", "reply_to_received", "proposed")],
+        [("20.2.1", "notice_to_send", "confirmed"), ("3.7.3", "reply_to_received", "rejected")],
         version=2,
     )
     url = f"/contracts/{seeded.contract_id}/events"
@@ -387,7 +387,7 @@ async def test_manual_event(
     [other_duty] = await add_register(
         owner_engine, other, [("20.2.1", "notice_to_send", "confirmed")]
     )
-    for bad_duty in (old_duty, proposed, other_duty, uuid.uuid4()):
+    for bad_duty in (old_duty, rejected, other_duty, uuid.uuid4()):
         r = await client.post(
             url, headers=auth(tenant, "project_user"), json={**body, "duty_id": str(bad_duty)}
         )

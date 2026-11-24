@@ -22,14 +22,6 @@ jobs:
       - run: uv python install 3.12
       - run: uv sync --locked --group evals
       - run: uv run python -m evals.run --backend claude --min-pass 0.95
-      - name: Arabic font for the notices eval
-        if: success() || failure()
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends fonts-noto-core
-          font="$(find /usr/share/fonts -name NotoNaskhArabic-Regular.ttf | head -n 1)"
-          echo "Arabic font: ${font:-not found}"
-          echo "BINA_EVAL_FONT=$font" >> "$GITHUB_ENV"
       - name: Notices eval (synthetic set)
         if: success() || failure()
         run: uv run --group evals python -m evals.notices.run --backend claude --min-recall 0.95
