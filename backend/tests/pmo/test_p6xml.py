@@ -130,15 +130,17 @@ def simple(tmp_path: Path, *children: str, **head: str) -> Path:
 def test_xml_and_xer_of_same_update_yield_equal_items(tmp_path: Path, index: int) -> None:
     update = p6_update_series(n_updates=4, n_activities=40)[index]
     xer = ReportBuilder()
+    # Three activities are measured by physical percent: 45% is 45 in the XER, 0.45 in the XML.
+    physical = {a.code: Decimal(45) for a in update.activities[2:5]}
     xer_items = list(
         read_xer(
-            write_xer(tmp_path / "u.xer", update),
+            write_xer(tmp_path / "u.xer", update, physical=physical),
             encoding="auto",
             project_code=None,
             report=xer,
         )
     )
-    xml_items, xml_report = read(write_p6_xml(tmp_path / "u.xml", update))
+    xml_items, xml_report = read(write_p6_xml(tmp_path / "u.xml", update, physical=physical))
 
     assert xml_report["counts"]["skipped"] == 0
     assert xml_report["warnings"] == []
@@ -148,7 +150,10 @@ def test_xml_and_xer_of_same_update_yield_equal_items(tmp_path: Path, index: int
         assert set(xml_of) == set(of_type(xer_items, kind)), kind.__name__
     # The activities carry critical and driving flags, floats, dates and percent type verbatim.
     assert any(a.is_critical for a in of_type(xml_items, P6Activity))
-    assert {a.percent_type for a in of_type(xml_items, P6Activity)} == {"duration"}
+    assert {a.percent_type for a in of_type(xml_items, P6Activity)} == {"duration", "physical"}
+    by_type = {a.code: a for a in of_type(xml_items, P6Activity) if a.percent_type == "physical"}
+    assert set(by_type) == set(physical)
+    assert {a.percent_complete for a in by_type.values()} == {Decimal(45)}
     xml_project, xer_project = of_type(xml_items, P6Project)[0], of_type(xer_items, P6Project)[0]
     for field in ("source_id", "code", "data_date", "scheduled_finish", "critical_rule"):
         assert getattr(xml_project, field) == getattr(xer_project, field)
@@ -372,7 +377,7 @@ def test_activity_fields_and_type_names(tmp_path: Path) -> None:
             FreeFloat="8",
             PlannedDuration="80",
             RemainingDuration="40",
-            PhysicalPercentComplete="12.5",
+            PhysicalPercentComplete="0.125",  # P6 XML stores a fraction
             EarlyStartDate="2025-02-03T08:00:00",
             EarlyFinishDate="2025-02-07T17:00:00",
             LateStartDate="2025-02-04T08:00:00",
@@ -485,7 +490,7 @@ def percent_of(tmp_path: Path, **over: str) -> P6Activity:
 
 
 def test_percent_complete_follows_the_complete_pct_type(tmp_path: Path) -> None:
-    base = {"PlannedDuration": "80", "RemainingDuration": "20", "PhysicalPercentComplete": "5"}
+    base = {"PlannedDuration": "80", "RemainingDuration": "20", "PhysicalPercentComplete": "0.05"}
     units = {
         "ActualLaborUnits": "30",
         "ActualNonLaborUnits": "10",
@@ -700,7 +705,8 @@ def test_utf8_bom_and_other_declared_encodings(tmp_path: Path) -> None:
     assert of_type(read(bom)[0], P6Activity)[0].name == ARABIC_WORD
     utf16 = tmp_path / "u16.xml"
     utf16.write_bytes(text.replace('encoding="UTF-8"', 'encoding="UTF-16"').encode("utf-16"))
-    assert of_type(read(utf16)[0], P6Activity)[0].name == ARABIC_WORD
+    error = refusal(utf16)  # only ASCII-compatible encodings are read
+    assert (error.code, error.detail["reason"]) == ("wrong_file_type", "unsupported_encoding")
     cp1256 = tmp_path / "w.xml"
     cp1256.write_bytes(text.replace('encoding="UTF-8"', 'encoding="windows-1256"').encode("cp1256"))
     assert of_type(read(cp1256)[0], P6Activity)[0].name == ARABIC_WORD
@@ -762,22 +768,18 @@ def test_an_undefined_entity_reference_is_refused(tmp_path: Path) -> None:
     assert refusal(write_text(tmp_path / "u.xml", text)).detail["reason"] == "malformed_xml"
 
 
-def test_a_huge_text_node_is_refused_without_being_read(tmp_path: Path) -> None:
-    for where in ("name", "attribute", "comment", "cdata", "tag"):
-        blob = "x" * (3 * 1024 * 1024)
-        if where == "name":
-            body = activity("10", "A", Name=blob)
-        elif where == "attribute":
-            body = f'<Activity a="{blob}"><ObjectId>1</ObjectId><Id>A</Id></Activity>'
-        elif where == "comment":
-            body = f"<!--{blob}-->" + activity("10", "A")
-        elif where == "cdata":
-            body = (
-                "<Activity><ObjectId>1</ObjectId><Id>A</Id>"
-                f"<Name><![CDATA[{blob}]]></Name></Activity>"
-            )
-        else:
-            body = f"<Activity {blob}/>"
+def test_crafted_long_fields_and_markup_are_refused_without_being_held(tmp_path: Path) -> None:
+    blob = "x" * (3 * 1024 * 1024)
+    cases = {
+        "name": (activity("10", "A", Name=blob), "text_too_long"),
+        "attribute": (f'<Activity a="{blob}"><ObjectId>1</ObjectId></Activity>', "markup_too_long"),
+        "tag": (f"<Activity {blob}/>", "markup_too_long"),
+        "quoted_gt": (f'<Activity a="{">" * 3_000_000}"/>', "markup_too_long"),
+        "comment": (f"<!--{blob}-->" + activity("10", "A"), "unsupported_markup"),
+        "cdata": (f"<Activity><Name><![CDATA[{blob}]]></Name></Activity>", "unsupported_markup"),
+        "pi": (f"<?x {blob}?>", "unsupported_markup"),
+    }
+    for where, (body, reason) in cases.items():
         path = write_text(tmp_path / f"{where}.xml", document(project(body)))
         tracemalloc.start()
         try:
@@ -785,15 +787,106 @@ def test_a_huge_text_node_is_refused_without_being_read(tmp_path: Path) -> None:
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
-        assert error.code == "wrong_file_type", where
-        assert error.detail["reason"] == "text_too_long", where
+        assert (error.code, error.detail["reason"]) == ("wrong_file_type", reason), where
         assert peak < 8 * 1024 * 1024, where
 
 
+def test_a_2mb_note_in_an_unread_element_is_dropped_not_refused(tmp_path: Path) -> None:
+    # P6 writes notebook HTML escaped, with embedded images: one big text node, no literal '<'.
+    note = "&lt;img src=&quot;data:image/png;base64," + "QUJD" * 600_000 + "&quot;&gt;"
+    body = (
+        activity("10", "A")
+        + f"<ActivityNote><Note>{note}</Note></ActivityNote>"
+        + f"<Note>{note}</Note>"
+        + obj(
+            "Relationship",
+            PredecessorActivityObjectId="10",
+            SuccessorActivityObjectId="11",
+            Type="Finish to Start",
+        )  # fmt: skip
+        + activity("11", "B")
+    )
+    path = write_text(tmp_path / "note.xml", document(project(body)))
+    assert path.stat().st_size > 4_000_000
+    tracemalloc.start()
+    try:
+        items, report = read(path)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert [a.code for a in of_type(items, P6Activity)] == ["A", "B"]
+    assert len(of_type(items, P6Relationship)) == 1
+    assert report["counts"]["skipped"] == 0
+    assert peak < 8 * 1024 * 1024
+
+
+def test_a_2mb_wanted_field_is_still_refused(tmp_path: Path) -> None:
+    error = refusal(simple(tmp_path, activity("10", "A", Name="n" * 2_000_000)))
+    assert (error.code, error.detail["reason"]) == ("wrong_file_type", "text_too_long")
+
+
 def test_text_just_under_the_cap_is_read(tmp_path: Path) -> None:
-    name = "n" * 900_000
+    name = "n" * 90_000
     items, _ = read(simple(tmp_path, activity("10", "A", Name=name)))
     assert of_type(items, P6Activity)[0].name == name
+
+
+def test_a_baseline_project_is_passed_over_without_being_held(tmp_path: Path) -> None:
+    kids = "<k/>" * 20  # 5,000 activities of 24 elements: over 100k elements in one sibling
+    baseline = "".join(
+        f"<Activity><ObjectId>{i}</ObjectId><Id>B{i}</Id><Status>Not Started</Status>{kids}"
+        "</Activity>"
+        for i in range(5_000)
+    )
+    path = write_text(
+        tmp_path / "baseline.xml",
+        document(project(activity("10", "A")), f"<BaselineProject>{baseline}</BaselineProject>"),
+    )
+    tracemalloc.start()
+    try:
+        items, report = read(path)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert [a.code for a in of_type(items, P6Activity)] == ["A"]
+    assert report["counts"]["skipped"] == 0
+    assert peak < 8 * 1024 * 1024
+
+
+def test_records_outside_any_project_are_counted(tmp_path: Path) -> None:
+    path = write_text(
+        tmp_path / "stray.xml",
+        document(
+            obj(
+                "Relationship",
+                PredecessorActivityObjectId="1",
+                SuccessorActivityObjectId="2",
+                Type="Finish to Start",
+            ),  # fmt: skip
+            obj("ResourceAssignment", ActivityObjectId="1"),
+            activity("5", "STRAY"),
+            project(activity("10", "A")),
+        ),
+    )
+    items, report = read(path)
+    assert [a.code for a in of_type(items, P6Activity)] == ["A"]
+    assert report["skipped_by_reason"] == {"other_project": 3}
+
+
+def test_project_fields_are_read_wherever_they_are_in_the_project(tmp_path: Path) -> None:
+    body = (
+        "<Project><ObjectId>1</ObjectId>"
+        + obj("WBS", ObjectId="2", Code="W", Name="Root")
+        + "<Id>LATE</Id><Name>Written late</Name>"
+        + activity("10", "A")
+        + "<DataDate>2025-03-03T08:00:00</DataDate></Project>"
+    )
+    items, report = read(write_text(tmp_path / "late.xml", document(body)))
+    project_ = of_type(items, P6Project)[0]
+    assert (project_.code, project_.name) == ("LATE", "Written late")
+    assert project_.data_date == datetime(2025, 3, 3, 8, 0)
+    assert isinstance(items[0], P6Project)
+    assert report["counts"]["skipped"] == 0
 
 
 def test_deep_nesting_is_refused(tmp_path: Path) -> None:
@@ -809,14 +902,16 @@ def test_a_file_of_endless_projects_is_refused(tmp_path: Path) -> None:
     assert (error.code, error.detail["reason"]) == ("wrong_file_type", "too_many_projects")
 
 
-def test_one_element_with_endless_children_is_refused(tmp_path: Path) -> None:
+def test_one_element_with_endless_children_streams(tmp_path: Path) -> None:
     kids = "<k/>" * 300_000
     path = write_text(
         tmp_path / "wide.xml",
-        document(project(f"<Activity><ObjectId>1</ObjectId>{kids}</Activity>")),
+        document(project(f"<Activity><ObjectId>1</ObjectId><Id>A</Id>{kids}</Activity>")),
     )
-    error = refusal(path)
-    assert (error.code, error.detail["reason"]) == ("wrong_file_type", "too_many_elements")
+    items, report = read(path)
+    assert of_type(items, P6Activity) == []  # no Status: counted, nothing held
+    assert report["counts"]["skipped"] == 1
+    assert len(of_type(items, P6Project)) == 1
 
 
 def test_many_small_records_are_not_held(tmp_path: Path) -> None:

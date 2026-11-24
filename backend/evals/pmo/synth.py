@@ -7,7 +7,7 @@ except ``app.pmo.sources.types``.
 """
 
 import random
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -472,6 +472,7 @@ def _task_row(
     *,
     task_type: str,
     sched: SynthSchedule,
+    physical: Decimal | None = None,
 ) -> list[str]:
     return [
         str(task_id),
@@ -487,8 +488,10 @@ def _task_row(
         "Y" if sched.driving else "N",
         str(sched.original_hours),
         str(sched.remaining_hours),
-        "CP_Drtn",  # P6's default; the physical percent is left at 0, as P6 leaves it
-        "0",
+        # P6's default type, with the physical percent left at 0 as P6 leaves it; an activity
+        # in ``physical`` is measured by physical percent instead (0-100 in an XER)
+        "CP_Drtn" if physical is None else "CP_Phys",
+        "0" if physical is None else str(physical),
         _stamp(sched.early_start),
         _stamp(sched.early_finish),
         _stamp(sched.late_start),
@@ -507,9 +510,12 @@ def write_xer(
     encoding: str = "utf-8",
     extra_projects: int = 0,
     arabic_names: bool = False,
+    physical: Mapping[str, Decimal] | None = None,
 ) -> Path:
-    """Write ``update`` as an XER. ``extra_projects`` adds that many small other projects (codes
-    ``PRJ-X1``..) that reuse the activity codes ``A001``..; ``arabic_names`` writes Arabic names."""
+    """Write ``update`` as an XER. ``physical`` maps activity codes to a physical percent
+    complete (0-100) that replaces their duration percent. ``extra_projects`` adds that many
+    small other projects (codes ``PRJ-X1``..) that reuse the activity codes ``A001``..;
+    ``arabic_names`` writes Arabic names."""
     activities = update.activities
     last = len(activities) - 1
 
@@ -582,6 +588,7 @@ def write_xer(
                 name_of(i, a),
                 task_type="TT_FinMile" if i == last else "TT_Task",
                 sched=update.schedule[a.code],
+                physical=(physical or {}).get(a.code),
             )  # fmt: skip
             for i, a in enumerate(activities)
         ]
@@ -710,7 +717,13 @@ def _xml_stamp(value: datetime | None) -> str | None:
 
 
 def _xml_activity(
-    task_id: int, wbs_id: int, code: str, name: str, task_type: str, sched: SynthSchedule
+    task_id: int,
+    wbs_id: int,
+    code: str,
+    name: str,
+    task_type: str,
+    sched: SynthSchedule,
+    physical: Decimal | None = None,
 ) -> str:
     return _xml_record(
         "Activity",
@@ -728,8 +741,9 @@ def _xml_activity(
             ("FreeFloat", sched.free_float_hours),
             ("PlannedDuration", sched.original_hours),
             ("RemainingDuration", sched.remaining_hours),
-            ("PercentCompleteType", "Duration"),
-            ("PhysicalPercentComplete", 0),
+            ("PercentCompleteType", "Duration" if physical is None else "Physical"),
+            # P6 XML stores percentages as fractions (1 is complete)
+            ("PhysicalPercentComplete", 0 if physical is None else physical / 100),
             ("EarlyStartDate", _xml_stamp(sched.early_start)),
             ("EarlyFinishDate", _xml_stamp(sched.early_finish)),
             ("LateStartDate", _xml_stamp(sched.late_start)),
@@ -797,8 +811,11 @@ def _xml_project_head(update: SynthUpdate) -> str:
     return "<Project>" + "".join(_xml(k, v) for k, v in fields)
 
 
-def write_p6_xml(path: Path, update: SynthUpdate) -> Path:
-    """Write ``update`` as P6 XML with the same ids, values and flags as ``write_xer``."""
+def write_p6_xml(
+    path: Path, update: SynthUpdate, *, physical: Mapping[str, Decimal] | None = None
+) -> Path:
+    """Write ``update`` as P6 XML with the same ids, values and flags as ``write_xer``
+    (``physical`` is in percent, 0-100, and written as a fraction)."""
     activities = update.activities
     last = len(activities) - 1
     wbs_ids = {code: 2000 + n for n, (code, _) in enumerate(update.wbs)}
@@ -818,7 +835,7 @@ def write_p6_xml(path: Path, update: SynthUpdate) -> Path:
             out.write(
                 _xml_activity(
                     task_ids[a.code], wbs_ids[a.wbs_code], a.code, a.name, task_type,
-                    update.schedule[a.code],
+                    update.schedule[a.code], (physical or {}).get(a.code),
                 ) + "\n"
             )  # fmt: skip
         rel_id = 7000
