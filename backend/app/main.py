@@ -11,6 +11,7 @@ from app.directory import router as directory_router
 from app.documents.router import router as documents_router
 from app.documents.storage import ObjectStore
 from app.licensing.enforce import LicenceDenied, licence_denied_handler
+from app.licensing.keys import require_release_keys
 from app.licensing.router import me_router as me_router
 from app.licensing.router import router as licence_router
 from app.notices.router import router as notices_router
@@ -22,6 +23,7 @@ from app.tenants.router import router as settings_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    require_release_keys()  # a release build without a production key could take no licence
     settings = get_settings()  # fails here on missing or inconsistent settings
     await check_runtime_role(get_engine())  # tenant isolation depends on RLS applying
     store = ObjectStore.from_settings()

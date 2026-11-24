@@ -20,7 +20,9 @@ while IFS= read -r blob; do
   if [ "$(grep -a -c 'MCowBQYDK2VwAyEADdvAN0Hlj' < <(tar -xOf "$blob" 2>/dev/null) || true)" -gt 0 ]; then
     echo "dev public key bytes in layer $blob" >&2; bad=1
   fi
-  if [ "$(grep -c '= "dev"' < <(tar -xOf "$blob" app/licensing/_build.py 2>/dev/null) || true)" -gt 0 ]; then
+  # In a layer the file sits under the image WORKDIR (app/app/licensing/_build.py), so match
+  # any prefix.
+  if [ "$(grep -c '= "dev"' < <(tar -xOf "$blob" --wildcards '*app/licensing/_build.py' 2>/dev/null) || true)" -gt 0 ]; then
     echo "dev _build.py in layer $blob" >&2; bad=1
   fi
 done < <(find "$work" -type f)

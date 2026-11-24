@@ -34,6 +34,17 @@ def is_dev_key(key_id: str) -> bool:
     return key_id == DEV_KEY_ID
 
 
+def require_release_keys() -> None:
+    """Refuse to start a release build that trusts no key: it could never accept a licence, so
+    every tenant would stay unlicensed. Called first by the API and the worker at startup."""
+    if not is_dev_build() and not RELEASE_KEYS:
+        raise RuntimeError(
+            "This release build trusts no licence key: RELEASE_KEYS in app/licensing/keys.py is "
+            "empty. Embed the vendor's production public key before releasing "
+            "(see docs/operations/licensing.md)."
+        )
+
+
 def trusted_keys() -> dict[str, Ed25519PublicKey]:
     keys = {key_id: _load(pem) for key_id, pem in RELEASE_KEYS.items()}
     if is_dev_build():

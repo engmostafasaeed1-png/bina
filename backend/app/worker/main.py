@@ -10,6 +10,7 @@ from app.db import check_runtime_role, get_engine
 from app.directory import KeycloakDirectory
 from app.documents.storage import ObjectStore
 from app.licensing import jobs as licence_jobs
+from app.licensing.keys import require_release_keys
 from app.licensing.warnings import send_licence_warnings
 from app.mail import SmtpMailer
 from app.notices.reminders import send_due_reminders
@@ -120,6 +121,7 @@ def _install_stop_signals(stop: asyncio.Event) -> None:
 
 
 async def main() -> None:
+    require_release_keys()  # a release build without a production key could take no licence
     settings = get_settings()
     await check_runtime_role(get_engine())  # tenant isolation depends on RLS applying
     store = ObjectStore.from_settings()

@@ -6,7 +6,7 @@ the row id *and* a hash of its text, so an edited row is never served from the c
 
 "Today" never moves back: it is the latest of the tenant-time date, the latest date stored for
 the tenant and the newest verified ``issued_at`` date. That keeps an expired licence expired when
-an on-premise server clock is set back.
+an on-premise server clock is set back. Only real (tenant-time) dates are ever stored.
 """
 
 import hashlib
@@ -135,13 +135,12 @@ async def load_state(
     stored = await session.scalar(
         select(LicenceClock.latest_seen).where(LicenceClock.tenant_id == tenant_id)
     )
-    candidates = [now().astimezone(zone).date()]
-    if stored is not None:
-        candidates.append(stored)
-    candidates.extend(v.payload.issued_at.astimezone(zone).date() for v in verified)
-    today = max(candidates)
-    if stored is None or today > stored:
-        statement = insert(LicenceClock).values(tenant_id=tenant_id, latest_seen=today)
+    # The stored clock holds only real time seen: a future ``issued_at`` (a typo on the vendor
+    # side, say) moves today forward while it is read, but is never written down for good.
+    seen = max(now().astimezone(zone).date(), stored or date.min)
+    today = max([seen, *(v.payload.issued_at.astimezone(zone).date() for v in verified)])
+    if stored is None or seen > stored:
+        statement = insert(LicenceClock).values(tenant_id=tenant_id, latest_seen=seen)
         await session.execute(
             statement.on_conflict_do_update(
                 index_elements=["tenant_id"],

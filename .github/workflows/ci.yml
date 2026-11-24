@@ -91,6 +91,19 @@ jobs:
           if bash backend/scripts/check-release-image.sh bina-backend:negctl; then
             echo "layer check missed the planted dev key" >&2; exit 1
           fi
+      # Proves the dev build-flag check can fail: a dev _build.py where the app really keeps it.
+      - name: Layer check detects a dev build flag
+        run: |
+          mkdir "$RUNNER_TEMP/negctl-build"
+          cat > "$RUNNER_TEMP/negctl-build/Dockerfile" <<'EOF'
+          FROM bina-backend:release
+          USER root
+          RUN echo 'BUILD = "dev"' > /app/app/licensing/_build.py
+          EOF
+          docker build -q -t bina-backend:negctl-build "$RUNNER_TEMP/negctl-build"
+          if bash backend/scripts/check-release-image.sh bina-backend:negctl-build; then
+            echo "layer check missed the dev _build.py" >&2; exit 1
+          fi
 
   # Scripted backend: checks the harness (cases, PDFs, requests, scoring), not model accuracy.
   # The accuracy run is the manual evals-live workflow.

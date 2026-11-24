@@ -195,6 +195,23 @@ async def test_issued_at_after_clock_moves_today_forward(
     assert ent.status == "grace"  # not "active" as the stale clock would say
 
 
+async def test_future_issued_at_never_advances_the_stored_clock(
+    lic_tenants: list[uuid.UUID], clock: list[datetime], owner_engine: AsyncEngine
+) -> None:
+    """The stored clock holds only real time seen: a mistyped future ``issued_at`` must not push
+    it forward for good."""
+    tenant = lic_tenants[0]
+    await accept(tenant, ends_on="2027-12-31", issued_at="2027-02-10T08:00:00+00:00")
+
+    await entitlements(tenant)
+
+    async with owner_engine.connect() as conn:
+        stored = await conn.scalar(
+            text("select latest_seen from licence_clock where tenant_id = :t"), {"t": tenant}
+        )
+    assert stored == date(2026, 6, 1)
+
+
 def _tamper(file_text: str, **changes: object) -> str:
     """Rewrite the payload line (more seats, say) and keep the old signature."""
     lines = file_text.splitlines()
