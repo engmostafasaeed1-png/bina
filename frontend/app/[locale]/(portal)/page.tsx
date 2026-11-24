@@ -1,8 +1,9 @@
 import { setRequestLocale } from "next-intl/server";
 
-import { ComingSoon } from "@/components/shell/ComingSoon";
+import DeadlinesPage from "./notices/page";
 
-export default async function OverviewPage({ params }: { params: Promise<{ locale: string }> }) {
+/** The home screen is Deadlines: the notices due, counted down in days. */
+export default async function HomePage({ params }: { params: Promise<{ locale: string }> }) {
   setRequestLocale((await params).locale);
-  return <ComingSoon />;
+  return <DeadlinesPage />;
 }

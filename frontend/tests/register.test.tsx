@@ -537,10 +537,8 @@ describe("localised strings", () => {
 });
 
 describe("navigation", () => {
-  it("keeps notices disabled and shows projects and registers under Contracts", async () => {
-    const { activeKeyForPath, buildNavItems } = await import("@/lib/nav");
-    const notices = buildNavItems((k) => k).find((i) => i.key === "notices");
-    expect(notices?.enabled).toBe(false);
+  it("shows projects and registers under Contracts", async () => {
+    const { activeKeyForPath } = await import("@/lib/nav");
     expect(activeKeyForPath("/projects")).toBe("contracts");
     expect(activeKeyForPath("/projects/p1")).toBe("contracts");
     expect(activeKeyForPath("/contracts/c1/register")).toBe("contracts");

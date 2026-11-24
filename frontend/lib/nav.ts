@@ -22,7 +22,7 @@ const ITEMS: readonly {
     enabled: true,
     also: ["/projects", "/contracts", "/letters"],
   },
-  { key: "notices", href: "/notices", enabled: false },
+  { key: "notices", href: "/notices", enabled: true },
   { key: "quotes", href: "/quotes", enabled: false },
   { key: "erp", href: "/erp", enabled: false },
 ];
@@ -44,7 +44,8 @@ export function buildNavItems(t: (key: string) => string, activeKey?: string): N
 
 /** Resolve the active nav key from a locale-less pathname. */
 export function activeKeyForPath(pathname: string): string | undefined {
-  if (pathname === "/" || pathname === "") return "overview";
+  // The home screen is Deadlines.
+  if (pathname === "/" || pathname === "") return "notices";
   const under = (prefix: string) => pathname === prefix || pathname.startsWith(prefix + "/");
   return ITEMS.find((i) => i.href !== "/" && [i.href, ...(i.also ?? [])].some(under))?.key;
 }

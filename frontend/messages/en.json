@@ -419,5 +419,243 @@
     },
     "nonWorkingDay": "The due date falls on a non-working day. Check what the clause says.",
     "openLetter": "Open the letter"
+  },
+  "deadlines": {
+    "title": "Deadlines",
+    "intro": "Notice clocks, soonest due first. Dates are shown in both calendars.",
+    "loading": "Loading deadlines…",
+    "empty": "No running deadlines. A clock starts when a contracts manager confirms an event.",
+    "running": "Running",
+    "needsConfirmation": "Needs confirmation",
+    "needsConfirmationHint": "Follow-on clocks proposed when a notice was marked sent. None of them runs until a contracts manager confirms it.",
+    "urgency": {
+      "overdue": "Overdue",
+      "le7": "Due within 7 days",
+      "le14": "Due within 14 days",
+      "later": "More than 14 days"
+    },
+    "daysLeft": "{count, plural, one {# day left} other {# days left}}",
+    "dueToday": "Due today",
+    "overdueBy": "{count, plural, one {Overdue by # day} other {Overdue by # days}}",
+    "due": "Due {date}",
+    "clause": "Clause {clause}",
+    "owner": "Owner: {name}",
+    "starts": "Starts {date}",
+    "open": "Open",
+    "nonWorkingDay": "The due date falls on a non-working day. Check what the clause says.",
+    "dateOutOfRange": "Outside the supported calendar range",
+    "confirm": "Confirm",
+    "confirmLegend": "Start this follow-on clock",
+    "confirmSubmit": "Start the clock",
+    "cancel": "Cancel",
+    "saving": "Saving…",
+    "confirmed": "Clock started. Due {date}."
+  },
+  "clock": {
+    "loading": "Loading the deadline…",
+    "notFound": "This deadline was not found.",
+    "backToDeadlines": "Back to deadlines",
+    "readOnly": "You can view this deadline. Only contracts managers can change it.",
+    "statuses": {
+      "proposed": "Proposed: needs confirmation",
+      "running": "Running",
+      "sent": "Sent",
+      "withdrawn": "Withdrawn"
+    },
+    "kinds": {
+      "notice_to_send": "Notice to send",
+      "claim": "Claim",
+      "reply_to_received": "Reply to a received notice"
+    },
+    "tabs": {
+      "label": "Deadline details",
+      "general": "General",
+      "evidence": "Evidence",
+      "draft": "Letter draft",
+      "history": "History"
+    },
+    "general": {
+      "duty": "Notice duty",
+      "clause": "Clause {clause}: {title}",
+      "kind": "Kind",
+      "period": "Period",
+      "consequence": "If late",
+      "parties": "From {from} to {to}",
+      "event": "Event",
+      "eventDate": "Event date: {date}",
+      "noEvent": "This clock was proposed when the notice of its parent clock was marked sent.",
+      "parent": "Open the parent clock",
+      "start": "Start date",
+      "startReason": "Why this date:",
+      "due": "Due date",
+      "calculation": "Calculation",
+      "owner": "Owner",
+      "sentOn": "Sent on {date}",
+      "signedCopy": "Open the signed copy",
+      "withdrawnBecause": "Withdrawn because:"
+    },
+    "periods": {
+      "calendar_days": "{count, plural, one {# calendar day} other {# calendar days}}",
+      "working_days": "{count, plural, one {# working day} other {# working days}}",
+      "months_hijri": "{count, plural, one {# Hijri month} other {# Hijri months}}",
+      "months_gregorian": "{count, plural, one {# Gregorian month} other {# Gregorian months}}"
+    },
+    "evidence": {
+      "duty": "The clause in the contract",
+      "event": "The event in the letter",
+      "manual": "The event was logged by hand, not read from a letter.",
+      "none": "No source",
+      "loading": "Loading the sources…"
+    },
+    "history": {
+      "steps": "Reminder steps",
+      "audit": "Audit trail",
+      "noSteps": "No reminder steps yet.",
+      "noAudit": "No recorded actions yet.",
+      "step": "Step",
+      "sendAt": "Planned for",
+      "status": "Status",
+      "reason": "Reason",
+      "attempts": "Attempts",
+      "generation": "Schedule {number}",
+      "sentAt": "Sent {date}",
+      "at": "When",
+      "action": "Action",
+      "by": "By",
+      "details": "Details",
+      "dueChange": "Due date {old} → {new}",
+      "stepKinds": {
+        "d14": "14 days before",
+        "d7": "7 days before",
+        "d3": "3 days before",
+        "d1": "1 day before",
+        "overdue": "Overdue day",
+        "new_deadline": "New deadline email"
+      },
+      "stepStatuses": {
+        "pending": "Pending",
+        "sending": "Sending",
+        "sent": "Sent",
+        "skipped": "Skipped",
+        "cancelled": "Cancelled",
+        "failed": "Failed"
+      },
+      "actions": {
+        "started": "Clock started",
+        "confirmed": "Clock confirmed",
+        "start_edited": "Start date changed",
+        "sent": "Marked sent",
+        "follow_on_proposed": "Follow-on clock proposed",
+        "withdrawn": "Withdrawn",
+        "reopened": "Reopened"
+      },
+      "outcomes": {
+        "ok": "Done",
+        "failed": "Failed",
+        "refused": "Refused"
+      }
+    },
+    "actions": {
+      "markSent": "Mark sent",
+      "withdraw": "Withdraw",
+      "decline": "Decline",
+      "editStart": "Edit start date",
+      "reopen": "Reopen",
+      "cancel": "Cancel",
+      "saving": "Saving…",
+      "withdrawReason": "Reason for withdrawing",
+      "withdrawSubmit": "Withdraw the clock",
+      "editLegend": "Change the start date",
+      "newStart": "New start date",
+      "editReason": "Reason for the change",
+      "editSubmit": "Recalculate the due date",
+      "newCalculation": "New due date {date}. Calculation: {calculation}",
+      "reasonRequired": "A reason is required.",
+      "startRequired": "Enter the new start date.",
+      "reopened": "The clock is open again.",
+      "withdrawn": "The clock is withdrawn."
+    },
+    "markSent": {
+      "legend": "Mark the notice as sent",
+      "sentOn": "Date sent",
+      "sentRequired": "Enter the date the notice was sent.",
+      "sentFuture": "The sent date cannot be in the future.",
+      "signedCopy": "Signed copy (PDF)",
+      "signedCopyRequired": "Attach the signed copy of the notice.",
+      "signedCopyNote": "The signed copy is filed with the project's letters.",
+      "signedCopyTitle": "Signed notice, clause {clause}",
+      "submit": "Mark as sent",
+      "uploading": "Uploading the signed copy…",
+      "sent": "Marked sent on {date}.",
+      "followOns": "{count, plural, one {One follow-on clock was proposed. Confirm it under Needs confirmation.} other {# follow-on clocks were proposed. Confirm them under Needs confirmation.}}"
+    },
+    "errors": {
+      "invalid_state": "This isn't possible for the deadline as it is now. Reload the page.",
+      "reason_required": "A reason is required.",
+      "sent_in_future": "The sent date cannot be in the future.",
+      "invalid_document": "Attach the signed copy as a document of this project.",
+      "not_found": "This deadline was not found."
+    }
+  },
+  "draft": {
+    "notSent": "Draft — not sent",
+    "markedSent": "Notice marked sent",
+    "neverSends": "Bina never sends the letter. Download it, sign it and send it yourself.",
+    "readOnly": "Only contracts managers can draft letters.",
+    "unavailable": "A letter can be drafted once the clock is running.",
+    "withdrawn": "This clock is withdrawn, so no letter can be drafted.",
+    "loading": "Loading the drafts…",
+    "empty": "No draft yet.",
+    "language": "Language",
+    "languages": {
+      "ar": "Arabic",
+      "en": "English"
+    },
+    "contractLanguage": "{language} (contract language)",
+    "generate": "Draft the letter",
+    "generating": "Drafting the letter…",
+    "stillGenerating": "Still drafting. Check again in a moment.",
+    "checkAgain": "Check again",
+    "versions": "Versions",
+    "version": "Version {version}, {language}",
+    "byPerson": "edited by a person",
+    "byAi": "drafted by AI",
+    "statuses": {
+      "generating": "Drafting",
+      "ready": "Ready",
+      "failed": "Failed"
+    },
+    "reference": "Reference",
+    "addressee": "To",
+    "subject": "Subject",
+    "body": "Letter",
+    "clause": "Clause {clause}: {title}",
+    "edit": "Edit",
+    "save": "Save as a new version",
+    "cancel": "Cancel",
+    "saving": "Saving…",
+    "download": "Download Word file (.docx)",
+    "failed": {
+      "no_source": "No source: Bina couldn't find the clause, or the event in the letter, to cite, so it wrote no letter. Check the register and the letter, then try again.",
+      "invalid_output": "The draft came back unusable. Try again.",
+      "ai_unavailable": "The AI service is unavailable. Try again in a few minutes.",
+      "storage_unavailable": "The documents couldn't be read from storage. Try again in a few minutes.",
+      "document_too_large": "The cited documents are too large to draft from.",
+      "document_unreadable": "A cited document couldn't be read.",
+      "answer_cut_off": "The draft was cut off. Try again.",
+      "refused": "The AI declined to draft this letter.",
+      "timeout": "Drafting took too long. Try again.",
+      "interrupted": "Drafting was interrupted. Try again.",
+      "generic": "Drafting failed. Try again."
+    },
+    "errors": {
+      "invalid_state": "This draft can't be changed now. Reload the page.",
+      "invalid_language": "Choose Arabic or English.",
+      "draft_in_progress": "This letter is already being drafted.",
+      "invalid_addressee": "Enter who the letter goes to.",
+      "invalid_subject": "Enter a subject.",
+      "invalid_body": "Enter the letter text.",
+      "not_found": "This draft was not found."
+    }
   }
 }

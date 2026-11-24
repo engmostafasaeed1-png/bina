@@ -235,6 +235,97 @@ export type ClockView = {
 
 export type DirectoryUser = { user_id: string; name: string; email: string; roles: string[] };
 
+// --- Deadlines, clock detail and letter drafts (Task 8, 10, 11 APIs) ----------------------
+
+export const URGENCIES = ["overdue", "le7", "le14", "later"] as const;
+export type Urgency = (typeof URGENCIES)[number];
+export type ClockStatus = ClockView["status"];
+
+/** One row of GET /deadlines: a running or proposed clock with its countdown. */
+export type DeadlineView = ClockView & {
+  contract_id: string;
+  kind: DutyKind;
+  event_id: string | null;
+  /** Set for a follow-on clock proposed when its parent was marked sent. */
+  parent_clock_id: string | null;
+  start_reason: string;
+  urgency: Urgency;
+};
+
+export const STEP_KINDS = ["d14", "d7", "d3", "d1", "overdue", "new_deadline"] as const;
+export const STEP_STATUSES = [
+  "pending",
+  "sending",
+  "sent",
+  "skipped",
+  "cancelled",
+  "failed",
+] as const;
+
+/** A reminder step. `reason` is the backend's own words, shown as given. */
+export type StepView = {
+  id: string;
+  generation: number;
+  step: (typeof STEP_KINDS)[number];
+  send_at: string;
+  status: (typeof STEP_STATUSES)[number];
+  reason: string | null;
+  attempts: number;
+  sent_at: string | null;
+};
+
+/** One audit row about the clock, oldest first. */
+export type HistoryView = {
+  at: string;
+  actor_id: string;
+  action: string;
+  outcome: string;
+  data: Record<string, unknown> | null;
+};
+
+/** GET /clocks/{id}: the clock with its reminder steps and audit trail. */
+export type ClockDetail = DeadlineView & {
+  sent_on: string | null;
+  signed_copy_document_id: string | null;
+  withdraw_reason: string | null;
+  created_by: string;
+  created_at: string;
+  steps: StepView[];
+  history: HistoryView[];
+};
+
+export type SentView = { clock: ClockDetail; follow_ons: ClockDetail[] };
+
+export type DraftLanguage = "ar" | "en";
+export type DraftStatus = "generating" | "ready" | "failed";
+
+export type DraftView = {
+  id: string;
+  clock_id: string;
+  language: DraftLanguage;
+  version: number;
+  status: DraftStatus;
+  error_code: string | null;
+  reference: string | null;
+  addressee: string | null;
+  subject: string | null;
+  body: string | null;
+  clause_ref: string;
+  clause_title: string;
+  citations: Citation[];
+  /** Null for a version written by a person. */
+  model: string | null;
+  created_by: string;
+  created_at: string;
+  /** The clock is marked sent; until then the letter is a draft, not sent. */
+  sent: boolean;
+};
+
+export type DraftEditIn = { addressee: string; subject: string; body: string };
+
+/** Clock statuses a letter can be drafted for (backend drafting.DRAFTABLE). */
+export const DRAFTABLE: readonly ClockStatus[] = ["running", "sent"];
+
 const id = encodeURIComponent;
 const json = (method: string, body: unknown): RequestInit => ({
   method,
@@ -324,22 +415,72 @@ export const noticesApi = {
   listDirectoryUsers(): Promise<DirectoryUser[]> {
     return request("/directory/users");
   },
+  listDeadlines(): Promise<DeadlineView[]> {
+    return request("/deadlines");
+  },
+  getClock(clockId: string): Promise<ClockDetail> {
+    return request(`/clocks/${id(clockId)}`);
+  },
+  editClockStart(clockId: string, startDate: string, reason: string): Promise<ClockDetail> {
+    return request(
+      `/clocks/${id(clockId)}/start`,
+      json("PATCH", { start_date: startDate, reason }),
+    );
+  },
+  markClockSent(clockId: string, sentOn: string, signedCopyDocumentId: string): Promise<SentView> {
+    return request(
+      `/clocks/${id(clockId)}/sent`,
+      json("POST", { sent_on: sentOn, signed_copy_document_id: signedCopyDocumentId }),
+    );
+  },
+  /** Starts a proposed follow-on clock; a null owner keeps the proposed one. */
+  confirmClock(clockId: string, ownerUserId: string | null): Promise<ClockDetail> {
+    return request(`/clocks/${id(clockId)}/confirm`, json("POST", { owner_user_id: ownerUserId }));
+  },
+  withdrawClock(clockId: string, reason: string): Promise<ClockDetail> {
+    return request(`/clocks/${id(clockId)}/withdraw`, json("POST", { reason }));
+  },
+  reopenClock(clockId: string): Promise<ClockDetail> {
+    return request(`/clocks/${id(clockId)}/reopen`, { method: "POST" });
+  },
+  listDrafts(clockId: string): Promise<DraftView[]> {
+    return request(`/clocks/${id(clockId)}/drafts`);
+  },
+  requestDraft(clockId: string, language: DraftLanguage): Promise<DraftView> {
+    return request(`/clocks/${id(clockId)}/drafts`, json("POST", { language }));
+  },
+  editDraft(draftId: string, body: DraftEditIn): Promise<DraftView> {
+    return request(`/drafts/${id(draftId)}`, json("PUT", body));
+  },
+  draftDocxPath(draftId: string): string {
+    return `/drafts/${id(draftId)}.docx`;
+  },
+  /** Downloads a draft as a Word file (the API needs the token, so a plain link can't). */
+  async downloadDraft(draft: DraftView): Promise<void> {
+    const blob = await requestBlob(noticesApi.draftDocxPath(draft.id));
+    saveBlob(blob, `draft-${draft.clause_ref}-v${draft.version}-${draft.language}.docx`);
+  },
   dismissedCsvPath(contractId: string): string {
     return `/contracts/${id(contractId)}/events/dismissed.csv`;
   },
   /** Downloads the contract's dismissed events as a CSV file (the API needs the token). */
   async downloadDismissedCsv(contractId: string): Promise<void> {
     const blob = await requestBlob(noticesApi.dismissedCsvPath(contractId));
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `dismissed-events-${contractId}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000); // revoking at once can cancel it
+    saveBlob(blob, `dismissed-events-${contractId}.csv`);
   },
 };
+
+/** Hands a downloaded file to the browser under `filename`. */
+function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000); // revoking at once can cancel it
+}
 
 /**
  * The contract's current confirmed duties, as the backend reads letters and confirms events
@@ -400,6 +541,24 @@ export function useRoles(): string[] | null {
     };
   }, []);
   return roles;
+}
+
+/** Owner names by user id; empty when the user directory can't be read (names are extra). */
+export function useOwnerNames(): Record<string, string> {
+  const [names, setNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let cancelled = false;
+    noticesApi
+      .listDirectoryUsers()
+      .then((users) => {
+        if (!cancelled) setNames(Object.fromEntries(users.map((u) => [u.user_id, u.name])));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return names;
 }
 
 /** Confirm/reject duties, create projects and contracts, attach documents (backend CAN_DECIDE). */
@@ -484,6 +643,86 @@ export function useEventError(): (error: unknown) => ErrorNotice {
     },
     [toNotice],
   );
+}
+
+/** Clock action codes with their own sentence under `clock.errors`. */
+export const CLOCK_ERROR_CODES = [
+  "invalid_state",
+  "reason_required",
+  "sent_in_future",
+  "invalid_document",
+  "not_found",
+] as const;
+/** Draft action codes with their own sentence under `draft.errors`. */
+export const DRAFT_ERROR_CODES = [
+  "invalid_state",
+  "invalid_language",
+  "draft_in_progress",
+  "invalid_addressee",
+  "invalid_subject",
+  "invalid_body",
+  "not_found",
+] as const;
+/** Why drafting failed, with its own sentence under `draft.failed` (no_source has its own). */
+export const DRAFT_FAILURE_CODES = [
+  "no_source",
+  "invalid_output",
+  "ai_unavailable",
+  "storage_unavailable",
+  "document_too_large",
+  "document_unreadable",
+  "answer_cut_off",
+  "refused",
+  "timeout",
+  "interrupted",
+] as const;
+
+function useCodedError(
+  section: "clock.errors" | "draft.errors",
+  codes: readonly string[],
+): (error: unknown) => ErrorNotice {
+  const toNotice = useEventError();
+  const t = useTranslations(section);
+  const latest = useRef(t);
+  latest.current = t;
+  return useCallback(
+    (error) =>
+      error instanceof ApiError && error.code && codes.includes(error.code)
+        ? { text: latest.current(error.code), signInAgain: false }
+        : toNotice(error),
+    [toNotice, codes],
+  );
+}
+
+/** Like useEventError, with the clock action codes localised first. */
+export function useClockError(): (error: unknown) => ErrorNotice {
+  return useCodedError("clock.errors", CLOCK_ERROR_CODES);
+}
+
+/** Like useEventError, with the draft action codes localised first. */
+export function useDraftError(): (error: unknown) => ErrorNotice {
+  return useCodedError("draft.errors", DRAFT_ERROR_CODES);
+}
+
+/**
+ * Files a signed copy with the project's letters and returns its document id: mark-sent only
+ * accepts a document of the clock's project (a letter or a contract document), and a plain
+ * document upload belongs to no project. A file already uploaded gives its existing id.
+ */
+export async function fileSignedCopy(
+  projectId: string,
+  contractId: string,
+  file: File,
+  title: string,
+): Promise<string> {
+  try {
+    return (await noticesApi.uploadLetter(projectId, file, title, contractId)).document_id;
+  } catch (err) {
+    if (err instanceof ApiError && err.code === "duplicate" && err.existingId) {
+      return err.existingId; // the backend checks that it belongs to the project
+    }
+    throw err;
+  }
 }
 
 /** Why a letter's reading failed, with its own sentence under `letters.failed`. */

@@ -851,9 +851,8 @@ describe("helpers and strings", () => {
     expect(keys(ar[section]).sort()).toEqual(keys(en[section]).sort());
   });
 
-  it("keeps the notices menu item disabled, letters belong to Contracts", async () => {
-    const { activeKeyForPath, buildNavItems } = await import("@/lib/nav");
-    expect(buildNavItems((k) => k).find((i) => i.key === "notices")?.enabled).toBe(false);
+  it("letters belong to Contracts", async () => {
+    const { activeKeyForPath } = await import("@/lib/nav");
     expect(activeKeyForPath("/letters/l1")).toBe("contracts");
     expect(activeKeyForPath("/projects/p1/letters")).toBe("contracts");
   });
