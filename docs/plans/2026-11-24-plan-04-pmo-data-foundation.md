@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Every Plan 01, 02 and 03 Global Constraint still holds.
-- **Migrations:** Plan 03's five migrations are assumed renumbered to `0015`–`0019` (Plan 02 ends at `0014`). Plan 04 uses `0020`–`0026`. If Plan 03 as built ends at another head (for example, its signed-copies migration is dropped because Plan 02's `0014` already made `signed_copies`), number Plan 04's migrations consecutively after that head, and give `0020`'s replacement that head as `down_revision`.
+- **Migrations:** Plan 03 as built ends at `0018` (0015 licences … 0018 licence_notices). Plan 04 uses `0019`–`0025`, with `0019` having down_revision `0018`. If Plan 03 as built ends at another head (for example, its signed-copies migration is dropped because Plan 02's `0014` already made `signed_copies`), number Plan 04's migrations consecutively after that head, and give `0019`'s replacement that head as `down_revision`.
 - **Licensing:** every PMO router has the router-level dependency `Depends(module_guard("pmo"))` from Plan 03. The spec calls it `require_module("pmo")`: use whichever name Plan 03 shipped, with the same semantics. Catalogue key `pmo`. `JOB_MODULES` maps `pmo_import` and `pmo_propose_links` to `pmo`. `ON_SKIP["pmo_import"]` marks the import `failed` with the licence code, and `ON_SKIP["pmo_propose_links"]` does nothing.
 - **PMO alone (decision 6):** no Plan 04 route, job or screen needs `notices_claims`. A tenant licensed for `pmo` only gets all of Plan 04. Plan 04 does not read or write Plan 02 tables.
 - **Read-only:** Bina never writes to P6, Aconex, Unifier or an ERP, and opens no connection to them.
@@ -68,7 +68,7 @@ backend/app/pmo/
   links.py links_api.py                                                  (Tasks 9–10)
   earned_value.py                                                        (Task 11)
 backend/app/ai/{types,gateway,claude_backend,fake_backend}.py  match()   (Task 10)
-backend/alembic/versions/0020…0026
+backend/alembic/versions/0019…0025
 backend/evals/pmo/{synth,run,check_profile}.py                           (Tasks 3–8, 12)
 frontend/lib/pmo-api.ts  frontend/components/pmo/…                       (Tasks 13–15)
 frontend/app/[locale]/(portal)/pmo/…                                     (Tasks 13–15)
@@ -79,12 +79,12 @@ frontend/app/[locale]/(portal)/pmo/…                                     (Task
 ### Task 1: PMO settings, import records, streaming upload and the import job
 
 **Files:**
-- Create: `backend/app/pmo/{__init__,models,reasons,report,uploads,runner,settings,api}.py`, `backend/app/pmo/sources/__init__.py`, `backend/alembic/versions/0020_pmo_imports.py`
+- Create: `backend/app/pmo/{__init__,models,reasons,report,uploads,runner,settings,api}.py`, `backend/app/pmo/sources/__init__.py`, `backend/alembic/versions/0019_pmo_imports.py`
 - Modify: `backend/app/documents/storage.py`, `backend/app/worker/{queue,handlers}.py`, `backend/app/licensing/catalogue.py`, `backend/app/main.py`, `backend/pyproject.toml` (marker `slow`), `.github/workflows/ci.yml` (`-m "not live and not slow"`)
 - Test: `backend/tests/pmo/{__init__,conftest,test_settings_api,test_imports_api,test_runner,test_rls}.py`
 
 **Interfaces:**
-- Migration 0020 creates these tables, each with RLS and composite foreign keys:
+- Migration 0019 creates these tables, each with RLS and composite foreign keys:
   - `pmo_projects(tenant_id, project_id pk, currency text null check (currency ~ '^[A-Z]{3}$'), own_organisation text null, erp_system text null check in ('oracle_fusion','sap_s4hana','sap_b1'), erp_project_ref text null, p6_project_code text null, updated_by, updated_at)`, with an FK to `projects(tenant_id, id)`.
   - `pmo_imports(id, tenant_id, project_id, source_kind check in ('p6_xer','p6_xml','aconex','unifier','erp'), profile_key text null, options jsonb not null default '{}', status check in ('queued','parsing','needs_mapping','done','failed'), error_code text null, report jsonb null, mapping_proposal jsonb null, result_ref uuid null, created_by, created_at, finished_at null)`, with `unique (tenant_id, id)`.
   - `pmo_import_files(id, tenant_id, project_id, import_id, role check in ('primary','attachments'), filename, storage_key, size_bytes bigint, sha256 text, active bool not null default true)`, with a unique index `(tenant_id, project_id, sha256) where active`.
@@ -154,14 +154,14 @@ frontend/app/[locale]/(portal)/pmo/…                                     (Task
   - `test_tenant_b_cannot_see_tenant_a_imports` (API 404 and zero rows under RLS)
   - `test_pmo_routes_guarded_by_pmo_module` (`real_licence`: a licence with only `notices_claims` gives 403 `module_not_licensed`; a licence with only `pmo` gives 2xx)
 - [ ] **Step 2: Run**: `bash <runner> python -m pytest -q tests/pmo`. Expect FAIL (`app.pmo` is missing).
-- [ ] **Step 3: Implement** migration 0020, the modules and the wiring. Register both routers in `create_app`, `HANDLERS["pmo_import"]`, `JOB_MODULES` and `ON_SKIP`. The import's options are validated by a pydantic `ImportOptions` (every field optional) when the import is created.
+- [ ] **Step 3: Implement** migration 0019, the modules and the wiring. Register both routers in `create_app`, `HANDLERS["pmo_import"]`, `JOB_MODULES` and `ON_SKIP`. The import's options are validated by a pydantic `ImportOptions` (every field optional) when the import is created.
 - [ ] **Step 4: Run** the tests above, then `alembic downgrade -1 && alembic upgrade head`, then the full suite. Plan 03's `test_every_mutating_route_is_guarded` and `test_every_job_kind_has_a_module` must pass. Expect PASS.
 - [ ] **Step 5: Commit** `feat(pmo): import records, streaming upload and import job`
 
 ### Task 2: Tabular reader, mapping profiles and the remembered column mapping
 
 **Files:**
-- Create: `backend/app/pmo/sources/{tabular,profiles,mapping}.py`, `backend/app/pmo/sources/profiles/{aconex_mail_register,unifier_bp,fusion_budgets,fusion_commitments,fusion_actuals,fusion_billing,sap_cji3_actuals,sap_cji5_commitments,sap_budget,b1_project_lines,b1_project_budget,generic_lines,generic_snapshot}.yaml`, `backend/alembic/versions/0021_pmo_mappings.py`
+- Create: `backend/app/pmo/sources/{tabular,profiles,mapping}.py`, `backend/app/pmo/sources/profiles/{aconex_mail_register,unifier_bp,fusion_budgets,fusion_commitments,fusion_actuals,fusion_billing,sap_cji3_actuals,sap_cji5_commitments,sap_budget,b1_project_lines,b1_project_budget,generic_lines,generic_snapshot}.yaml`, `backend/alembic/versions/0020_pmo_mappings.py`
 - Modify: `backend/app/pmo/{api,models}.py`, `backend/pyproject.toml` (`openpyxl`, `types-openpyxl`)
 - Test: `backend/tests/pmo/{test_tabular,test_parse_values,test_profiles,test_mapping_api}.py`
 
@@ -216,7 +216,7 @@ value_maps: {}                # e.g. category: {"Site Instruction": site_instruc
   - `def propose(profile: Profile, headers: list[str], saved: SavedMapping | None) -> MappingProposal`: a saved mapping wins when its header exists, otherwise the profile aliases are used.
   - `def map_row(profile, mapping, value_maps, row, report, row_number) -> dict[str, Any] | None` returns None after `report.skip(...)` for a missing required field, `bad_date` or `bad_amount`. An unknown enum value records `report.unmapped(field, value)` and maps to `other`.
   - `async def resolve_mapping(session, ictx, profile, tab) -> SavedMapping | MappingProposal`: a saved mapping is used when every mapped header is present and nothing required is missing. Otherwise the result is a proposal, and the importer returns `ImportOutcome("needs_mapping", mapping_proposal=asdict(p))`.
-- Migration 0021: `pmo_mappings(tenant_id, profile_key, mapping jsonb, value_maps jsonb, confirmed_by, confirmed_at, primary key (tenant_id, profile_key))` with RLS. Mappings are remembered per tenant and profile.
+- Migration 0020: `pmo_mappings(tenant_id, profile_key, mapping jsonb, value_maps jsonb, confirmed_by, confirmed_at, primary key (tenant_id, profile_key))` with RLS. Mappings are remembered per tenant and profile.
 - API:
   - `GET /pmo/profiles` returns `[{key, system, record, status, source_report, fields: [{name, required, type}]}]`.
   - `PUT /pmo/imports/{import_id}/mapping` takes `{mapping, value_maps}`. It needs `CAN_UPLOAD` and an import in `needs_mapping`. It is 422 `missing_required` when a required field is unmapped or a header is not in the file. It upserts `pmo_mappings`, sets the import back to `queued`, enqueues `pmo_import`, and audits `pmo.mapping.confirmed`.
@@ -335,12 +335,12 @@ value_maps: {}                # e.g. category: {"Site Instruction": site_instruc
 ### Task 5: Schedule updates — loader, history and API
 
 **Files:**
-- Create: `backend/app/pmo/{schedule,schedule_api}.py`, `backend/alembic/versions/0022_schedule.py`
+- Create: `backend/app/pmo/{schedule,schedule_api}.py`, `backend/alembic/versions/0021_schedule.py`
 - Modify: `backend/app/pmo/{models,runner,api}.py`
 - Test: `backend/tests/pmo/{test_schedule_import,test_schedule_api}.py`
 
 **Interfaces:**
-- Migration 0022 creates these tables. All have RLS, composite FKs, and insert/select only.
+- Migration 0021 creates these tables. All have RLS, composite FKs, and insert/select only.
   - `schedule_updates(id, tenant_id, project_id, import_id, p6_project_code, p6_project_name, data_date timestamp not null, finish_date timestamp null, finish_source check in ('p6_project','max_activity'), is_baseline bool not null default false, critical_rule, critical_float_hours numeric, activity_count int, critical_count int, created_at)`. It has `unique (tenant_id, project_id, data_date)` and a unique index `(tenant_id, project_id) where is_baseline`. `bina_app` may update only `is_baseline`.
   - `schedule_calendars(id, tenant_id, update_id, source_id, name, hours_per_day)`
   - `schedule_wbs(id, tenant_id, update_id, source_id, parent_source_id, code, name, path_code)`
@@ -392,12 +392,12 @@ value_maps: {}                # e.g. category: {"Site Instruction": site_instruc
 ### Task 6: Aconex mail register and attachments
 
 **Files:**
-- Create: `backend/app/pmo/{mail,mail_api}.py`, `backend/alembic/versions/0023_mail.py`
+- Create: `backend/app/pmo/{mail,mail_api}.py`, `backend/alembic/versions/0022_mail.py`
 - Modify: `backend/app/pmo/{models,runner,api,settings}.py`, `backend/evals/pmo/synth.py` (`aconex_register`, `aconex_zip`, with `PlantedTrigger(mail_number, category, text)` for Plan 05)
 - Test: `backend/tests/pmo/{test_mail_import,test_mail_api}.py`
 
 **Interfaces:**
-- Migration 0023 (RLS, composite FKs):
+- Migration 0022 (RLS, composite FKs):
   - `mail_items(id, tenant_id, project_id, mail_number, mail_type_raw, category check in ('letter','instruction','site_instruction','rfi','rfi_response','notice','transmittal','submittal','minutes','other'), direction check in ('incoming','outgoing','other'), subject, from_user, from_org, to_users text[], to_orgs text[], cc text[], sent_on date not null, sent_at timestamp null, response_required_by date null, in_reply_to text null, thread_ref text null, thread_root text not null, status_raw, first_import_id, last_import_id, created_at, updated_at)`, with `unique (tenant_id, project_id, mail_number)` and `unique (tenant_id, id)`.
   - `mail_attachments(tenant_id, mail_id, document_id, filename, import_id, primary key (mail_id, document_id))`, with FKs to `mail_items` and `documents`.
 - `mail.py`:
@@ -440,12 +440,12 @@ value_maps: {}                # e.g. category: {"Site Instruction": site_instruc
 ### Task 7: Unifier business-process records
 
 **Files:**
-- Create: `backend/app/pmo/{unifier,unifier_api}.py`, `backend/alembic/versions/0024_unifier.py`
+- Create: `backend/app/pmo/{unifier,unifier_api}.py`, `backend/alembic/versions/0023_unifier.py`
 - Modify: `backend/app/pmo/{models,runner,api}.py`, `backend/evals/pmo/synth.py` (`unifier_export`)
 - Test: `backend/tests/pmo/{test_unifier_import,test_unifier_api}.py`
 
 **Interfaces:**
-- Migration 0024 creates `unifier_records(id, tenant_id, project_id, bp_type text, category check in ('change_order','variation','rfi','other'), record_number, title, status_raw, created_on date, due_on date, amount numeric(20,4), approved_amount numeric(20,4), currency text, cost_code text, references text[], aconex_mail_ref text, first_import_id, last_import_id, created_at, updated_at)`, with `unique (tenant_id, project_id, bp_type, record_number)`, `unique (tenant_id, id)` and RLS.
+- Migration 0023 creates `unifier_records(id, tenant_id, project_id, bp_type text, category check in ('change_order','variation','rfi','other'), record_number, title, status_raw, created_on date, due_on date, amount numeric(20,4), approved_amount numeric(20,4), currency text, cost_code text, references text[], aconex_mail_ref text, first_import_id, last_import_id, created_at, updated_at)`, with `unique (tenant_id, project_id, bp_type, record_number)`, `unique (tenant_id, id)` and RLS.
 - `UnifierImporter` takes `options.bp_type` (required, 1–100 characters; missing is 422 at upload) and `options.bp_category` (default `other`), with profile `unifier_bp`. Upsert follows Task 6: imported, updated or unchanged. `references` holds every mapped reference column's non-blank values.
 - API (`CAN_READ`):
   - `GET /projects/{project_id}/pmo/change-records?bp_type=&category=&status=&q=&limit=&offset=`
@@ -466,12 +466,12 @@ value_maps: {}                # e.g. category: {"Site Instruction": site_instruc
 ### Task 8: ERP cost — elements, balance snapshots and keyed or period lines
 
 **Files:**
-- Create: `backend/app/pmo/{cost,cost_api}.py`, `backend/alembic/versions/0025_cost.py`
+- Create: `backend/app/pmo/{cost,cost_api}.py`, `backend/alembic/versions/0024_cost.py`
 - Modify: `backend/app/pmo/{models,runner,api}.py`, `backend/evals/pmo/synth.py` (`erp_export(profile_key, rows, *, xlsx: bool, title_rows: int = 0)` writes in the profile's first header aliases and number format)
 - Test: `backend/tests/pmo/{test_cost_import,test_cost_api}.py`
 
 **Interfaces:**
-- Migration 0025 creates these tables. All have RLS and composite FKs, and none grants delete.
+- Migration 0024 creates these tables. All have RLS and composite FKs, and none grants delete.
   - `cost_elements(id, tenant_id, project_id, erp_system, code, name null, created_at)`, with `unique (tenant_id, project_id, erp_system, code)` and `unique (tenant_id, id)`. `bina_app` may update `name`.
   - `cost_snapshots(id, tenant_id, project_id, import_id, erp_system, kind check in ('budget','commitment'), as_of date, line_count, left_out_count, created_at)`, insert-only.
   - `cost_snapshot_lines(id, tenant_id, snapshot_id, cost_element_id, erp_ref null, budget_version null, description, party, amount_project null, project_currency null, amount_txn null, txn_currency null, flag null check in ('no_project_amount','currency_mismatch'))`, insert-only.
@@ -535,12 +535,12 @@ value_maps: {}                # e.g. category: {"Site Instruction": site_instruc
 ### Task 9: Links between systems — rule proposals and confirmation
 
 **Files:**
-- Create: `backend/app/pmo/{links,links_api}.py`, `backend/alembic/versions/0026_links.py`
+- Create: `backend/app/pmo/{links,links_api}.py`, `backend/alembic/versions/0025_links.py`
 - Modify: `backend/app/pmo/{models,runner,api,unifier_api}.py`, `backend/app/worker/{queue,handlers}.py`, `backend/app/licensing/catalogue.py`
 - Test: `backend/tests/pmo/{test_link_rules,test_links_api}.py`
 
 **Interfaces:**
-- Migration 0026 creates `pmo_links(id, tenant_id, project_id, kind check in ('activity_cost_element','mail_unifier','unifier_cost_element'), activity_code text null, cost_element_id null, mail_id null, unifier_record_id null, status check in ('proposed','confirmed','rejected'), basis check in ('code_match','name_match','reference_match','ai','manual'), confidence check in ('low','medium','high'), reason text null, proposed_at, decided_by null, decided_at null, reject_reason null)`.
+- Migration 0025 creates `pmo_links(id, tenant_id, project_id, kind check in ('activity_cost_element','mail_unifier','unifier_cost_element'), activity_code text null, cost_element_id null, mail_id null, unifier_record_id null, status check in ('proposed','confirmed','rejected'), basis check in ('code_match','name_match','reference_match','ai','manual'), confidence check in ('low','medium','high'), reason text null, proposed_at, decided_by null, decided_at null, reject_reason null)`.
   - A check per kind requires exactly that kind's two columns.
   - One partial unique index per kind on its pair.
   - Composite FKs to `cost_elements`, `mail_items` and `unifier_records`, plus RLS.
