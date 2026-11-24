@@ -710,6 +710,107 @@
       "intro": "Your deadlines appear here once the Notices and claims module is licensed. Until then the core features work: documents, projects and contracts.",
       "upload": "Upload your licence",
       "uploadBody": "No licence is installed. Upload the licence file you received to switch on your modules."
+    },
+    "admin": {
+      "title": "Licence & seats",
+      "loading": "Loading…",
+      "summary": {
+        "title": "Licence",
+        "customer": "Customer",
+        "edition": "Edition",
+        "mode": "Seats",
+        "starts": "Starts",
+        "ends": "Ends",
+        "grace": "Grace period until",
+        "status": "Status",
+        "none": "No licence is installed.",
+        "daysLeft": "{n, plural, =0 {Ends today} one {1 day left} other {{n} days left}}",
+        "dev": "Development licence — not for production"
+      },
+      "status": {
+        "none": "No licence",
+        "active": "Active",
+        "grace": "Grace period",
+        "read_only": "Expired (read-only)"
+      },
+      "editions": {
+        "saas": "Cloud",
+        "on_premise": "On-premise"
+      },
+      "modes": {
+        "pooled": "Pooled seats",
+        "per_module": "Seats per module"
+      },
+      "modules": {
+        "notices_claims": "Notices and claims",
+        "tender_analysis": "Tender analysis",
+        "contract_risk": "Contract risk",
+        "quote_levelling": "Quote levelling",
+        "pmo": "Project management office"
+      },
+      "pooledRow": "All modules (shared seats)",
+      "pending": {
+        "title": "Next licence",
+        "starts": "Starts {date}",
+        "until": "Valid until {date}"
+      },
+      "usage": {
+        "title": "Seats in use",
+        "module": "Module",
+        "used": "Used / allowed",
+        "overLimit": "{n, plural, one {Over limit — free 1 seat} other {Over limit — free {n} seats}}",
+        "overHint": "New seats stay locked until you are back within the limit.",
+        "empty": "No seats to show."
+      },
+      "users": {
+        "title": "People",
+        "name": "Name",
+        "email": "Email",
+        "roles": "Roles",
+        "seats": "Seats",
+        "empty": "No people to show."
+      },
+      "viewerNoSeat": "View only — no seat needed",
+      "notInDirectory": "No longer in the directory",
+      "seatToggle": "Seat for {name}: {module}",
+      "upload": {
+        "title": "Upload a licence",
+        "body": "Choose the .bina-licence file you were sent.",
+        "choose": "Choose file",
+        "uploading": "Uploading…",
+        "done": "Licence accepted.",
+        "warnings": "Notes on this licence"
+      },
+      "warnings": {
+        "unknownModule": "A module this version does not know was ignored: {module}"
+      },
+      "history": {
+        "title": "Licence history",
+        "empty": "No earlier licences.",
+        "licence": "Licence",
+        "period": "Period",
+        "accepted": "Uploaded"
+      },
+      "refusals": {
+        "not_a_licence": "This isn't a Bina licence file. Upload the .bina-licence file you were sent.",
+        "bad_signature": "This licence file was changed or damaged. Ask for a new copy.",
+        "untrusted_key": "This licence was not signed by a key Bina trusts.",
+        "wrong_tenant": "This licence was issued to a different company.",
+        "wrong_edition": "This licence is for a different edition of Bina.",
+        "not_newer": "This licence is not newer than the one already stored.",
+        "invalid_payload": "This licence file is incomplete or invalid. Ask for a new copy.",
+        "duplicate_licence_id": "A licence with this ID is already stored.",
+        "too_large": "This file is over 64 KB. Upload the .bina-licence file you were sent.",
+        "length_required": "The upload could not be checked. Try again."
+      },
+      "errors": {
+        "directory_unavailable": "The user directory is unavailable, so people and seats can't be shown. Try again in a few minutes.",
+        "module_not_licensed": "This module is not in your licence.",
+        "seat_limit_reached": "All seats are taken. Free a seat first, or ask for a larger licence.",
+        "wrong_seat_mode": "This licence does not use that kind of seat.",
+        "unknown_user": "This person is not in your company's user list.",
+        "viewer_needs_no_seat": "Viewers can read everything without a seat."
+      }
     }
   }
 }
