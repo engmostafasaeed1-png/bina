@@ -15,6 +15,9 @@ from app.licensing.keys import require_release_keys
 from app.licensing.router import me_router as me_router
 from app.licensing.router import router as licence_router
 from app.notices.router import router as notices_router
+from app.pmo.api import pmo_error_handler
+from app.pmo.api import router as pmo_router
+from app.pmo.reasons import PmoError
 from app.projects.router import router as projects_router
 from app.qa.router import router as qa_router
 from app.roles import ForbiddenError, forbidden_handler
@@ -47,11 +50,13 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Bina", lifespan=lifespan)
     app.add_exception_handler(ForbiddenError, forbidden_handler)
     app.add_exception_handler(LicenceDenied, licence_denied_handler)
+    app.add_exception_handler(PmoError, pmo_error_handler)
     app.include_router(directory_router)
     app.include_router(documents_router)
     app.include_router(licence_router)
     app.include_router(me_router)
     app.include_router(notices_router)
+    app.include_router(pmo_router)
     app.include_router(projects_router)
     app.include_router(qa_router)
     app.include_router(settings_router)

@@ -1,0 +1,140 @@
+"""Every reason, error, warning and request code of the PMO imports, with its English sentence.
+
+No other module adds a code without adding it here. A report's skip reasons are ``ReasonCode``,
+an import's ``error_code`` is an ``ImportErrorCode`` (or a licence code written by the worker),
+``warnings`` are ``WarningCode``, and a refused request answers ``{"detail", "code"}`` with a
+``RequestErrorCode`` or an ``ImportErrorCode``. The screens show these in words in English and
+Arabic; ``MESSAGES`` is the English text the API sends in ``detail``.
+"""
+
+from typing import Any, Final, Literal
+
+ReasonCode = Literal[
+    "missing_required",
+    "bad_date",
+    "bad_amount",
+    "duplicate_in_file",
+    "other_project",
+    "outside_period",
+    "no_line_id",
+    "unknown_activity",
+    "unknown_wbs",
+    "not_pdf",
+    "attachment_too_large",
+    "attachment_too_many_pages",
+    "attachment_encrypted",
+    "attachment_unmatched",
+    "unmapped_doc_type",
+]
+
+ImportErrorCode = Literal[
+    "already_imported",
+    "wrong_file_type",
+    "too_large",
+    "pmo_settings_incomplete",
+    "profile_wrong_system",
+    "choose_p6_project",
+    "p6_project_mismatch",
+    "no_data_date",
+    "data_date_exists",
+    "unexpected_table_order",
+    "period_overlaps",
+    "period_required",
+    "not_tabular",
+    "no_header",
+    "link_exists",
+    "internal_error",
+    "interrupted",
+]
+
+WarningCode = Literal[
+    "decoded_cp1256",
+    "data_date_from_next_data_date",
+    "data_date_option_ignored",
+    "own_organisation_not_set",
+    "no_erp_project_filter",
+]
+
+# Codes of requests the API refuses before any import exists.
+RequestErrorCode = Literal[
+    "invalid_currency",
+    "invalid_erp_system",
+    "invalid_source_kind",
+    "invalid_option",
+    "missing_file",
+    "project_not_found",
+    "import_not_found",
+]
+
+MESSAGES: Final[dict[str, str]] = {
+    # report reasons: why a row or entry was skipped
+    "missing_required": "A required value is missing.",
+    "bad_date": "A date could not be read.",
+    "bad_amount": "An amount could not be read.",
+    "duplicate_in_file": "The same record appears more than once in the file.",
+    "other_project": "The record belongs to another project.",
+    "outside_period": "The record falls outside the period of the file.",
+    "no_line_id": "The line has no identifier, so it cannot be told apart from other lines.",
+    "unknown_activity": "The activity is not in this schedule update.",
+    "unknown_wbs": "The WBS element is not in this schedule update.",
+    "not_pdf": "The attachment is not a PDF file.",
+    "attachment_too_large": "The attachment is larger than 32 MB.",
+    "attachment_too_many_pages": "The attachment has more than 600 pages.",
+    "attachment_encrypted": "The attachment is password protected.",
+    "attachment_unmatched": "The attachment matches no row of the register.",
+    "unmapped_doc_type": "The document type is not mapped.",
+    # import errors: why the whole import failed
+    "already_imported": "This file was already imported into this project.",
+    "wrong_file_type": "This file type is not accepted for this kind of import.",
+    "too_large": "The file is larger than the 512 MB limit.",
+    "pmo_settings_incomplete": "Complete the project's PMO settings before importing this file.",
+    "profile_wrong_system": "The file does not look like an export from the chosen system.",
+    "choose_p6_project": "The file holds several P6 projects. Choose the one to import.",
+    "p6_project_mismatch": "The file is from a different P6 project than the earlier updates.",
+    "no_data_date": "The file has no data date. Enter the data date to import it.",
+    "data_date_exists": "A schedule update with this data date was already imported.",
+    "unexpected_table_order": "The tables of the file are in an order Bina cannot read.",
+    "period_overlaps": "The period of the file overlaps a period that was already imported.",
+    "period_required": "Enter the period that this file covers.",
+    "not_tabular": "The file is not a table Bina can read.",
+    "no_header": "No header row was found in the file.",
+    "link_exists": "This link already exists.",
+    "internal_error": "The import failed because of an error in Bina. Try again later.",
+    "interrupted": "The import was interrupted before it finished. Upload the file again.",
+    # warnings: the import finished, but check this
+    "decoded_cp1256": "The file was not in UTF-8 and was read as Windows-1256 (Arabic).",
+    "data_date_from_next_data_date": "The data date was taken from the next data date.",
+    "data_date_option_ignored": "The data date you entered was ignored: the file has its own.",
+    "own_organisation_not_set": "Your organisation name is not set in the PMO settings.",
+    "no_erp_project_filter": (
+        "No ERP project reference is set, so every project in the file was read."
+    ),
+    # requests refused before an import exists
+    "invalid_currency": "The currency must be three capital letters, such as SAR.",
+    "invalid_erp_system": "The ERP system must be oracle_fusion, sap_s4hana or sap_b1.",
+    "invalid_source_kind": "The kind of import is not one Bina knows.",
+    "invalid_option": "An import option has a value Bina cannot read.",
+    "missing_file": "Attach the file to import.",
+    "project_not_found": "Project not found.",
+    "import_not_found": "Import not found.",
+}
+
+
+class PmoError(Exception):
+    """A refused PMO request. The API answers ``status`` with ``{"detail", "code", **extra}``."""
+
+    def __init__(
+        self,
+        status: int,
+        code: ImportErrorCode | RequestErrorCode,
+        detail: str | None = None,
+        **extra: Any,
+    ) -> None:
+        super().__init__(code)
+        self.status = status
+        self.code = code
+        self.detail = detail or MESSAGES[code]
+        self.extra = extra
+
+    def body(self) -> dict[str, Any]:
+        return {"detail": self.detail, "code": self.code, **self.extra}

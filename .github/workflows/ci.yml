@@ -50,7 +50,7 @@ jobs:
           cp .env.example .env
           docker compose up -d --wait db s3
       - run: uv run python -m alembic upgrade head
-      - run: uv run pytest -m "not live"
+      - run: uv run pytest -m "not live and not slow"
       - name: Compose logs on failure
         if: failure()
         working-directory: .

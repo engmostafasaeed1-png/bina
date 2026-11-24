@@ -1,5 +1,6 @@
 from contextlib import AsyncExitStack
-from typing import Any
+from pathlib import Path
+from typing import Any, BinaryIO
 
 import aioboto3
 from botocore.config import Config
@@ -94,3 +95,14 @@ class ObjectStore:
         ):
             found.extend(item["Key"] for item in page.get("Contents", []))
         return found
+
+    async def put_stream(self, key: str, fileobj: BinaryIO, content_type: str) -> None:
+        """Upload from an open binary file in parts, so the object is never held in memory."""
+        s3 = await self._s3()
+        await s3.upload_fileobj(fileobj, self.bucket, key, ExtraArgs={"ContentType": content_type})
+
+    async def download_to(self, key: str, path: Path) -> None:
+        """Download an object into the file at ``path`` in parts (never the whole object)."""
+        s3 = await self._s3()
+        with path.open("wb") as target:
+            await s3.download_fileobj(self.bucket, key, target)
