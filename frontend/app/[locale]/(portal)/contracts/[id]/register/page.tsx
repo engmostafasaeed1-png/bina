@@ -105,6 +105,9 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
   }
 
   const summary = view?.register ?? null;
+  // An older version stays in use only while the latest one still has duties to review; once
+  // every one is decided (or all were rejected), the note would be untrue.
+  const underReview = view?.duties.some((d) => d.status === "proposed") ?? false;
   // Why reading failed, in the user's language when the code has a sentence (Plan 01 codes).
   const failedText = (code: string | null) =>
     code && KNOWN_FAILURES.includes(code) ? tAsk(`notices.${code}`) : t("failed");
@@ -148,6 +151,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
                 )}
               </p>
               {summary &&
+                underReview &&
                 view.current_version != null &&
                 view.current_version !== summary.version && (
                   <p data-testid="current-version" role="status" className="mt-2 text-sm">

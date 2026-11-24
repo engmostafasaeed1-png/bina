@@ -1,7 +1,7 @@
 """Letters: file a project letter, read it for possible events, and decide those events.
 
-A letter is read against the contract's confirmed notice duties (those of the latest register
-version that has confirmed duties; versions are never mixed). The model proposes triggering
+A letter is read against the confirmed notice duties of the contract's current register
+version (``current_register``; versions are never mixed). The model proposes triggering
 events and received notices; every proposed event cites the letter, and an uncited one is
 dropped and counted. The handler follows the worker rule: load in one short transaction, call
 the model with no connection held, store in a new transaction. Re-running it replaces only the
@@ -19,8 +19,9 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.ai.types import Citation, ExtractedRecord, ExtractRequest, ExtractResult, SourceDocument
 from app.audit import record_event
@@ -107,24 +108,32 @@ def period_text(duty: NoticeDuty) -> str | None:
 async def current_register(
     session: AsyncSession, contract_id: uuid.UUID
 ) -> tuple[uuid.UUID, int] | None:
-    """The id and version of the contract's current register version (ruling R25), or
+    """The id and version of the contract's current register version (rulings R25, R27), or
     ``None`` before any duty is confirmed.
 
-    It is the latest version with confirmed duties and no ``proposed`` duty left. While a newer
-    version is still under review, the previous complete version stays current, so its
-    confirmed duties are not retired before the review is finished. When no version is
-    complete, it is the latest version with confirmed duties.
+    Only the contract's newest version can be under review: an older version's ``proposed``
+    duties can never be decided (``stale_version``), so they are ignored. The current version
+    is the latest version with confirmed duties that is not under review. While the newest
+    version still has proposed duties, the latest older version with confirmed duties stays
+    current, so its confirmed duties are not retired before the review is finished; with no
+    such older version, the newest version itself is current (a partly reviewed first version
+    is usable).
     """
+    newer = aliased(Register)
+    newest = (
+        select(func.max(newer.version)).where(newer.contract_id == contract_id).scalar_subquery()
+    )
     confirmed = (
         select(NoticeDuty.id)
         .where(NoticeDuty.register_id == Register.id, NoticeDuty.status == "confirmed")
         .exists()
     )
-    under_review = (
+    has_proposed = (
         select(NoticeDuty.id)
         .where(NoticeDuty.register_id == Register.id, NoticeDuty.status == "proposed")
         .exists()
     )
+    under_review = and_(Register.version == newest, has_proposed)
     row = (
         await session.execute(
             select(Register.id, Register.version)

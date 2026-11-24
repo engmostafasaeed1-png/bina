@@ -136,10 +136,10 @@ async def put_letterhead(
     data = await file.read(LETTERHEAD_MAX_BYTES + 1)  # one byte past the limit is enough
     try:
         async with tenant_session(user.tenant_id) as session:
-            await tenant_settings.set_letterhead(session, store, user, data)
+            size = await tenant_settings.set_letterhead(session, store, user, data)
     except SettingsError as exc:
         return _error(exc)
-    return LetterheadView(has_letterhead=True, size_bytes=len(data))
+    return LetterheadView(has_letterhead=True, size_bytes=size)
 
 
 @router.delete("/letterhead", status_code=204)

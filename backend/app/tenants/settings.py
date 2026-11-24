@@ -10,7 +10,9 @@ A change applies to calculations made afterwards only: a clock stores its own du
 calculation when computed, and nothing here recomputes it. Every change is audited.
 """
 
+import html
 import io
+import re
 import uuid
 import zipfile
 from datetime import date
@@ -43,7 +45,8 @@ _CONTENT_TYPES_PART = "[Content_Types].xml"
 _MAIN_PART = "word/document.xml"
 _CONTENT_TYPES_MAX_BYTES = 1024 * 1024
 # Active or outside content that would be copied into every draft letter: ActiveX controls,
-# embedded (OLE) objects, and any relationship whose target is outside the file.
+# embedded (OLE) objects, and relationships to outside targets (ruling R28: only web and email
+# hyperlinks are allowed; an outside template link is removed instead, see check_letterhead).
 _UNSAFE_FOLDERS = ("activex", "embeddings")
 _UNSAFE_CONTENT_TYPES = (b"activex", b"oleobject")
 _RELS_SUFFIX = ".rels"
@@ -299,12 +302,20 @@ def letterhead_key(tenant_id: uuid.UUID) -> str:
     return f"tenants/{tenant_id}/letterhead.docx"
 
 
-def check_letterhead(data: bytes) -> None:
-    """Refuse anything but a plain, macro-free ``.docx`` of bounded unpacked size, with no
-    ActiveX controls, embedded objects or relationships to outside targets.
+def check_letterhead(data: bytes) -> bytes:
+    """Check a letterhead and return the bytes to store.
+
+    Refuse anything but a plain, macro-free ``.docx`` of bounded unpacked size, with no ActiveX
+    controls, embedded objects or relationships to outside targets (ruling R28). The only
+    outside relationships allowed are hyperlinks to ``http``, ``https`` or ``mailto`` targets,
+    which Word follows only when clicked. An outside ``attachedTemplate`` link (common in
+    letterheads made from a corporate ``.dotx``) is removed rather than refused: the returned
+    file then has that relationship and its ``w:attachedTemplate`` element taken out, and is
+    otherwise unchanged. Any other file is returned as given.
 
     Only the zip directory, ``[Content_Types].xml`` and the ``.rels`` parts (each bounded) are
-    read; no part is unpacked otherwise. The content is never logged.
+    read, plus the part a removed template link belongs to; the whole file is unpacked only to
+    write it back after such a removal. The content is never logged.
     """
     if len(data) > LETTERHEAD_MAX_BYTES:
         raise SettingsError("too_large")
@@ -324,60 +335,213 @@ def check_letterhead(data: bytes) -> None:
                 raise SettingsError("macro_not_allowed")
             with archive.open(_CONTENT_TYPES_PART) as part:
                 content_types = part.read(_CONTENT_TYPES_MAX_BYTES + 1)
-            rels = []
+            rels: dict[str, bytes] = {}
             for name in sorted(n for n in names if n.lower().endswith(_RELS_SUFFIX)):
                 with archive.open(name) as part:
-                    rels.append(part.read(_RELS_MAX_BYTES + 1))
-    # RuntimeError: an encrypted part; NotImplementedError: an unsupported compression method.
-    except (
-        zipfile.BadZipFile,
-        zipfile.LargeZipFile,
-        OSError,
-        EOFError,
-        ValueError,
-        RuntimeError,
-        NotImplementedError,
-    ):
+                    rels[name] = part.read(_RELS_MAX_BYTES + 1)
+    except _ZIP_ERRORS:
         raise SettingsError("not_docx") from None
     if len(content_types) > _CONTENT_TYPES_MAX_BYTES:
         raise SettingsError("docx_too_large")
+    if _utf8_text(content_types) is None:  # a UTF-16 part would hide the checks below
+        raise SettingsError("unsafe_content")
     lowered = content_types.lower()
     if b"macroenabled" in lowered or b"vbaproject" in lowered:
         raise SettingsError("macro_not_allowed")
     folders = {segment for n in names for segment in n.lower().split("/")[:-1]}
     if folders.intersection(_UNSAFE_FOLDERS) or any(t in lowered for t in _UNSAFE_CONTENT_TYPES):
         raise SettingsError("unsafe_content")
-    for part_bytes in rels:
-        if _has_external_target(part_bytes):
-            raise SettingsError("unsafe_content")
+    templates = {name: ids for name, part in rels.items() if (ids := _template_links(part))}
+    return _strip_templates(data, templates) if templates else data
 
 
-def _has_external_target(rels: bytes) -> bool:
-    """Whether a relationships part points outside the file (``TargetMode="External"``).
+# RuntimeError: an encrypted part; NotImplementedError: an unsupported compression method.
+_ZIP_ERRORS = (
+    zipfile.BadZipFile,
+    zipfile.LargeZipFile,
+    OSError,
+    EOFError,
+    ValueError,
+    RuntimeError,
+    NotImplementedError,
+)
+_HYPERLINK_TYPES = frozenset(
+    {
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+        "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink",
+    }
+)
+_TEMPLATE_TYPES = frozenset(
+    {
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate",
+        "http://purl.oclc.org/ooxml/officeDocument/relationships/attachedTemplate",
+    }
+)
+_LINK_SCHEMES = frozenset({"http", "https", "mailto"})
+_SCHEME_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]*):")
+_XML_DECL_ENCODING_RE = re.compile(r"""<\?xml[^>]*?\bencoding\s*=\s*["']([^"']*)["']""")
+_RELATIONSHIP_RE = re.compile(r"<Relationship\b[^>]*?(?:/>|>.*?</Relationship\s*>)", re.S)
+_TEMPLATE_ELEMENT_RE = re.compile(
+    r"<(?P<p>[\w.\-]+:)?attachedTemplate\b(?P<attrs>[^>]*?)"
+    r"(?:/>|>.*?</(?P=p)attachedTemplate\s*>)",
+    re.S,
+)
+_ID_ATTRIBUTE_RE = re.compile(r"""\b[\w.\-]+:id\s*=\s*(["'])(.*?)\1""", re.S)
 
-    The part is parsed (so an attribute written with character references still counts); one
-    that is too large, declares a DTD or does not parse is refused like an external one.
-    """
-    if len(rels) > _RELS_MAX_BYTES or b"<!doctype" in rels.lower():
-        return True
+
+def _utf8_text(part: bytes) -> str | None:
+    """The part as text when it is UTF-8 XML: it decodes as UTF-8, starts (after an optional
+    byte-order mark and white space) with ``<``, declares no other encoding and no DTD.
+    ``None`` otherwise, and for a part over the size bound."""
+    if len(part) > _RELS_MAX_BYTES:
+        return None
     try:
-        root = ElementTree.fromstring(rels)
+        text = part.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    start = text.removeprefix("﻿").lstrip(" \t\r\n")
+    if not start.startswith("<"):
+        return None
+    declared = _XML_DECL_ENCODING_RE.match(start)
+    if declared is not None and declared.group(1).strip().lower() not in ("utf-8", "utf8"):
+        return None
+    if "<!doctype" in text.lower():
+        return None
+    return text
+
+
+def _parse(part: bytes) -> ElementTree.Element:
+    """The parsed part; ``unsafe_content`` when it is not UTF-8 XML without a DTD."""
+    text = _utf8_text(part)
+    if text is None:
+        raise SettingsError("unsafe_content")
+    try:
+        # Parsed from text, so expat reads it as UTF-8 whatever the declaration says.
+        return ElementTree.fromstring(text.removeprefix("﻿"))
     except ElementTree.ParseError:
-        return True
-    return any(
-        (element.get("TargetMode") or "").strip().lower() == "external" for element in root.iter()
-    )
+        raise SettingsError("unsafe_content") from None
+
+
+def _safe_link(target: str) -> bool:
+    """Whether a hyperlink target is a web or email address (not a file, UNC path or script)."""
+    if target.startswith(("\\", "/")):
+        return False
+    scheme = _SCHEME_RE.match(target)
+    return scheme is not None and scheme.group(1).lower() in _LINK_SCHEMES
+
+
+def _template_links(rels: bytes) -> set[str]:
+    """The ids of a relationships part's outside ``attachedTemplate`` links (to be removed).
+
+    Refuses (``unsafe_content``) a part that is not UTF-8 XML, declares a DTD or does not
+    parse, and any other outside relationship but a hyperlink to a web or email address. The
+    part is parsed, so attributes written with character references still count.
+    """
+    found: set[str] = set()
+    for element in _parse(rels).iter():
+        if (element.get("TargetMode") or "").strip().lower() != "external":
+            continue
+        rel_type = (element.get("Type") or "").strip()
+        rel_id = (element.get("Id") or "").strip()
+        if rel_type in _HYPERLINK_TYPES and _safe_link((element.get("Target") or "").strip()):
+            continue
+        if rel_type in _TEMPLATE_TYPES and rel_id and element.tag.endswith("Relationship"):
+            found.add(rel_id)
+            continue
+        raise SettingsError("unsafe_content")
+    return found
+
+
+def _source_part(rels_name: str) -> str | None:
+    """The part a relationships part belongs to (``word/_rels/x.xml.rels`` -> ``word/x.xml``);
+    ``None`` for the package's own ``_rels/.rels``."""
+    folder, _, file_name = rels_name.rpartition("/")
+    parent, _, rels_folder = folder.rpartition("/")
+    source = file_name[: -len(_RELS_SUFFIX)]
+    if rels_folder != "_rels" or not source:
+        return None
+    return f"{parent}/{source}" if parent else source
+
+
+def _without_relationships(rels: bytes, ids: set[str]) -> bytes:
+    """The relationships part with the relationships of these ids taken out, as written."""
+
+    def keep(match: re.Match[str]) -> str:
+        try:
+            element = ElementTree.fromstring(match.group(0))
+        except ElementTree.ParseError:
+            return match.group(0)  # left in place, so the check after the removal refuses it
+        return "" if (element.get("Id") or "").strip() in ids else match.group(0)
+
+    text = _utf8_text(rels)
+    if text is None:
+        raise SettingsError("unsafe_content")
+    return _RELATIONSHIP_RE.sub(keep, text).encode("utf-8")
+
+
+def _without_template_elements(part: bytes, ids: set[str]) -> bytes:
+    """The part with its ``attachedTemplate`` elements that point at these ids taken out."""
+
+    def keep(match: re.Match[str]) -> str:
+        found = _ID_ATTRIBUTE_RE.search(match.group("attrs"))
+        removed = found is not None and html.unescape(found.group(2)).strip() in ids
+        return "" if removed else match.group(0)
+
+    text = _utf8_text(part)
+    if text is None:
+        raise SettingsError("unsafe_content")
+    return _TEMPLATE_ELEMENT_RE.sub(keep, text).encode("utf-8")
+
+
+def _strip_templates(data: bytes, templates: dict[str, set[str]]) -> bytes:
+    """The letterhead with these outside template links removed (see ``check_letterhead``).
+
+    Each changed part is checked again: a relationships part must have no outside link left
+    but allowed hyperlinks, and its source part must still parse and refer to none of the
+    removed links; otherwise the file is refused. Every other part is copied as it is.
+    """
+    replaced: dict[str, bytes] = {}
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            names = set(archive.namelist())
+            for rels_name, ids in templates.items():
+                with archive.open(rels_name) as part:
+                    cleaned = _without_relationships(part.read(_RELS_MAX_BYTES + 1), ids)
+                if _template_links(cleaned):
+                    raise SettingsError("unsafe_content")
+                replaced[rels_name] = cleaned
+                source = _source_part(rels_name)
+                if source is None or source not in names:
+                    continue
+                with archive.open(source) as part:
+                    stripped = _without_template_elements(part.read(_RELS_MAX_BYTES + 1), ids)
+                if any(
+                    element.tag.endswith("}attachedTemplate")
+                    and any(value.strip() in ids for value in element.attrib.values())
+                    for element in _parse(stripped).iter()
+                ):
+                    raise SettingsError("unsafe_content")
+                replaced[source] = stripped
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w") as rewritten:
+                for info in archive.infolist():
+                    content = replaced.get(info.filename)
+                    rewritten.writestr(info, archive.read(info) if content is None else content)
+    except _ZIP_ERRORS:
+        raise SettingsError("not_docx") from None
+    return out.getvalue()
 
 
 async def set_letterhead(
     session: AsyncSession, store: ObjectStore, user: CurrentUser, data: bytes
-) -> None:
-    """Check and store the letterhead (object storage, not ``documents``) and record its key.
+) -> int:
+    """Check and store the letterhead (object storage, not ``documents``) and record its key;
+    returns the stored size. The stored file is the checked one (``check_letterhead``).
 
     The row and audit are written first; the object is written last, so a failed upload rolls
     the transaction back.
     """
-    check_letterhead(data)
+    stored = check_letterhead(data)
     key = letterhead_key(user.tenant_id)
     await _upsert(session, user.tenant_id, letterhead_key=key)
     await record_event(
@@ -386,9 +550,10 @@ async def set_letterhead(
         "settings.letterhead_set",
         "tenant_settings",
         str(user.tenant_id),
-        data={"size_bytes": len(data)},
+        data={"size_bytes": len(stored)},
     )
-    await store.put(key, data, LETTERHEAD_CONTENT_TYPE)
+    await store.put(key, stored, LETTERHEAD_CONTENT_TYPE)
+    return len(stored)
 
 
 async def remove_letterhead(session: AsyncSession, user: CurrentUser) -> str:

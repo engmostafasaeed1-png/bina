@@ -188,6 +188,23 @@ describe("register page", () => {
     );
   });
 
+  it("says nothing about review when every duty of the latest version was rejected", async () => {
+    signedInAs("viewer");
+    const latest = { ...register().register!, version: 2 };
+    const rejected = duty({ version: 2, status: "rejected", reject_reason: "Not a duty." });
+    renderPage(register({ register: latest, current_version: 1, duties: [rejected] }));
+    await screen.findByText("Notice of claim");
+    expect(screen.queryByTestId("current-version")).not.toBeInTheDocument();
+  });
+
+  it("says nothing about review when the latest version found no duties", async () => {
+    signedInAs("viewer");
+    const latest = { ...register().register!, version: 2 };
+    renderPage(register({ register: latest, current_version: 1, duties: [] }));
+    await screen.findByText(en.register.version.replace("{version}", "2"));
+    expect(screen.queryByTestId("current-version")).not.toBeInTheDocument();
+  });
+
   it("says nothing about versions when the latest one is in use", async () => {
     signedInAs("viewer");
     renderPage(register({ current_version: 1 }));

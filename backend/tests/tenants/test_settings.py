@@ -575,3 +575,145 @@ async def test_letterhead_with_internal_relationships_is_accepted(
     )
     r = await put_letterhead(client, tenant, data)
     assert r.status_code == 200, r.text
+
+
+# --- Outside links in a letterhead (ruling R28) -------------------------------------------
+
+HYPERLINK = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+HYPERLINK_STRICT = "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink"
+IMAGE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+ATTACHED_TEMPLATE = (
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate"
+)
+W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+def _external(rel_type: str, target: str, rel_id: str = "rId5") -> str:
+    return (
+        f'<Relationship Id="{rel_id}" Type="{rel_type}" Target="{target}" TargetMode="External"/>'
+    )
+
+
+UTF16_RELS = _rels(STYLES_REL).decode().replace("UTF-8", "UTF-16").encode("utf-16")
+UTF16_DTD = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE r [<!ENTITY a "b">]><r/>'.encode(
+    "utf-16"
+)
+
+
+def _with_document_rels(*relationships: str) -> bytes:
+    return docx(extra={"word/_rels/document.xml.rels": _rels(STYLES_REL, *relationships)})
+
+
+@pytest.mark.parametrize(
+    "relationship",
+    [
+        _external(HYPERLINK, "https://www.example.com/contact"),
+        _external(HYPERLINK, "HTTP://example.com"),
+        _external(HYPERLINK_STRICT, "mailto:info@example.com"),
+        _external(HYPERLINK, "MailTo:info@example.com"),
+    ],
+    ids=["https", "http-upper", "mailto-strict", "mailto-case"],
+)
+async def test_letterhead_web_and_email_links_are_accepted(
+    client: httpx.AsyncClient, tenant: uuid.UUID, store: ObjectStore, relationship: str
+) -> None:
+    data = _with_document_rels(relationship)
+    r = await put_letterhead(client, tenant, data)
+    assert r.status_code == 200, r.text
+    assert await store.get(f"tenants/{tenant}/letterhead.docx") == data  # stored unchanged
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _with_document_rels(_external(HYPERLINK, "file:///C:/secret.txt")),
+        _with_document_rels(_external(HYPERLINK, r"\\attacker.test\share\x")),
+        _with_document_rels(_external(HYPERLINK, "//attacker.test/share/x")),
+        _with_document_rels(_external(HYPERLINK, "javascript:alert(1)")),
+        _with_document_rels(_external(HYPERLINK, "page.html")),
+        _with_document_rels(_external(HYPERLINK, "")),
+        _with_document_rels(_external(IMAGE, "https://tracker.test/pixel.png")),
+        # A UTF-16 relationships part is refused, whatever it says.
+        docx(extra={"word/_rels/document.xml.rels": UTF16_RELS}),
+        docx(extra={"word/_rels/document.xml.rels": UTF16_DTD}),
+    ],
+    ids=[
+        "hyperlink-file",
+        "hyperlink-unc",
+        "hyperlink-unc-slashes",
+        "hyperlink-javascript",
+        "hyperlink-no-scheme",
+        "hyperlink-empty",
+        "linked-image",
+        "rels-utf16",
+        "rels-utf16-dtd",
+    ],
+)
+async def test_letterhead_refuses_unsafe_links(
+    client: httpx.AsyncClient,
+    tenant: uuid.UUID,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    data: bytes,
+) -> None:
+    r = await put_letterhead(client, tenant, data)
+    assert (r.status_code, r.json()["code"]) == (422, "unsafe_content")
+    assert await store.keys(f"tenants/{tenant}/") == []
+    assert await audit_rows(owner_engine, tenant) == []
+
+
+SETTINGS_XML = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    f'<w:settings xmlns:w="{W_NS}" xmlns:r="{R_NS}" xmlns:w14="http://x/w14" '
+    'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+    'mc:Ignorable="w14"><w:zoom w:percent="100"/>'
+    '<w:attachedTemplate r:id="rId1"/><w:defaultTabStop w:val="720"/></w:settings>'
+)
+
+
+@pytest.mark.parametrize(
+    "rel_type",
+    [ATTACHED_TEMPLATE, "http://purl.oclc.org/ooxml/officeDocument/relationships/attachedTemplate"],
+    ids=["transitional", "strict"],
+)
+async def test_letterhead_outside_template_link_is_stripped(
+    client: httpx.AsyncClient,
+    tenant: uuid.UUID,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    rel_type: str,
+) -> None:
+    other = '<Relationship Id="rId2" Type="http://x/other" Target="other.xml"/>'
+    data = docx(
+        extra={
+            "word/settings.xml": SETTINGS_XML.encode(),
+            "word/_rels/settings.xml.rels": _rels(
+                _external(rel_type, "file:///C:/Templates/Corporate.dotx", "rId1"), other
+            ),
+            "word/_rels/document.xml.rels": _rels(STYLES_REL),
+        }
+    )
+    r = await put_letterhead(client, tenant, data)
+    assert r.status_code == 200, r.text
+
+    stored = await store.get(f"tenants/{tenant}/letterhead.docx")
+    assert stored is not None and stored != data
+    assert r.json() == {"has_letterhead": True, "size_bytes": len(stored)}
+    with zipfile.ZipFile(io.BytesIO(stored)) as archive:
+        assert sorted(archive.namelist()) == sorted(zipfile.ZipFile(io.BytesIO(data)).namelist())
+        settings_rels = archive.read("word/_rels/settings.xml.rels").decode()
+        settings = archive.read("word/settings.xml").decode()
+        document_rels = archive.read("word/_rels/document.xml.rels")
+        rels_parts = [archive.read(n) for n in archive.namelist() if n.endswith(".rels")]
+    assert all(b"External" not in part for part in rels_parts)
+    assert "rId1" not in settings_rels and 'Id="rId2"' in settings_rels
+    assert "attachedTemplate" not in settings
+    # The rest of settings.xml is kept as written (prefixes and mc:Ignorable intact).
+    assert '<w:zoom w:percent="100"/><w:defaultTabStop w:val="720"/>' in settings
+    assert 'mc:Ignorable="w14"' in settings and 'xmlns:w14="http://x/w14"' in settings
+    assert document_rels == _rels(STYLES_REL)
+    rows = await audit_rows(owner_engine, tenant)
+    assert [(row.action, row.data) for row in rows] == [
+        ("settings.letterhead_set", {"size_bytes": len(stored)})
+    ]

@@ -742,3 +742,42 @@ async def test_first_version_partly_confirmed_is_usable(
     assert await _current_ids(tenant, seeded.contract_id) == {notice}
     clock = await _confirm(tenant, await add_event(owner_engine, seeded, notice, EVENT_DAY))
     assert clock.status == "running"
+
+
+async def test_partly_reviewed_old_version_stays_current_until_new_review_done(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    # Ruling R27: an older version's proposed duties can never be decided (stale_version), so
+    # they do not keep it "under review"; only the newest version's proposed duties count.
+    tenant = register_tenants[0]
+    seeded = await seed_contract(owner_engine, store, tenant)
+    v1_notice, _ = await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.1", "notice_to_send", "confirmed"), ("20.2.4", "claim", "proposed")],
+    )
+    v2_notice, v2_claim = await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.1", "notice_to_send", "confirmed"), ("20.2.4", "claim", "proposed")],
+        version=2,
+    )
+
+    async with tenant_session(tenant) as session:
+        current = await letters.current_register(session, seeded.contract_id)
+    assert current is not None and current[1] == 1
+    assert await _current_ids(tenant, seeded.contract_id) == {v1_notice}
+
+    async with owner_engine.begin() as conn:  # the reviewer rejects v2's last proposed duty
+        await conn.execute(
+            text(
+                "update notice_duties set status = 'rejected', decided_by = 'cm-1', "
+                "decided_at = now(), reject_reason = 'Not a duty.' where id = :d"
+            ),
+            {"d": v2_claim},
+        )
+
+    async with tenant_session(tenant) as session:
+        current = await letters.current_register(session, seeded.contract_id)
+    assert current is not None and current[1] == 2
+    assert await _current_ids(tenant, seeded.contract_id) == {v2_notice}

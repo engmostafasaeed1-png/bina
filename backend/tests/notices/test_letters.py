@@ -20,6 +20,7 @@ from app.notices import letters as letters_module
 from app.notices.calendar import from_hijri
 from app.notices.letters import read_letter
 from app.notices.prompts import LETTER_KEYS
+from app.notices.register import natural_key
 from app.worker.handlers import HANDLERS, WorkerContext
 from app.worker.queue import MAX_ATTEMPTS, ClaimedJob
 from tests.notices.conftest import (
@@ -113,6 +114,18 @@ async def ready(
 
 def test_handler_is_registered() -> None:
     assert HANDLERS["read_letter"] is read_letter
+
+
+def test_duty_order_survives_unicode_digits() -> None:
+    # "²".isdigit() is true but int("²") raises; a model-written ref like this must not crash.
+    def duty(ref: str) -> letters_module.LetterDuty:
+        return letters_module.LetterDuty(uuid.uuid4(), ref, "t", "notice_to_send", None, None)
+
+    refs = [d.clause_ref for d in letters_module.duty_order([duty("20.2²"), duty("20.2.10")])]
+    assert sorted(refs) == ["20.2.10", "20.2²"]
+    refs = [d.clause_ref for d in letters_module.duty_order([duty("20.2.10"), duty("20.2.2")])]
+    assert refs == ["20.2.2", "20.2.10"]
+    assert natural_key("٢٠.٢") == natural_key("20.2")
 
 
 async def test_reading_creates_proposed_events_with_citations(

@@ -77,7 +77,7 @@ class ExtractionError(JobStepError):
 def natural_key(clause_ref: str) -> list[Any]:
     """Sort key so that 20.2.2 comes before 20.2.10."""
     parts = (p for p in _NATURAL_RE.split(clause_ref) if p)
-    return [(0, int(p), "") if p.isdigit() else (1, 0, p.lower()) for p in parts]
+    return [(0, int(p), "") if p.isdecimal() else (1, 0, p.lower()) for p in parts]
 
 
 async def effective_status(session: AsyncSession, register: Register) -> tuple[str, str | None]:
@@ -262,7 +262,7 @@ def _duty(
     if clause_ref is None or kind is None:
         raise _Invalid
     raw_value = _blank(f.get("period_value"))
-    if raw_value is not None and not raw_value.isdigit():
+    if raw_value is not None and not raw_value.isdecimal():
         raise _Invalid
     period_value = int(raw_value) if raw_value is not None else None
     period_unit = _choice(f.get("period_unit"), get_args(PeriodUnit))
