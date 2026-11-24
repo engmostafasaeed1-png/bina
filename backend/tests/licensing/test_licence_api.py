@@ -1,7 +1,7 @@
 """The licence API: admin-only upload and status, tenant isolation."""
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, MutableMapping
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -248,3 +248,43 @@ async def test_requires_sign_in(client: httpx.AsyncClient) -> None:
     assert (await client.get("/licence")).status_code == 401
     r = await client.post("/licence", files={"file": ("x", b"x", "text/plain")})
     assert r.status_code == 401
+
+
+@pytest.mark.parametrize("role", ["viewer", "admin"])
+@pytest.mark.parametrize("declared", [str(200 * 1024), None])
+async def test_oversize_or_unsized_body_is_never_read(
+    lic_tenants: list[uuid.UUID], role: str, declared: str | None
+) -> None:
+    """Even a signed-in non-admin cannot make the server spool a body it will refuse."""
+    app = create_app()
+    headers = [
+        (b"authorization", auth(lic_tenants[0], role)["Authorization"].encode()),
+        (b"content-type", b"multipart/form-data; boundary=b"),
+    ]
+    if declared is not None:
+        headers.append((b"content-length", declared.encode()))
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "path": "/licence",
+        "raw_path": b"/licence",
+        "query_string": b"",
+        "root_path": "",
+        "scheme": "http",
+        "headers": headers,
+        "server": ("test", 80),
+        "client": ("test", 1),
+    }
+    sent: list[MutableMapping[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        raise AssertionError("the request body was read")
+
+    async def send(message: MutableMapping[str, Any]) -> None:
+        sent.append(message)
+
+    await app(scope, receive, send)
+
+    assert sent[0]["status"] == (403 if role == "viewer" else 413 if declared else 411)

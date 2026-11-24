@@ -9,13 +9,14 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
+from app.audit import record_event
 from app.auth import CurrentUser, current_user
 from app.config import Settings, get_settings
 from app.db import tenant_session
 from app.licensing.envelope import MAX_BYTES, LicenceFileError
 from app.licensing.state import LicenceStatus, VerifiedLicence, load_state
 from app.licensing.store import accept_licence, audit_refusal
-from app.roles import require_roles
+from app.roles import ForbiddenError, forbidden_handler, require_roles
 
 TOO_LARGE_MESSAGE = "This file is over 64 KB. Upload the .bina-licence file you were sent."
 LENGTH_REQUIRED_MESSAGE = "Send the request with a Content-Length header."
@@ -27,8 +28,8 @@ class LicenceUploadRoute(APIRoute):
 
     Dependencies run only after the body is parsed, so this wraps the handler: it signs the
     caller in itself, and for an admin writes ``licence.refused`` (``too_large`` or
-    ``length_required``) before answering 413 or 411. Anyone else falls through to the normal
-    checks (401, or 403 from ``require_roles``).
+    ``length_required``) before answering 413 or 411. A non-admin gets 403 and a bad token 401, both
+    without the body ever being read.
     """
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[None, None, Response]]:
@@ -46,8 +47,17 @@ class LicenceUploadRoute(APIRoute):
                 return JSONResponse(
                     status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers
                 )
-            if "admin" not in user.roles:
-                return await original(request)
+            if "admin" not in user.roles:  # never parse this body: answer 403 straight away
+                async with tenant_session(user.tenant_id) as session:
+                    await record_event(
+                        session,
+                        user,
+                        action="permission.denied",
+                        target_type="route",
+                        target_id=request.url.path,
+                        outcome="refused",
+                    )
+                return await forbidden_handler(request, ForbiddenError())
             code, status, message = (
                 ("too_large", 413, TOO_LARGE_MESSAGE)
                 if declared.isdigit()
