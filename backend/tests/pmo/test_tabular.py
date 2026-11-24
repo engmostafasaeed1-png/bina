@@ -451,3 +451,98 @@ def test_xlsx_without_a_usable_content_types_part_is_refused(
     with pytest.raises(ImportRefused) as refused, open_tabular(path, "xlsx", known_headers=KNOWN):
         pass
     assert refused.value.code == "not_tabular"
+
+
+SST_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
+SHEET_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+
+
+def _with_overrides(
+    tmp_path: Path, overrides: list[tuple[str, str]], member: str = "xl/worksheets/ss.xml"
+) -> Path:
+    """A real workbook plus extra [Content_Types].xml Overrides and one big extra member."""
+    source = write_xlsx(tmp_path / "base.xlsx", [["Document Number", "Amount"], ["D1", 1]])
+    with zipfile.ZipFile(source) as archive:
+        content_types = archive.read("[Content_Types].xml")
+    extra = b"".join(
+        f'<Override PartName="{name}" ContentType="{kind}"/>'.encode() for name, kind in overrides
+    )
+    patched = content_types.replace(b"</Types>", extra + b"</Types>")
+    return rewrite_zip(
+        source,
+        tmp_path / "overrides.xlsx",
+        {"[Content_Types].xml": patched},
+        {member: b"<si><t>a</t></si>" * 20_000},
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        # openpyxl's find(SHARED_STRINGS) takes the sharedStrings Override and loads it whole.
+        [("/xl/worksheets/ss.xml", SHEET_TYPE), ("/xl/worksheets/ss.xml", SST_TYPE)],
+        [("/xl/worksheets/ss.xml", SST_TYPE), ("/xl/worksheets/ss.xml", SHEET_TYPE)],
+        [("/xl/worksheets/ss.xml", SHEET_TYPE), ("/xl/worksheets/ss.xml", SHEET_TYPE)],
+        [("/xl/worksheets/ss.xml", SHEET_TYPE), ("/XL/Worksheets/SS.xml", SST_TYPE)],
+        [("/xl/worksheets/ss.xml", SHEET_TYPE), ("xl/worksheets/ss.xml", SST_TYPE)],
+        [("/xl/worksheets/ss.xml", SHEET_TYPE), ("//xl/worksheets/ss.xml", SST_TYPE)],
+    ],
+)
+def test_xlsx_duplicate_overrides_for_one_part_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overrides: list[tuple[str, str]]
+) -> None:
+    monkeypatch.setattr(tabular, "MAX_XLSX_LOADED_PART", 100_000)
+    path = _with_overrides(tmp_path, overrides)
+    with pytest.raises(ImportRefused) as refused:
+        tabular._check_zip(path)  # the zip pre-check itself refuses, before openpyxl runs
+    assert refused.value.code == "not_tabular"
+
+
+@pytest.mark.parametrize(
+    ("part_name", "member"),
+    [
+        ("/XL/worksheets/ss.xml", "xl/worksheets/ss.xml"),  # zip names are case-sensitive
+        ("xl/worksheets/ss.xml", "xl/worksheets/ss.xml"),  # openpyxl strips exactly one char
+        ("//xl/worksheets/ss.xml", "xl/worksheets/ss.xml"),
+        ("/xl/styles.xml", "xl/styles.xml"),  # openpyxl reads styles whole by name
+        ("/xl/theme/theme1.xml", "xl/theme/theme1.xml"),
+        ("/xl/_rels/workbook.xml.rels", "xl/_rels/workbook.xml.rels"),
+    ],
+)
+def test_xlsx_near_miss_worksheet_declaration_does_not_exempt_a_member(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part_name: str, member: str
+) -> None:
+    monkeypatch.setattr(tabular, "MAX_XLSX_LOADED_PART", 100_000)
+    source = write_xlsx(tmp_path / "base.xlsx", [["Document Number", "Amount"], ["D1", 1]])
+    with zipfile.ZipFile(source) as archive:
+        content_types = archive.read("[Content_Types].xml")
+        existing = set(archive.namelist())
+    # Drop any Override already naming this member so only the forged one remains.
+    text = re.sub(
+        rb'<Override PartName="/' + re.escape(member.encode()) + rb'"[^>]*/>', b"", content_types
+    )
+    forged = f'<Override PartName="{part_name}" ContentType="{SHEET_TYPE}"/>'.encode()
+    patched = text.replace(b"</Types>", forged + b"</Types>")
+    big = b"<si><t>a</t></si>" * 20_000
+    path = rewrite_zip(
+        source,
+        tmp_path / "near.xlsx",
+        {"[Content_Types].xml": patched, member: big},
+        {} if member in existing else {member: big},
+    )
+    with pytest.raises(ImportRefused) as refused:
+        tabular._check_zip(path)  # the zip pre-check itself refuses, before openpyxl runs
+    assert refused.value.code == "not_tabular"
+
+
+def test_xlsx_duplicate_zip_member_names_are_refused(tmp_path: Path) -> None:
+    source = write_xlsx(tmp_path / "base.xlsx", [["Document Number", "Amount"], ["D1", 1]])
+    path = tmp_path / "dupe.xlsx"
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(path, "w") as dst:
+        for item in src.infolist():
+            dst.writestr(item, src.read(item.filename))
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            dst.writestr("xl/worksheets/sheet1.xml", b"<worksheet/>")
+    with pytest.raises(ImportRefused) as refused:
+        tabular._check_zip(path)  # the zip pre-check itself refuses, before openpyxl runs
+    assert refused.value.code == "not_tabular"
