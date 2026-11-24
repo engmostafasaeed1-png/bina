@@ -1,0 +1,22 @@
+# DRAFT: a Primavera Unifier business-process log export; verify with a real export.
+# Statuses are free text: Unifier workflows differ per company.
+key: unifier_bp
+system: unifier
+record: unifier_record
+status: draft
+source_report: "Primavera Unifier business process records (CSV or XLSX export)"
+decimal: "."
+date_formats: ["%Y-%m-%d", "%d-%b-%Y", "%m/%d/%Y", "%d/%m/%Y"]
+fields:
+  record_number: {header: ["Record No", "Record Number", "Number"], required: true}
+  title: {header: ["Title", "Record Title", "Subject"]}
+  status: {header: ["Status", "Record Status"]}
+  created_on: {header: ["Creation Date", "Created On", "Date Created"]}
+  due_on: {header: ["Due Date", "Due On"]}
+  amount: {header: ["Amount", "Total Amount"], type: amount}
+  approved_amount: {header: ["Approved Amount"], type: amount}
+  currency: {header: ["Currency"]}
+  cost_code: {header: ["Cost Code", "WBS Code", "Cost Element"]}
+  references: {header: ["References", "Referenced Records"]}
+  aconex_mail_ref: {header: ["Aconex Mail No", "Aconex Reference", "Aconex Mail Reference"]}
+value_maps: {}

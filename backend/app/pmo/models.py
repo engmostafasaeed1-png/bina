@@ -93,3 +93,19 @@ class PmoImportFile(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     sha256: Mapped[str] = mapped_column(Text)
     active: Mapped[bool] = mapped_column(server_default=text("true"))
+
+
+class PmoMapping(Base):
+    """The column mapping a tenant confirmed for a profile; later files with the same headers
+    use it without asking. Tenant-scoped by row-level security (migration 0020)."""
+
+    __tablename__ = "pmo_mappings"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    profile_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    mapping: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    value_maps: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    confirmed_by: Mapped[str] = mapped_column(Text)
+    confirmed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

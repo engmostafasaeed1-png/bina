@@ -1,0 +1,302 @@
+"""Read a CSV or XLSX export row by row, finding the header row among the title rows.
+
+``open_tabular`` never reads the whole file into memory: CSV is read through the ``csv`` module
+on a text stream, XLSX through ``openpyxl`` in read-only mode (the shared-string table is the one
+thing it keeps whole). An XLSX is read for its cell values only: formulas are not evaluated
+(``data_only``), external links and macros are not loaded or run (``keep_links=False``,
+``keep_vba=False``), the XML is parsed with ``defusedxml`` (entity declarations are refused), and
+a zip that would expand past ``MAX_XLSX_UNCOMPRESSED`` is refused before it is opened.
+
+Every file problem is an ``ImportRefused``: ``no_header`` when no row looks like a header,
+``not_tabular`` when the file cannot be read as a table.
+"""
+
+import codecs
+import csv
+import unicodedata
+import zipfile
+import zlib
+from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from itertools import chain, islice
+from pathlib import Path
+from typing import Any, Final, Literal
+from xml.etree.ElementTree import ParseError
+
+from defusedxml import DefusedXmlException
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
+
+from app.pmo.runner import ImportRefused
+
+CellValue = str | Decimal | datetime | date | None
+Row = tuple[int, dict[str, CellValue]]
+
+HEADER_SEARCH_ROWS: Final = 20
+SNIFF_BYTES: Final = 64 * 1024
+DELIMITERS: Final = (",", ";", "\t", "|")
+MAX_XLSX_UNCOMPRESSED: Final = 4 * 1024**3  # what a 512 MB upload may legitimately expand to
+_CHUNK: Final = 1024 * 1024
+
+_READ_ERRORS: Final = (
+    zipfile.BadZipFile,
+    KeyError,
+    DefusedXmlException,
+    ParseError,
+    InvalidFileException,
+    csv.Error,
+    UnicodeError,
+    zlib.error,
+    EOFError,
+)
+
+
+def normalize_header(value: object) -> str:
+    """NFKC, case-folded, whitespace-collapsed: how headers are compared."""
+    return " ".join(unicodedata.normalize("NFKC", str(value)).casefold().split())
+
+
+class PeekableRows(Iterator[Row]):
+    """The data rows, with a look-ahead that does not consume them."""
+
+    def __init__(self, source: Iterator[Row]) -> None:
+        self._source = source
+        self._buffer: deque[Row] = deque()
+
+    def __iter__(self) -> "PeekableRows":
+        return self
+
+    def __next__(self) -> Row:
+        if self._buffer:
+            return self._buffer.popleft()
+        return next(self._source)
+
+    def peek(self, n: int) -> list[Row]:
+        while len(self._buffer) < n:
+            try:
+                self._buffer.append(next(self._source))
+            except StopIteration:
+                break
+        return list(islice(self._buffer, n))
+
+
+@dataclass
+class TabularFile:
+    headers: list[str]
+    header_row: int
+    rows: PeekableRows
+    warnings: list[str] = field(default_factory=list)
+
+    def sample_rows(self, n: int = 5) -> list[dict[str, CellValue]]:
+        """The first ``n`` data rows, still available from ``rows`` afterwards."""
+        return [row for _, row in self.rows.peek(n)]
+
+
+def _is_blank(cell: CellValue) -> bool:
+    return cell is None
+
+
+def _guard[T](source: Iterator[T]) -> Iterator[T]:
+    """Turn the errors of a damaged file, raised while reading, into ``not_tabular``."""
+    try:
+        yield from source
+    except _READ_ERRORS:
+        raise ImportRefused("not_tabular") from None
+
+
+def _clean_headers(cells: list[CellValue]) -> list[tuple[int, str]]:
+    """``(column index, header)`` of every column with a header; duplicates get ``(2)``..."""
+    seen: dict[str, int] = {}
+    found: list[tuple[int, str]] = []
+    for index, cell in enumerate(cells):
+        if cell is None:
+            continue
+        name = " ".join(str(cell).split())
+        if not name:
+            continue
+        seen[name] = seen.get(name, 0) + 1
+        found.append((index, name if seen[name] == 1 else f"{name} ({seen[name]})"))
+    return found
+
+
+def _build(
+    raw: Iterator[tuple[int, list[CellValue]]],
+    known_headers: set[str],
+    warnings: list[str],
+) -> TabularFile:
+    known = {normalize_header(h) for h in known_headers}
+    window = list(islice(raw, HEADER_SEARCH_ROWS))
+    best: tuple[int, int] | None = None  # (matches, index in window)
+    for index, (_, cells) in enumerate(window):
+        filled = [c for c in cells if not _is_blank(c)]
+        if len(filled) < 2:
+            continue
+        matches = len({normalize_header(c) for c in filled} & known)
+        if matches and (best is None or matches > best[0]):
+            best = (matches, index)
+    if best is None:
+        raise ImportRefused("no_header")
+    header_number, header_cells = window[best[1]]
+    columns = _clean_headers(header_cells)
+
+    def data() -> Iterator[Row]:
+        for number, cells in chain(window[best[1] + 1 :], raw):
+            row = {name: cells[i] for i, name in columns if i < len(cells)}
+            if any(v is not None for v in row.values()):  # a blank row is passed over
+                yield number, row
+
+    return TabularFile(
+        headers=[name for _, name in columns],
+        header_row=header_number,
+        rows=PeekableRows(data()),
+        warnings=warnings,
+    )
+
+
+# --- CSV -------------------------------------------------------------------------------
+
+
+def _resolve_encoding(path: Path, encoding: str) -> tuple[str, list[str]]:
+    if encoding != "auto":
+        try:
+            codecs.lookup(encoding)
+        except LookupError:
+            raise ImportRefused("not_tabular") from None
+        return encoding, []
+    decoder = codecs.getincrementaldecoder("utf-8-sig")()
+    try:
+        with path.open("rb") as handle:
+            while chunk := handle.read(_CHUNK):
+                decoder.decode(chunk)
+        decoder.decode(b"", final=True)
+    except UnicodeDecodeError:
+        return "cp1256", ["decoded_cp1256"]
+    return "utf-8-sig", []
+
+
+def sniff_delimiter(sample: str) -> str:
+    """The delimiter that splits most lines into the same number of cells."""
+    lines = [line for line in sample.splitlines() if line.strip()][:50]
+    best = ","
+    best_score = (0, 0)
+    for delimiter in DELIMITERS:
+        counts = [line.count(delimiter) for line in lines]
+        counts = [c for c in counts if c > 0]
+        if not counts:
+            continue
+        common = max(set(counts), key=lambda c: (counts.count(c), c))
+        score = (counts.count(common), common)
+        if score > best_score:
+            best, best_score = delimiter, score
+    return best
+
+
+def _csv_cell(value: str) -> CellValue:
+    stripped = value.strip()
+    return stripped or None
+
+
+@contextmanager
+def _open_csv(path: Path, known_headers: set[str], encoding: str) -> Iterator[TabularFile]:
+    name, warnings = _resolve_encoding(path, encoding)
+    errors = "replace" if name == "cp1256" else "strict"
+    with path.open("r", encoding=name, errors=errors, newline="") as handle:
+        try:
+            delimiter = sniff_delimiter(handle.read(SNIFF_BYTES))
+            handle.seek(0)
+        except _READ_ERRORS:
+            raise ImportRefused("not_tabular") from None
+        reader = csv.reader(handle, delimiter=delimiter)
+
+        def raw() -> Iterator[tuple[int, list[CellValue]]]:
+            for number, record in enumerate(reader, start=1):
+                yield number, [_csv_cell(cell) for cell in record]
+
+        yield _build(_guard(raw()), known_headers, warnings)
+
+
+# --- XLSX ------------------------------------------------------------------------------
+
+
+def _xlsx_cell(value: Any) -> CellValue:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, int | float):
+        number = Decimal(str(value))
+        return number if number.is_finite() else None
+    if isinstance(value, datetime | date):
+        return value
+    if isinstance(value, time | timedelta):
+        return str(value)
+    text = str(value).strip()
+    return text or None
+
+
+def _check_zip(path: Path) -> None:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            total = sum(item.file_size for item in archive.infolist())
+    except (zipfile.BadZipFile, OSError):
+        raise ImportRefused("not_tabular") from None
+    if "xl/workbook.xml" not in names or total > MAX_XLSX_UNCOMPRESSED:
+        raise ImportRefused("not_tabular")
+
+
+@contextmanager
+def _open_xlsx(
+    path: Path, known_headers: set[str], sheet_name: str | None
+) -> Iterator[TabularFile]:
+    _check_zip(path)
+    try:
+        workbook = load_workbook(
+            path, read_only=True, data_only=True, keep_links=False, keep_vba=False
+        )
+    except (*_READ_ERRORS, ValueError):  # openpyxl wraps XML errors in ValueError
+        raise ImportRefused("not_tabular") from None
+    try:
+        sheets = {sheet.title: sheet for sheet in workbook.worksheets}
+        if sheet_name is None:
+            if not sheets:
+                raise ImportRefused("not_tabular")
+            sheet = next(iter(sheets.values()))
+        elif sheet_name in sheets:
+            sheet = sheets[sheet_name]
+        else:
+            raise ImportRefused("not_tabular")
+        sheet.reset_dimensions()  # some writers declare A1 only
+
+        def raw() -> Iterator[tuple[int, list[CellValue]]]:
+            for number, cells in enumerate(sheet.iter_rows(values_only=True), start=1):
+                yield number, [_xlsx_cell(cell) for cell in cells]
+
+        yield _build(_guard(raw()), known_headers, [])
+    finally:
+        workbook.close()
+
+
+@contextmanager
+def open_tabular(
+    path: Path,
+    kind: Literal["csv", "xlsx"],
+    *,
+    known_headers: set[str],
+    sheet_name: str | None = None,
+    encoding: str = "auto",
+) -> Iterator[TabularFile]:
+    """Open ``path`` as a table. ``known_headers`` are the column names the profile knows; the
+    header row is the one of the first 20 rows that matches the most of them (earliest on a tie).
+    """
+    opener = (
+        _open_csv(path, known_headers, encoding)
+        if kind == "csv"
+        else _open_xlsx(path, known_headers, sheet_name)
+    )
+    with opener as tab:
+        yield tab

@@ -1,0 +1,23 @@
+# DRAFT: Project Costing actual costs via OTBI / BI Publisher; verify with a real export.
+key: fusion_actuals
+system: oracle_fusion
+record: actual_cost
+status: draft
+source_report: "Oracle Fusion Project Costing: expenditure items (OTBI / BI Publisher export)"
+line_identity: {mode: key, parts: [line_id]}
+decimal: "."
+date_formats: ["%Y-%m-%d", "%d-%b-%Y", "%m/%d/%Y", "%d/%m/%Y"]
+fields:
+  line_id: {header: ["Expenditure Item ID", "Expenditure Item Id"]}
+  erp_project: {header: ["Project Number", "Project"]}
+  cost_element: {header: ["Task Number", "Task", "Expenditure Type"], required: true}
+  cost_element_name: {header: ["Task Name", "Expenditure Type Name"]}
+  posting_date: {header: ["Expenditure Item Date", "GL Date"], required: true}
+  document_ref: {header: ["Document Entry Name", "Document Name", "Expenditure Batch"]}
+  description: {header: ["Expenditure Comment", "Comment", "Description"]}
+  party: {header: ["Supplier Name", "Supplier", "Person Name"]}
+  amount_project: {header: ["Burdened Cost in Project Currency", "Burdened Cost (Project Currency)", "Project Burdened Cost"], type: amount}
+  project_currency: {header: ["Project Currency", "Project Currency Code"]}
+  amount_txn: {header: ["Burdened Cost in Transaction Currency", "Transaction Burdened Cost"], type: amount}
+  txn_currency: {header: ["Transaction Currency", "Transaction Currency Code"]}
+value_maps: {}

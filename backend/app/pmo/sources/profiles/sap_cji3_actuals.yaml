@@ -1,0 +1,25 @@
+# DRAFT: column names follow the standard CJI3 ALV layout; verify with a real export.
+key: sap_cji3_actuals
+system: sap_s4hana
+record: actual_cost
+status: draft
+source_report: "CJI3 Display Actual Cost Line Items (ALV, export to XLSX)"
+line_identity: {mode: key, parts: [document_number, posting_row, fiscal_year]}
+decimal: ","
+date_formats: ["%d.%m.%Y", "%Y-%m-%d"]
+fields:
+  document_number: {header: ["Document Number", "DocumentNo", "Ref. document number"], required: true}
+  posting_row: {header: ["Posting Row", "Posting row", "Item", "Line Item"], required: true}
+  fiscal_year: {header: ["Fiscal Year", "Year"]}
+  erp_project: {header: ["Project Definition", "Project"]}
+  cost_element: {header: ["WBS Element", "Object"], required: true}
+  cost_element_name: {header: ["Cost Elem. Descr.", "Cost Element Descr.", "Cost Element Name"]}
+  posting_date: {header: ["Posting Date", "Posted On", "Pstng Date"], required: true}
+  document_ref: {header: ["Document Number", "Reference Document Number", "Ref. document number"]}
+  description: {header: ["Name", "Text", "Description"]}
+  party: {header: ["Vendor", "Offsetting Account Name", "Name of offsetting account"]}
+  amount_project: {header: ["Value in Obj. Crcy", "Val.in Obj.Crcy", "Value in Object Currency"], type: amount}
+  project_currency: {header: ["Object Currency", "Obj. Currency", "Object currency"]}
+  amount_txn: {header: ["Value TranCurr", "Value in Trans. Curr.", "Val.TranCurr"], type: amount}
+  txn_currency: {header: ["Transaction Currency", "TranCurr", "Trans. Curr."]}
+value_maps: {}

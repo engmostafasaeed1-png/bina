@@ -1,0 +1,24 @@
+# DRAFT: a SAP Business One query export of project document lines; verify with a real export.
+key: b1_project_lines
+system: sap_b1
+record: mixed_lines
+status: draft
+source_report: "SAP Business One query export: project document lines (purchase, sales, receipts, journals)"
+line_identity: {mode: period, parts: []}
+decimal: "."
+date_formats: ["%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%d/%m/%y"]
+fields:
+  project_code: {header: ["Project", "Project Code", "PrjCode"], required: true}
+  phase: {header: ["Phase", "Project Phase", "Stage"]}
+  cost_element: {parts: [project_code, phase], join: "/", required: true}
+  posting_date: {header: ["Posting Date", "Doc. Date", "DocDate"], required: true}
+  doc_type: {header: ["Document Type", "Object Type", "ObjType", "Doc Type"], required: true, on_unknown: skip}
+  document_ref: {header: ["Document Number", "DocNum", "Doc. No."]}
+  description: {header: ["Description", "Dscription", "Remarks"]}
+  party: {header: ["Business Partner", "BP Name", "CardName"]}
+  amount_project: {header: ["Amount (LC)", "Line Total (LC)", "LineTotal"], type: amount}
+  project_currency: {header: ["Local Currency"]}
+  amount_txn: {header: ["Amount (FC)", "Line Total (FC)", "TotalFrgn"], type: amount}
+  txn_currency: {header: ["Currency", "Document Currency"]}
+value_maps:
+  doc_type: {OPCH: supplier_invoice, OINV: customer_invoice, ORCT: receipt, OJDT: actual_cost}

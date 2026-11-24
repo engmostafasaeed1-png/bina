@@ -1,0 +1,17 @@
+# DRAFT: a plan/budget report per WBS element; verify with a real export.
+key: sap_budget
+system: sap_s4hana
+record: budget
+status: draft
+source_report: "Project budget per WBS element (CJE3 / project plan report, export to XLSX)"
+line_identity: {mode: snapshot, parts: []}
+decimal: ","
+date_formats: ["%d.%m.%Y", "%Y-%m-%d"]
+fields:
+  erp_project: {header: ["Project Definition", "Project"]}
+  cost_element: {header: ["WBS Element", "Object"], required: true}
+  cost_element_name: {header: ["Description", "WBS Element Description", "WBS Descr."]}
+  budget_version: {header: ["Version", "Plan Version"]}
+  amount_project: {header: ["Budget", "Budget Amount", "Total Plan", "Plan Value"], type: amount}
+  project_currency: {header: ["Currency", "Object Currency"]}
+value_maps: {}

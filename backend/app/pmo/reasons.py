@@ -64,6 +64,8 @@ RequestErrorCode = Literal[
     "missing_file",
     "project_not_found",
     "import_not_found",
+    "invalid_mapping",
+    "import_not_awaiting_mapping",
 ]
 
 MESSAGES: Final[dict[str, str]] = {
@@ -117,6 +119,8 @@ MESSAGES: Final[dict[str, str]] = {
     "missing_file": "Attach the file to import.",
     "project_not_found": "Project not found.",
     "import_not_found": "Import not found.",
+    "invalid_mapping": "The column mapping names a field or value map the profile does not have.",
+    "import_not_awaiting_mapping": "This import is not waiting for a column mapping.",
 }
 
 
@@ -126,7 +130,7 @@ class PmoError(Exception):
     def __init__(
         self,
         status: int,
-        code: ImportErrorCode | RequestErrorCode,
+        code: ImportErrorCode | RequestErrorCode | ReasonCode,
         detail: str | None = None,
         **extra: Any,
     ) -> None:

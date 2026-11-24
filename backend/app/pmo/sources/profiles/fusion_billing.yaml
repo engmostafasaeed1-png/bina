@@ -1,0 +1,23 @@
+# DRAFT: Project Billing invoice lines via OTBI / BI Publisher; verify with a real export.
+key: fusion_billing
+system: oracle_fusion
+record: customer_invoice
+status: draft
+source_report: "Oracle Fusion Project Billing: invoice lines (OTBI / BI Publisher export)"
+line_identity: {mode: key, parts: [line_id]}
+decimal: "."
+date_formats: ["%Y-%m-%d", "%d-%b-%Y", "%m/%d/%Y", "%d/%m/%Y"]
+fields:
+  line_id: {header: ["Invoice Line ID", "Invoice Line Id"]}
+  erp_project: {header: ["Project Number", "Project"]}
+  cost_element: {header: ["Task Number", "Task", "Contract Line"], required: true}
+  cost_element_name: {header: ["Task Name", "Contract Line Name"]}
+  posting_date: {header: ["Invoice Date", "GL Date"], required: true}
+  document_ref: {header: ["Invoice Number", "Draft Invoice Number"]}
+  description: {header: ["Invoice Line Description", "Description"]}
+  party: {header: ["Customer Name", "Customer", "Bill-to Customer"]}
+  amount_project: {header: ["Invoice Line Amount in Project Currency", "Billed Amount (Project Currency)"], type: amount}
+  project_currency: {header: ["Project Currency", "Project Currency Code"]}
+  amount_txn: {header: ["Invoice Line Amount", "Invoice Line Amount in Transaction Currency"], type: amount}
+  txn_currency: {header: ["Invoice Currency", "Transaction Currency"]}
+value_maps: {}

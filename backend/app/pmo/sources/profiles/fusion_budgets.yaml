@@ -1,0 +1,20 @@
+# DRAFT: Project Control budget lines via OTBI / BI Publisher; verify with a real export.
+key: fusion_budgets
+system: oracle_fusion
+record: budget
+status: draft
+source_report: "Oracle Fusion Project Control: budget lines (OTBI / BI Publisher export)"
+line_identity: {mode: snapshot, parts: []}
+decimal: "."
+date_formats: ["%Y-%m-%d", "%d-%b-%Y", "%m/%d/%Y", "%d/%m/%Y"]
+fields:
+  erp_project: {header: ["Project Number", "Project"]}
+  cost_element: {header: ["Task Number", "Task", "Planning Element"], required: true}
+  cost_element_name: {header: ["Task Name", "Planning Element Name"]}
+  erp_ref: {header: ["Resource Name", "Resource"]}
+  budget_version: {header: ["Version Name", "Budget Version", "Version"]}
+  amount_project: {header: ["Budget Amount in Project Currency", "Total Budget (Project Currency)"], type: amount}
+  project_currency: {header: ["Project Currency", "Project Currency Code"]}
+  amount_txn: {header: ["Budget Amount in Transaction Currency", "Total Budget"], type: amount}
+  txn_currency: {header: ["Transaction Currency", "Currency"]}
+value_maps: {}

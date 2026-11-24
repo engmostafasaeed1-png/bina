@@ -23,8 +23,9 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.audit import record_event
 from app.auth import CurrentUser, current_user
@@ -34,9 +35,12 @@ from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
 from app.pmo import uploads
-from app.pmo.models import RUNNING, PmoImport, PmoImportFile, SourceKind
+from app.pmo.models import RUNNING, PmoImport, PmoImportFile, PmoMapping, SourceKind
 from app.pmo.reasons import MESSAGES, PmoError
 from app.pmo.settings import ensure_project, settings_router
+from app.pmo.sources.mapping import missing_required
+from app.pmo.sources.profiles import FieldType, Profile, get_profile, load_profiles
+from app.pmo.sources.tabular import normalize_header
 from app.roles import CAN_READ, CAN_UPLOAD, ForbiddenError, forbidden_handler, require_roles
 from app.worker.ai_jobs import shown_status
 from app.worker.queue import enqueue
@@ -334,6 +338,160 @@ async def get_import(
             result_ref=row.result_ref,
             files=[FileView.model_validate(f) for f in files],
         )
+
+
+class ProfileFieldView(BaseModel):
+    name: str
+    required: bool
+    type: FieldType
+
+
+class ProfileView(BaseModel):
+    key: str
+    system: str
+    record: str
+    status: str
+    source_report: str
+    fields: list[ProfileFieldView]
+
+
+def _profile_view(profile: Profile) -> ProfileView:
+    return ProfileView(
+        key=profile.key,
+        system=profile.system,
+        record=profile.record,
+        status=profile.status,
+        source_report=profile.source_report,
+        fields=[
+            ProfileFieldView(name=name, required=spec.required, type=profile.field_type(name))
+            for name, spec in profile.mappable().items()
+        ],
+    )
+
+
+@router.get("/pmo/profiles")
+async def list_profiles(
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+) -> list[ProfileView]:
+    """The built-in mapping profiles and the columns each one maps."""
+    return [_profile_view(p) for p in load_profiles().values()]
+
+
+MAX_VALUE_MAP_ENTRIES = 2000
+
+
+class MappingIn(BaseModel):
+    """The confirmed mapping: canonical field -> file header (null: not in the file), and the
+    tenant's value maps (field -> file value -> canonical value)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mapping: dict[str, str | None]
+    value_maps: dict[str, dict[str, str]] = Field(default_factory=dict)
+
+
+class MappingConfirmed(BaseModel):
+    import_id: uuid.UUID
+    status: str
+
+
+def _checked_mapping(
+    profile: Profile, headers: list[str], body: MappingIn
+) -> dict[str, str | None]:
+    """The mapping with every header spelled as in the file; 422 when it cannot be used."""
+    mappable = profile.mappable()
+    unknown = sorted(set(body.mapping) - set(mappable))
+    bad_maps = sorted(set(body.value_maps) - set(profile.value_maps))
+    too_many = sum(len(m) for m in body.value_maps.values()) > MAX_VALUE_MAP_ENTRIES
+    if unknown or bad_maps or too_many:
+        names = ", ".join(unknown + bad_maps)
+        raise PmoError(422, "invalid_mapping", f"{MESSAGES['invalid_mapping']} ({names})")
+    actual: dict[str, str] = {}
+    for header in headers:
+        actual.setdefault(normalize_header(header), header)
+    resolved: dict[str, str | None] = {}
+    absent: list[str] = []
+    for name in mappable:
+        chosen = body.mapping.get(name)
+        if chosen is None:
+            resolved[name] = None
+        elif normalize_header(chosen) in actual:
+            resolved[name] = actual[normalize_header(chosen)]
+        else:
+            absent.append(chosen)
+    missing = missing_required(profile, resolved)
+    if missing or absent:
+        detail = MESSAGES["missing_required"]
+        if missing:
+            detail += f" Map: {', '.join(missing)}."
+        if absent:
+            detail += f" Not in the file: {', '.join(absent)}."
+        raise PmoError(422, "missing_required", detail)
+    return resolved
+
+
+@router.put("/pmo/imports/{import_id}/mapping")
+async def confirm_mapping(
+    import_id: uuid.UUID,
+    body: MappingIn,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_UPLOAD))],
+) -> MappingConfirmed:
+    """Confirm the column mapping of an import that stopped at ``needs_mapping``.
+
+    The mapping is remembered for the tenant and the profile, the import goes back to
+    ``queued`` and its job runs again.
+    """
+    async with tenant_session(user.tenant_id) as session:
+        row = (
+            await session.execute(
+                select(PmoImport).where(PmoImport.id == import_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise PmoError(404, "import_not_found")
+        if row.status != "needs_mapping":
+            raise PmoError(409, "import_not_awaiting_mapping")
+        proposal = row.mapping_proposal or {}
+        profile = get_profile(str(proposal.get("profile_key") or row.profile_key or ""))
+        if profile is None:
+            raise PmoError(422, "invalid_mapping")
+        resolved = _checked_mapping(profile, list(proposal.get("headers") or []), body)
+        stmt = pg_insert(PmoMapping).values(
+            tenant_id=user.tenant_id,
+            profile_key=profile.key,
+            mapping=resolved,
+            value_maps=body.value_maps,
+            confirmed_by=user.user_id,
+        )
+        await session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=[PmoMapping.tenant_id, PmoMapping.profile_key],
+                set_={
+                    "mapping": stmt.excluded.mapping,
+                    "value_maps": stmt.excluded.value_maps,
+                    "confirmed_by": stmt.excluded.confirmed_by,
+                    "confirmed_at": func.now(),
+                },
+            )
+        )
+        await session.execute(
+            update(PmoImport)
+            .where(PmoImport.id == import_id)
+            .values(status="queued", mapping_proposal=None, error_code=None, finished_at=None)
+        )
+        await enqueue(session, user.tenant_id, "pmo_import", import_id)
+        await record_event(
+            session,
+            user,
+            action="pmo.mapping.confirmed",
+            target_type="pmo_import",
+            target_id=str(import_id),
+            data={
+                "profile_key": profile.key,
+                "mapped": sorted(n for n, h in resolved.items() if h is not None),
+            },
+        )
+    return MappingConfirmed(import_id=import_id, status="queued")
 
 
 router.include_router(settings_router)

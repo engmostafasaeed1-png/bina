@@ -1,0 +1,286 @@
+"""The CSV / XLSX reader: header detection, delimiters, encodings, streaming, safe XLSX."""
+
+import io
+import re
+import tracemalloc
+import zipfile
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from openpyxl import Workbook
+
+from app.pmo.runner import ImportRefused
+from app.pmo.sources import tabular
+from app.pmo.sources.tabular import open_tabular
+
+KNOWN = {"Document Number", "Amount", "Posting Date", "WBS Element"}
+
+
+def write_xlsx(path: Path, rows: list[list[object]], sheet: str = "Sheet1") -> Path:
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = sheet
+    for row in rows:
+        ws.append(row)
+    wb.save(path)
+    return path
+
+
+def rewrite_zip(
+    src_path: Path, dst_path: Path, edit: dict[str, bytes], add: dict[str, bytes]
+) -> Path:
+    """Copy a zip, replacing the content of some parts (name -> function of nothing) and adding."""
+    with zipfile.ZipFile(src_path) as src, zipfile.ZipFile(dst_path, "w") as dst:
+        for item in src.infolist():
+            dst.writestr(item, edit.get(item.filename, src.read(item.filename)))
+        for name, data in add.items():
+            dst.writestr(name, data)
+    return dst_path
+
+
+def test_header_found_below_sap_title_rows(tmp_path: Path) -> None:
+    path = write_xlsx(
+        tmp_path / "cji3.xlsx",
+        [
+            ["Display Actual Cost Line Items"],
+            ["Run on", "2027-02-03"],
+            [],
+            ["Document Number", "WBS Element", "Amount", "Posting Date", None],
+            ["4500", "P1.1", 1234.5, datetime(2027, 2, 3), "ignored"],
+            [None, None, None, None, None],
+            ["4501", "P1.2", 7, datetime(2027, 2, 4), None],
+        ],
+    )
+    with open_tabular(path, "xlsx", known_headers=KNOWN) as tab:
+        assert tab.headers == ["Document Number", "WBS Element", "Amount", "Posting Date"]
+        assert tab.header_row == 4
+        rows = list(tab.rows)
+    assert [n for n, _ in rows] == [5, 7]  # 1-based file rows; the blank row is passed over
+    assert rows[0][1] == {
+        "Document Number": "4500",
+        "WBS Element": "P1.1",
+        "Amount": Decimal("1234.5"),
+        "Posting Date": datetime(2027, 2, 3),
+    }
+    assert rows[1][1]["Amount"] == Decimal("7")
+
+
+def test_header_matching_is_normalised_and_ties_go_to_the_earliest(tmp_path: Path) -> None:
+    path = write_xlsx(
+        tmp_path / "a.xlsx",
+        [
+            ["  document   NUMBER ", "amount"],
+            ["x", 1],
+            ["Document Number", "Amount"],
+        ],
+    )
+    with open_tabular(path, "xlsx", known_headers=KNOWN) as tab:
+        assert tab.header_row == 1
+        assert tab.headers == ["document NUMBER", "amount"]  # whitespace collapsed, case kept
+
+
+def test_no_header_is_refused(tmp_path: Path) -> None:
+    path = write_xlsx(tmp_path / "n.xlsx", [["a", "b"], [1, 2]])
+    with pytest.raises(ImportRefused) as refused, open_tabular(path, "xlsx", known_headers=KNOWN):
+        pass
+    assert refused.value.code == "no_header"
+
+
+def test_header_only_searched_in_the_first_20_rows(tmp_path: Path) -> None:
+    rows: list[list[object]] = [["note", "x"] for _ in range(20)]
+    rows.append(["Document Number", "Amount"])
+    path = write_xlsx(tmp_path / "late.xlsx", rows)
+    with pytest.raises(ImportRefused) as refused, open_tabular(path, "xlsx", known_headers=KNOWN):
+        pass
+    assert refused.value.code == "no_header"
+
+
+def test_named_sheet_and_duplicate_headers(tmp_path: Path) -> None:
+    wb = Workbook()
+    first = wb.active
+    assert first is not None
+    first.append(["Document Number", "Amount"])
+    second = wb.create_sheet("Lines")
+    second.append(["Document Number", "Amount", "Amount"])
+    second.append(["D1", 1, 2])
+    path = tmp_path / "two.xlsx"
+    wb.save(path)
+    with open_tabular(path, "xlsx", known_headers=KNOWN, sheet_name="Lines") as tab:
+        assert tab.headers == ["Document Number", "Amount", "Amount (2)"]
+        assert [r for _, r in tab.rows] == [
+            {"Document Number": "D1", "Amount": Decimal("1"), "Amount (2)": Decimal("2")}
+        ]
+    with (
+        pytest.raises(ImportRefused) as refused,
+        open_tabular(path, "xlsx", known_headers=KNOWN, sheet_name="Nope"),
+    ):
+        pass
+    assert refused.value.code == "not_tabular"
+
+
+def test_xlsx_cell_types(tmp_path: Path) -> None:
+    path = write_xlsx(
+        tmp_path / "t.xlsx",
+        [["Document Number", "Amount", "Posting Date"], [4500, 0.1, date(2027, 2, 3)]],
+    )
+    with open_tabular(path, "xlsx", known_headers=KNOWN) as tab:
+        rows = list(tab.rows)
+    row = rows[0][1]
+    assert row["Document Number"] == Decimal("4500")
+    assert row["Amount"] == Decimal("0.1")  # Decimal(str(float)), not the binary expansion
+    assert isinstance(row["Posting Date"], datetime)
+
+
+def test_csv_semicolon_and_cp1256_fallback_warns(tmp_path: Path) -> None:
+    text = "Title row\nDocument Number;Amount;Description\n4500;1.234,56-;مشروع\n\n4501;7;x\n"
+    path = tmp_path / "ar.csv"
+    path.write_bytes(text.encode("cp1256"))
+    with open_tabular(path, "csv", known_headers=KNOWN) as tab:
+        assert tab.warnings == ["decoded_cp1256"]
+        assert tab.headers == ["Document Number", "Amount", "Description"]
+        assert tab.header_row == 2
+        rows = list(tab.rows)
+    assert rows[0] == (
+        3,
+        {"Document Number": "4500", "Amount": "1.234,56-", "Description": "مشروع"},
+    )
+    assert rows[1][0] == 5  # the blank line 4 is passed over, numbers stay file rows
+
+
+def test_csv_utf8_bom_and_each_delimiter(tmp_path: Path) -> None:
+    for delimiter in (",", ";", "\t", "|"):
+        path = tmp_path / f"d{ord(delimiter)}.csv"
+        body = f"Document Number{delimiter}Amount\n4500{delimiter}1\n"
+        path.write_bytes(b"\xef\xbb\xbf" + body.encode())
+        with open_tabular(path, "csv", known_headers=KNOWN) as tab:
+            assert tab.warnings == []
+            assert tab.headers == ["Document Number", "Amount"]
+            assert [r for _, r in tab.rows] == [{"Document Number": "4500", "Amount": "1"}]
+
+
+def test_csv_quoted_delimiter_and_short_rows(tmp_path: Path) -> None:
+    path = tmp_path / "q.csv"
+    path.write_text('Document Number,Amount,Posting Date\n"4,500",1\n', encoding="utf-8")
+    with open_tabular(path, "csv", known_headers=KNOWN) as tab:
+        assert [r for _, r in tab.rows] == [{"Document Number": "4,500", "Amount": "1"}]
+
+
+def test_explicit_encoding(tmp_path: Path) -> None:
+    path = tmp_path / "l.csv"
+    path.write_bytes("Document Number,Amount\nÄ,1\n".encode("latin-1"))
+    with open_tabular(path, "csv", known_headers=KNOWN, encoding="latin-1") as tab:
+        assert [r["Document Number"] for _, r in tab.rows] == ["Ä"]
+    with (
+        pytest.raises(ImportRefused) as refused,
+        open_tabular(path, "csv", known_headers=KNOWN, encoding="no-such-codec"),
+    ):
+        pass
+    assert refused.value.code == "not_tabular"
+
+
+def test_sample_rows_do_not_consume_rows(tmp_path: Path) -> None:
+    path = tmp_path / "p.csv"
+    path.write_text("Document Number,Amount\n" + "".join(f"{i},{i}\n" for i in range(10)))
+    with open_tabular(path, "csv", known_headers=KNOWN) as tab:
+        sample = tab.sample_rows(5)
+        assert len(sample) == 5
+        assert [n for n, _ in tab.rows] == list(range(2, 12))
+
+
+def test_xlsx_with_wrong_dimension_still_reads_all_rows(tmp_path: Path) -> None:
+    rows: list[list[object]] = [["Document Number", "Amount"]]
+    rows += [[f"D{i}", i] for i in range(50)]
+    path = write_xlsx(tmp_path / "dim.xlsx", rows)
+    # SAP writers often declare <dimension ref="A1"/>; rewrite the sheet part that way.
+    with zipfile.ZipFile(path) as src:
+        sheet = re.sub(
+            rb'<dimension ref="[^"]*"\s*/>',
+            b'<dimension ref="A1"/>',
+            src.read("xl/worksheets/sheet1.xml"),
+        )
+    rewritten = rewrite_zip(path, tmp_path / "dim2.xlsx", {"xl/worksheets/sheet1.xml": sheet}, {})
+    with open_tabular(rewritten, "xlsx", known_headers=KNOWN) as tab:
+        assert tab.headers == ["Document Number", "Amount"]
+        assert sum(1 for _ in tab.rows) == 50
+
+
+def test_xlsx_external_links_and_macros_are_not_followed(tmp_path: Path) -> None:
+    path = write_xlsx(tmp_path / "x.xlsx", [["Document Number", "Amount"], ["D1", 5]])
+    link = (
+        b'<externalLink xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        b'<externalBook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/'
+        b'relationships" r:id="rId1"/></externalLink>'
+    )
+    tampered = rewrite_zip(
+        path,
+        tmp_path / "x2.xlsx",
+        {},
+        {"xl/externalLinks/externalLink1.xml": link, "xl/vbaProject.bin": b"not executed"},
+    )
+    with open_tabular(tampered, "xlsx", known_headers=KNOWN) as tab:
+        assert [r["Amount"] for _, r in tab.rows] == [Decimal("5")]
+
+
+def test_xlsx_xml_entity_bomb_is_refused_not_expanded(tmp_path: Path) -> None:
+    path = write_xlsx(tmp_path / "b.xlsx", [["Document Number", "Amount"], ["D1", 5]])
+    doctype = (
+        b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaaaaaaaa">'
+        b'<!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">]>'
+    )
+    with zipfile.ZipFile(path) as src:
+        sheet = src.read("xl/worksheets/sheet1.xml")
+    sheet = re.sub(rb"^<\?xml[^>]*\?>", b"", sheet)
+    bomb = rewrite_zip(
+        path, tmp_path / "bomb.xlsx", {"xl/worksheets/sheet1.xml": doctype + sheet}, {}
+    )
+    with pytest.raises(ImportRefused) as refused:
+        with open_tabular(bomb, "xlsx", known_headers=KNOWN) as tab:
+            list(tab.rows)
+    assert refused.value.code == "not_tabular"
+
+
+def test_corrupt_xlsx_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "bad.xlsx"
+    path.write_bytes(b"PK\x03\x04 this is not a zip")
+    with pytest.raises(ImportRefused) as refused, open_tabular(path, "xlsx", known_headers=KNOWN):
+        pass
+    assert refused.value.code == "not_tabular"
+
+
+def test_xlsx_zip_bomb_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tabular, "MAX_XLSX_UNCOMPRESSED", 10_000)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/workbook.xml", b"a" * 1_000_000)
+    path = tmp_path / "zb.xlsx"
+    path.write_bytes(buffer.getvalue())
+    with pytest.raises(ImportRefused) as refused, open_tabular(path, "xlsx", known_headers=KNOWN):
+        pass
+    assert refused.value.code == "not_tabular"
+
+
+@pytest.mark.slow
+def test_xlsx_read_only_streaming_memory(tmp_path: Path) -> None:
+    rows = 200_000
+    path = tmp_path / "big.xlsx"
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet()
+    ws.append(["Document Number", "WBS Element", "Amount", "Posting Date"])
+    for i in range(rows):
+        ws.append([f"D{i}", f"P{i % 50}", i * 0.5, datetime(2027, 2, 3)])
+    wb.save(path)
+
+    tracemalloc.start()
+    try:
+        count = 0
+        with open_tabular(path, "xlsx", known_headers=KNOWN) as tab:
+            for _ in tab.rows:
+                count += 1
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert count == rows
+    assert peak < 60 * 1024 * 1024
