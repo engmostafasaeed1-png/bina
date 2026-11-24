@@ -54,7 +54,7 @@ def decode(text: str, trusted: Mapping[str, Ed25519PublicKey]) -> tuple[str, byt
     """Return `(key_id, payload_bytes)` after checking the signature against a trusted key."""
     if len(text.encode("utf-8", errors="replace")) > MAX_BYTES:
         raise LicenceFileError("not_a_licence")
-    lines = text.splitlines()
+    lines = text.removeprefix("﻿").rstrip().splitlines()
     if len(lines) != 4 or lines[0] != _HEADER:
         raise LicenceFileError("not_a_licence")
     fields: list[str] = []

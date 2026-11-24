@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from pathlib import Path
 from typing import get_args
 
 import pytest
@@ -34,7 +35,7 @@ def test_catalogue_import_does_not_pull_in_app_config() -> None:
         "app.licensing.payload, app.licensing.keys; "
         "assert 'app.config' not in sys.modules and 'app.db' not in sys.modules"
     )
-    subprocess.run([sys.executable, "-c", code], check=True)
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=Path(__file__).parents[2])
 
 
 def test_edition_setting_required(monkeypatch: pytest.MonkeyPatch) -> None:

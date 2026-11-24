@@ -70,3 +70,7 @@ def test_licence_id_length_and_garbage_json() -> None:
     assert _code(b"not json") == "invalid_payload"
     assert _code(b"\xff\xfe") == "invalid_payload"
     assert _code(json.dumps([payload_dict()]).encode()) == "invalid_payload"
+
+
+def test_deeply_nested_json_is_invalid_payload() -> None:
+    assert _code(b"[" * 100_000) == "invalid_payload"

@@ -50,7 +50,7 @@ def parse_payload(raw: bytes) -> tuple[LicencePayload, list[str]]:
     """Validate payload bytes; unknown module keys are dropped with a warning each."""
     try:
         payload = LicencePayload.model_validate(json.loads(raw))
-    except (ValueError, ValidationError) as exc:  # JSONDecodeError and UnicodeError are ValueErrors
+    except (ValueError, ValidationError, RecursionError) as exc:  # JSON/Unicode are ValueErrors
         raise LicenceFileError("invalid_payload") from exc
     known = set(MODULES)
     warnings = [f"Unknown module '{m}' ignored" for m in payload.modules if m not in known]

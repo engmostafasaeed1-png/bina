@@ -69,8 +69,11 @@ jobs:
           assert u.find_spec('app.licensing.dev_keys') is None"
       - name: No private key in the image
         run: |
-          out="$(docker run --rm bina-backend:release grep -rl "PRIVATE KEY" /app || true)"
-          test -z "$out" || { echo "$out"; exit 1; }
+          rc=0
+          docker run --rm bina-backend:release grep -rl "PRIVATE KEY" /app || rc=$?
+          test "$rc" -eq 1   # grep: 1 = no match; 2 or 125+ = an error that must not pass
+      - name: No dev key or dev build flag in any layer
+        run: bash backend/scripts/check-release-image.sh bina-backend:release
 
   # Scripted backend: checks the harness (cases, PDFs, requests, scoring), not model accuracy.
   # The accuracy run is the manual evals-live workflow.

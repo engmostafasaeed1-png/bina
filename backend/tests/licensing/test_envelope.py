@@ -1,15 +1,12 @@
 import base64
 import importlib
 import sys
-from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.licensing import _build, envelope, keys
 from app.licensing.envelope import LicenceFileError
-
-BACKEND = Path(__file__).parents[2]
 
 
 def test_round_trip_with_dev_key(dev_private_key: Ed25519PrivateKey) -> None:
@@ -101,21 +98,7 @@ def test_garbage_and_oversize_are_not_a_licence(dev_private_key: Ed25519PrivateK
         assert exc.value.code == "not_a_licence", text[:40]
 
 
-def test_dockerignore_excludes_dev_keys_and_tests() -> None:
-    lines = {
-        line.strip()
-        for line in (BACKEND / ".dockerignore").read_text().splitlines()
-        if line.strip()
-    }
+def test_bom_and_trailing_blank_lines_are_tolerated(dev_private_key: Ed25519PrivateKey) -> None:
+    text = envelope.encode(b"{}", "dev-1", dev_private_key)
 
-    assert {"tests/", "tools/", "**/*.pem"} <= lines
-
-
-def test_dockerfile_release_stage_removes_dev_keys() -> None:
-    dockerfile = (BACKEND / "Dockerfile").read_text()
-
-    assert "ARG BINA_BUILD=release" in dockerfile
-    assert "rm -f app/licensing/dev_keys.py" in dockerfile
-    assert '= "release"' in dockerfile
-    assert "app/licensing/_build.py" in dockerfile
-    assert "grep -rIl" in dockerfile and "PRIVATE KEY" in dockerfile
+    assert envelope.decode("\ufeff" + text + "\n\n", keys.trusted_keys())[1] == b"{}"

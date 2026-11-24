@@ -75,7 +75,7 @@ Locally, a backend or frontend already running on those ports is reused (in CI t
 
 ## Runtime requirements
 
-- `BINA_AI_BACKEND` has no default: set `fake` or `claude`. With `claude` the backend refuses to start unless `BINA_ANTHROPIC_API_KEY` is set. `BINA_S3_ACCESS_KEY` and `BINA_S3_SECRET_KEY` are required too.
+- `BINA_AI_BACKEND` has no default: set `fake` or `claude`. With `claude` the backend refuses to start unless `BINA_ANTHROPIC_API_KEY` is set. `BINA_EDITION` (`saas` or `on_premise`) has no default either. `BINA_S3_ACCESS_KEY` and `BINA_S3_SECRET_KEY` are required too.
 - The backend refuses to start if `BINA_DATABASE_URL` connects as a role that is a superuser or has `BYPASSRLS` (tenant isolation relies on row-level security). Use `bina_app`.
 - A question is answered in one request that sends nothing until the model has finished, which can take minutes. The Next.js `/api` proxy waits up to 10 minutes (`experimental.proxyTimeout` in `frontend/next.config.ts`; Next's default is 30 seconds). Any load balancer, ingress or reverse proxy in front of the frontend or backend must allow at least the same idle/read timeout, or long answers fail in the browser while the backend still records them.
 
