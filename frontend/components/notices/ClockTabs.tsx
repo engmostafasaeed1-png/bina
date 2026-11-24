@@ -5,7 +5,7 @@ import { useId, useState } from "react";
 
 import { CitationList } from "@/components/documents/CitationList";
 import { Link } from "@/i18n/navigation";
-import { formatDualTimestamp } from "@/lib/hijri";
+import { formatDualDateTimeInZone } from "@/lib/hijri";
 import type { ClockDetail, DutyView, EventView, HistoryView, StepView } from "@/lib/notices-api";
 
 import { UrgencyBadge, useDaysLeftText } from "./DeadlineList";
@@ -39,7 +39,9 @@ export function ClockTabs({ clock, duty, event, ownerNames, draftPanel }: Props)
     // Arrow keys follow the reading direction: in Arabic, ArrowLeft is "next".
     const rtl = getComputedStyle(e.currentTarget).direction === "rtl";
     const i = CLOCK_TABS.indexOf(tab) + (rtl ? -step : step);
-    setTab(CLOCK_TABS[(i + CLOCK_TABS.length) % CLOCK_TABS.length]);
+    const next = CLOCK_TABS[(i + CLOCK_TABS.length) % CLOCK_TABS.length];
+    setTab(next);
+    document.getElementById(`${baseId}-tab-${next}`)?.focus(); // focus follows the selection
   }
 
   return (
@@ -57,7 +59,7 @@ export function ClockTabs({ clock, duty, event, ownerNames, draftPanel }: Props)
             role="tab"
             id={`${baseId}-tab-${name}`}
             aria-selected={tab === name}
-            aria-controls={`${baseId}-panel-${name}`}
+            aria-controls={tab === name ? `${baseId}-panel-${name}` : undefined}
             tabIndex={tab === name ? 0 : -1}
             onClick={() => setTab(name)}
             className={`-mb-px border-b-[3px] px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-steel ${
@@ -242,16 +244,12 @@ function EvidencePanel({ clock, duty, event }: PanelProps) {
   );
 }
 
-function useTimestamp(): (timestamp: string) => string {
+/** Day (both calendars) and time of a timestamp in the tenant's time zone `timeZone`. */
+export function useZonedTimestamp(timeZone: string): (timestamp: string) => string {
   const locale = useLocale() === "ar" ? "ar" : "en";
   return (timestamp) => {
-    const d = new Date(timestamp);
-    const time = d.toLocaleTimeString(locale === "ar" ? "ar-SA-u-nu-latn" : "en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
     try {
-      return `${formatDualTimestamp(timestamp, locale)} ${time}`;
+      return formatDualDateTimeInZone(timestamp, locale, timeZone);
     } catch {
       return timestamp;
     }
@@ -270,10 +268,13 @@ export function HistoryPanel({
   ownerNames: Record<string, string>;
 }) {
   const t = useTranslations("clock.history");
-  const when = useTimestamp();
+  const when = useZonedTimestamp(clock.timezone);
   const generations = new Set(clock.steps.map((s) => s.generation)).size;
   return (
     <div className="space-y-6" data-testid="history">
+      <p data-testid="time-zone" className="text-xs text-muted">
+        {t("timesIn", { zone: clock.timezone })}
+      </p>
       <section className="space-y-2">
         <h3 className="font-medium">{t("steps")}</h3>
         {clock.steps.length === 0 ? (
@@ -370,6 +371,7 @@ const KNOWN_ACTIONS = [
   "follow_on_proposed",
   "withdrawn",
   "reopened",
+  "signed_copy_uploaded",
 ];
 
 function AuditRow({
@@ -388,6 +390,10 @@ function AuditRow({
   const reason = text("reason");
   const oldDue = text("old_due_date");
   const newDue = text("due_date");
+  const oldStart = text("old_start_date");
+  const newStart = text("start_date");
+  const sentOn = text("sent_on");
+  const cancelled = typeof data.cancelled_steps === "number" ? data.cancelled_steps : 0;
   const action = row.action.startsWith("clock.") ? row.action.slice(6) : null;
   const outcome = ["ok", "failed", "refused"].includes(row.outcome)
     ? t(`outcomes.${row.outcome}`)
@@ -404,11 +410,20 @@ function AuditRow({
           {t("by")}: <bdi>{ownerNames[row.actor_id] ?? row.actor_id}</bdi>
         </span>
       </p>
+      {oldStart && newStart && (
+        <p className="text-xs tabular-nums">
+          {t("startChange", { old: dual(oldStart) ?? oldStart, new: dual(newStart) ?? newStart })}
+        </p>
+      )}
       {oldDue && newDue && (
         <p className="text-xs tabular-nums">
           {t("dueChange", { old: dual(oldDue) ?? oldDue, new: dual(newDue) ?? newDue })}
         </p>
       )}
+      {sentOn && (
+        <p className="text-xs tabular-nums">{t("sentOn", { date: dual(sentOn) ?? sentOn })}</p>
+      )}
+      {cancelled > 0 && <p className="text-xs">{t("cancelledSteps", { count: cancelled })}</p>}
       {reason && (
         <p className="text-xs">
           {t("reason")}: <bdi>{reason}</bdi>

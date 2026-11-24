@@ -12,8 +12,8 @@ import { MarkSentDialog } from "./MarkSentDialog";
 
 type Props = {
   clock: ClockDetail;
-  /** The clock's project (for filing the signed copy); null while it loads. */
-  projectId: string | null;
+  /** The clock's contract has loaded; mark sent waits for it (and stays off if it failed). */
+  contractReady: boolean;
   /** The clock changed: reload it (its history too). */
   onChanged: () => void;
   onSent: (result: SentView) => void;
@@ -26,7 +26,7 @@ type Mode = "idle" | "sent" | "withdraw" | "edit";
  * running → mark sent, edit start date, withdraw; proposed → confirm, edit start, decline;
  * withdrawn → reopen.
  */
-export function ClockActions({ clock, projectId, onChanged, onSent }: Props) {
+export function ClockActions({ clock, contractReady, onChanged, onSent }: Props) {
   const t = useTranslations("clock.actions");
   const locale = useLocale();
   const toNotice = useClockError();
@@ -55,11 +55,10 @@ export function ClockActions({ clock, projectId, onChanged, onSent }: Props) {
     }
   }
 
-  if (mode === "sent" && projectId) {
+  if (mode === "sent" && contractReady) {
     return (
       <MarkSentDialog
         clock={clock}
-        projectId={projectId}
         onCancel={() => setMode("idle")}
         onSent={(result) => {
           setMode("idle");
@@ -109,7 +108,7 @@ export function ClockActions({ clock, projectId, onChanged, onSent }: Props) {
           <button
             type="button"
             className={primary}
-            disabled={!projectId}
+            disabled={!contractReady}
             onClick={() => open("sent")}
           >
             {t("markSent")}

@@ -4,13 +4,7 @@ import { useTranslations } from "next-intl";
 import { useId, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
-import {
-  fileSignedCopy,
-  noticesApi,
-  useClockError,
-  type ClockDetail,
-  type SentView,
-} from "@/lib/notices-api";
+import { noticesApi, useClockError, type ClockDetail, type SentView } from "@/lib/notices-api";
 
 import { Alert, field, primary, secondary, useDualDate } from "./EventReview";
 
@@ -22,18 +16,16 @@ export function localToday(now: Date = new Date()): string {
 
 type Props = {
   clock: ClockDetail;
-  /** The clock's project: the signed copy is filed with its letters. */
-  projectId: string;
   onSent: (result: SentView) => void;
   onCancel: () => void;
 };
 
 /**
  * Record that the notice went out (outside Bina): the date it was sent, which can't be in the
- * future, and the signed copy, both required. The signed copy is uploaded first, then the
- * clock is marked sent with its document id.
+ * future, and the signed copy, both required. The signed copy is uploaded first (as a document
+ * of the clock's project, not as a letter), then the clock is marked sent with its document id.
  */
-export function MarkSentDialog({ clock, projectId, onSent, onCancel }: Props) {
+export function MarkSentDialog({ clock, onSent, onCancel }: Props) {
   const t = useTranslations("clock.markSent");
   const ta = useTranslations("clock.actions");
   const toNotice = useClockError();
@@ -59,7 +51,7 @@ export function MarkSentDialog({ clock, projectId, onSent, onCancel }: Props) {
       if (!documentId) {
         setBusy("uploading");
         const title = t("signedCopyTitle", { clause: clock.clause_ref });
-        documentId = await fileSignedCopy(projectId, clock.contract_id, file, title);
+        documentId = await noticesApi.uploadSignedCopy(clock.id, file, title);
         setUploaded({ file, id: documentId });
       }
       setBusy("saving");
@@ -94,7 +86,7 @@ export function MarkSentDialog({ clock, projectId, onSent, onCancel }: Props) {
           max={today}
           value={sentOn}
           onChange={(e) => setSentOn(e.target.value)}
-          aria-invalid={sentOn === "" || future}
+          aria-invalid={future}
           className={`${field} w-44 tabular-nums`}
         />
         {sentOn === "" ? (
@@ -116,7 +108,6 @@ export function MarkSentDialog({ clock, projectId, onSent, onCancel }: Props) {
           type="file"
           accept="application/pdf,.pdf"
           aria-required="true"
-          aria-invalid={file === null}
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           className="text-sm"
         />

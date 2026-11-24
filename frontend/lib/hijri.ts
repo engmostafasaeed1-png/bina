@@ -142,3 +142,31 @@ export function formatDualTimestamp(timestamp: string, locale: DualLocale): stri
   const pad = (n: number) => String(n).padStart(2, "0");
   return formatDual(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, locale);
 }
+
+/**
+ * A timestamp's day (both calendars) and time ("HH:MM", 24-hour, Latin digits) in `timeZone`,
+ * an IANA zone such as the tenant's "Asia/Riyadh".
+ */
+export function formatDualDateTimeInZone(
+  timestamp: string,
+  locale: DualLocale,
+  timeZone: string,
+): string {
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime())) throw new RangeError(`Not a timestamp: ${timestamp}`);
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(d)
+      .map((p) => [p.type, p.value]),
+  );
+  const day = formatDual(`${parts.year}-${parts.month}-${parts.day}`, locale);
+  return `${day} ${parts.hour}:${parts.minute}`;
+}

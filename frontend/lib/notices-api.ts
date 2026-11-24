@@ -292,6 +292,8 @@ export type ClockDetail = DeadlineView & {
   created_at: string;
   steps: StepView[];
   history: HistoryView[];
+  /** The tenant's IANA time zone: reminder steps go out at 08:00 in it. */
+  timezone: string;
 };
 
 export type SentView = { clock: ClockDetail; follow_ons: ClockDetail[] };
@@ -426,6 +428,22 @@ export const noticesApi = {
       `/clocks/${id(clockId)}/start`,
       json("PATCH", { start_date: startDate, reason }),
     );
+  },
+  /**
+   * Uploads the signed copy of a running clock's notice and returns its document id. The PDF
+   * becomes a document of the clock's project, so mark-sent accepts it; it is not filed as a
+   * letter and is never read. A file already in the same project is reused by the API; one
+   * from elsewhere is refused (409 duplicate_elsewhere).
+   */
+  async uploadSignedCopy(clockId: string, file: File, title: string): Promise<string> {
+    const form = new FormData();
+    form.set("file", file);
+    form.set("title", title);
+    const uploaded: { document_id: string } = await request(`/clocks/${id(clockId)}/signed-copy`, {
+      method: "POST",
+      body: form,
+    });
+    return uploaded.document_id;
   },
   markClockSent(clockId: string, sentOn: string, signedCopyDocumentId: string): Promise<SentView> {
     return request(
@@ -652,6 +670,8 @@ export const CLOCK_ERROR_CODES = [
   "sent_in_future",
   "invalid_document",
   "not_found",
+  "clock_not_running",
+  "duplicate_elsewhere",
 ] as const;
 /** Draft action codes with their own sentence under `draft.errors`. */
 export const DRAFT_ERROR_CODES = [
@@ -663,7 +683,13 @@ export const DRAFT_ERROR_CODES = [
   "invalid_body",
   "not_found",
 ] as const;
-/** Why drafting failed, with its own sentence under `draft.failed` (no_source has its own). */
+/**
+ * Every code a failed draft can carry, with its own sentence under `draft.failed` (no_source has
+ * its own): drafting.py (no_source, invalid_output, document_unreadable, storage_unavailable,
+ * timeout, ai_unavailable, refused), the AI gateway (ai_unavailable, document_too_large,
+ * answer_cut_off) and worker/ai_jobs.py (interrupted, internal_error). Any other code gets the
+ * generic sentence.
+ */
 export const DRAFT_FAILURE_CODES = [
   "no_source",
   "invalid_output",
@@ -675,6 +701,7 @@ export const DRAFT_FAILURE_CODES = [
   "refused",
   "timeout",
   "interrupted",
+  "internal_error",
 ] as const;
 
 function useCodedError(
@@ -702,27 +729,6 @@ export function useClockError(): (error: unknown) => ErrorNotice {
 /** Like useEventError, with the draft action codes localised first. */
 export function useDraftError(): (error: unknown) => ErrorNotice {
   return useCodedError("draft.errors", DRAFT_ERROR_CODES);
-}
-
-/**
- * Files a signed copy with the project's letters and returns its document id: mark-sent only
- * accepts a document of the clock's project (a letter or a contract document), and a plain
- * document upload belongs to no project. A file already uploaded gives its existing id.
- */
-export async function fileSignedCopy(
-  projectId: string,
-  contractId: string,
-  file: File,
-  title: string,
-): Promise<string> {
-  try {
-    return (await noticesApi.uploadLetter(projectId, file, title, contractId)).document_id;
-  } catch (err) {
-    if (err instanceof ApiError && err.code === "duplicate" && err.existingId) {
-      return err.existingId; // the backend checks that it belongs to the project
-    }
-    throw err;
-  }
 }
 
 /** Why a letter's reading failed, with its own sentence under `letters.failed`. */

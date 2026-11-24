@@ -46,6 +46,7 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
   const [clock, setClock] = useState<ClockDetail | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [contract, setContract] = useState<ContractView | null>(null);
+  const [contractError, setContractError] = useState<ErrorNotice | null>(null);
   const [duty, setDuty] = useState<DutyView | null | undefined>(undefined);
   const [event, setEvent] = useState<EventView | null | undefined>(undefined);
   const [sent, setSent] = useState<SentView | null>(null);
@@ -77,9 +78,10 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
       .then((c) => {
         if (cancelled) return;
         setContract(c);
+        setContractError(null);
         rememberProject(c.project_id);
       })
-      .catch(() => {});
+      .catch((err: unknown) => !cancelled && setContractError(toNotice(err)));
     noticesApi
       .getRegister(contractId)
       .then((view) => {
@@ -99,7 +101,7 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
     return () => {
       cancelled = true;
     };
-  }, [contractId, dutyId, eventId]);
+  }, [contractId, dutyId, eventId, toNotice]);
 
   const onSent = (result: SentView) => {
     setSent(result);
@@ -136,10 +138,11 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
             </p>
           </header>
 
+          {contractError && <Alert notice={contractError} />}
           {decide ? (
             <ClockActions
               clock={clock}
-              projectId={contract?.project_id ?? null}
+              contractReady={contract !== null}
               onChanged={() => void load()}
               onSent={onSent}
             />

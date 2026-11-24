@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
@@ -24,6 +24,9 @@ export default function DeadlinesPage() {
   const ownerNames = useOwnerNames();
   const [deadlines, setDeadlines] = useState<DeadlineView[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
+  const locale = useLocale();
+  // Said here, not on the card: the reload moves a confirmed card out of its group.
+  const [note, setNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -48,6 +51,11 @@ export default function DeadlinesPage() {
         <p className="text-sm text-muted">{t("intro")}</p>
       </header>
       {error && <Alert notice={error} />}
+      {note && (
+        <p role="status" data-testid="confirmed-note" className="text-sm font-medium text-done">
+          {note}
+        </p>
+      )}
       {!error && deadlines === null && <p className="text-muted">{t("loading")}</p>}
       {deadlines && (
         <>
@@ -55,7 +63,12 @@ export default function DeadlinesPage() {
             clocks={proposed}
             canDecide={decide}
             ownerNames={ownerNames}
-            onConfirmed={() => void load()}
+            onConfirmed={(clock) => {
+              setNote(
+                t("confirmed", { date: locale === "ar" ? clock.due_dual_ar : clock.due_dual_en }),
+              );
+              void load();
+            }}
           />
           <section aria-labelledby="running-deadlines" className="space-y-3">
             <h2 id="running-deadlines" className="font-display text-lg font-medium">

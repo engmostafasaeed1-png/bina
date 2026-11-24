@@ -14,7 +14,7 @@ const ITEMS: readonly {
   enabled: boolean;
   also?: readonly string[];
 }[] = [
-  { key: "overview", href: "/", enabled: false },
+  { key: "overview", href: "/overview", enabled: false },
   { key: "tenders", href: "/tenders", enabled: false },
   {
     key: "contracts",

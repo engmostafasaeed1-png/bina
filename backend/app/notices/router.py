@@ -636,6 +636,49 @@ async def upload_letter(
     return view
 
 
+class SignedCopyView(BaseModel):
+    document_id: uuid.UUID
+
+
+SIGNED_COPY_TITLE = "Signed notice"
+
+
+@upload_router.post(
+    "/clocks/{clock_id}/signed-copy", status_code=201, response_model=SignedCopyView
+)
+async def upload_signed_copy(
+    clock_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+    store: Annotated[ObjectStore, Depends(get_object_store)],
+    file: Annotated[UploadFile, File()],
+    title: Annotated[str | None, Form(max_length=200)] = None,
+) -> SignedCopyView | JSONResponse:
+    """Upload the signed copy of a running clock's notice, before marking it sent.
+
+    A separate path from letter upload: the PDF becomes a document of the clock's project, is
+    never filed as a letter and starts no reading job.
+    """
+    data = await file.read(MAX_BYTES + 1)  # one byte past the limit is enough to reject
+    name = (title or "").strip() or (file.filename or "").strip()[:200] or SIGNED_COPY_TITLE
+    stored_key: str | None = None
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            document_id, stored_key = await clocks.file_signed_copy(
+                session, store, user, clock_id, name, data
+            )
+    except clocks.ClockError as exc:
+        return _clock_error(exc)
+    except IntakeError as exc:
+        return JSONResponse(
+            status_code=_INTAKE_STATUS[exc.code], content={"detail": exc.message, "code": exc.code}
+        )
+    except BaseException:
+        if stored_key is not None:  # the commit failed after the copy was stored
+            await discard_object(store, stored_key)
+        raise
+    return SignedCopyView(document_id=document_id)
+
+
 @router.get("/letters/{letter_id}")
 async def get_letter(
     letter_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
@@ -958,6 +1001,7 @@ class ClockView(DeadlineView):
     created_at: datetime
     steps: list[StepView]
     history: list[HistoryView]
+    timezone: str  # the tenant's IANA zone: reminder steps go out at 08:00 in it
 
 
 class SentView(BaseModel):
@@ -1006,6 +1050,7 @@ async def _clock_view(
             **_deadline_data(clock, duty, clocks.today(tz)),
             "steps": [StepView.model_validate(s, from_attributes=True) for s in steps],
             "history": [HistoryView.model_validate(r, from_attributes=True) for r in rows],
+            "timezone": tz.key,
         }
     )
 

@@ -25,9 +25,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import record_event
 from app.auth import CurrentUser
 from app.directory import Directory, DirectoryUnavailableError
+from app.documents.intake import IntakeError, discard_object, ingest_pdf
+from app.documents.storage import ObjectStore
 from app.notices.calendar import DueDate, Period, WorkCalendar, compute_due, format_dual
 from app.notices.letters import confirmed_duties, normalise_ref
-from app.notices.models import Clock, NoticeDuty, PossibleEvent, ReminderStep
+from app.notices.models import Clock, NoticeDuty, PossibleEvent, ReminderStep, SignedCopy
 from app.projects.models import Contract, ContractDocument, Letter
 from app.tenants.settings import get_work_settings
 
@@ -402,7 +404,8 @@ async def edit_start(
 async def _in_project(
     session: AsyncSession, document_id: uuid.UUID, contract_id: uuid.UUID
 ) -> bool:
-    """Whether the document is a letter or contract document of the contract's project."""
+    """Whether the document is a letter, a contract document or a signed copy (of any clock)
+    of the contract's project."""
     project_id = (
         await session.execute(select(Contract.project_id).where(Contract.id == contract_id))
     ).scalar_one()
@@ -418,10 +421,97 @@ async def _in_project(
         )
         .where(ContractDocument.document_id == document_id, Contract.project_id == project_id)
     )
+    as_signed_copy = (
+        select(SignedCopy.document_id)
+        .join(Clock, (Clock.tenant_id == SignedCopy.tenant_id) & (Clock.id == SignedCopy.clock_id))
+        .join(
+            Contract,
+            (Contract.tenant_id == Clock.tenant_id) & (Contract.id == Clock.contract_id),
+        )
+        .where(SignedCopy.document_id == document_id, Contract.project_id == project_id)
+    )
     found = (
-        await session.execute(select(as_letter.exists() | as_contract_document.exists()))
+        await session.execute(
+            select(as_letter.exists() | as_contract_document.exists() | as_signed_copy.exists())
+        )
     ).scalar_one()
     return bool(found)
+
+
+SIGNED_COPY_KIND = "correspondence"
+
+
+async def file_signed_copy(
+    session: AsyncSession,
+    store: ObjectStore,
+    user: CurrentUser,
+    clock_id: uuid.UUID,
+    title: str,
+    data: bytes,
+) -> tuple[uuid.UUID, str | None]:
+    """Store the signed copy of a running clock's notice.
+
+    Returns its document id and the storage key written (None when an existing document is
+    reused), so the caller can remove the object if its transaction then fails.
+
+    The PDF goes through Plan 01 intake (size, header, duplicate and parse checks) and is
+    linked to the clock, which places it in the clock's project. It is not filed as a letter,
+    so no reading job starts. A file already uploaded is reused only when it belongs to the
+    same project. Runs in the caller's tenant transaction; the upload is audited on the clock.
+    """
+    clock = await _locked_clock(session, clock_id)
+    if clock.status != "running":
+        raise ClockError(409, "clock_not_running", "Only a running clock can get a signed copy.")
+    reused, stored_key = False, None
+    try:
+        document = await ingest_pdf(session, store, user, title, SIGNED_COPY_KIND, data)
+        document_id, stored_key = document.id, document.storage_key
+    except IntakeError as exc:
+        if exc.code != "duplicate" or exc.existing_id is None:
+            raise
+        if not await _in_project(session, exc.existing_id, clock.contract_id):
+            raise ClockError(
+                409, "duplicate_elsewhere", "This file is already uploaded outside this project."
+            ) from None
+        document_id, reused = exc.existing_id, True
+    try:
+        await _link_signed_copy(session, user, clock, document_id, reused)
+    except BaseException:
+        if stored_key is not None:
+            await discard_object(store, stored_key)  # the transaction rolls back
+        raise
+    return document_id, stored_key
+
+
+async def _link_signed_copy(
+    session: AsyncSession, user: CurrentUser, clock: Clock, document_id: uuid.UUID, reused: bool
+) -> None:
+    linked = (
+        await session.execute(
+            select(SignedCopy.id).where(
+                SignedCopy.clock_id == clock.id, SignedCopy.document_id == document_id
+            )
+        )
+    ).scalar_one_or_none()
+    if linked is None:
+        session.add(
+            SignedCopy(
+                id=uuid.uuid4(),
+                tenant_id=clock.tenant_id,
+                clock_id=clock.id,
+                document_id=document_id,
+                created_by=user.user_id,
+            )
+        )
+        await session.flush()
+    await record_event(
+        session,
+        user,
+        "clock.signed_copy_uploaded",
+        "clock",
+        str(clock.id),
+        data={"document_id": str(document_id), "reused": reused},
+    )
 
 
 async def mark_sent(

@@ -1,11 +1,10 @@
 "use client";
 
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { CitationList } from "@/components/documents/CitationList";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
-import { formatDualTimestamp } from "@/lib/hijri";
 import {
   DRAFT_FAILURE_CODES,
   DRAFTABLE,
@@ -16,6 +15,7 @@ import {
   type DraftView,
 } from "@/lib/notices-api";
 
+import { useZonedTimestamp } from "./ClockTabs";
 import { Alert, field, primary, secondary } from "./EventReview";
 
 /** Poll the drafts every 3 s while one is being drafted, for at most 15 minutes. */
@@ -159,7 +159,12 @@ function Drafts({ clock, governingLanguage }: Omit<Props, "canDecide">) {
       {drafts?.length === 0 && <p className="text-sm text-muted">{t("empty")}</p>}
       {drafts && drafts.length > 0 && (
         <div className="grid gap-4 md:grid-cols-[14rem_1fr]">
-          <VersionList drafts={drafts} current={current} onSelect={setSelected} />
+          <VersionList
+            drafts={drafts}
+            current={current}
+            timeZone={clock.timezone}
+            onSelect={setSelected}
+          />
           {current && (
             <DraftPanel
               key={current.id}
@@ -179,14 +184,16 @@ function Drafts({ clock, governingLanguage }: Omit<Props, "canDecide">) {
 function VersionList({
   drafts,
   current,
+  timeZone,
   onSelect,
 }: {
   drafts: DraftView[];
   current: DraftView | null;
+  timeZone: string;
   onSelect: (id: string) => void;
 }) {
   const t = useTranslations("draft");
-  const locale = useLocale() === "ar" ? "ar" : "en";
+  const when = useZonedTimestamp(timeZone);
   return (
     <nav aria-label={t("versions")}>
       <h3 className="mb-2 text-sm font-medium">{t("versions")}</h3>
@@ -205,9 +212,7 @@ function VersionList({
               <span className="block text-xs text-muted">
                 {t(`statuses.${d.status}`)} · {d.model === null ? t("byPerson") : t("byAi")}
               </span>
-              <span className="block text-xs text-muted tabular-nums">
-                {formatDualTimestamp(d.created_at, locale)}
-              </span>
+              <span className="block text-xs text-muted tabular-nums">{when(d.created_at)}</span>
             </button>
           </li>
         ))}

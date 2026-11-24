@@ -245,3 +245,28 @@ class LetterDraft(Base):
     error_code: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SignedCopy(Base):
+    """A document uploaded as the signed copy of a clock's notice (migration 0014).
+
+    The link places the document in the clock's project, so marking the clock sent accepts it;
+    the document is not filed as a letter and is never read by the model.
+    """
+
+    __tablename__ = "signed_copies"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "clock_id", "document_id"),
+        ForeignKeyConstraint(["tenant_id", "clock_id"], ["clocks.tenant_id", "clocks.id"]),
+        ForeignKeyConstraint(["tenant_id", "document_id"], ["documents.tenant_id", "documents.id"]),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    clock_id: Mapped[uuid.UUID]
+    document_id: Mapped[uuid.UUID]
+    created_by: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

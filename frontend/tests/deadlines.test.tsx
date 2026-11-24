@@ -99,6 +99,7 @@ const detail = (over: Partial<ClockDetail> = {}): ClockDetail => ({
   created_at: "2027-03-04T09:00:00Z",
   steps: [],
   history: [],
+  timezone: "Asia/Riyadh",
   ...over,
 });
 
@@ -363,6 +364,10 @@ describe("deadlines home", () => {
     await userEvent.click(within(group).getByRole("button", { name: en.deadlines.confirmSubmit }));
     expect(confirm).toHaveBeenCalledWith("f1", null);
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    // The card moves on reload; the confirmation is still said on the page.
+    expect(await screen.findByTestId("confirmed-note")).toHaveTextContent(
+      formatDual(follow.due_date, "en"),
+    );
   });
 
   it("confirming a follow-on with another owner sends that owner", async () => {
@@ -433,6 +438,22 @@ describe("clock detail", () => {
     expect(general).toHaveTextContent(formatDual("2027-03-03", "ar"));
   });
 
+  it("arrow keys move the selection and the focus between tabs", async () => {
+    signedInAs("viewer");
+    mockClockPage(detail());
+    renderClockPage();
+    const general = await screen.findByRole("tab", { name: en.clock.tabs.general });
+    general.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    const evidence = screen.getByRole("tab", { name: en.clock.tabs.evidence });
+    expect(evidence).toHaveAttribute("aria-selected", "true");
+    expect(evidence).toHaveFocus();
+    expect(evidence).toHaveAttribute("aria-controls", screen.getByRole("tabpanel").id);
+    expect(general).not.toHaveAttribute("aria-controls");
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(general).toHaveFocus();
+  });
+
   it("evidence tab shows the clause and the letter citations", async () => {
     signedInAs("viewer");
     mockClockPage(detail());
@@ -491,6 +512,9 @@ describe("clock detail", () => {
             action: "clock.start_edited",
             outcome: "ok",
             data: {
+              old_start_date: "2027-03-03",
+              start_date: "2027-03-05",
+              cancelled_steps: 3,
               old_due_date: "2027-03-30",
               due_date: "2027-04-01",
               reason: "The letter was received a day later",
@@ -534,7 +558,14 @@ describe("clock detail", () => {
     expect(audit).toHaveTextContent(
       `${formatDual("2027-03-30", "en")} → ${formatDual("2027-04-01", "en")}`,
     );
+    expect(audit).toHaveTextContent(
+      `${formatDual("2027-03-03", "en")} → ${formatDual("2027-03-05", "en")}`,
+    );
+    expect(audit).toHaveTextContent("3 unsent reminders cancelled");
     expect(audit).toHaveTextContent("clock.something_new");
+    // Times are the tenant's: 05:00 UTC is 08:00 in Riyadh, whatever the device's zone.
+    expect(within(history).getByTestId("time-zone")).toHaveTextContent("Asia/Riyadh");
+    expect(row("s1")).toHaveTextContent(`${formatDual("2027-03-16", "en")} 08:00`);
     await waitFor(() => expect(audit).toHaveTextContent("Ali Hassan"));
   });
 
@@ -577,12 +608,8 @@ describe("clock actions", () => {
 
   it("mark sent requires signed copy", async () => {
     await openMarkSent();
-    const upload = vi.spyOn(noticesApi, "uploadLetter").mockResolvedValue({
-      letter_id: "l9",
-      document_id: "doc-signed",
-      contract_id: "c1",
-      reading_status: "queued",
-    });
+    const upload = vi.spyOn(noticesApi, "uploadSignedCopy").mockResolvedValue("doc-signed");
+    const letters = vi.spyOn(noticesApi, "uploadLetter");
     const follow = detail({ id: "f1", status: "proposed", clause_ref: "20.2.4", title: "Claim" });
     const sent = detail({ status: "sent", sent_on: "2026-03-09" });
     const mark = vi
@@ -602,7 +629,9 @@ describe("clock actions", () => {
     await userEvent.click(submit);
 
     await waitFor(() => expect(mark).toHaveBeenCalledWith("k1", "2026-03-09", "doc-signed"));
-    expect(upload).toHaveBeenCalledWith("p1", file, "Signed notice, clause 20.2.1", "c1");
+    // Its own route: a project document, not a letter.
+    expect(upload).toHaveBeenCalledWith("k1", file, "Signed notice, clause 20.2.1");
+    expect(letters).not.toHaveBeenCalled();
     expect(await screen.findByText(/One follow-on clock was proposed/)).toBeVisible();
     expect(
       within(screen.getByTestId("needs-confirmation")).getByTestId("deadline-f1"),
@@ -621,12 +650,7 @@ describe("clock actions", () => {
     expect(submit).toBeDisabled();
 
     // The device's today may be ahead of tenant time: the API's 422 is localised.
-    vi.spyOn(noticesApi, "uploadLetter").mockResolvedValue({
-      letter_id: "l9",
-      document_id: "doc-signed",
-      contract_id: "c1",
-      reading_status: "queued",
-    });
+    vi.spyOn(noticesApi, "uploadSignedCopy").mockResolvedValue("doc-signed");
     const mark = vi
       .spyOn(noticesApi, "markClockSent")
       .mockRejectedValue(
@@ -640,25 +664,60 @@ describe("clock actions", () => {
     // A retry reuses the uploaded copy.
     await userEvent.click(submit);
     await waitFor(() => expect(mark).toHaveBeenCalledTimes(2));
-    expect(noticesApi.uploadLetter).toHaveBeenCalledTimes(1);
+    expect(noticesApi.uploadSignedCopy).toHaveBeenCalledTimes(1);
   });
 
-  it("a signed copy already uploaded is reused by its id; a 409 is localised", async () => {
+  it.each([
+    ["duplicate_elsewhere", 409],
+    ["clock_not_running", 409],
+    ["not_pdf", 422],
+  ] as const)(
+    "a refused signed copy (%s) is localised and not marked sent",
+    async (code, status) => {
+      await openMarkSent();
+      vi.spyOn(noticesApi, "uploadSignedCopy").mockRejectedValue(
+        new ApiError(status, "Server words.", code),
+      );
+      const mark = vi.spyOn(noticesApi, "markClockSent");
+      await userEvent.type(screen.getByLabelText(en.clock.markSent.sentOn), "2026-03-09");
+      await userEvent.upload(
+        screen.getByLabelText(en.clock.markSent.signedCopy),
+        new File(["%PDF"], "s.pdf", { type: "application/pdf" }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: en.clock.markSent.submit }));
+      const expected =
+        code === "not_pdf" ? en.documents.errors.codes.not_pdf : en.clock.errors[code];
+      expect(await screen.findByRole("alert")).toHaveTextContent(expected);
+      expect(screen.getByRole("alert")).not.toHaveTextContent("Server words.");
+      expect(mark).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a 409 when marking sent is localised", async () => {
     await openMarkSent();
-    vi.spyOn(noticesApi, "uploadLetter").mockRejectedValue(
-      new ApiError(409, "This document is already uploaded.", "duplicate", "doc-old"),
+    vi.spyOn(noticesApi, "uploadSignedCopy").mockResolvedValue("doc-signed");
+    vi.spyOn(noticesApi, "markClockSent").mockRejectedValue(
+      new ApiError(409, "Not possible.", "invalid_state"),
     );
-    const mark = vi
-      .spyOn(noticesApi, "markClockSent")
-      .mockRejectedValue(new ApiError(409, "Not possible.", "invalid_state"));
     await userEvent.type(screen.getByLabelText(en.clock.markSent.sentOn), "2026-03-09");
     await userEvent.upload(
       screen.getByLabelText(en.clock.markSent.signedCopy),
       new File(["%PDF"], "s.pdf", { type: "application/pdf" }),
     );
     await userEvent.click(screen.getByRole("button", { name: en.clock.markSent.submit }));
-    await waitFor(() => expect(mark).toHaveBeenCalledWith("k1", "2026-03-09", "doc-old"));
     expect(await screen.findByRole("alert")).toHaveTextContent(en.clock.errors.invalid_state);
+  });
+
+  it("a contract that can't be read is said, and mark sent stays disabled", async () => {
+    signedInAs("contracts_manager");
+    mockClockPage(detail());
+    vi.mocked(noticesApi.getContract).mockRejectedValue(
+      new ApiError(403, "You don't have permission to do this.", "forbidden"),
+    );
+    renderClockPage("ar");
+    expect(await screen.findByRole("alert")).toHaveTextContent(ar.documents.errors.codes.forbidden);
+    expect(screen.getByRole("button", { name: ar.clock.actions.markSent })).toBeDisabled();
+    expect(screen.getByTestId("general")).toBeVisible(); // the rest of the page is still there
   });
 
   it("withdraw needs a reason", async () => {
@@ -824,6 +883,7 @@ describe("letter draft", () => {
       draft({ id: "a", status: "failed", error_code: "no_source", body: null }),
       draft({ id: "b", version: 2, status: "failed", error_code: "timeout", body: null }),
       draft({ id: "c", version: 3, status: "failed", error_code: "mystery", body: null }),
+      draft({ id: "d", version: 4, status: "failed", error_code: "internal_error", body: null }),
     ]);
     renderClockPage();
     await openTab(en.clock.tabs.draft);
@@ -834,6 +894,8 @@ describe("letter draft", () => {
     await userEvent.click(within(versions).getByRole("button", { name: /Version 3/ }));
     expect(screen.getByRole("alert")).toHaveTextContent(en.draft.failed.generic);
     expect(screen.getByRole("alert")).not.toHaveTextContent("mystery");
+    await userEvent.click(within(versions).getByRole("button", { name: /Version 4/ }));
+    expect(screen.getByRole("alert")).toHaveTextContent(en.draft.failed.internal_error);
   });
 
   it("editing a ready draft saves a new version, and the versions are listed", async () => {
@@ -915,6 +977,12 @@ describe("strings and navigation", () => {
     const notices = buildNavItems((k) => k).find((i) => i.key === "notices");
     expect(notices).toMatchObject({ enabled: true, href: "/notices" });
     expect(COMING_SOON_SLUGS).not.toContain("notices");
+    // The disabled Overview item no longer points at the home screen.
+    expect(buildNavItems((k) => k).find((i) => i.key === "overview")).toMatchObject({
+      enabled: false,
+      href: "/overview",
+    });
+    expect(COMING_SOON_SLUGS).toContain("overview");
     expect(activeKeyForPath("/")).toBe("notices");
     expect(activeKeyForPath("/notices")).toBe("notices");
     expect(activeKeyForPath("/notices/k1")).toBe("notices");
