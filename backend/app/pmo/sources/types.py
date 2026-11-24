@@ -12,6 +12,7 @@ from typing import Literal
 CriticalRule = Literal["total_float", "longest_path"]
 ActivityStatus = Literal["not_started", "in_progress", "complete"]
 RelationshipType = Literal["FS", "SS", "FF", "SF"]
+PercentType = Literal["duration", "units", "physical"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +58,8 @@ class P6Activity:
     original_duration_hours: Decimal | None
     remaining_duration_hours: Decimal | None
     percent_complete: Decimal | None
+    # Which of P6's percent-complete types ``percent_complete`` follows (None: not stated).
+    percent_type: PercentType | None
     early_start: datetime | None
     early_finish: datetime | None
     late_start: datetime | None

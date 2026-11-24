@@ -2,7 +2,7 @@
 
 import dataclasses
 import tracemalloc
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
@@ -24,7 +24,9 @@ from app.pmo.sources.xer import iter_xer_rows, read_xer
 from evals.pmo.synth import (
     PlantedDelay,
     SynthUpdate,
+    chain_codes,
     p6_update_series,
+    workday_index,
     write_xer,
     write_xer_of_size,
 )
@@ -185,23 +187,87 @@ def test_series_moves_the_data_date_28_days_and_plants_delays() -> None:
     assert p6_update_series(n_updates=3) == p6_update_series(n_updates=3)  # seeded
 
 
-def test_a_delay_on_a_critical_activity_moves_the_finish_and_not_the_baseline() -> None:
-    plain = p6_update_series(n_updates=4)
-    critical = next(
-        c for c, s in plain[1].schedule.items() if s.critical and s.status == "not_started"
-    )
-    series = p6_update_series(
-        n_updates=4, delays=[PlantedDelay(update_index=2, activity_code=critical, days=10)]
-    )
+def test_a_delay_on_a_critical_activity_moves_the_finish_by_its_working_days() -> None:
+    plain = p6_update_series(n_updates=4, switch_update=None)
+    critical = chain_codes(40)[0][0]  # the first activity of the critical chain
+    assert plain[1].schedule[critical].critical
+    delays = [PlantedDelay(update_index=2, activity_code=critical, days=10)]
+    series = p6_update_series(n_updates=4, delays=delays, switch_update=None)
     assert series[1] == plain[1]  # nothing changes before the planted update
-    assert series[2].finish == plain[2].finish + timedelta(days=10)
-    assert series[3].finish == plain[3].finish + timedelta(days=10)
-    for before, after in zip(plain, series, strict=True):
-        for code, sched in after.schedule.items():
-            assert sched.target_start == before.schedule[code].target_start  # the baseline holds
-            assert sched.target_finish == before.schedule[code].target_finish
-    slipped = series[2].schedule[critical]
-    assert slipped.early_finish > slipped.target_finish
+    for k in (2, 3):
+        slip = workday_index(series[k].finish) - workday_index(plain[k].finish)
+        assert slip == 10
+    assert series[2].schedule[critical].early_finish > plain[2].schedule[critical].early_finish
+
+
+def test_history_is_fixed_and_the_plan_of_unstarted_work_follows_the_reschedule() -> None:
+    series = p6_update_series(n_updates=5)
+    first = series[0].schedule
+    assert all(s.target_start == s.early_start for s in first.values())  # update 1 is the baseline
+    for before, after in zip(series, series[1:], strict=False):
+        for code, new in after.schedule.items():
+            old = before.schedule[code]
+            if old.actual_start is not None:
+                assert new.actual_start == old.actual_start  # actuals are history
+            if old.actual_finish is not None:
+                assert new.actual_finish == old.actual_finish
+            if new.status == "not_started":
+                assert new.target_start == new.early_start  # planned dates follow the reschedule
+                assert after.data_date is not None and new.early_start >= after.data_date
+            else:
+                assert new.target_start == old.target_start  # started work keeps its last plan
+    moved = [
+        c
+        for c, s in series[-1].schedule.items()
+        if s.status == "not_started" and s.target_start != first[c].target_start
+    ]
+    assert moved  # the baseline (update 1) differs from the later plan
+    slipped = [
+        c
+        for c, s in series[-1].schedule.items()
+        if s.actual_start and s.actual_start > first[c].target_start
+    ]
+    assert slipped  # progress varies: some work started later than baseline
+
+
+def test_the_critical_path_switches_to_the_branch_when_it_is_delayed_past_its_float() -> None:
+    main, branch = chain_codes(40)
+    series = p6_update_series(n_updates=6, switch_update=3)
+    before, after = series[2].schedule, series[3].schedule
+    assert all(before[c].critical for c in main)
+    assert not any(before[c].critical for c in branch)
+    assert before[branch[1]].total_float_hours == Decimal("16")  # 2 working days of float
+    assert all(after[c].critical for c in branch)
+    assert not any(after[c].critical for c in main)
+    assert after[main[0]].total_float_hours == Decimal("24")  # 5 delay days - 2 float = 3 days
+    assert series[3].finish > series[2].finish
+    plain = p6_update_series(n_updates=6, switch_update=None)
+    assert not any(plain[3].schedule[c].critical for c in branch)
+    assert all(plain[3].schedule[c].critical for c in main)
+
+
+def test_the_budget_is_fixed_while_actual_plus_remaining_cost_grows_with_a_delay() -> None:
+    plain = p6_update_series(n_updates=4, switch_update=None)
+    branch = chain_codes(40)[0][1]
+    series = p6_update_series(
+        n_updates=4,
+        delays=[PlantedDelay(update_index=2, activity_code=branch, days=6)],
+        switch_update=None,
+    )
+    pick = {r.task_code: r for r in series[2].assignments}[branch]
+    base = {r.task_code: r for r in plain[2].assignments}[branch]
+    assert pick.target_cost == base.target_cost and pick.target_qty == base.target_qty
+    assert pick.actual_cost + pick.remaining_cost > base.actual_cost + base.remaining_cost
+
+
+def test_the_calendar_is_five_days_and_floats_are_working_days() -> None:
+    update = late_update()
+    for code, s in update.schedule.items():
+        for stamp in (s.early_start, s.early_finish, s.late_start, s.late_finish):
+            assert stamp.weekday() < 5, code
+        if s.total_float_hours is not None:
+            slip = workday_index(s.late_finish) - workday_index(s.early_finish)
+            assert Decimal(slip * 8) == s.total_float_hours or s.early_start == s.early_finish
 
 
 def test_planting_a_delay_on_an_already_complete_activity_is_refused() -> None:
@@ -230,7 +296,9 @@ def test_stored_float_dates_and_driving_flag_read_verbatim(tmp_path: Path) -> No
         assert act.actual_finish == sched.actual_finish
         assert act.remaining_duration_hours == sched.remaining_hours
         assert act.is_critical is sched.critical
-        assert act.target_start == sched.early_start
+        assert act.target_start == sched.target_start
+        assert act.target_finish == sched.target_finish
+        assert act.original_duration_hours == sched.original_hours
         assert act.early_start.tzinfo is None  # naive, as P6 wrote it (F21)
     statuses = {a.status for a in by_code.values()}
     assert statuses == {"not_started", "in_progress", "complete"}
@@ -428,7 +496,7 @@ def test_unparsable_date_skips_the_row_as_bad_date(tmp_path: Path) -> None:
     assert report["skipped_by_reason"] == {"bad_date": 3}
 
 
-def test_project_row_with_bad_date_is_skipped_and_counted(tmp_path: Path) -> None:
+def test_project_row_with_a_bad_date_leaves_no_valid_project(tmp_path: Path) -> None:
     path = simple(tmp_path, [task_row("1", "A")], project_row(scd_end_date="soon"))
     with pytest.raises(ImportRefused) as raised:
         read(path)
@@ -685,7 +753,7 @@ def test_explicit_encodings(tmp_path: Path) -> None:
     )
     items, report = read(arabic, encoding="cp1256")
     assert of_type(items, P6Activity)[0].name == ARABIC_WORD
-    assert report["warnings"] == ["decoded_cp1256"]
+    assert report["warnings"] == []  # chosen by the user, so it is not a guess
     with pytest.raises(ImportRefused):
         read(latin, encoding="latin-9")  # type: ignore[arg-type]
 
@@ -747,6 +815,7 @@ def test_iter_xer_rows_only_builds_the_tables_asked_for(tmp_path: Path) -> None:
     assert rows[0][2]["proj_short_name"] == "PRJ"
 
 
+@pytest.mark.slow
 def test_xer_streaming_memory_is_flat(tmp_path: Path) -> None:
     path = write_xer_of_size(tmp_path / "big.xer", 20 * 1024 * 1024)
     assert path.stat().st_size >= 20 * 1024 * 1024
@@ -763,3 +832,136 @@ def test_xer_streaming_memory_is_flat(tmp_path: Path) -> None:
     assert count > 10_000
     assert peak < 40 * 1024 * 1024
     assert report.to_json()["counts"]["skipped"] == 0
+
+
+def test_long_rows_of_tables_nobody_reads_are_skipped_not_refused(tmp_path: Path) -> None:
+    memo = "%R\t1\t" + "<p>note</p>" * 190_000 + "\t9"  # a 2 MB notebook row
+    assert len(memo) > 2_000_000
+    text = xer_text(
+        ("PROJECT", PROJECT_FIELDS, [project_row()]),
+        ("TASK", TASK_FIELDS, [task_row("1", "A"), task_row("2", "B")]),
+        ("TASKMEMO", ["memo_id", "memo"], []),
+    )
+    head, _, tail = text.rpartition("%E")
+    text = (
+        head
+        + memo
+        + "\r\n"
+        + "%T\tTASKPRED\r\n%F\t"
+        + "\t".join(["task_id", "pred_task_id", "proj_id", "pred_type"])
+    )
+    text += "\r\n%R\t2\t1\t1\tPR_FS\r\n%E\r\n"
+    items, report = read(write_text(tmp_path / "memo.xer", text))
+    assert [a.code for a in of_type(items, P6Activity)] == ["A", "B"]
+    assert len(of_type(items, P6Relationship)) == 1
+    assert report["counts"]["skipped"] == 0
+    # line numbers after the long row are still right
+    rows = list(iter_xer_rows(tmp_path / "memo.xer", "auto", frozenset({"TASKPRED"})))
+    assert rows[0][1] == 14
+
+
+def test_a_long_row_of_a_table_that_is_read_is_still_refused(tmp_path: Path) -> None:
+    row = task_row("1", "A", task_name="x" * 1_500_000)
+    with pytest.raises(ImportRefused) as raised:
+        read(simple(tmp_path, [row]))
+    assert raised.value.detail is not None
+    assert raised.value.detail["reason"] == "line_too_long"
+
+
+def test_codes_offered_include_a_project_row_that_was_skipped(tmp_path: Path) -> None:
+    path = write_text(
+        tmp_path / "c.xer",
+        xer_text(
+            (
+                "PROJECT",
+                PROJECT_FIELDS,
+                [
+                    project_row("1", "GOOD"),
+                    project_row("2", "BROKEN", scd_end_date="soon"),
+                    project_row("3", "ALSO"),
+                ],
+            ),
+            ("TASK", TASK_FIELDS, [task_row("1", "A")]),
+        ),
+    )
+    with pytest.raises(ImportRefused) as raised:
+        read(path)
+    assert raised.value.detail == {"codes": ["GOOD", "BROKEN", "ALSO"]}
+
+
+PERCENT_EXTRA = [
+    "complete_pct_type",
+    "act_work_qty",
+    "act_equip_qty",
+    "remain_work_qty",
+    "remain_equip_qty",
+]
+
+
+def percent_read(tmp_path: Path, **over: str) -> tuple[list[P6Item], dict[str, Any]]:
+    values = (
+        dict(
+            zip(
+                TASK_FIELDS,
+                task_row(
+                    "1",
+                    "A",
+                    target_drtn_hr_cnt="80",
+                    remain_drtn_hr_cnt="20",
+                    phys_complete_pct="7",
+                ),
+                strict=True,
+            )
+        )
+        | dict.fromkeys(PERCENT_EXTRA, "")
+        | over
+    )
+    fields = [*TASK_FIELDS, *PERCENT_EXTRA]
+    path = write_text(
+        tmp_path / "pct.xer",
+        xer_text(
+            ("PROJECT", PROJECT_FIELDS, [project_row()]),
+            ("TASK", fields, [[values[f] for f in fields]]),
+        ),
+    )
+    return read(path)
+
+
+def percent_of(tmp_path: Path, **over: str) -> P6Activity:
+    return of_type(percent_read(tmp_path, **over)[0], P6Activity)[0]
+
+
+def test_percent_complete_follows_the_complete_pct_type(tmp_path: Path) -> None:
+    units = {
+        "act_work_qty": "30",
+        "act_equip_qty": "10",
+        "remain_work_qty": "50",
+        "remain_equip_qty": "10",
+    }
+    duration = percent_of(tmp_path, complete_pct_type="CP_Drtn", status_code="TK_Active")
+    assert (duration.percent_type, duration.percent_complete) == ("duration", Decimal("75.00"))
+    by_units = percent_of(tmp_path, complete_pct_type="CP_Units", status_code="TK_Active", **units)
+    assert (by_units.percent_type, by_units.percent_complete) == ("units", Decimal("40.00"))
+    physical = percent_of(tmp_path, complete_pct_type="CP_Phys", status_code="TK_Active")
+    assert (physical.percent_type, physical.percent_complete) == ("physical", Decimal("7"))
+    legacy = percent_of(tmp_path, status_code="TK_Active")
+    assert (legacy.percent_type, legacy.percent_complete) == (None, Decimal("7"))
+
+
+def test_percent_complete_edges(tmp_path: Path) -> None:
+    zero = {"target_drtn_hr_cnt": "0", "remain_drtn_hr_cnt": "0", "complete_pct_type": "CP_Drtn"}
+    done = percent_of(tmp_path, status_code="TK_Complete", **zero)
+    assert done.percent_complete == Decimal(100)  # finished work with nothing to divide
+    assert percent_of(tmp_path, status_code="TK_Active", **zero).percent_complete is None
+    over = percent_of(
+        tmp_path, complete_pct_type="CP_Drtn", status_code="TK_Active", remain_drtn_hr_cnt="120"
+    )
+    assert over.percent_complete == Decimal("0.00")  # remaining above the original is held at 0
+    no_units = percent_of(tmp_path, complete_pct_type="CP_Units", status_code="TK_Active")
+    assert no_units.percent_complete is None
+
+
+def test_unknown_complete_pct_type_skips_the_row(tmp_path: Path) -> None:
+    items, report = percent_read(tmp_path, complete_pct_type="CP_Weird")
+    assert of_type(items, P6Activity) == []
+    assert report["skipped_by_reason"] == {"missing_required": 1}

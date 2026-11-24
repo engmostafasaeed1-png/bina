@@ -12,13 +12,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import Literal
 
 from app.pmo.sources.types import CriticalRule
 
 HOURS_PER_DAY = 8
-UPDATE_INTERVAL_DAYS = 28
-PROJECT_START = datetime(2025, 1, 5, 8, 0)
+WORKDAYS_PER_UPDATE = 20  # 28 calendar days: the data date moves a month at a time
+PROJECT_START = datetime(2025, 1, 6, 8, 0)  # a Monday
 DATE_FORMAT = "%Y-%m-%d %H:%M"
 MILESTONE_NAME = "Project completion"
 
@@ -103,66 +103,78 @@ class SynthUpdate:
 
 # --- the network ------------------------------------------------------------------------
 
+# The network ends in two parallel chains of three activities that both feed the completion
+# milestone: the first is the critical path, the second has 2 working days of float. A delay on
+# the second chain longer than that makes it the critical path (a planted critical-path switch).
+CHAIN_DAYS = {"main": (10, 12, 8), "branch": (9, 11, 8)}
+BRANCH_FLOAT_DAYS = 2
+SWITCH_DAYS = 5
+CHAIN_ACTIVITIES = 7  # two chains of three and the completion milestone
+
+
+def chain_codes(n_activities: int) -> tuple[list[str], list[str]]:
+    """The activity codes of the critical chain and of the near-critical branch."""
+    first = n_activities - CHAIN_ACTIVITIES
+    return (
+        [f"A{first + j + 1:03d}" for j in range(3)],
+        [f"A{first + 3 + j + 1:03d}" for j in range(3)],
+    )
+
 
 def _network(n_activities: int, seed: int) -> list[SynthActivity]:
-    if n_activities < 3:
-        raise ValueError("a synthetic schedule needs at least 3 activities")
+    if n_activities < CHAIN_ACTIVITIES + 3:
+        raise ValueError(f"a synthetic schedule needs at least {CHAIN_ACTIVITIES + 3} activities")
     rng = random.Random(seed)
     last = n_activities - 1
+    n_free = n_activities - CHAIN_ACTIVITIES
     preds: list[set[int]] = [set() for _ in range(n_activities)]
-    for i in range(1, last):
+    for i in range(1, n_free):
         preds[i] = set(rng.sample(range(max(0, i - 8), i), k=min(i, rng.randint(1, 2))))
-    has_successor = {p for ps in preds for p in ps}
-    preds[last] = {i for i in range(last) if i not in has_successor}
-    activities: list[SynthActivity] = []
-    for i in range(n_activities):
-        code = f"A{i + 1:03d}"
-        activities.append(
-            SynthActivity(
-                code=code,
-                name=MILESTONE_NAME if i == last else f"Activity {code}",
-                wbs_code=f"1.{i // 10 + 1}",
-                duration_days=0 if i == last else rng.randint(3, 20),
-                preds=[f"A{p + 1:03d}" for p in sorted(preds[i])],
-            )
+    sinks = {i for i in range(n_free)} - {p for ps in preds for p in ps}
+    for start in (n_free, n_free + 3):
+        preds[start] = set(sinks)
+        preds[start + 1] = {start}
+        preds[start + 2] = {start + 1}
+    preds[last] = {n_free + 2, n_free + 5}
+    durations = [rng.randint(3, 20) for _ in range(n_free)]
+    durations += [*CHAIN_DAYS["main"], *CHAIN_DAYS["branch"], 0]
+    return [
+        SynthActivity(
+            code=f"A{i + 1:03d}",
+            name=MILESTONE_NAME if i == last else f"Activity A{i + 1:03d}",
+            wbs_code=f"1.{i // 10 + 1}",
+            duration_days=durations[i],
+            preds=[f"A{p + 1:03d}" for p in sorted(preds[i])],
         )
-    return activities
+        for i in range(n_activities)
+    ]
 
 
-class _Passes(NamedTuple):
-    """Early and late days, total float and free float, per activity, in days."""
-
-    es: list[int]
-    ef: list[int]
-    ls: list[int]
-    lf: list[int]
-    total: list[int]
-    free: list[int]
+# --- working days -----------------------------------------------------------------------
+# Index 0 is the first working day (a Monday); the calendar is Monday to Friday, 08:00-17:00,
+# 8 hours a day, the same as the "Standard 5 day" calendar the writer declares. An activity
+# that starts on day s and lasts d days starts at 08:00 of day s and finishes at 17:00 of day
+# s + d - 1; a milestone (d = 0) sits at 17:00 of the day before s.
 
 
-def _passes(activities: Sequence[SynthActivity], durations: Sequence[int]) -> _Passes:
-    """A forward and a backward pass (every predecessor has a lower index than its successor)."""
-    index = {a.code: i for i, a in enumerate(activities)}
-    n = len(activities)
-    es, ef = [0] * n, [0] * n
-    successors: list[list[int]] = [[] for _ in range(n)]
-    for i, act in enumerate(activities):
-        for p in act.preds:
-            successors[index[p]].append(i)
-        es[i] = max((ef[index[p]] for p in act.preds), default=0)
-        ef[i] = es[i] + durations[i]
-    finish = max(ef)
-    ls, lf = [0] * n, [0] * n
-    for i in reversed(range(n)):
-        lf[i] = min((ls[s] for s in successors[i]), default=finish)
-        ls[i] = lf[i] - durations[i]
-    total = [ls[i] - es[i] for i in range(n)]
-    free = [min((es[s] for s in successors[i]), default=finish) - ef[i] for i in range(n)]
-    return _Passes(es, ef, ls, lf, total, free)
+def _day(index: int) -> datetime:
+    weeks, weekday = divmod(index, 5)
+    return PROJECT_START + timedelta(days=7 * weeks + weekday)
 
 
-def _at(day: int) -> datetime:
-    return PROJECT_START + timedelta(days=day)
+def workday_index(moment: datetime) -> int:
+    """The working-day number of ``moment`` (a weekend counts as the Friday before it)."""
+    weeks, rest = divmod((moment.date() - PROJECT_START.date()).days, 7)
+    return weeks * 5 + min(rest, 4)
+
+
+def _span(start: int, finish: int, days: int) -> tuple[datetime, datetime]:
+    """The start and finish stamps of an activity from working-day indexes (``finish`` is
+    exclusive: the day after the last working day)."""
+    if days > 0:
+        return _day(start), _day(finish - 1).replace(hour=17)
+    stamp = _day(start - 1).replace(hour=17) if start > 0 else _day(0)
+    return stamp, stamp
 
 
 def _hours(days: int) -> Decimal:
@@ -174,113 +186,181 @@ def p6_update_series(
     n_activities: int = 40,
     delays: Sequence[PlantedDelay] = (),
     seed: int = 1,
+    switch_update: int | None = 3,
 ) -> list[SynthUpdate]:
-    """``n_updates`` P6 updates, each 28 days after the one before.
+    """``n_updates`` P6 updates, each 28 days (20 working days) after the one before.
 
     Delays are cumulative from their update on, and may only hit an activity that was not yet
-    complete in the update before. The target dates (the baseline) never move.
+    complete in the update before. Beyond the delays the series behaves like real P6 data:
+
+    - progress varies: some activities run a day over or under, and some start a day late, so
+      actual dates never equal the plan;
+    - actual dates are history and never change; the not-started activities are rescheduled at
+      every update and cannot start before the data date, and their planned (target) dates
+      follow the early dates, while started and finished activities keep their last plan. Only
+      the first update's planned dates are the baseline;
+    - the budget (target quantity and cost) is fixed, and actual and remaining cost follow the
+      hours worked and left, so the cost at completion grows with a delay;
+    - at update ``switch_update`` (None for none) the near-critical branch is delayed past its
+      float, so the critical path moves from the main chain to the branch.
     """
     base = _network(n_activities, seed)
     codes = [a.code for a in base]
-    for delay in delays:
-        if delay.activity_code not in codes:
+    index = {c: i for i, c in enumerate(codes)}
+    n_free = n_activities - CHAIN_ACTIVITIES
+    switch = []
+    if switch_update is not None and switch_update < n_updates:
+        switch = [PlantedDelay(switch_update, chain_codes(n_activities)[1][1], SWITCH_DAYS)]
+    all_delays = [*delays, *switch]
+    for delay in all_delays:
+        if delay.activity_code not in index:
             raise ValueError(f"unknown activity {delay.activity_code}")
         if not 0 <= delay.update_index < n_updates:
             raise ValueError(f"update {delay.update_index} is not in the series")
     base_days = [a.duration_days for a in base]
-    baseline = _passes(base, base_days)
+    vary = random.Random(seed * 1000 + 7)
+    over = [
+        vary.choice((-1, 0, 0, 0, 1)) if i < n_free and base_days[i] >= 4 else 0
+        for i in range(n_activities)
+    ]
+    slip = [vary.choice((0, 0, 0, 1)) if i < n_free else 0 for i in range(n_activities)]
     wbs_codes = sorted({a.wbs_code for a in base})
     wbs = [("PRJ-SYN", "Synthetic project")] + [(c, f"Package {c}") for c in wbs_codes]
+    successors: list[list[int]] = [[] for _ in base]
+    for i, act in enumerate(base):
+        for p in act.preds:
+            successors[index[p]].append(i)
 
     series: list[SynthUpdate] = []
-    completed_before: set[str] = set()
+    actuals: dict[str, tuple[int, int | None]] = {}  # start, finish: history, never changes
+    plan: dict[str, tuple[int, int]] = {}
+    done_before: set[str] = set()
     for k in range(n_updates):
-        durations = list(base_days)
-        for delay in delays:
+        data_day = WORKDAYS_PER_UPDATE * (k + 1)
+        dur = list(base_days)
+        for delay in all_delays:
             if delay.update_index <= k:
-                durations[codes.index(delay.activity_code)] += delay.days
-            if delay.update_index == k and delay.activity_code in completed_before:
+                dur[index[delay.activity_code]] += delay.days
+            if delay.update_index == k and delay.activity_code in done_before:
                 raise ValueError(
                     f"{delay.activity_code} was already complete in update {k - 1}: "
                     "a delay cannot be planted on it"
                 )
-        es, ef, ls, lf, total, free = _passes(base, durations)
-        data_day = UPDATE_INTERVAL_DAYS * (k + 1)
-        finish_day = max(ef)
+        # Running over or under, and starting late, only show once the work has started.
+        planned = list(dur)
+        dur = [max(1, d + over[i]) if base_days[i] else 0 for i, d in enumerate(dur)]
+        es, ef, remaining = [0] * len(base), [0] * len(base), [0] * len(base)
+        status: list[Status] = ["not_started"] * len(base)
+        for i, act in enumerate(base):
+            code = act.code
+            pred_finish = max((ef[index[p]] for p in act.preds), default=0)
+            start = actuals[code][0] if code in actuals else pred_finish + slip[i]
+            es[i] = start
+            if code not in actuals and start >= data_day:
+                # Not started: P6 reschedules it from its predecessors, but never before the
+                # data date, and knows nothing yet of a late start or an overrun.
+                es[i] = max(pred_finish, data_day)
+                dur[i] = planned[i]
+                ef[i], remaining[i] = es[i] + dur[i], dur[i]
+                continue
+            known_finish = actuals[code][1] if code in actuals else None
+            finish = known_finish if known_finish is not None else start + dur[i]
+            if finish <= data_day:
+                status[i], ef[i] = "complete", finish
+                actuals[code] = (start, finish)
+            else:
+                status[i], ef[i], remaining[i] = "in_progress", finish, finish - data_day
+                actuals[code] = (start, None)
+        end = max(ef)
+        ls, lf = list(es), list(ef)
+        for i in reversed(range(len(base))):
+            if status[i] != "complete":
+                lf[i] = min((ls[s] for s in successors[i]), default=end)
+                ls[i] = lf[i] - (ef[i] - es[i])
+        total = [ls[i] - es[i] for i in range(len(base))]
+        free = [min((es[s] for s in successors[i]), default=end) - ef[i] for i in range(len(base))]
+
         activities: list[SynthActivity] = []
         schedule: dict[str, SynthSchedule] = {}
-        completed_before = set()
         for i, act in enumerate(base):
-            if ef[i] <= data_day:
-                status: Status = "complete"
-                percent, remaining_days = 100, 0
-            elif es[i] < data_day:
-                status = "in_progress"
-                percent = min(99, max(1, round(100 * (data_day - es[i]) / durations[i])))
-                remaining_days = ef[i] - data_day
-            else:
-                status, percent, remaining_days = "not_started", 0, durations[i]
-            if status == "complete":
-                completed_before.add(act.code)
-            critical = status != "complete" and total[i] <= 0
+            done = status[i] == "complete"
+            if k == 0 or status[i] == "not_started" or act.code not in plan:
+                plan[act.code] = (es[i], ef[i])
+            percent = 0
+            if done:
+                percent = 100
+            elif status[i] == "in_progress":
+                percent = min(99, max(1, round(100 * (dur[i] - remaining[i]) / dur[i])))
+            critical = not done and total[i] <= 0
+            early = _span(es[i], ef[i], dur[i])
+            late = _span(ls[i], lf[i], dur[i])
+            target = _span(*plan[act.code], dur[i])
             activities.append(
-                SynthActivity(
-                    code=act.code,
-                    name=act.name,
-                    wbs_code=act.wbs_code,
-                    duration_days=durations[i],
-                    preds=list(act.preds),
-                    percent=percent,
-                )
+                SynthActivity(act.code, act.name, act.wbs_code, dur[i], list(act.preds), percent)
             )
             schedule[act.code] = SynthSchedule(
-                early_start=_at(es[i]),
-                early_finish=_at(ef[i]),
-                late_start=_at(ls[i]),
-                late_finish=_at(lf[i]),
-                target_start=_at(baseline.es[i]),
-                target_finish=_at(baseline.ef[i]),
-                total_float_hours=None if status == "complete" else _hours(total[i]),
-                free_float_hours=None if status == "complete" else _hours(free[i]),
-                actual_start=None if status == "not_started" else _at(es[i]),
-                actual_finish=_at(ef[i]) if status == "complete" else None,
-                original_hours=_hours(base_days[i]),
-                remaining_hours=_hours(remaining_days),
-                status=status,
+                early_start=early[0],
+                early_finish=early[1],
+                late_start=late[0],
+                late_finish=late[1],
+                target_start=target[0],
+                target_finish=target[1],
+                total_float_hours=None if done else _hours(total[i]),
+                free_float_hours=None if done else _hours(free[i]),
+                actual_start=None if status[i] == "not_started" else early[0],
+                actual_finish=early[1] if done else None,
+                original_hours=_hours(dur[i]),
+                remaining_hours=_hours(remaining[i]),
+                status=status[i],
                 critical=critical,
                 driving=critical,
             )
-        data_date = _at(data_day)
+            if done:
+                done_before.add(act.code)
         series.append(
             SynthUpdate(
                 index=k,
                 project_code="PRJ-SYN",
                 project_name="Synthetic project",
-                data_date=data_date,
-                next_data_date=data_date + timedelta(days=UPDATE_INTERVAL_DAYS),
-                finish=_at(finish_day),
+                data_date=_day(data_day),
+                next_data_date=_day(data_day + WORKDAYS_PER_UPDATE),
+                finish=_span(end, end, 0)[0],
                 critical_rule="total_float",
                 critical_float_hours=Decimal(0),
                 activities=activities,
                 schedule=schedule,
                 wbs=wbs,
-                assignments=_assignments(activities),
+                assignments=_assignments(base_days, activities, schedule),
             )
         )
     return series
 
 
-def _assignments(activities: Sequence[SynthActivity]) -> list[SynthAssignment]:
+def _assignments(
+    base_days: Sequence[int],
+    activities: Sequence[SynthActivity],
+    schedule: dict[str, SynthSchedule],
+) -> list[SynthAssignment]:
+    """One resource per activity. The budget is fixed at the planned hours; actual and remaining
+    cost follow the hours worked and the hours still to go."""
     out: list[SynthAssignment] = []
     for i, act in enumerate(activities):
-        if act.duration_days == 0:
+        if base_days[i] == 0:
             continue
         slot = i % len(RESOURCES)
-        qty = _hours(act.duration_days)
-        target = qty * RATES[slot]
-        actual = (target * act.percent / 100).quantize(Decimal("0.01"))
+        rate = Decimal(RATES[slot])
+        sched = schedule[act.code]
+        qty = _hours(base_days[i])
+        worked = sched.original_hours - sched.remaining_hours
         out.append(
-            SynthAssignment(act.code, RESOURCES[slot][0], qty, target, actual, target - actual)
+            SynthAssignment(
+                act.code,
+                RESOURCES[slot][0],
+                qty,
+                qty * rate,
+                worked * rate,
+                sched.remaining_hours * rate,
+            )
         )
     return out
 
@@ -313,6 +393,7 @@ TASK_FIELDS = (
     "driving_path_flag",
     "target_drtn_hr_cnt",
     "remain_drtn_hr_cnt",
+    "complete_pct_type",
     "phys_complete_pct",
     "early_start_date",
     "early_end_date",
@@ -390,7 +471,6 @@ def _task_row(
     *,
     task_type: str,
     sched: SynthSchedule,
-    percent: int,
 ) -> list[str]:
     return [
         str(task_id),
@@ -406,7 +486,8 @@ def _task_row(
         "Y" if sched.driving else "N",
         str(sched.original_hours),
         str(sched.remaining_hours),
-        str(percent),
+        "CP_Drtn",  # P6's default; the physical percent is left at 0, as P6 leaves it
+        "0",
         _stamp(sched.early_start),
         _stamp(sched.early_finish),
         _stamp(sched.late_start),
@@ -500,7 +581,6 @@ def write_xer(
                 name_of(i, a),
                 task_type="TT_FinMile" if i == last else "TT_Task",
                 sched=update.schedule[a.code],
-                percent=a.percent,
             )  # fmt: skip
             for i, a in enumerate(activities)
         ]
@@ -516,7 +596,6 @@ def write_xer(
                         f"Extra {x} task {j + 1}",
                         task_type="TT_Task",
                         sched=extra_sched,
-                        percent=0,
                     )  # fmt: skip
                 )
         out.table("TASK", TASK_FIELDS, task_rows)
@@ -555,8 +634,8 @@ def write_xer(
 
 def _big_tasks(n: int) -> Iterator[list[str]]:
     sched = SynthSchedule(
-        early_start=_at(10), early_finish=_at(20), late_start=_at(11), late_finish=_at(21),
-        target_start=_at(10), target_finish=_at(20), total_float_hours=Decimal(8),
+        early_start=_day(10), early_finish=_day(20), late_start=_day(11), late_finish=_day(21),
+        target_start=_day(10), target_finish=_day(20), total_float_hours=Decimal(8),
         free_float_hours=Decimal(0), actual_start=None, actual_finish=None,
         original_hours=Decimal(80), remaining_hours=Decimal(80), status="not_started",
         critical=False, driving=False,
@@ -571,7 +650,6 @@ def _big_tasks(n: int) -> Iterator[list[str]]:
             f"{filler} {i}",
             task_type="TT_Task",
             sched=sched,
-            percent=0,
         )
 
 
