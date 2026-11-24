@@ -27,6 +27,8 @@ import {
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
+import { withEntitlements } from "./helpers/entitlements";
+
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
     <a href={href as string} {...rest}>
@@ -43,7 +45,7 @@ vi.mock("@/lib/auth", () => ({
 function wrap(ui: React.ReactElement, locale: "en" | "ar" = "en") {
   return render(
     <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
-      {ui}
+      {withEntitlements(ui)}
     </NextIntlClientProvider>,
   );
 }

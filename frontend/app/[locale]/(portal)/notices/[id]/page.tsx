@@ -4,6 +4,8 @@ import { useLocale, useTranslations } from "next-intl";
 import { use, useCallback, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { SeatNotice } from "@/components/licence/SeatNotice";
+import { useNoticesAccess } from "@/components/licence/useAccess";
 import { ClockActions } from "@/components/notices/ClockActions";
 import { ClockTabs } from "@/components/notices/ClockTabs";
 import { UrgencyBadge } from "@/components/notices/DeadlineList";
@@ -13,12 +15,10 @@ import { FollowOnProposals } from "@/components/notices/FollowOnProposals";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
 import {
-  canDecide,
   noticesApi,
   rememberProject,
   useClockError,
   useOwnerNames,
-  useRoles,
   type ClockDetail,
   type ContractView,
   type DutyView,
@@ -41,7 +41,7 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
   const locale = useLocale();
   const dual = useDualDate();
   const toNotice = useClockError();
-  const decide = canDecide(useRoles());
+  const { decide, markSent } = useNoticesAccess();
   const ownerNames = useOwnerNames();
   const [clock, setClock] = useState<ClockDetail | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
@@ -111,6 +111,7 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
 
   return (
     <section className="space-y-6">
+      <SeatNotice module="notices_claims" />
       <Link href="/notices" className="text-sm underline-offset-2 hover:underline">
         {t("backToDeadlines")}
       </Link>
@@ -139,8 +140,9 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
           </header>
 
           {contractError && <Alert notice={contractError} />}
-          {decide ? (
+          {decide || markSent ? (
             <ClockActions
+              canWrite={decide}
               clock={clock}
               contractReady={contract !== null}
               onChanged={() => void load()}

@@ -5,17 +5,16 @@ import { use, useEffect, useId, useState } from "react";
 
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { useCoreAccess } from "@/components/licence/useAccess";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
 import {
-  canDecide,
   CONTRACT_FORMS,
   GOVERNING_LANGUAGES,
   GOVERNING_LAWS,
   noticesApi,
   rememberProject,
   useNoticeError,
-  useRoles,
   type ContractIn,
   type ContractView,
   type ProjectView,
@@ -134,7 +133,7 @@ export default function ProjectPage({ params }: { params: Promise<{ id: string }
   const t = useTranslations("projects");
   const tLetters = useTranslations("letters");
   const toNotice = useNoticeError();
-  const decide = canDecide(useRoles());
+  const { decide } = useCoreAccess();
   const [project, setProject] = useState<ProjectView | null | undefined>(undefined);
   const [contracts, setContracts] = useState<ContractView[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);

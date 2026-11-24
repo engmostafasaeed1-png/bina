@@ -1,9 +1,9 @@
 import { setRequestLocale } from "next-intl/server";
 
-import DeadlinesPage from "./notices/page";
+import HomeGate from "./HomeGate";
 
-/** The home screen is Deadlines: the notices due, counted down in days. */
+/** The home screen is Deadlines when notices is readable, else a Core landing page. */
 export default async function HomePage({ params }: { params: Promise<{ locale: string }> }) {
   setRequestLocale((await params).locale);
-  return <DeadlinesPage />;
+  return <HomeGate />;
 }

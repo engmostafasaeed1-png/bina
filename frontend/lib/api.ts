@@ -50,6 +50,9 @@ export const API_ERROR_CODES = [
   "no_company",
   "sign_in_unavailable",
   "forbidden",
+  "module_not_licensed",
+  "no_seat",
+  "licence_expired_read_only",
 ] as const;
 
 /**

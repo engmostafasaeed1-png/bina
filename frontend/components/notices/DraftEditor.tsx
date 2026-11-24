@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { CitationList } from "@/components/documents/CitationList";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { isLicenceCode } from "@/lib/entitlements";
 import {
   DRAFT_FAILURE_CODES,
   DRAFTABLE,
@@ -231,6 +232,7 @@ type PanelProps = {
 
 function DraftPanel({ draft, clock, gaveUp, onCheckAgain, onSaved }: PanelProps) {
   const t = useTranslations("draft");
+  const tCodes = useTranslations("documents.errors.codes");
   const toNotice = useDraftError();
   const [editing, setEditing] = useState(false);
   const [downloadError, setDownloadError] = useState<ErrorNotice | null>(null);
@@ -254,7 +256,11 @@ function DraftPanel({ draft, clock, gaveUp, onCheckAgain, onSaved }: PanelProps)
     return (
       <Alert
         notice={{
-          text: code && KNOWN_FAILURES.includes(code) ? t(`failed.${code}`) : t("failed.generic"),
+          text: isLicenceCode(code)
+            ? tCodes(code as string)
+            : code && KNOWN_FAILURES.includes(code)
+              ? t(`failed.${code}`)
+              : t("failed.generic"),
           signInAgain: false,
         }}
       />

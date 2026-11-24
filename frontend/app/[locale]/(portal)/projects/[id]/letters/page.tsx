@@ -5,6 +5,8 @@ import { use, useCallback, useEffect, useState } from "react";
 
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { SeatNotice } from "@/components/licence/SeatNotice";
+import { useNoticesAccess } from "@/components/licence/useAccess";
 import { EventCard, secondary } from "@/components/notices/EventReview";
 import { LetterStatusBadge, LetterUpload } from "@/components/notices/LetterUpload";
 import { ManualEvent } from "@/components/notices/ManualEvent";
@@ -12,12 +14,9 @@ import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
 import { formatDualTimestamp } from "@/lib/hijri";
 import {
-  canDecide,
-  canUpload,
   noticesApi,
   rememberProject,
   useEventError,
-  useRoles,
   type ClockView,
   type ContractView,
   type EventView,
@@ -45,9 +44,7 @@ export default function LettersPage({ params }: { params: Promise<{ id: string }
   const te = useTranslations("events");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = useEventError();
-  const roles = useRoles();
-  const decide = canDecide(roles);
-  const upload = canUpload(roles);
+  const { decide, upload, roleDecide } = useNoticesAccess();
   const [project, setProject] = useState<ProjectView | null | undefined>(undefined);
   const [contracts, setContracts] = useState<ContractView[]>([]);
   const [letters, setLetters] = useState<LetterSummary[] | null>(null);
@@ -116,6 +113,7 @@ export default function LettersPage({ params }: { params: Promise<{ id: string }
 
   return (
     <section className="space-y-6">
+      <SeatNotice module="notices_claims" />
       <Link href={`/projects/${id}`} className="text-sm underline-offset-2 hover:underline">
         {t("backToProject")}
       </Link>
@@ -250,7 +248,7 @@ export default function LettersPage({ params }: { params: Promise<{ id: string }
             </div>
           )}
 
-          {decide && contracts.length > 0 && (
+          {roleDecide && contracts.length > 0 && (
             <div className="space-y-2">
               <h2 className="font-display text-lg font-medium">{t("contractsTitle")}</h2>
               <ul className="space-y-1 text-sm">

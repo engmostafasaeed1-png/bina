@@ -5,18 +5,19 @@ import { use, useCallback, useEffect, useState } from "react";
 
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { SeatNotice } from "@/components/licence/SeatNotice";
+import { useNoticesAccess } from "@/components/licence/useAccess";
 import { ChecklistGaps } from "@/components/notices/ChecklistGaps";
 import { ContractDocuments } from "@/components/notices/ContractDocuments";
 import { RegisterTable } from "@/components/notices/RegisterTable";
 import { HazardBand } from "@/components/shell/HazardBand";
 import { Link } from "@/i18n/navigation";
 import { ApiError, QUESTION_ERROR_CODES } from "@/lib/api";
+import { isLicenceCode } from "@/lib/entitlements";
 import {
-  canDecide,
   noticesApi,
   rememberProject,
   useNoticeError,
-  useRoles,
   type ContractView,
   type DutyView,
   type RegisterView,
@@ -39,8 +40,9 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
   const t = useTranslations("register");
   const tp = useTranslations("projects");
   const tAsk = useTranslations("ask");
+  const tCodes = useTranslations("documents.errors.codes");
   const toNotice = useNoticeError();
-  const decide = canDecide(useRoles());
+  const { decide } = useNoticesAccess();
   const [contract, setContract] = useState<ContractView | null>(null);
   const [view, setView] = useState<RegisterView | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
@@ -110,10 +112,15 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
   const underReview = view?.duties.some((d) => d.status === "proposed") ?? false;
   // Why reading failed, in the user's language when the code has a sentence (Plan 01 codes).
   const failedText = (code: string | null) =>
-    code && KNOWN_FAILURES.includes(code) ? tAsk(`notices.${code}`) : t("failed");
+    isLicenceCode(code)
+      ? tCodes(code as string)
+      : code && KNOWN_FAILURES.includes(code)
+        ? tAsk(`notices.${code}`)
+        : t("failed");
 
   return (
     <section className="space-y-6">
+      <SeatNotice module="notices_claims" />
       {contract && (
         <Link
           href={`/projects/${contract.project_id}`}

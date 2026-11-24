@@ -25,6 +25,8 @@ import {
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
+import { FULL_LICENCE, withEntitlements } from "./helpers/entitlements";
+
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
     <a href={href as string} {...rest}>
@@ -41,7 +43,7 @@ vi.mock("@/lib/auth", () => ({
 function wrap(ui: React.ReactElement, locale: "en" | "ar" = "en") {
   return render(
     <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
-      {ui}
+      {withEntitlements(ui)}
     </NextIntlClientProvider>,
   );
 }
@@ -974,11 +976,15 @@ describe("strings and navigation", () => {
 
   it("enables the notices menu item; the home screen and clocks belong to it", async () => {
     const { activeKeyForPath, buildNavItems, COMING_SOON_SLUGS } = await import("@/lib/nav");
-    const notices = buildNavItems((k) => k).find((i) => i.key === "notices");
+    const notices = buildNavItems((k) => k, undefined, FULL_LICENCE).find(
+      (i) => i.key === "notices",
+    );
     expect(notices).toMatchObject({ enabled: true, href: "/notices" });
     expect(COMING_SOON_SLUGS).not.toContain("notices");
     // The disabled Overview item no longer points at the home screen.
-    expect(buildNavItems((k) => k).find((i) => i.key === "overview")).toMatchObject({
+    expect(
+      buildNavItems((k) => k, undefined, FULL_LICENCE).find((i) => i.key === "overview"),
+    ).toMatchObject({
       enabled: false,
       href: "/overview",
     });

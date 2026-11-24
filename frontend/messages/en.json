@@ -10,7 +10,8 @@
     "notices": "Notices and claims",
     "quotes": "Quotes",
     "erp": "ERP",
-    "soon": "Soon"
+    "soon": "Soon",
+    "admin": "Licence & seats"
   },
   "topbar": {
     "switcher": "Company and project",
@@ -64,7 +65,10 @@
         "duplicate": "This document is already uploaded.",
         "no_company": "Your account isn't linked to a company. Contact your administrator.",
         "sign_in_unavailable": "The sign-in service is unavailable. Try again in a few minutes.",
-        "forbidden": "You don't have permission to do this."
+        "forbidden": "You don't have permission to do this.",
+        "module_not_licensed": "This module isn't included in your licence.",
+        "no_seat": "You don't have a seat in this module. Ask your admin for a seat.",
+        "licence_expired_read_only": "Your licence has expired and Bina is read-only. New deadlines are no longer tracked."
       }
     },
     "untitled": "Document"
@@ -690,6 +694,22 @@
       "invalid_subject": "Enter a subject.",
       "invalid_body": "Enter the letter text.",
       "not_found": "This draft was not found."
+    }
+  },
+  "licence": {
+    "banner": {
+      "endsSoon": "{n, plural, =0 {Your licence ends today.} one {Your licence ends in 1 day.} other {Your licence ends in {n} days.}}",
+      "grace": "Your licence has ended. Grace period until {date}.",
+      "readOnly": "Licence expired: Bina is read-only. New deadlines are no longer tracked.",
+      "none": "No licence uploaded: only core features work.",
+      "dev": "Development licence — not for production"
+    },
+    "seatNotice": "Ask your admin for a seat. Without one you can read this module but not change it.",
+    "home": {
+      "title": "Welcome to Bina",
+      "intro": "Your deadlines appear here once the Notices and claims module is licensed. Until then the core features work: documents, projects and contracts.",
+      "upload": "Upload your licence",
+      "uploadBody": "No licence is installed. Upload the licence file you received to switch on your modules."
     }
   }
 }

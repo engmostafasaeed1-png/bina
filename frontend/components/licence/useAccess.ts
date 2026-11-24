@@ -1,0 +1,33 @@
+"use client";
+
+import { canDecide, canUpload, useRoles } from "@/lib/notices-api";
+import { canMarkSent, canWrite, canWriteCore } from "@/lib/entitlements";
+
+import { useEntitlements } from "./EntitlementsProvider";
+
+/**
+ * What the signed-in user may change in the notices module (UI hints: the API checks again).
+ * A role that writes needs the licence to allow writing and a seat; a viewer has no write role.
+ */
+export function useNoticesAccess() {
+  const roles = useRoles();
+  const { data: ent } = useEntitlements();
+  const write = canWrite(ent, "notices_claims");
+  return {
+    /** Confirm, reject, edit, withdraw, draft, attach documents. */
+    decide: canDecide(roles) && write,
+    /** Upload letters and log events by hand. */
+    upload: canUpload(roles) && write,
+    /** Mark sent: open while read-only or after notices was dropped, but needs role and seat. */
+    markSent: canDecide(roles) && canMarkSent(ent),
+    /** The role alone, for reading actions such as exports. */
+    roleDecide: canDecide(roles),
+  };
+}
+
+/** What the user may change in Core (documents, projects, contracts): the role, and not read-only. */
+export function useCoreAccess() {
+  const roles = useRoles();
+  const { data: ent } = useEntitlements();
+  return { decide: canDecide(roles) && canWriteCore(ent), upload: canWriteCore(ent) };
+}
