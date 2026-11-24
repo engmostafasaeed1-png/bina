@@ -143,6 +143,7 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
           {decide || markSent ? (
             <ClockActions
               canWrite={decide}
+              canMarkSent={markSent}
               clock={clock}
               contractReady={contract !== null}
               onChanged={() => void load()}

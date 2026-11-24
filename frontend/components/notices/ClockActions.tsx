@@ -14,6 +14,8 @@ type Props = {
   clock: ClockDetail;
   /** May edit, withdraw, reopen and confirm (licence allows writes, and the seat is held). */
   canWrite: boolean;
+  /** May mark sent (role and seat). */
+  canMarkSent: boolean;
   /** The clock's contract has loaded; mark sent waits for it (and stays off if it failed). */
   contractReady: boolean;
   /** The clock changed: reload it (its history too). */
@@ -28,7 +30,14 @@ type Mode = "idle" | "sent" | "withdraw" | "edit";
  * running → mark sent, edit start date, withdraw; proposed → confirm, edit start, decline;
  * withdrawn → reopen.
  */
-export function ClockActions({ clock, canWrite, contractReady, onChanged, onSent }: Props) {
+export function ClockActions({
+  clock,
+  canWrite,
+  canMarkSent,
+  contractReady,
+  onChanged,
+  onSent,
+}: Props) {
   const t = useTranslations("clock.actions");
   const locale = useLocale();
   const toNotice = useClockError();
@@ -106,7 +115,7 @@ export function ClockActions({ clock, canWrite, contractReady, onChanged, onSent
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
-        {clock.status === "running" && (
+        {canMarkSent && clock.status === "running" && (
           <button
             type="button"
             className={primary}

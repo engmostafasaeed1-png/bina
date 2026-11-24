@@ -19,8 +19,9 @@ export default function HomeGate() {
   const t = useTranslations("licence.home");
   const tn = useTranslations("nav");
   const tp = useTranslations("projects");
-  const { data: ent } = useEntitlements();
-  if (!ent) return null;
+  const { data: ent, error } = useEntitlements();
+  // Before the first answer there is nothing to show; if it failed, the Core landing is safe.
+  if (!ent && !error) return null;
   if (isReadable(ent, "notices_claims")) return <DeadlinesPage />;
   return (
     <section className="space-y-6">
@@ -28,7 +29,7 @@ export default function HomeGate() {
         <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
         <p className="text-sm text-muted">{t("intro")}</p>
       </header>
-      {ent.status === "none" && ent.is_admin && (
+      {ent?.status === "none" && ent.is_admin && (
         <div
           data-testid="upload-licence-card"
           className="max-w-xl space-y-3 rounded-sm bg-surface p-6"

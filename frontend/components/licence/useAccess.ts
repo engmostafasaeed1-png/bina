@@ -29,5 +29,8 @@ export function useNoticesAccess() {
 export function useCoreAccess() {
   const roles = useRoles();
   const { data: ent } = useEntitlements();
-  return { decide: canDecide(roles) && canWriteCore(ent), upload: canWriteCore(ent) };
+  return {
+    decide: canDecide(roles) && canWriteCore(ent),
+    upload: canUpload(roles) && canWriteCore(ent),
+  };
 }

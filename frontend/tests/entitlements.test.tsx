@@ -4,11 +4,13 @@ import { NextIntlClientProvider } from "next-intl";
 import { Suspense } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import DocumentsPage from "@/app/[locale]/(portal)/documents/page";
 import HomeGate from "@/app/[locale]/(portal)/HomeGate";
 import RegisterPage from "@/app/[locale]/(portal)/contracts/[id]/register/page";
 import ClockPage from "@/app/[locale]/(portal)/notices/[id]/page";
 import { EntitlementsProvider, useEntitlements } from "@/components/licence/EntitlementsProvider";
 import { SeatNotice } from "@/components/licence/SeatNotice";
+import { api } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import { canMarkSent, canWrite, canWriteCore, isReadable } from "@/lib/entitlements";
 import {
@@ -328,7 +330,8 @@ describe("mark sent", () => {
   it("mark sent visible when read-only", async () => {
     signedInAs("contracts_manager");
     renderClock(entitlements({ status: "read_only", read_only: true }));
-    expect(await markSent()).toBeEnabled();
+    const button = await markSent();
+    await waitFor(() => expect(button).toBeEnabled()); // enabled once the contract loads
     // Every other action is a write and stays hidden.
     expect(screen.queryByRole("button", { name: en.clock.actions.editStart })).toBeNull();
     expect(screen.queryByRole("button", { name: en.clock.actions.withdraw })).toBeNull();
@@ -425,5 +428,46 @@ describe("localised licence codes", () => {
         expect((messages.documents.errors.codes as Record<string, string>)[code]).toBeTruthy();
       }
     }
+  });
+});
+
+describe("core upload button", () => {
+  const upload = () => screen.queryByText(en.documents.upload);
+  function renderDocuments(ent = entitlements()) {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([]);
+    return wrap(withEntitlements(<DocumentsPage />, ent));
+  }
+
+  it("a viewer sees no Upload", async () => {
+    signedInAs("viewer");
+    renderDocuments();
+    await screen.findByText(en.documents.title);
+    await waitFor(() => expect(upload()).toBeNull());
+  });
+
+  it("a contracts manager sees no Upload while read-only", async () => {
+    signedInAs("contracts_manager");
+    renderDocuments(entitlements({ status: "read_only", read_only: true }));
+    await screen.findByText(en.documents.title);
+    await waitFor(() => expect(upload()).toBeNull());
+  });
+
+  it("a project user with an active licence sees Upload", async () => {
+    signedInAs("project_user");
+    renderDocuments();
+    await waitFor(() => expect(upload()).not.toBeNull());
+  });
+});
+
+describe("home when the entitlements fail", () => {
+  it("shows the Core landing, not a blank page", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 500 })));
+    wrap(
+      <EntitlementsProvider>
+        <HomeGate />
+      </EntitlementsProvider>,
+    );
+    expect(await screen.findByText(en.licence.home.title)).toBeVisible();
+    expect(screen.queryByText("deadlines-page")).toBeNull();
   });
 });
