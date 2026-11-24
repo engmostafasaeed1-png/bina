@@ -108,16 +108,16 @@ def period_text(duty: NoticeDuty) -> str | None:
 async def current_register(
     session: AsyncSession, contract_id: uuid.UUID
 ) -> tuple[uuid.UUID, int] | None:
-    """The id and version of the contract's current register version (rulings R25, R27), or
-    ``None`` before any duty is confirmed.
+    """The id and version of the contract's current register version (rulings R25, R27, R27b),
+    or ``None`` before any duty is confirmed. Only versions with confirmed duties qualify.
 
     Only the contract's newest version can be under review: an older version's ``proposed``
-    duties can never be decided (``stale_version``), so they are ignored. The current version
-    is the latest version with confirmed duties that is not under review. While the newest
-    version still has proposed duties, the latest older version with confirmed duties stays
-    current, so its confirmed duties are not retired before the review is finished; with no
-    such older version, the newest version itself is current (a partly reviewed first version
-    is usable).
+    duties can never be decided (``stale_version``). Once the newest version has no proposed
+    duty left, it is current. While it still has proposed duties, the current version is the
+    latest older version that is fully reviewed (no proposed duty); failing that, the latest
+    older version; failing that, the newest version itself (a partly reviewed first version is
+    usable). So confirmed duties are not retired before a review is finished, and a complete
+    version is preferred over one whose review was abandoned.
     """
     newer = aliased(Register)
     newest = (
@@ -138,7 +138,7 @@ async def current_register(
         await session.execute(
             select(Register.id, Register.version)
             .where(Register.contract_id == contract_id, confirmed)
-            .order_by(under_review.asc(), Register.version.desc())
+            .order_by(under_review.asc(), has_proposed.asc(), Register.version.desc())
             .limit(1)
         )
     ).one_or_none()

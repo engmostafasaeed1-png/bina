@@ -781,3 +781,65 @@ async def test_partly_reviewed_old_version_stays_current_until_new_review_done(
         current = await letters.current_register(session, seeded.contract_id)
     assert current is not None and current[1] == 2
     assert await _current_ids(tenant, seeded.contract_id) == {v2_notice}
+
+
+async def _current_version(tenant: uuid.UUID, contract_id: uuid.UUID) -> int | None:
+    async with tenant_session(tenant) as session:
+        current = await letters.current_register(session, contract_id)
+    return None if current is None else current[1]
+
+
+async def test_complete_old_version_stays_current_over_a_partial_one(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    # Ruling R27b (a): v1 complete, v2 partial, v3 read and still proposed -> v1.
+    tenant = register_tenants[0]
+    seeded = await seed_contract(owner_engine, store, tenant)
+    v1 = await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.1", "notice_to_send", "confirmed"), ("20.2.4", "claim", "confirmed")],
+    )
+    await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.1", "notice_to_send", "confirmed"), ("20.2.4", "claim", "proposed")],
+        version=2,
+    )
+    await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.1", "notice_to_send", "proposed"), ("20.2.4", "claim", "proposed")],
+        version=3,
+    )
+
+    assert await _current_version(tenant, seeded.contract_id) == 1
+    assert await _current_ids(tenant, seeded.contract_id) == set(v1)
+
+
+async def test_latest_complete_older_version_is_current_while_newest_is_reviewed(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    # Ruling R27b (c): v1 partial, v2 complete, v3 partial -> v2.
+    tenant = register_tenants[0]
+    seeded = await seed_contract(owner_engine, store, tenant)
+    await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.1", "notice_to_send", "confirmed"), ("20.2.4", "claim", "proposed")],
+    )
+    v2_notice, _ = await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.1", "notice_to_send", "confirmed"), ("20.2.4", "claim", "rejected")],
+        version=2,
+    )
+    await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.1", "notice_to_send", "confirmed"), ("20.2.4", "claim", "proposed")],
+        version=3,
+    )
+
+    assert await _current_version(tenant, seeded.contract_id) == 2
+    assert await _current_ids(tenant, seeded.contract_id) == {v2_notice}
