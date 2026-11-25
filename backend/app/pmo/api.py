@@ -34,7 +34,8 @@ from app.documents.intake import discard_object
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
-from app.pmo import uploads
+from app.pmo import cost, uploads
+from app.pmo.cost_api import cost_router
 from app.pmo.mail_api import mail_router
 from app.pmo.models import RUNNING, PmoImport, PmoImportFile, PmoMapping, SourceKind
 from app.pmo.reasons import MESSAGES, PmoError
@@ -166,6 +167,30 @@ class ImportCreated(BaseModel):
     import_id: uuid.UUID
 
 
+async def _check_erp_upload(
+    user: CurrentUser, project_id: uuid.UUID, options: ImportOptions
+) -> None:
+    """Refuse, before any file is stored, an ERP import that cannot run: 409 when the project's
+    currency or ERP system is not set, 422 for a profile of another system, a period missing or
+    backwards, or a record kind the generic profile cannot take."""
+    async with tenant_session(user.tenant_id) as session:
+        await ensure_project(session, project_id)
+        settings = await cost.erp_settings(session, project_id)
+    problem = cost.import_problem(
+        get_profile(options.profile_key or ""),
+        settings,
+        record_kind=options.record_kind,
+        period_start=options.period_start,
+        period_end=options.period_end,
+    )
+    if problem == "invalid_option":
+        raise PmoError(
+            422, "invalid_option", f"{MESSAGES['invalid_option']} (profile_key, record_kind)"
+        )
+    if problem is not None:
+        raise PmoError(409 if problem == "pmo_settings_incomplete" else 422, problem)
+
+
 @upload_router.post("/projects/{project_id}/pmo/imports", status_code=202)
 async def create_import(
     project_id: uuid.UUID,
@@ -210,6 +235,8 @@ async def create_import(
     planned = await uploads.plan_files(kind, file, attachments)
     if kind == "unifier" and options.bp_type is None:  # the records' process type names them
         raise PmoError(422, "bp_type_required")
+    if kind == "erp":
+        await _check_erp_upload(user, project_id, options)
     import_id = uuid.uuid4()
     stored: list[str] = []
     try:
@@ -515,4 +542,5 @@ router.include_router(settings_router)
 router.include_router(schedule_router)
 router.include_router(mail_router)
 router.include_router(unifier_router)
+router.include_router(cost_router)
 router.include_router(upload_router)

@@ -87,6 +87,27 @@ async def seed_project(tenant_id: uuid.UUID) -> uuid.UUID:
     return project_id
 
 
+async def seed_pmo_settings(
+    tenant_id: uuid.UUID,
+    project_id: uuid.UUID,
+    *,
+    currency: str | None = "SAR",
+    erp_system: str | None = "sap_s4hana",
+    erp_project_ref: str | None = None,
+) -> None:
+    """Set (or replace) the project's PMO settings that ERP imports need."""
+    async with tenant_session(tenant_id) as session:
+        await session.execute(
+            text(
+                "insert into pmo_projects (tenant_id, project_id, currency, erp_system, "
+                "erp_project_ref, updated_by) values (:t, :p, :c, :e, :r, 'u') "
+                "on conflict (project_id) do update set currency = excluded.currency, "
+                "erp_system = excluded.erp_system, erp_project_ref = excluded.erp_project_ref"
+            ),
+            {"t": tenant_id, "p": project_id, "c": currency, "e": erp_system, "r": erp_project_ref},
+        )
+
+
 def xer_bytes(tag: str | None = None, padding: int = 0) -> bytes:
     """A minimal XER (header line only). ``tag`` makes the bytes, and so the sha256, distinct."""
     unique = tag or uuid.uuid4().hex

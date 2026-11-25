@@ -3,7 +3,8 @@
 Test data only. The generator runs a small forward and backward pass over the activity network so
 the floats, dates and critical flags it writes are consistent with each other, the way P6 would
 store them. The product never does this: the reader takes what P6 stored. No product imports
-except ``app.pmo.sources.types``.
+except ``app.pmo.sources.types`` and, for the ERP exports, the mapping profiles (an export is
+written in its profile's column names and number format).
 """
 
 import csv
@@ -21,6 +22,7 @@ from xml.sax.saxutils import escape
 from openpyxl import Workbook
 from pypdf import PdfReader, PdfWriter
 
+from app.pmo.sources.profiles import Profile, get_profile
 from app.pmo.sources.types import CriticalRule
 
 HOURS_PER_DAY = 8
@@ -1273,3 +1275,153 @@ def unifier_export(
         writer.writerow(UNIFIER_HEADERS)
         writer.writerows(rows)
     return path
+
+
+# --- ERP cost exports --------------------------------------------------------------------
+
+ErpValue = str | Decimal | date
+ErpRow = dict[str, ErpValue]
+ERP_DOC_TYPES = (
+    "supplier_invoice",
+    "customer_invoice",
+    "receipt",
+    "actual_cost",
+    "supplier_credit",
+    "customer_credit",
+)
+ERP_PARTIES = ("Al Noor Supplies", "Gulf Steel Trading")
+
+
+def _erp_profile(profile_key: str) -> Profile:
+    profile = get_profile(profile_key)
+    if profile is None:
+        raise KeyError(profile_key)
+    return profile
+
+
+def _erp_value(
+    name: str,
+    i: int,
+    rng: random.Random,
+    erp_project: str,
+    currency: str,
+    start: date,
+    negative_every: int,
+) -> ErpValue | None:
+    amount = Decimal(rng.randrange(1_000, 900_000)) + Decimal(rng.randrange(100)) / 100
+    if negative_every and i % negative_every == 0:
+        amount = -amount  # a reversal posting
+    values: dict[str, ErpValue] = {
+        "line_id": f"L-{i:05d}",
+        "document_number": f"{4_900_000_000 + i}",
+        "posting_row": str(i % 3 + 1),
+        "fiscal_year": str(start.year),
+        "purchasing_document": f"45{i:08d}",
+        "item_number": "10",
+        "erp_project": erp_project,
+        "project_code": erp_project,
+        "phase": f"PH{i % 3 + 1}",
+        "cost_element": f"{erp_project}.{i % 4 + 1:02d}",
+        "cost_element_name": f"Element {i % 4 + 1}",
+        "posting_date": start + timedelta(days=i),
+        "document_ref": f"DOC-{i:05d}",
+        "description": f"Line {i}: site works",
+        "party": ERP_PARTIES[i % 2],
+        "erp_ref": f"PO-{i:05d}",
+        "budget_version": "V1",
+        "amount_project": amount,
+        "project_currency": currency,
+        "amount_txn": amount,
+        "txn_currency": "USD" if i % 5 == 0 else currency,
+    }
+    return values.get(name)
+
+
+def erp_rows(
+    profile_key: str,
+    n_rows: int = 12,
+    *,
+    seed: int = 11,
+    erp_project: str = "P-1001",
+    currency: str = "SAR",
+    start: date = date(2025, 2, 3),
+    negative_every: int = 7,
+) -> list[ErpRow]:
+    """``n_rows`` rows of the profile's columns (keyed by the profile's field names), one per
+    day from ``start``. Amounts have cents and every ``negative_every``-th is negative. A
+    ``mixed_lines`` profile cycles through every document type (credit memos are written with a
+    positive total, as B1 exports them); its elements are ``project_code/phase``."""
+    profile = _erp_profile(profile_key)
+    rng = random.Random(seed)
+    rows: list[ErpRow] = []
+    for i in range(1, n_rows + 1):
+        row: ErpRow = {}
+        for name in profile.mappable():
+            if name == "doc_type":
+                if profile.record == "mixed_lines":
+                    row[name] = ERP_DOC_TYPES[i % len(ERP_DOC_TYPES)]
+                continue
+            value = _erp_value(name, i, rng, erp_project, currency, start, negative_every)
+            if value is not None:
+                row[name] = value
+        if row.get("doc_type") in ("supplier_credit", "customer_credit"):
+            for name in ("amount_project", "amount_txn"):
+                if isinstance(row.get(name), Decimal):
+                    row[name] = abs(row[name])  # type: ignore[arg-type]
+        rows.append(row)
+    return rows
+
+
+def _erp_amount(value: Decimal, decimal_sign: str) -> str:
+    text = f"{abs(value):,.2f}"
+    if decimal_sign == ",":  # SAP ALV: 1.234,56 with a trailing minus
+        text = text.replace(",", "_").replace(".", ",").replace("_", ".")
+        return text + ("-" if value < 0 else "")
+    return ("-" if value < 0 else "") + text
+
+
+def _erp_cell(profile: Profile, name: str, value: ErpValue | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, Decimal):
+        return _erp_amount(value, profile.decimal)
+    if isinstance(value, date):
+        return value.strftime(profile.date_formats[0])
+    if name in profile.value_maps:  # write the export's own code for a canonical value
+        codes = [k for k, v in profile.value_maps[name].items() if v == value]
+        return codes[0] if codes else value
+    return value
+
+
+def erp_export(
+    profile_key: str, rows: Sequence[Mapping[str, ErpValue]], *, xlsx: bool, title_rows: int = 0
+) -> bytes:
+    """The rows as the profile's export: each column under the field's first header alias (a
+    field whose first alias another field already took reads that column, so it gets none),
+    amounts and dates in the profile's format, all cells as text. ``title_rows`` report-title
+    lines come above the header, as an ALV export writes them."""
+    profile = _erp_profile(profile_key)
+    columns: list[tuple[str, str]] = []
+    used: set[str] = set()
+    for name, spec in profile.mappable().items():
+        if spec.header[0] not in used:
+            used.add(spec.header[0])
+            columns.append((name, spec.header[0]))
+    lines: list[list[str]] = [
+        [profile.source_report] if t == 0 else [f"Page {t}"] for t in range(title_rows)
+    ]
+    lines.append([header for _, header in columns])
+    for row in rows:
+        lines.append([_erp_cell(profile, name, row.get(name)) for name, _ in columns])
+    if xlsx:
+        workbook = Workbook()
+        sheet = workbook.active
+        assert sheet is not None
+        for line in lines:
+            sheet.append(line)
+        out = io.BytesIO()
+        workbook.save(out)
+        return out.getvalue()
+    text = io.StringIO()
+    csv.writer(text).writerows(lines)
+    return text.getvalue().encode("utf-8")

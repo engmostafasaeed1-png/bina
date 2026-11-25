@@ -72,6 +72,7 @@ RequestErrorCode = Literal[
     "mail_not_found",
     "record_not_found",
     "bp_type_required",
+    "cost_element_not_found",
 ]
 
 MESSAGES: Final[dict[str, str]] = {
@@ -133,6 +134,7 @@ MESSAGES: Final[dict[str, str]] = {
     "mail_not_found": "Mail not found.",
     "record_not_found": "Change record not found.",
     "bp_type_required": "Enter the business process type of the records, such as Change Order.",
+    "cost_element_not_found": "Cost element not found.",
 }
 
 

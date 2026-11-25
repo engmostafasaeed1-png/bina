@@ -24,7 +24,15 @@ from app.pmo.runner import IMPORTERS, ImportContext, ImportOutcome, ImportRefuse
 from app.worker.handlers import WorkerContext
 from tests.documents.conftest import make_user
 from tests.licensing.conftest import accept, lic_tenants
-from tests.pmo.conftest import bearer, drain_jobs, seed_project, token, upload, xer_bytes
+from tests.pmo.conftest import (
+    bearer,
+    drain_jobs,
+    seed_pmo_settings,
+    seed_project,
+    token,
+    upload,
+    xer_bytes,
+)
 
 __all__ = ["lic_tenants"]
 
@@ -337,8 +345,10 @@ async def test_xlsx_is_recognised_by_its_workbook_part(
     workbook = write(tmp_path, "cost.xlsx", make_zip("docProps/app.xml", "xl/workbook.xml"))
     not_a_workbook = write(tmp_path, "fake.xlsx", make_zip("a.pdf"))
 
-    good = await upload(client, token(tenant, CM), project, "erp", workbook)
-    bad = await upload(client, token(tenant, CM), project, "erp", not_a_workbook)
+    await seed_pmo_settings(tenant, project)
+    erp: dict[str, Any] = {"profile_key": "generic_lines", "record_kind": "actual_cost"}
+    good = await upload(client, token(tenant, CM), project, "erp", workbook, **erp)
+    bad = await upload(client, token(tenant, CM), project, "erp", not_a_workbook, **erp)
 
     assert good.status_code == 202, good.text
     assert (bad.status_code, bad.json()["code"]) == (415, "wrong_file_type")

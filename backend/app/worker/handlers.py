@@ -18,6 +18,7 @@ from app.notices.letters import mark_failed as mark_letter_failed
 from app.notices.letters import read_letter
 from app.notices.register import extract_register
 from app.notices.register import mark_failed as mark_register_failed
+from app.pmo import cost as _cost  # noqa: F401  (registers the ERP importer)
 from app.pmo import mail as _mail  # noqa: F401  (registers the Aconex importer)
 from app.pmo import schedule as _schedule  # noqa: F401  (registers the P6 importers)
 from app.pmo import unifier as _unifier  # noqa: F401  (registers the Unifier importer)

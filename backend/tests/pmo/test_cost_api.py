@@ -1,0 +1,178 @@
+"""The cost API: element totals, an element's current lines and its current snapshot lines."""
+
+import uuid
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from app.worker.handlers import WorkerContext
+from evals.pmo.synth import erp_rows
+from tests.pmo.conftest import bearer, seed_project
+from tests.pmo.test_cost_import import expected_totals, export, project_for, run_erp_import
+
+CM = "contracts_manager"
+
+
+async def get(client: httpx.AsyncClient, tenant: uuid.UUID, url: str) -> Any:
+    response = await client.get(url, headers=bearer(tenant, "viewer"))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def loaded_project(
+    client: httpx.AsyncClient, ctx: WorkerContext, tenant: uuid.UUID, tmp_path: Path
+) -> tuple[uuid.UUID, list[Any], list[Any]]:
+    project = await project_for(tenant)
+    actuals = erp_rows("sap_cji3_actuals", 9)
+    del actuals[0]["amount_project"]  # flagged: shown, counted, left out of the totals
+    budget = erp_rows("sap_budget", 8, seed=4)
+    for name, profile_key, lines, options in (
+        ("a.xlsx", "sap_cji3_actuals", actuals, {}),
+        ("b.xlsx", "sap_budget", budget, {"as_of_date": "2025-03-31"}),
+        ("c.xlsx", "sap_cji5_commitments", erp_rows("sap_cji5_commitments", 4), {}),
+    ):
+        body = await run_erp_import(
+            client,
+            ctx,
+            tenant,
+            project,
+            export(tmp_path, name, profile_key, lines),
+            profile_key,
+            **options,
+        )
+        assert body["status"] == "done", body
+    return project, actuals, budget
+
+
+async def test_elements_with_totals_left_out_and_as_of(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, actuals, budget = await loaded_project(client, worker_ctx, tenant, tmp_path)
+
+    body = await get(client, tenant, f"/projects/{project}/pmo/cost/elements")
+
+    assert body["currency"] == "SAR"
+    assert body["left_out"] == {"actual_cost.no_project_amount": 1}
+    assert body["as_of"]["budget"] == "2025-03-31"
+    assert date.fromisoformat(body["as_of"]["commitment"])  # default: today in tenant time
+    items = {i["code"]: i for i in body["items"]}
+    assert [i["code"] for i in body["items"]] == sorted(items)
+    actual = expected_totals("sap_cji3_actuals", actuals[1:])
+    planned = expected_totals("sap_budget", budget)
+    for code, item in items.items():
+        assert Decimal(item["actual"]) == actual[code].get("actual", 0)
+        assert Decimal(item["budget"]) == planned[code].get("budget", 0)
+        assert Decimal(item["billed"]) == 0
+        assert isinstance(item["actual"], str)  # decimals travel as strings, never floats
+        assert item["name"] == f"Element {code[-1]}"
+
+
+async def test_element_lines_by_kind_with_paging(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, actuals, _ = await loaded_project(client, worker_ctx, tenant, tmp_path)
+    body = await get(client, tenant, f"/projects/{project}/pmo/cost/elements")
+    element = next(i for i in body["items"] if i["code"] == "P-1001.01")
+    mine = [line for line in actuals if line["cost_element"] == "P-1001.01"]
+    url = f"/pmo/cost-elements/{element['cost_element_id']}/lines"
+
+    page = await get(client, tenant, f"{url}?kind=actual_cost&limit=1&offset=0")
+    rest = await get(client, tenant, f"{url}?kind=actual_cost&limit=50&offset=1")
+    none = await get(client, tenant, f"{url}?kind=receipt")
+
+    assert page["total"] == len(mine) == 1 + len(rest["items"])
+    first = page["items"][0]
+    assert first["posting_date"] == max(line["posting_date"] for line in mine).isoformat()
+    assert set(first) >= {
+        "id",
+        "kind",
+        "erp_line_id",
+        "posting_date",
+        "document_ref",
+        "description",
+        "party",
+        "amount_project",
+        "project_currency",
+        "amount_txn",
+        "txn_currency",
+        "flag",
+    }
+    assert none == {"items": [], "total": 0}
+    bad = await client.get(f"{url}?kind=budget", headers=bearer(tenant, "viewer"))
+    assert bad.status_code == 422
+
+
+async def test_snapshot_lines_of_the_current_snapshot(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, _, budget = await loaded_project(client, worker_ctx, tenant, tmp_path)
+    older = erp_rows("sap_budget", 3, seed=9)
+    await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "old.xlsx", "sap_budget", older),
+        "sap_budget",
+        as_of_date="2025-01-31",
+    )
+    body = await get(client, tenant, f"/projects/{project}/pmo/cost/elements")
+    element = next(i for i in body["items"] if i["code"] == "P-1001.02")
+    url = f"/pmo/cost-elements/{element['cost_element_id']}/snapshot-lines"
+
+    lines = await get(client, tenant, f"{url}?kind=budget")
+
+    expected = sorted(r["amount_project"] for r in budget if r["cost_element"] == "P-1001.02")
+    assert lines["as_of"] == "2025-03-31"
+    assert sorted(Decimal(i["amount_project"]) for i in lines["items"]) == expected
+    assert {i["budget_version"] for i in lines["items"]} == {"V1"}
+    assert (await get(client, tenant, f"{url}?kind=commitment"))["items"] != []
+
+
+async def test_unknown_project_and_element_are_404(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    unknown = uuid.uuid4()
+    headers = bearer(tenant, "viewer")
+
+    project = await client.get(f"/projects/{unknown}/pmo/cost/elements", headers=headers)
+    lines = await client.get(f"/pmo/cost-elements/{unknown}/lines?kind=receipt", headers=headers)
+    snapshot = await client.get(
+        f"/pmo/cost-elements/{unknown}/snapshot-lines?kind=budget", headers=headers
+    )
+
+    assert (project.status_code, project.json()["code"]) == (404, "project_not_found")
+    assert (lines.status_code, lines.json()["code"]) == (404, "cost_element_not_found")
+    assert (snapshot.status_code, snapshot.json()["code"]) == (404, "cost_element_not_found")
+
+
+async def test_empty_project_has_no_elements(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+
+    body = await get(client, tenant, f"/projects/{project}/pmo/cost/elements")
+
+    assert body == {
+        "currency": None,
+        "items": [],
+        "left_out": {},
+        "as_of": {"budget": None, "commitment": None},
+    }

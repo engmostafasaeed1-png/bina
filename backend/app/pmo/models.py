@@ -345,3 +345,162 @@ class UnifierRecord(Base):
     last_import_id: Mapped[uuid.UUID]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+CostLineKind = Literal["actual_cost", "supplier_invoice", "customer_invoice", "receipt"]
+SnapshotKind = Literal["budget", "commitment"]
+LineFlag = Literal["no_project_amount", "currency_mismatch"]
+
+
+class CostElement(Base):
+    """A WBS element, task or cost code of a project in one ERP system (migration 0024).
+    The runtime role may update only ``name``."""
+
+    __tablename__ = "cost_elements"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "project_id", "erp_system", "code"),
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "project_id", "id"),
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    project_id: Mapped[uuid.UUID]
+    erp_system: Mapped[str] = mapped_column(Text)
+    code: Mapped[str] = mapped_column(Text)
+    name: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CostSnapshot(Base):
+    """A dated budget or commitment export of a project; never edited apart from its counts.
+    The current one is the newest ``(as_of, created_at)`` per project, system and kind."""
+
+    __tablename__ = "cost_snapshots"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "import_id"),
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "import_id"],
+            ["pmo_imports.tenant_id", "pmo_imports.project_id", "pmo_imports.id"],
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    project_id: Mapped[uuid.UUID]
+    import_id: Mapped[uuid.UUID]
+    erp_system: Mapped[str] = mapped_column(Text)
+    kind: Mapped[SnapshotKind] = mapped_column(Text)
+    as_of: Mapped[date] = mapped_column(Date())
+    line_count: Mapped[int] = mapped_column(server_default=text("0"))
+    left_out_count: Mapped[int] = mapped_column(server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CostSnapshotLine(Base):
+    """One line of a snapshot; insert-only."""
+
+    __tablename__ = "cost_snapshot_lines"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "snapshot_id"], ["cost_snapshots.tenant_id", "cost_snapshots.id"]
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "cost_element_id"], ["cost_elements.tenant_id", "cost_elements.id"]
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    snapshot_id: Mapped[uuid.UUID]
+    cost_element_id: Mapped[uuid.UUID]
+    erp_ref: Mapped[str | None] = mapped_column(Text)
+    budget_version: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    party: Mapped[str | None] = mapped_column(Text)
+    amount_project: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    project_currency: Mapped[str | None] = mapped_column(Text)
+    amount_txn: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    txn_currency: Mapped[str | None] = mapped_column(Text)
+    flag: Mapped[LineFlag | None] = mapped_column(Text)
+
+
+class CostLineSet(Base):
+    """The cost lines one import brought: keyed by ERP line id, or one period that replaces the
+    sets it wholly contains. Only ``replaced_by_set_id`` and ``replaced_at`` may change."""
+
+    __tablename__ = "cost_line_sets"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "import_id"),
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "import_id"],
+            ["pmo_imports.tenant_id", "pmo_imports.project_id", "pmo_imports.id"],
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    project_id: Mapped[uuid.UUID]
+    import_id: Mapped[uuid.UUID]
+    erp_system: Mapped[str] = mapped_column(Text)
+    mode: Mapped[Literal["key", "period"]] = mapped_column(Text)
+    kinds: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    period_start: Mapped[date | None] = mapped_column(Date())
+    period_end: Mapped[date | None] = mapped_column(Date())
+    replaced_by_set_id: Mapped[uuid.UUID | None]
+    replaced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CostLine(Base):
+    """An actual cost, invoice or receipt line. Current while ``superseded_at`` is null; only the
+    two ``superseded_*`` columns may change."""
+
+    __tablename__ = "cost_lines"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "set_id"], ["cost_line_sets.tenant_id", "cost_line_sets.id"]
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "cost_element_id"],
+            ["cost_elements.tenant_id", "cost_elements.project_id", "cost_elements.id"],
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    project_id: Mapped[uuid.UUID]
+    set_id: Mapped[uuid.UUID]
+    erp_system: Mapped[str] = mapped_column(Text)
+    kind: Mapped[CostLineKind] = mapped_column(Text)
+    erp_line_id: Mapped[str | None] = mapped_column(Text)
+    row_hash: Mapped[str] = mapped_column(Text)
+    cost_element_id: Mapped[uuid.UUID]
+    posting_date: Mapped[date] = mapped_column(Date())
+    document_ref: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    party: Mapped[str | None] = mapped_column(Text)
+    amount_project: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    project_currency: Mapped[str | None] = mapped_column(Text)
+    amount_txn: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    txn_currency: Mapped[str | None] = mapped_column(Text)
+    flag: Mapped[LineFlag | None] = mapped_column(Text)
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    superseded_by: Mapped[uuid.UUID | None]

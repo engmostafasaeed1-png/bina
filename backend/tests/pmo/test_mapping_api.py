@@ -17,7 +17,14 @@ from app.pmo.sources.mapping import MappingProposal, map_row, merged_value_maps,
 from app.pmo.sources.profiles import get_profile
 from app.pmo.sources.tabular import open_tabular
 from app.worker.handlers import WorkerContext
-from tests.pmo.conftest import bearer, drain_jobs, seed_project, token, upload
+from tests.pmo.conftest import (
+    bearer,
+    drain_jobs,
+    seed_pmo_settings,
+    seed_project,
+    token,
+    upload,
+)
 
 CM = "contracts_manager"
 PROFILE = "generic_snapshot"
@@ -74,7 +81,10 @@ async def import_needing_mapping(
     tok: str | None = None,
 ) -> str:
     tok = tok or token(tenant, CM)
-    response = await upload(client, tok, project, "erp", path, profile_key=PROFILE)
+    await seed_pmo_settings(tenant, project)  # an ERP upload needs the currency and the system
+    response = await upload(
+        client, tok, project, "erp", path, profile_key=PROFILE, record_kind="budget"
+    )
     assert response.status_code == 202, response.text
     import_id = str(response.json()["import_id"])
     await drain_jobs(worker_ctx)
