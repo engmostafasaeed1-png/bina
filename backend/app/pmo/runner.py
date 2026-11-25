@@ -25,7 +25,8 @@ Otherwise a crash after the commit but before ``_store_outcome`` leaves records 
 still reads ``parsing``; the retried job would load again (refused as a duplicate, or doubling
 rows) and end the import ``failed`` over data that is in history. With the import ``done`` the
 retry finds it ended (``_load`` returns ``None``) and does nothing, and ``_store_outcome`` is a
-no-op (it only updates a ``parsing`` row).
+no-op (it only updates a ``parsing`` row). Ending the import also asks for one link proposal job
+(``commit_point(done=True)`` does both), in that same transaction.
 """
 
 import json
@@ -43,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import tenant_session
 from app.documents.storage import ObjectStore
+from app.pmo.links import request_proposals
 from app.pmo.models import RUNNING, FileRole, PmoImport, PmoImportFile, SourceKind
 from app.pmo.reasons import ImportErrorCode
 from app.pmo.report import ReportBuilder
@@ -115,7 +117,8 @@ async def commit_point(session: AsyncSession, ictx: ImportContext, *, done: bool
     It proves this run is still the job's current run (a forced heartbeat, then an update of
     ``pmo_imports`` ``where status = 'parsing'``; a stale run raises ``ImportAbandoned`` and its
     transaction rolls back) and stores the running report with the records, so a failure later
-    still reports what is in history. With ``done`` the import also ends (``done``) here.
+    still reports what is in history. With ``done`` the import also ends (``done``) here and
+    asks for link proposals (``links.request_proposals``), so only a committed import queues them.
     """
     await ictx.heartbeat(force=True)
     ending = ", status = 'done', finished_at = now()" if done else ""
@@ -129,6 +132,8 @@ async def commit_point(session: AsyncSession, ictx: ImportContext, *, done: bool
     )
     if not current.rowcount:  # type: ignore[attr-defined]
         raise ImportAbandoned(str(ictx.import_id))
+    if done:
+        await request_proposals(session, ictx.tenant_id, ictx.project_id)
 
 
 class Importer(Protocol):

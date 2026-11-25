@@ -76,6 +76,8 @@ RequestErrorCode = Literal[
     "record_not_found",
     "bp_type_required",
     "cost_element_not_found",
+    "invalid_link",
+    "reject_reason_required",
 ]
 
 MESSAGES: Final[dict[str, str]] = {
@@ -144,6 +146,8 @@ MESSAGES: Final[dict[str, str]] = {
     "record_not_found": "Change record not found.",
     "bp_type_required": "Enter the business process type of the records, such as Change Order.",
     "cost_element_not_found": "Cost element not found.",
+    "invalid_link": "Give exactly the two records this kind of link joins.",
+    "reject_reason_required": "Enter why the link is rejected, in at most 500 characters.",
 }
 
 

@@ -21,4 +21,5 @@ JOB_MODULES: "dict[JobKind, ModuleKey]" = {
     "read_letter": "notices_claims",
     "draft_letter": "notices_claims",
     "pmo_import": "pmo",
+    "pmo_propose_links": "pmo",
 }

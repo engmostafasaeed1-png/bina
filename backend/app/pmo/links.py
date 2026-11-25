@@ -1,0 +1,440 @@
+"""Links between systems: rule proposals, the proposal job, and the confirmed links Plan 05 reads.
+
+A link joins two records of one project that come from different systems:
+
+- ``activity_cost_element``: a P6 activity (by its activity **code**, stable across updates)
+  and an ERP cost element;
+- ``mail_unifier``: an Aconex mail and a Unifier record;
+- ``unifier_cost_element``: a Unifier change order or variation and a cost element.
+
+Rules and later the model (Task 10) only ever *propose*. A person confirms or rejects (the
+links API); a rejected link stays, so its pair is never proposed again. Links do not depend on
+the project's contract role: the same records link the same way on every side of a contract.
+
+``propose_by_rules`` compares codes after ``norm`` (NFKC, Arabic-Indic digits to ASCII, upper
+case, every non-alphanumeric character removed), so ``P-1.2.3`` and ``p1.2.3`` match. For an
+activity only its best tier is proposed: a code match (high), else a match of its WBS path or
+WBS code (medium), else names whose token Jaccard is at least 0.8 (low). The best tier is chosen
+among all candidates, before pairs that already exist are left out: a rejected code match does
+not let a weaker match of the same activity take its place.
+
+A finished import asks for one ``pmo_propose_links`` job (``request_proposals``) in the
+transaction that ends it, so an import that rolls back never queues one.
+"""
+
+import logging
+import re
+import unicodedata
+import uuid
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, Final, get_args
+
+from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import tenant_session
+from app.pmo.models import Confidence, LinkBasis, LinkKind, PmoLink
+from app.worker import queue
+from app.worker.ai_jobs import run_ai_job
+from app.worker.queue import ClaimedJob, JobKind
+
+if TYPE_CHECKING:  # app.worker.handlers imports this module to register the handler
+    from app.worker.handlers import WorkerContext
+
+logger = logging.getLogger(__name__)
+
+KINDS: Final[tuple[LinkKind, ...]] = get_args(LinkKind)
+JOB_KIND: Final[JobKind] = "pmo_propose_links"
+NAME_MATCH_MIN: Final = (4, 5)  # token Jaccard of at least 4/5 = 0.8 (kept as a fraction)
+MIN_SUBJECT_NUMBER: Final = 3  # a shorter record number would be found in almost any subject
+COST_CATEGORIES: Final = ("change_order", "variation")
+BATCH: Final = 2000
+
+_DIGITS = str.maketrans(
+    "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹",  # Arabic-Indic, then Extended Arabic-Indic (Persian/Urdu)
+    "01234567890123456789",
+)
+_WORD = re.compile(r"[^\W_]+")  # runs of alphanumeric characters (letters of any script)
+
+
+def _fold(s: str) -> str:
+    return unicodedata.normalize("NFKC", s).translate(_DIGITS).upper()
+
+
+def norm(s: str) -> str:
+    """The comparable form of a code or number: NFKC, ASCII digits, upper case, alphanumerics."""
+    return "".join(_WORD.findall(_fold(s)))
+
+
+def tokens(s: str | None) -> frozenset[str]:
+    """The words of a name, folded like ``norm``."""
+    return frozenset(_WORD.findall(_fold(s))) if s else frozenset()
+
+
+@dataclass(frozen=True)
+class Proposal:
+    kind: LinkKind
+    basis: LinkBasis
+    confidence: Confidence
+    activity_code: str | None = None
+    cost_element_id: uuid.UUID | None = None
+    mail_id: uuid.UUID | None = None
+    unifier_record_id: uuid.UUID | None = None
+    reason: str | None = None
+
+    @property
+    def pair(self) -> tuple[Any, Any]:
+        return pair_of(self.kind, self)
+
+
+def pair_of(kind: str, row: Any) -> tuple[Any, Any]:
+    """The two ends a link of ``kind`` joins (the key of its unique index)."""
+    if kind == "activity_cost_element":
+        return row.activity_code, row.cost_element_id
+    if kind == "mail_unifier":
+        return row.mail_id, row.unifier_record_id
+    return row.unifier_record_id, row.cost_element_id
+
+
+@dataclass(frozen=True)
+class LinkView:
+    """A link as Plan 05 reads it (``confirmed_links``)."""
+
+    id: uuid.UUID
+    kind: LinkKind
+    activity_code: str | None
+    cost_element_id: uuid.UUID | None
+    mail_id: uuid.UUID | None
+    unifier_record_id: uuid.UUID | None
+    basis: LinkBasis
+    confidence: Confidence
+    reason: str | None
+    decided_by: str | None
+    decided_at: datetime | None
+
+
+# --- the rules -----------------------------------------------------------------------------
+
+
+def _by_code(elements: Iterable[Any]) -> dict[str, list[uuid.UUID]]:
+    found: dict[str, list[uuid.UUID]] = defaultdict(list)
+    for e in elements:
+        if key := norm(e.code):
+            found[key].append(e.id)
+    return found
+
+
+def _prefix(words: frozenset[str], rank: Mapping[str, tuple[int, str]]) -> list[str]:
+    """The rarest words of a name: two names with Jaccard >= 0.8 share at least one of them
+    (prefix filtering, ``|x| - ceil(0.8 |x|) + 1`` words under one global order)."""
+    ordered = sorted(words, key=rank.__getitem__)
+    num, den = NAME_MATCH_MIN
+    return ordered[: len(ordered) - (num * len(ordered) + den - 1) // den + 1]
+
+
+def _name_matches(
+    activities: list[tuple[str, frozenset[str]]], elements: list[tuple[uuid.UUID, frozenset[str]]]
+) -> dict[str, list[uuid.UUID]]:
+    """Elements whose name has a token Jaccard of at least 0.8 with each activity's name."""
+    frequency = Counter(w for _, words in (*activities, *elements) for w in words)
+    rank = {w: (n, w) for w, n in frequency.items()}
+    index: dict[str, list[int]] = defaultdict(list)
+    for i, (_, words) in enumerate(elements):
+        for w in _prefix(words, rank):
+            index[w].append(i)
+    num, den = NAME_MATCH_MIN
+    found: dict[str, list[uuid.UUID]] = {}
+    for code, words in activities:
+        seen = {i for w in _prefix(words, rank) for i in index.get(w, ())}
+        hits = []
+        for i in sorted(seen):
+            other = elements[i][1]
+            shared = len(words & other)
+            if shared * den >= num * (len(words) + len(other) - shared):
+                hits.append(elements[i][0])
+        if hits:
+            found[code] = hits
+    return found
+
+
+def _activity_proposals(activities: list[Any], elements: list[Any]) -> list[Proposal]:
+    by_code = _by_code(elements)
+    proposals: list[Proposal] = []
+    unmatched: list[tuple[str, frozenset[str]]] = []
+    for a in activities:
+        key = norm(a.code)
+        if key and (hits := by_code.get(key)):
+            proposals += [
+                Proposal("activity_cost_element", "code_match", "high", a.code, e) for e in hits
+            ]
+            continue
+        wbs: dict[uuid.UUID, str] = {}
+        for value in (a.wbs_path_code, a.wbs_code):  # the path first: it names more
+            if value and (wbs_key := norm(value)):
+                for e in by_code.get(wbs_key, ()):
+                    wbs.setdefault(e, value)
+        if wbs:
+            proposals += [
+                Proposal(
+                    "activity_cost_element",
+                    "code_match",
+                    "medium",
+                    a.code,
+                    e,
+                    reason=f"WBS {value}",
+                )
+                for e, value in wbs.items()
+            ]
+            continue
+        if words := tokens(a.name):
+            unmatched.append((a.code, words))
+    named = [(e.id, words) for e in elements if (words := tokens(e.name))]
+    for code, hits in _name_matches(unmatched, named).items():
+        proposals += [Proposal("activity_cost_element", "name_match", "low", code, e) for e in hits]
+    return proposals
+
+
+def _mail_proposals(mails: list[Any], records: list[Any]) -> list[Proposal]:
+    by_number: dict[str, list[uuid.UUID]] = defaultdict(list)
+    for m in mails:
+        if key := norm(m.mail_number):
+            by_number[key].append(m.id)
+    best: dict[tuple[uuid.UUID, uuid.UUID], Confidence] = {}
+    for r in records:
+        for ref in (r.aconex_mail_ref, *r.references):
+            if ref and (key := norm(ref)):
+                for mail in by_number.get(key, ()):
+                    best[mail, r.id] = "high"
+    # a record number inside a mail subject: look up every substring of a known length
+    numbers: dict[str, list[uuid.UUID]] = defaultdict(list)
+    for r in records:
+        if len(key := norm(r.record_number)) >= MIN_SUBJECT_NUMBER:
+            numbers[key].append(r.id)
+    lengths = sorted({len(k) for k in numbers})
+    for m in mails:
+        subject = norm(m.subject or "")
+        for size in lengths:
+            for start in range(len(subject) - size + 1):
+                for record in numbers.get(subject[start : start + size], ()):
+                    best.setdefault((m.id, record), "medium")
+    return [
+        Proposal("mail_unifier", "reference_match", confidence, mail_id=m, unifier_record_id=r)
+        for (m, r), confidence in best.items()
+    ]
+
+
+def _record_proposals(records: list[Any], elements: list[Any]) -> list[Proposal]:
+    by_code = _by_code(elements)
+    return [
+        Proposal(
+            "unifier_cost_element", "code_match", "high", cost_element_id=e, unifier_record_id=r.id
+        )
+        for r in records
+        if r.category in COST_CATEGORIES and r.cost_code and (key := norm(r.cost_code))
+        for e in by_code.get(key, ())
+    ]
+
+
+async def _rows(session: AsyncSession, sql: str, project_id: uuid.UUID) -> list[Any]:
+    return list((await session.execute(text(sql), {"p": project_id})).all())
+
+
+async def _latest_activities(session: AsyncSession, project_id: uuid.UUID) -> list[Any]:
+    """The activities of the update with the latest data date, with their WBS codes."""
+    return await _rows(
+        session,
+        "select a.code, a.name, w.code as wbs_code, w.path_code as wbs_path_code "
+        "from schedule_activities a "
+        "left join schedule_wbs w on w.update_id = a.update_id and w.source_id = a.wbs_source_id "
+        "where a.update_id = (select id from schedule_updates where project_id = :p "
+        "order by data_date desc limit 1) order by a.code",
+        project_id,
+    )
+
+
+async def _existing(session: AsyncSession, project_id: uuid.UUID) -> dict[str, set[Any]]:
+    found: dict[str, set[Any]] = {k: set() for k in KINDS}
+    for row in await _rows(
+        session,
+        "select kind, activity_code, cost_element_id, mail_id, unifier_record_id "
+        "from pmo_links where project_id = :p",
+        project_id,
+    ):
+        found[row.kind].add(pair_of(row.kind, row))
+    return found
+
+
+async def propose_by_rules(
+    session: AsyncSession, tenant_id: uuid.UUID, project_id: uuid.UUID
+) -> dict[str, int]:
+    """Propose the rule links of the project in the caller's transaction; counts by kind.
+
+    Reads the latest update's activities and the current cost elements, mails and records. A
+    pair that already exists in any status is never proposed again.
+    """
+    elements = await _rows(
+        session,
+        "select id, code, name from cost_elements where project_id = :p order by code",
+        project_id,
+    )
+    mails = await _rows(
+        session,
+        "select id, mail_number, subject from mail_items where project_id = :p "
+        "order by mail_number",
+        project_id,
+    )
+    records = await _rows(
+        session,
+        'select id, category, record_number, cost_code, "references", aconex_mail_ref '
+        "from unifier_records where project_id = :p order by bp_type, record_number",
+        project_id,
+    )
+    activities = await _latest_activities(session, project_id)
+    existing = await _existing(session, project_id)
+    proposals = [
+        p
+        for p in (
+            *_activity_proposals(activities, elements),
+            *_mail_proposals(mails, records),
+            *_record_proposals(records, elements),
+        )
+        if p.pair not in existing[p.kind]
+    ]
+    counts: dict[str, int] = dict.fromkeys(KINDS, 0)
+    for start in range(0, len(proposals), BATCH):
+        batch = [
+            {
+                "tenant_id": tenant_id,
+                "project_id": project_id,
+                "status": "proposed",
+                "kind": p.kind,
+                "basis": p.basis,
+                "confidence": p.confidence,
+                "activity_code": p.activity_code,
+                "cost_element_id": p.cost_element_id,
+                "mail_id": p.mail_id,
+                "unifier_record_id": p.unifier_record_id,
+                "reason": p.reason,
+            }
+            for p in proposals[start : start + BATCH]
+        ]
+        added = await session.execute(
+            pg_insert(PmoLink).values(batch).on_conflict_do_nothing().returning(PmoLink.kind)
+        )
+        for kind in added.scalars():  # a pair a person linked meanwhile is left as it is
+            counts[kind] += 1
+    return counts
+
+
+# --- reading -------------------------------------------------------------------------------
+
+
+async def confirmed_links(
+    session: AsyncSession, project_id: uuid.UUID, kind: LinkKind
+) -> list[LinkView]:
+    """The project's confirmed links of ``kind`` (what Plan 05's analyses join on)."""
+    found = await session.execute(
+        select(PmoLink)
+        .where(
+            PmoLink.project_id == project_id, PmoLink.kind == kind, PmoLink.status == "confirmed"
+        )
+        .order_by(PmoLink.decided_at, PmoLink.id)
+    )
+    return [
+        LinkView(
+            id=link.id,
+            kind=link.kind,
+            activity_code=link.activity_code,
+            cost_element_id=link.cost_element_id,
+            mail_id=link.mail_id,
+            unifier_record_id=link.unifier_record_id,
+            basis=link.basis,
+            confidence=link.confidence,
+            reason=link.reason,
+            decided_by=link.decided_by,
+            decided_at=link.decided_at,
+        )
+        for link in found.scalars()
+    ]
+
+
+async def proposal_state(session: AsyncSession, project_id: uuid.UUID) -> tuple[bool, bool]:
+    """(``proposing``, ``ai_unavailable``): a proposal job is queued or running; the project's
+    latest proposal job failed (Task 10: the model step could not run)."""
+    rows = (
+        await session.execute(
+            text(
+                "select status from jobs where kind = :k and ref_id = :p order by created_at desc"
+            ),
+            {"k": JOB_KIND, "p": project_id},
+        )
+    ).scalars()
+    statuses = list(rows)
+    proposing = any(s in ("queued", "running") for s in statuses)
+    return proposing, bool(statuses) and statuses[0] == "failed"
+
+
+# --- the proposal job ----------------------------------------------------------------------
+
+
+def _lock_key(purpose: str, project_id: uuid.UUID) -> dict[str, str]:
+    return {"k": f"{purpose}:{project_id}"}
+
+
+async def request_proposals(
+    session: AsyncSession, tenant_id: uuid.UUID, project_id: uuid.UUID
+) -> None:
+    """Queue one proposal job for the project in the caller's transaction, unless one is queued.
+
+    A job that is already running may have read the records before the caller's commit, so a
+    new one is queued behind it; a queued one has not started and will see them. The advisory
+    lock (held to the end of the transaction) keeps two finishing imports from both queueing.
+    """
+    await session.execute(
+        text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        _lock_key("pmo_request_proposals", project_id),
+    )
+    waiting = (
+        await session.execute(
+            text(
+                "select 1 from jobs where kind = :k and ref_id = :p and status = 'queued' limit 1"
+            ),
+            {"k": JOB_KIND, "p": project_id},
+        )
+    ).scalar_one_or_none()
+    if waiting is None:
+        await queue.enqueue(session, tenant_id, JOB_KIND, project_id)
+
+
+async def _propose(job: ClaimedJob) -> None:
+    async with tenant_session(job.tenant_id) as session:
+        project = (
+            await session.execute(text("select id from projects where id = :p"), {"p": job.ref_id})
+        ).scalar_one_or_none()
+        if project is None:  # the project was deleted after the job was queued
+            return
+        # one rule run per project at a time; a second job waits and then finds the pairs
+        await session.execute(
+            text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+            _lock_key("pmo_propose_links", job.ref_id),
+        )
+        counts = await propose_by_rules(session, job.tenant_id, job.ref_id)
+    logger.info("Links proposed by rules for project %s: %s", job.ref_id, counts)
+    # Task 10: the model step runs here, after the rule proposals are committed.
+
+
+async def _nothing_to_mark(job: ClaimedJob, code: str) -> None:
+    """A proposal job has no subject row to fail: the links API reads the job's own status."""
+
+
+async def propose_links_job(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    """Worker handler for ``pmo_propose_links`` jobs (``job.ref_id`` is the project id)."""
+    await run_ai_job(job, lambda: _propose(job), _nothing_to_mark)
+
+
+async def skip_proposals(job: ClaimedJob, reason: str) -> None:
+    """``ON_SKIP`` of the proposal job: nothing to mark (the job itself ends ``skipped``)."""

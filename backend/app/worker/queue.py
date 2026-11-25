@@ -18,7 +18,9 @@ from app.db import get_engine, tenant_session
 
 logger = logging.getLogger(__name__)
 
-JobKind = Literal["extract_register", "read_letter", "draft_letter", "pmo_import"]
+JobKind = Literal[
+    "extract_register", "read_letter", "draft_letter", "pmo_import", "pmo_propose_links"
+]
 
 MAX_ATTEMPTS = 5  # also hard-coded in claim_next_job for expired leases
 LEASE = timedelta(minutes=15)  # also hard-coded in claim_next_job

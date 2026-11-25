@@ -7,7 +7,7 @@ No licence guard here: ``app.pmo.api.router`` includes this router and holds the
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
@@ -15,7 +15,8 @@ from sqlalchemy import func, or_, select
 
 from app.auth import CurrentUser
 from app.db import tenant_session
-from app.pmo.models import UnifierRecord
+from app.pmo.links_api import LinkItem, link_items
+from app.pmo.models import PmoLink, UnifierRecord
 from app.pmo.reasons import PmoError
 from app.pmo.settings import ensure_project
 from app.roles import CAN_READ, require_roles
@@ -53,8 +54,8 @@ class ChangeRecordPage(BaseModel):
 
 
 class ChangeRecordDetail(ChangeRecordView):
-    # The confirmed links of the record to schedule activities and cost elements (Task 9).
-    links: list[dict[str, Any]]
+    # The record's confirmed links: to Aconex mails and to cost elements.
+    links: list[LinkItem]
 
 
 def _like(value: str) -> str:
@@ -115,11 +116,19 @@ async def list_change_records(
 async def get_change_record(
     record_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
 ) -> ChangeRecordDetail:
-    """One record with its confirmed links (none until links exist)."""
+    """One record with its confirmed links."""
     async with tenant_session(user.tenant_id) as session:
         record = (
             await session.execute(select(UnifierRecord).where(UnifierRecord.id == record_id))
         ).scalar_one_or_none()
         if record is None:
             raise PmoError(404, "record_not_found")
-        return ChangeRecordDetail(**ChangeRecordView.model_validate(record).model_dump(), links=[])
+        confirmed = await session.execute(
+            select(PmoLink)
+            .where(PmoLink.unifier_record_id == record.id, PmoLink.status == "confirmed")
+            .order_by(PmoLink.kind, PmoLink.decided_at, PmoLink.id)
+        )
+        links = await link_items(session, record.project_id, confirmed.scalars())
+        return ChangeRecordDetail(
+            **ChangeRecordView.model_validate(record).model_dump(), links=links
+        )

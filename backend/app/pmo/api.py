@@ -36,6 +36,7 @@ from app.documents.storage import ObjectStore
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
 from app.pmo import cost, uploads
 from app.pmo.cost_api import cost_router
+from app.pmo.links_api import links_router
 from app.pmo.mail_api import mail_router
 from app.pmo.models import RUNNING, PmoImport, PmoImportFile, PmoMapping, SourceKind
 from app.pmo.reasons import MESSAGES, PmoError
@@ -543,4 +544,5 @@ router.include_router(schedule_router)
 router.include_router(mail_router)
 router.include_router(unifier_router)
 router.include_router(cost_router)
+router.include_router(links_router)
 router.include_router(upload_router)

@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import record_event
 from app.auth import CurrentUser
 from app.db import tenant_session
+from app.pmo.links import request_proposals
 from app.pmo.models import (
     PmoProject,
     ScheduleActivity,
@@ -570,6 +571,7 @@ async def load_p6(session: AsyncSession, ictx: ImportContext, items: Iterable[P6
     )
     if not current.rowcount:  # type: ignore[attr-defined]
         raise ImportAbandoned(str(ictx.import_id))
+    await request_proposals(session, tenant_id, project_id)  # the new activities may link
     return update_id
 
 

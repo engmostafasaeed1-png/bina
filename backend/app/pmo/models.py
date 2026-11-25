@@ -247,6 +247,7 @@ class MailItem(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "project_id", "mail_number"),
         UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "project_id", "id"),
         ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
         ForeignKeyConstraint(
             ["tenant_id", "project_id", "first_import_id"],
@@ -312,6 +313,7 @@ class UnifierRecord(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "project_id", "bp_type", "record_number"),
         UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "project_id", "id"),
         ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
         ForeignKeyConstraint(
             ["tenant_id", "project_id", "first_import_id"],
@@ -508,3 +510,54 @@ class CostLine(Base):
     flag: Mapped[LineFlag | None] = mapped_column(Text)
     superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     superseded_by: Mapped[uuid.UUID | None]
+
+
+LinkKind = Literal["activity_cost_element", "mail_unifier", "unifier_cost_element"]
+LinkStatus = Literal["proposed", "confirmed", "rejected"]
+LinkBasis = Literal["code_match", "name_match", "reference_match", "ai", "manual"]
+Confidence = Literal["low", "medium", "high"]
+
+
+class PmoLink(Base):
+    """A proposed, confirmed or rejected link between records of two systems (migration 0026).
+
+    Each kind fills exactly two of the four end columns. An activity is linked by its P6 code,
+    stable across updates. Only the decision columns may change; links are never deleted."""
+
+    __tablename__ = "pmo_links"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "cost_element_id"],
+            ["cost_elements.tenant_id", "cost_elements.project_id", "cost_elements.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "mail_id"],
+            ["mail_items.tenant_id", "mail_items.project_id", "mail_items.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "unifier_record_id"],
+            ["unifier_records.tenant_id", "unifier_records.project_id", "unifier_records.id"],
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    project_id: Mapped[uuid.UUID]
+    kind: Mapped[LinkKind] = mapped_column(Text)
+    activity_code: Mapped[str | None] = mapped_column(Text)
+    cost_element_id: Mapped[uuid.UUID | None]
+    mail_id: Mapped[uuid.UUID | None]
+    unifier_record_id: Mapped[uuid.UUID | None]
+    status: Mapped[LinkStatus] = mapped_column(Text)
+    basis: Mapped[LinkBasis] = mapped_column(Text)
+    confidence: Mapped[Confidence] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    proposed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    decided_by: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reject_reason: Mapped[str | None] = mapped_column(Text)
