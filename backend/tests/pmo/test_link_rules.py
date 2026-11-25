@@ -1,5 +1,6 @@
 """Rule proposals of cross-system links, and the proposal job an import asks for."""
 
+import asyncio
 import uuid
 from collections.abc import Sequence
 from datetime import date, datetime
@@ -460,3 +461,49 @@ async def test_runtime_role_changes_only_decisions_and_never_deletes(
             )
     [link] = await links(tenant, project)
     assert link.status == "proposed"
+
+
+async def test_job_waits_for_an_import_that_counted_on_it(
+    pmo_tenants: list[uuid.UUID], worker_ctx: WorkerContext, owner_engine: AsyncEngine
+) -> None:
+    """An import that found the job queued (so queued none) still holds the request lock when
+    the worker claims the job: the job must wait for its commit and see its records."""
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    async with tenant_session(tenant) as session:
+        await request_proposals(session, tenant, project)  # the queued job
+    element = await seed_element(tenant, project, "CC-100")
+    import_id = await seed_import(tenant, project)
+
+    async with tenant_session(tenant) as session:  # the finishing import's transaction
+        await session.execute(
+            text(
+                "insert into unifier_records (tenant_id, project_id, bp_type, category, "
+                "record_number, cost_code, first_import_id, last_import_id) values "
+                "(:t, :p, 'Change Order', 'change_order', 'CO-1', 'CC-100', :i, :i)"
+            ),
+            {"t": tenant, "p": project, "i": import_id},
+        )
+        await request_proposals(session, tenant, project)  # sees the job queued: holds the lock
+        worker = asyncio.create_task(run_worker(worker_ctx, once=True))
+        await asyncio.sleep(1.0)  # the job is claimed and waits on the lock
+        assert not worker.done()
+    await asyncio.wait_for(worker, timeout=30)
+
+    assert [j.status for j in await proposal_jobs(owner_engine, project)] == ["done"]
+    [link] = await links(tenant, project)
+    assert (link.kind, link.cost_element_id) == ("unifier_cost_element", element)
+
+
+async def test_rolled_back_import_queues_no_proposal_job(
+    pmo_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+
+    with pytest.raises(RuntimeError):
+        async with tenant_session(tenant) as session:
+            await request_proposals(session, tenant, project)
+            raise RuntimeError("the load failed after the import ended")
+
+    assert await proposal_jobs(owner_engine, project) == []

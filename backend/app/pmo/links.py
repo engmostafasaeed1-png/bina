@@ -411,6 +411,15 @@ async def request_proposals(
 
 
 async def _propose(job: ClaimedJob) -> None:
+    # An import that saw this job queued and so queued none holds the request lock until it
+    # commits. The claim does not take that lock, so wait for it here (a short transaction of
+    # its own, so finishing imports are not held up by the rule run): the reads below then see
+    # every import that counted on this job.
+    async with tenant_session(job.tenant_id) as session:
+        await session.execute(
+            text("select pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+            _lock_key("pmo_request_proposals", job.ref_id),
+        )
     async with tenant_session(job.tenant_id) as session:
         project = (
             await session.execute(text("select id from projects where id = :p"), {"p": job.ref_id})
