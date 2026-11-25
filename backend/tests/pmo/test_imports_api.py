@@ -462,6 +462,7 @@ async def test_list_is_newest_first_and_light(
     assert first["status"] == "queued"
     assert "report" not in first
     assert first["counts"] is None
+    assert first["filenames"] == ["u2.xer"]
 
 
 async def test_unknown_import_is_404(

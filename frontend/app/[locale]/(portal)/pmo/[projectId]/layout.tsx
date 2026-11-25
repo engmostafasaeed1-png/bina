@@ -1,0 +1,48 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+import { use } from "react";
+
+import { PmoTabs } from "@/components/pmo/PmoTabs";
+import { Notice } from "@/components/pmo/ui";
+import { usePmoProject } from "@/components/pmo/usePmoProject";
+import { Link } from "@/i18n/navigation";
+
+/** One PMO project: its name, our role, and the section tabs above the section. */
+export default function PmoProjectLayout({
+  params,
+  children,
+}: {
+  params: Promise<{ projectId: string }>;
+  children: React.ReactNode;
+}) {
+  const { projectId } = use(params);
+  const t = useTranslations("pmo");
+  const { project, error } = usePmoProject(projectId);
+
+  return (
+    <section className="space-y-4">
+      <Link href="/pmo" className="text-sm underline-offset-2 hover:underline">
+        {t("back")}
+      </Link>
+      {error && <Notice notice={error} />}
+      {project === null && <Notice notice={{ text: t("notFound"), signInAgain: false }} />}
+      {project && (
+        <header>
+          <h1 dir="auto" className="font-display text-2xl font-medium">
+            {project.name}
+          </h1>
+          <p className="mt-1 text-sm text-muted">
+            <span dir="auto" className="tabular-nums">
+              {project.code}
+            </span>
+            {" · "}
+            {t(`roles.${project.contract_role}`)}
+          </p>
+        </header>
+      )}
+      <PmoTabs projectId={projectId} />
+      {project !== null && <div>{children}</div>}
+    </section>
+  );
+}

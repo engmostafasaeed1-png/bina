@@ -48,7 +48,7 @@ describe("licence-aware navigation", () => {
   });
 
   it("shows only Core items until the entitlements load", () => {
-    expect(keys(null)).toEqual(["overview", "contracts", "erp"]);
+    expect(keys(null)).toEqual(["overview", "contracts"]);
   });
 
   it("admin item only for admin", () => {

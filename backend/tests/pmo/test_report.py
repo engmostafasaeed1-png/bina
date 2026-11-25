@@ -1,9 +1,11 @@
 """Reason, error and warning codes, and the import report builder."""
 
+import json
+from pathlib import Path
 from typing import get_args
 
 from app.pmo import reasons
-from app.pmo.report import MAX_SKIPPED_ROWS, MAX_UNMAPPED, ReportBuilder
+from app.pmo.report import MAX_SKIPPED_ROWS, MAX_UNMAPPED, FlagCode, ReportBuilder
 
 
 def test_every_code_has_an_english_sentence() -> None:
@@ -161,3 +163,27 @@ def test_unmapped_pairs_counted_and_capped_and_rows_counted_once() -> None:
     assert len(out["unmapped"]) == 500
     assert out["unmapped"][0] == {"field": "type", "value": "v0", "count": 2}
     assert out["counts"]["unmapped"] == MAX_UNMAPPED + 101  # complete, not capped
+
+
+# The screens say every code in English and Arabic. They read the code list from this file, and
+# a frontend test (tests/pmo-codes.test.ts) fails for a code without EN or AR text, so a code
+# added here without screen text fails one of the two suites.
+FRONTEND_CODES = Path(__file__).resolve().parents[3] / "frontend" / "lib" / "pmo-codes.json"
+
+
+def test_frontend_code_list_matches_reasons() -> None:
+    expected = {
+        "reasons": list(get_args(reasons.ReasonCode)),
+        "import_errors": list(get_args(reasons.ImportErrorCode)),
+        "warnings": list(get_args(reasons.WarningCode)),
+        "link_warnings": list(get_args(reasons.LinkWarningCode)),
+        "ev_reasons": list(get_args(reasons.EvReason)),
+        "cpi_reasons": list(get_args(reasons.CpiReason)),
+        "request_errors": list(get_args(reasons.RequestErrorCode)),
+        "flags": list(get_args(FlagCode)),
+    }
+    found = json.loads(FRONTEND_CODES.read_text(encoding="utf-8"))
+    assert found == expected, (
+        f"Update {FRONTEND_CODES.name} to:\n{json.dumps(expected, indent=2)}\n"
+        "and add EN and AR text for each new code under pmo.codes (flags: pmo.flags)."
+    )

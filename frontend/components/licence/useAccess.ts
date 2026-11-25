@@ -34,3 +34,18 @@ export function useCoreAccess() {
     upload: canUpload(roles) && canWriteCore(ent),
   };
 }
+
+/**
+ * What the user may change in the PMO module. `upload`: imports, the column mapping, the
+ * baseline flag and links (backend CAN_UPLOAD); `decide`: the PMO settings and the contract role
+ * (CAN_DECIDE). Both need the licence to allow writing and a seat.
+ */
+export function usePmoAccess() {
+  const roles = useRoles();
+  const { data: ent } = useEntitlements();
+  const write = canWrite(ent, "pmo");
+  return {
+    upload: canUpload(roles) && write,
+    decide: canDecide(roles) && write,
+  };
+}

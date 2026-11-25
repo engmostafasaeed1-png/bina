@@ -42,7 +42,7 @@ describe("portal shell", () => {
       "العقود",
       "الإشعارات والمطالبات",
       "العروض",
-      "ERP",
+      "مكتب إدارة المشاريع",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
@@ -57,7 +57,7 @@ describe("portal shell", () => {
       "Contracts",
       "Notices and claims",
       "Quotes",
-      "ERP",
+      "PMO",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }

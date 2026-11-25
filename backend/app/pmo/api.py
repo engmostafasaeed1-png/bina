@@ -154,6 +154,8 @@ class ImportSummary(BaseModel):
     created_by: str
     created_at: datetime
     finished_at: datetime | None
+    # The names of the import's files, the primary file first (the history table shows them).
+    filenames: list[str] = Field(default_factory=list)
 
 
 class ImportView(ImportSummary):
@@ -311,6 +313,14 @@ async def list_imports(
                 .limit(limit)
             )
         ).all()
+        filenames: dict[uuid.UUID, list[str]] = {}
+        if found:
+            for f in await session.execute(
+                select(PmoImportFile.import_id, PmoImportFile.filename)
+                .where(PmoImportFile.import_id.in_([r.id for r in found]))
+                .order_by(PmoImportFile.import_id, PmoImportFile.role.desc())
+            ):
+                filenames.setdefault(f.import_id, []).append(f.filename)
         summaries = []
         for r in found:
             status, error_code = await shown_status(
@@ -328,6 +338,7 @@ async def list_imports(
                     created_by=r.created_by,
                     created_at=r.created_at,
                     finished_at=r.finished_at,
+                    filenames=filenames.get(r.id, []),
                 )
             )
         return summaries
@@ -344,12 +355,16 @@ async def get_import(
         if row is None:
             raise PmoError(404, "import_not_found")
         files = (
-            await session.execute(
-                select(PmoImportFile)
-                .where(PmoImportFile.import_id == import_id)
-                .order_by(PmoImportFile.role.desc())
+            (
+                await session.execute(
+                    select(PmoImportFile)
+                    .where(PmoImportFile.import_id == import_id)
+                    .order_by(PmoImportFile.role.desc())
+                )
             )
-        ).scalars()
+            .scalars()
+            .all()
+        )
         status, error_code = await shown_status(
             session, "pmo_import", row.id, row.status, row.error_code, RUNNING
         )
@@ -365,6 +380,7 @@ async def get_import(
             created_by=row.created_by,
             created_at=row.created_at,
             finished_at=row.finished_at,
+            filenames=[f.filename for f in files],
             options=row.options,
             report=report,
             mapping_proposal=row.mapping_proposal,

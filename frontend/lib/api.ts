@@ -151,12 +151,19 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   if (res.status === 401) throw sessionError();
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => null);
-    const b = (body ?? {}) as { detail?: unknown; code?: unknown; id?: unknown };
+    const b = (body ?? {}) as {
+      detail?: unknown;
+      code?: unknown;
+      id?: unknown;
+      existing_import_id?: unknown;
+    };
+    // The record that already holds the upload: `id` (documents), `existing_import_id` (PMO).
+    const existing = typeof b.id === "string" ? b.id : b.existing_import_id;
     throw new ApiError(
       res.status,
       typeof b.detail === "string" ? b.detail : null,
       typeof b.code === "string" ? b.code : STATUS_CODES[res.status],
-      typeof b.id === "string" ? b.id : undefined,
+      typeof existing === "string" ? existing : undefined,
     );
   }
   storage()?.removeItem(SIGN_IN_MARKER); // signed in and accepted: no loop

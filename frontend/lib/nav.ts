@@ -29,7 +29,7 @@ const ITEMS: readonly {
   },
   { key: "notices", href: "/notices", enabled: true, module: "notices_claims" },
   { key: "quotes", href: "/quotes", enabled: false, module: "quote_levelling" },
-  { key: "erp", href: "/erp", enabled: false },
+  { key: "pmo", href: "/pmo", enabled: true, module: "pmo" },
   { key: "admin", href: "/admin/licence", enabled: true, adminOnly: true },
 ];
 
