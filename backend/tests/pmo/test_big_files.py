@@ -15,7 +15,11 @@ from pathlib import Path
 
 import httpx
 import pytest
+from sqlalchemy import text
 
+from app.ai.fake_backend import FakeBackend
+from app.ai.types import MatchRequest, MatchResult
+from app.db import tenant_session
 from app.worker import queue
 from app.worker.handlers import WorkerContext
 from evals.pmo.synth import write_xer_of_size
@@ -62,6 +66,41 @@ class PeakRss:
         self.peak = max(self.peak, rss_bytes())
 
 
+CODE_MATCHES = 5_000  # activities B0000000.. that have an element of the same code
+NAME_MATCHES = 50  # activities (from B0100000) that have an element with the same name only
+N_ELEMENTS = 20_000
+FILLER = "structural works level " + "x" * 60  # the name of every activity, before its number
+
+
+class ForgetfulBackend(FakeBackend):
+    """The fake model without its log of requests: over a hundred thousand match calls the log
+    alone would be hundreds of megabytes, which is the test's memory, not the worker's."""
+
+    async def match(self, req: MatchRequest) -> MatchResult:
+        return MatchResult(status="done", pairs=[], model="fake", input_tokens=0, output_tokens=0)
+
+
+async def seed_cost_elements(tenant: uuid.UUID, project: uuid.UUID) -> None:
+    """20,000 cost elements, as a large ERP import leaves them: most unrelated to the schedule,
+    5,000 with the code of an activity and 50 with the name of one."""
+    rows = (
+        [{"c": f"B{i:07d}", "n": f"Element {i} of the budget"} for i in range(CODE_MATCHES)]
+        + [{"c": f"N{i}", "n": f"{FILLER} {100_000 + i}"} for i in range(NAME_MATCHES)]
+        + [
+            {"c": f"E{i:06d}", "n": f"Cost element {i}"}
+            for i in range(N_ELEMENTS - CODE_MATCHES - NAME_MATCHES)
+        ]
+    )
+    async with tenant_session(tenant) as session:
+        await session.execute(
+            text(
+                "insert into cost_elements (tenant_id, project_id, erp_system, code, name) "
+                "values (:t, :p, 'sap_s4hana', :c, :n)"
+            ),
+            [{"t": tenant, "p": project, **r} for r in rows],
+        )
+
+
 @pytest.mark.skipif(not PROC_STATUS.exists(), reason="reads /proc for resident memory")
 async def test_100mb_xer_imports_within_lease_and_flat_memory(
     client: httpx.AsyncClient,
@@ -75,6 +114,8 @@ async def test_100mb_xer_imports_within_lease_and_flat_memory(
     path = write_xer_of_size(tmp_path / "big.xer", XER_BYTES)
     assert path.stat().st_size >= XER_BYTES
 
+    worker_ctx.backend = ForgetfulBackend()
+    await seed_cost_elements(tenant, project)
     beats: list[float] = []
     real_heartbeat: Callable[[queue.ClaimedJob], object] = queue.heartbeat
 
@@ -116,6 +157,15 @@ async def test_100mb_xer_imports_within_lease_and_flat_memory(
         f"{growth / 1024**2:.0f} MB"
     )
 
+    async with tenant_session(tenant) as session:
+        proposed = (
+            await session.execute(
+                text("select count(*) from pmo_links where project_id = :p"), {"p": project}
+            )
+        ).scalar_one()
+    print(f"link proposals: {proposed} for {N_ELEMENTS} cost elements")
+
+    assert proposed == CODE_MATCHES + NAME_MATCHES
     assert body["status"] == "done", body
     assert body["report"]["counts"]["imported"] > 100_000
     assert len(beats) >= 1

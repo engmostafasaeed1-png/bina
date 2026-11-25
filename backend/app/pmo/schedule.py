@@ -364,6 +364,9 @@ async def _insert_relationships(
     session: AsyncSession, ictx: ImportContext, update_id: uuid.UUID
 ) -> int:
     """Insert the staged relationships whose two ends are in the update; count the others."""
+    # autovacuum never sees a temp table: without statistics the planner can pick a nested loop
+    # over the whole activity table for every staged row
+    await session.execute(text("analyze schedule_rel_stage"))
     both_ends = (
         "exists (select 1 from schedule_activities a where a.update_id = :u "
         "and a.source_id = s.pred_source_id) and exists (select 1 from schedule_activities a "
@@ -396,6 +399,7 @@ async def _insert_assignments(
     session: AsyncSession, ictx: ImportContext, update_id: uuid.UUID
 ) -> int:
     """Insert the staged assignments whose activity is in the update; count the others."""
+    await session.execute(text("analyze schedule_asg_stage"))
     known = (
         "exists (select 1 from schedule_activities a where a.update_id = :u "
         "and a.source_id = s.activity_source_id)"
