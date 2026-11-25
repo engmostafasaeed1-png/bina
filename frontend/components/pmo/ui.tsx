@@ -1,3 +1,7 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 
@@ -19,5 +23,46 @@ export function Notice({ notice }: { notice: ErrorNotice }) {
       {notice.text}
       {notice.signInAgain && <SignInAgainButton />}
     </p>
+  );
+}
+
+/** Previous / next over a list the API pages (`limit` / `offset`), with "1–50 of 120". */
+export function Pager({
+  total,
+  offset,
+  pageSize,
+  onChange,
+}: {
+  total: number;
+  offset: number;
+  pageSize: number;
+  onChange: (offset: number) => void;
+}) {
+  const t = useTranslations("pmo.pager");
+  if (total <= pageSize && offset === 0) return null;
+  const button =
+    "rounded-sm border border-line px-3 py-1 text-sm focus-visible:outline-2 focus-visible:outline-steel disabled:opacity-50";
+  return (
+    <nav aria-label={t("label")} className="flex items-center gap-3 text-sm">
+      <button
+        type="button"
+        className={button}
+        disabled={offset === 0}
+        onClick={() => onChange(Math.max(0, offset - pageSize))}
+      >
+        {t("previous")}
+      </button>
+      <span className="tabular-nums text-muted">
+        {t("shown", { from: offset + 1, to: Math.min(offset + pageSize, total), total })}
+      </span>
+      <button
+        type="button"
+        className={button}
+        disabled={offset + pageSize >= total}
+        onClick={() => onChange(offset + pageSize)}
+      >
+        {t("next")}
+      </button>
+    </nav>
   );
 }

@@ -214,6 +214,145 @@ export type ImportOptions = {
   bp_category?: string;
 };
 
+/** One P6 update (backend `schedule.UpdateView`); dates are P6's naive timestamps. */
+export type ScheduleUpdate = {
+  id: string;
+  number: number;
+  data_date: string;
+  finish_date: string | null;
+  /** Days the finish moved against the update before it by data date; null for the first. */
+  finish_change_days: number | null;
+  is_baseline: boolean;
+  activity_count: number;
+  critical_count: number;
+  import_id: string;
+};
+
+export type TrendPoint = {
+  number: number;
+  data_date: string;
+  finish_date: string | null;
+  baseline_finish_date: string | null;
+};
+
+export type ActivityView = {
+  id: string;
+  code: string;
+  name: string;
+  status: string;
+  total_float_days: number | null;
+  is_critical: boolean;
+  driving_path: boolean | null;
+  early_start: string | null;
+  early_finish: string | null;
+};
+
+export type CriticalPath = {
+  update: ScheduleUpdate;
+  statement_key: "critical_path_as_scheduled";
+  activities: ActivityView[];
+};
+
+export const MAIL_CATEGORIES = ENUM_VALUES.mail_type;
+/** Relative to the project's own organisation (PMO settings). */
+export const MAIL_DIRECTIONS = ["incoming", "outgoing", "other"] as const;
+
+export type MailView = {
+  id: string;
+  mail_number: string;
+  mail_type_raw: string | null;
+  category: string;
+  direction: string;
+  subject: string | null;
+  from_user: string | null;
+  from_org: string | null;
+  to_users: string[];
+  to_orgs: string[];
+  cc: string[];
+  sent_on: string;
+  sent_at: string | null;
+  response_required_by: string | null;
+  in_reply_to: string | null;
+  thread_ref: string | null;
+  thread_root: string;
+  status_raw: string | null;
+  attachment_count: number;
+  /** A later mail of the thread, or one naming it in `in_reply_to`, answers it. */
+  has_reply: boolean;
+};
+
+export type MailDetail = MailView & {
+  attachments: { document_id: string; title: string; filename: string }[];
+  thread: {
+    id: string;
+    mail_number: string;
+    subject: string | null;
+    sent_on: string;
+    direction: string;
+  }[];
+};
+
+export type Page<T> = { items: T[]; total: number };
+/** Rows a list screen asks for at a time. */
+export const PAGE_SIZE = 50;
+
+export type MailFilters = {
+  category?: string;
+  direction?: string;
+  from_org?: string;
+  sent_from?: string;
+  sent_to?: string;
+  q?: string;
+};
+
+export type ChangeRecordFilters = {
+  bp_type?: string;
+  category?: string;
+  status?: string;
+  q?: string;
+};
+
+export type ChangeRecordView = {
+  id: string;
+  project_id: string;
+  bp_type: string;
+  category: string;
+  record_number: string;
+  title: string | null;
+  status_raw: string | null;
+  created_on: string | null;
+  due_on: string | null;
+  amount: string | null;
+  approved_amount: string | null;
+  currency: string | null;
+  cost_code: string | null;
+  references: string[];
+  aconex_mail_ref: string | null;
+};
+
+/** A query string of the filters and the page; blank filters are left out. */
+export function listQuery(filters: Record<string, string | undefined>, offset = 0): string {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(filters)) {
+    const trimmed = value?.trim();
+    if (trimmed) query.set(name, trimmed);
+  }
+  query.set("limit", String(PAGE_SIZE));
+  if (offset > 0) query.set("offset", String(offset));
+  return query.toString();
+}
+
+/** The user's calendar day, `YYYY-MM-DD`. */
+export function todayIso(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/** The reply-by date has passed and nothing in the thread answers the mail. */
+export function replyOverdue(mail: MailView, today: string = todayIso()): boolean {
+  return !!mail.response_required_by && mail.response_required_by < today && !mail.has_reply;
+}
+
 const id = encodeURIComponent;
 const json = (method: string, body: unknown): RequestInit => ({
   method,
@@ -272,5 +411,33 @@ export const pmoApi = {
       `/pmo/imports/${id(importId)}/mapping`,
       json("PUT", { mapping, value_maps: valueMaps }),
     );
+  },
+  listScheduleUpdates(projectId: string): Promise<ScheduleUpdate[]> {
+    return request(`/projects/${id(projectId)}/pmo/schedule/updates`);
+  },
+  getScheduleTrend(projectId: string): Promise<TrendPoint[]> {
+    return request(`/projects/${id(projectId)}/pmo/schedule/trend`);
+  },
+  getCriticalPath(projectId: string): Promise<CriticalPath> {
+    return request(`/projects/${id(projectId)}/pmo/schedule/critical-path`);
+  },
+  setBaseline(updateId: string, isBaseline: boolean): Promise<ScheduleUpdate> {
+    return request(
+      `/pmo/schedule-updates/${id(updateId)}`,
+      json("PATCH", { is_baseline: isBaseline }),
+    );
+  },
+  listMail(projectId: string, filters: MailFilters, offset = 0): Promise<Page<MailView>> {
+    return request(`/projects/${id(projectId)}/pmo/mail?${listQuery(filters, offset)}`);
+  },
+  getMail(mailId: string): Promise<MailDetail> {
+    return request(`/pmo/mail/${id(mailId)}`);
+  },
+  listChangeRecords(
+    projectId: string,
+    filters: ChangeRecordFilters,
+    offset = 0,
+  ): Promise<Page<ChangeRecordView>> {
+    return request(`/projects/${id(projectId)}/pmo/change-records?${listQuery(filters, offset)}`);
   },
 };

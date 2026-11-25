@@ -133,6 +133,29 @@ async def test_mail_list_filters_and_thread_view(
     assert set(thread[0]) == {"id", "mail_number", "subject", "sent_on", "direction"}
 
 
+async def test_mail_says_whether_its_thread_has_a_reply(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seeded(client, worker_ctx, tenant, tmp_path)
+
+    items = {i["mail_number"]: i for i in (await listing(client, tenant, project))["items"]}
+
+    # every fourth mail replies to the one before: 3 has a reply (4), 4 and 2 have none
+    assert items["PRJ-COR-0003"]["has_reply"] is True
+    assert items["PRJ-COR-0004"]["has_reply"] is False
+    assert items["PRJ-COR-0002"]["has_reply"] is False
+    replied = {n for n, i in items.items() if i["has_reply"]}
+    assert replied == {f"PRJ-COR-{n:04d}" for n in range(3, 24, 4)}
+    detail = await client.get(
+        f"/pmo/mail/{items['PRJ-COR-0003']['id']}", headers=bearer(tenant, "viewer")
+    )
+    assert detail.json()["has_reply"] is True
+
+
 async def test_mail_list_is_empty_for_a_project_without_mail(
     client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
 ) -> None:

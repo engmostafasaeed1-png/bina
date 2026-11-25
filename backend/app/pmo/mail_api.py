@@ -10,7 +10,8 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, or_, select
+from sqlalchemy.orm import aliased
 
 from app.auth import CurrentUser
 from app.db import tenant_session
@@ -60,6 +61,9 @@ class MailView(BaseModel):
     thread_root: str
     status_raw: str | None
     attachment_count: int
+    # Another mail of its thread answers it (names it in ``in_reply_to``) or was sent on a later
+    # day; the screens mark a mail overdue only when this is false.
+    has_reply: bool
 
 
 class MailPage(BaseModel):
@@ -99,6 +103,17 @@ _ATTACHMENTS = (
     .where(MailAttachment.mail_id == MailItem.id)
     .scalar_subquery()
 )
+_LATER = aliased(MailItem)
+_HAS_REPLY = (
+    exists()
+    .where(
+        _LATER.project_id == MailItem.project_id,
+        _LATER.thread_root == MailItem.thread_root,
+        _LATER.id != MailItem.id,
+        or_(_LATER.in_reply_to == MailItem.mail_number, _LATER.sent_on > MailItem.sent_on),
+    )
+    .correlate(MailItem)
+)
 _ORDER = (
     MailItem.sent_on.desc(),
     MailItem.sent_at.desc().nulls_last(),
@@ -106,7 +121,7 @@ _ORDER = (
 )
 
 
-def _view(mail: MailItem, attachments: int) -> MailView:
+def _view(mail: MailItem, attachments: int, has_reply: bool) -> MailView:
     return MailView(
         id=mail.id,
         mail_number=mail.mail_number,
@@ -127,6 +142,7 @@ def _view(mail: MailItem, attachments: int) -> MailView:
         thread_root=mail.thread_root,
         status_raw=mail.status_raw,
         attachment_count=attachments,
+        has_reply=has_reply,
     )
 
 
@@ -170,13 +186,13 @@ async def list_mail(
             await session.execute(select(func.count()).select_from(MailItem).where(*where))
         ).scalar_one()
         found = await session.execute(
-            select(MailItem, _ATTACHMENTS)
+            select(MailItem, _ATTACHMENTS, _HAS_REPLY)
             .where(*where)
             .order_by(*_ORDER)
             .limit(limit)
             .offset(offset)
         )
-        return MailPage(items=[_view(m, n) for m, n in found], total=int(total))
+        return MailPage(items=[_view(m, n, r) for m, n, r in found], total=int(total))
 
 
 @mail_router.get("/pmo/mail/{mail_id}")
@@ -186,11 +202,13 @@ async def get_mail(
     """One mail with its PDFs and the mails of its thread, in the order they were sent."""
     async with tenant_session(user.tenant_id) as session:
         found = (
-            await session.execute(select(MailItem, _ATTACHMENTS).where(MailItem.id == mail_id))
+            await session.execute(
+                select(MailItem, _ATTACHMENTS, _HAS_REPLY).where(MailItem.id == mail_id)
+            )
         ).one_or_none()
         if found is None:
             raise PmoError(404, "mail_not_found")
-        mail, count = found
+        mail, count, has_reply = found
         attachments = await session.execute(
             select(MailAttachment.document_id, Document.title, MailAttachment.filename)
             .join(Document, Document.id == MailAttachment.document_id)
@@ -204,7 +222,7 @@ async def get_mail(
             .limit(THREAD_LIMIT)
         )
         return MailDetail(
-            **_view(mail, count).model_dump(),
+            **_view(mail, count, has_reply).model_dump(),
             attachments=[
                 AttachmentView(document_id=d, title=t, filename=f) for d, t, f in attachments
             ],

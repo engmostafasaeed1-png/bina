@@ -1160,6 +1160,145 @@
       "cost_element_not_found": "Cost element not found.",
       "invalid_link": "Give exactly the two records this kind of link joins.",
       "reject_reason_required": "Enter why the link is rejected, in at most 500 characters."
+    },
+    "filters": {
+      "any": "Any",
+      "apply": "Apply filters",
+      "clear": "Clear filters"
+    },
+    "pager": {
+      "label": "Pages",
+      "shown": "{from}–{to} of {total}",
+      "previous": "Previous",
+      "next": "Next"
+    },
+    "directions": {
+      "incoming": "Incoming (to us)",
+      "outgoing": "Outgoing (from us)",
+      "other": "Neither from nor to us"
+    },
+    "schedule": {
+      "title": "Schedule updates",
+      "loading": "Loading the schedule…",
+      "empty": "No schedule updates yet. Import a P6 file on the Imports tab.",
+      "columns": {
+        "number": "Update",
+        "dataDate": "Data date",
+        "finishDate": "Finish date",
+        "finishChange": "Finish change",
+        "baseline": "Baseline",
+        "activities": "Activities",
+        "critical": "Critical"
+      },
+      "later": "{count, plural, one {# day later} other {# days later}}",
+      "earlier": "{count, plural, one {# day earlier} other {# days earlier}}",
+      "noChange": "No change",
+      "notCompared": "Not compared",
+      "baselineBadge": "Baseline",
+      "makeBaseline": "Make baseline",
+      "clearBaseline": "Clear baseline",
+      "saving": "Saving…",
+      "trend": {
+        "title": "Finish date by update",
+        "chartLabel": "Line of the finish date of each update, with the baseline finish as a dashed line.",
+        "tableCaption": "Finish date by update, as a table",
+        "baselineFinish": "Baseline finish",
+        "noBaseline": "No update is the baseline.",
+        "columns": {
+          "update": "Update",
+          "dataDate": "Data date",
+          "finishDate": "Finish date",
+          "baselineFinish": "Baseline finish"
+        }
+      },
+      "critical": {
+        "title": "Critical path",
+        "statement": "Critical path as scheduled by P6 in update {n} (data date {date}). Bina does not recalculate the schedule.",
+        "empty": "No activity of this update is critical or on the driving path.",
+        "columns": {
+          "code": "Code",
+          "name": "Activity",
+          "earlyStart": "Early start",
+          "earlyFinish": "Early finish",
+          "totalFloat": "Total float",
+          "path": "Path"
+        },
+        "floatDays": "{days} days",
+        "driving": "Driving path",
+        "criticalBadge": "Critical"
+      }
+    },
+    "mail": {
+      "title": "Correspondence",
+      "loading": "Loading the correspondence…",
+      "empty": "No mail matches.",
+      "directionHint": "Incoming and outgoing are relative to our organisation name in Settings.",
+      "filters": {
+        "title": "Filter the mail",
+        "category": "Category",
+        "direction": "Direction",
+        "fromOrg": "From organisation",
+        "sentFrom": "Sent from",
+        "sentTo": "Sent to",
+        "search": "Number or subject"
+      },
+      "columns": {
+        "number": "Number",
+        "subject": "Subject",
+        "orgs": "From → to",
+        "sent": "Sent",
+        "replyBy": "Reply required by",
+        "attachments": "Attachments"
+      },
+      "arrow": "→",
+      "overdue": "Overdue: no reply yet",
+      "noSubject": "(no subject)",
+      "detail": {
+        "back": "All correspondence",
+        "loading": "Loading the mail…",
+        "fields": {
+          "category": "Category",
+          "mailType": "Type in Aconex",
+          "direction": "Direction",
+          "from": "From",
+          "to": "To",
+          "cc": "Cc",
+          "sent": "Sent",
+          "replyBy": "Reply required by",
+          "inReplyTo": "In reply to",
+          "status": "Status in Aconex"
+        },
+        "attachments": "Attachments",
+        "noAttachments": "No PDF attachments.",
+        "thread": "Thread",
+        "threadIntro": "The mails of this thread, in the order they were sent.",
+        "thisMail": "This mail"
+      }
+    },
+    "changes": {
+      "title": "Change records",
+      "loading": "Loading the change records…",
+      "empty": "No change records match.",
+      "filters": {
+        "title": "Filter the records",
+        "bpType": "Business process type",
+        "bpTypeHint": "The whole type, as in Unifier.",
+        "category": "Category",
+        "status": "Status",
+        "statusHint": "The whole status, as in Unifier.",
+        "search": "Number or title"
+      },
+      "columns": {
+        "number": "Record",
+        "bpType": "Type",
+        "category": "Category",
+        "title": "Title",
+        "status": "Status",
+        "created": "Created on",
+        "due": "Due on",
+        "amount": "Amount",
+        "approved": "Approved amount"
+      }
     }
   }
 }

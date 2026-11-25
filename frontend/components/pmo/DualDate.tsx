@@ -9,6 +9,15 @@ import { formatDual, formatDualTimestamp } from "@/lib/hijri";
  * show their calendar day as written (`value.slice(0, 10)`); only a real point in time
  * (`timestamp`: created_at, finished_at) is placed in the user's zone first.
  */
+/** The text of a `DualDate` (for a sentence or a chart label): a date or P6 timestamp's day. */
+export function dualDateText(value: string, locale: "en" | "ar"): string {
+  try {
+    return formatDual(value.slice(0, 10), locale);
+  } catch {
+    return value;
+  }
+}
+
 export function DualDate({
   value,
   timestamp = false,
