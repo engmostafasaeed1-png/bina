@@ -12,8 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
 from app.ai.types import MatchedPair, MatchItem, MatchRequest, MatchResult
+from app.config import get_settings
 from app.db import tenant_session
-from app.pmo.links import propose_links_job, request_proposals
+from app.pmo import links as links_module
+from app.pmo.links import proposal_state, propose_links_job, request_proposals
+from app.pmo.reasons import MESSAGES
 from app.worker import queue
 from app.worker.handlers import WorkerContext
 from app.worker.queue import MAX_ATTEMPTS
@@ -51,7 +54,7 @@ async def test_ai_pairs_stored_proposed_basis_ai(
     tenant = pmo_tenants[0]
     project = await seed_project(tenant)
     await seed_update(tenant, project, datetime(2026, 2, 1), [("ACT-1", "Pour slab", None)])
-    element = await seed_element(tenant, project, "CE-9", "Concrete works")
+    element = await seed_element(tenant, project, "CE-9", "Slab concrete")
     backend = scripted(MatchedPair("ACT-1", str(element), "medium", "  " + "x" * 400))
 
     await run_job(tenant, project, ctx_with(worker_ctx, backend))
@@ -86,15 +89,15 @@ async def test_ai_sees_only_unlinked_items_and_only_codes_names(
         [
             ("A1010", "Excavation", None),  # a rule proposes it (code match)
             ("ACT-2", "Formwork", None),  # a person rejected its pair
-            ("ACT-3", "Pour slab", "W1"),
-            ("ACT-4", "Roof", None),
+            ("ACT-3", "Pour", "W1"),  # its WBS name shares "slab" with CE-3
+            ("ACT-4", "Roof", None),  # shares no key with any element: never sent
         ],
         wbs=[("W1", "L3", "Level 3 slab", None)],
     )
     await seed_element(tenant, project, "A1010", "Earthworks")
-    rejected_element = await seed_element(tenant, project, "CE-2", "Shuttering")
-    free = await seed_element(tenant, project, "CE-3", "Concrete")
-    unnamed = await seed_element(tenant, project, "CE-4")
+    rejected_element = await seed_element(tenant, project, "CE-2", "Formwork")
+    free = await seed_element(tenant, project, "CE-3", "Slab concrete")
+    await seed_element(tenant, project, "CE-4")  # no name and a code branch no activity has
     async with tenant_session(tenant) as session:
         await session.execute(
             text(
@@ -114,14 +117,8 @@ async def test_ai_sees_only_unlinked_items_and_only_codes_names(
 
     (request,) = backend.match_requests
     assert request.task == TASK
-    assert request.left == [
-        MatchItem("ACT-3", "ACT-3 — Pour slab — Level 3 slab"),
-        MatchItem("ACT-4", "ACT-4 — Roof"),
-    ]
-    assert request.right == [
-        MatchItem(str(free), "CE-3 — Concrete"),
-        MatchItem(str(unnamed), "CE-4"),
-    ]
+    assert request.left == [MatchItem("ACT-3", "ACT-3 — Pour — Level 3 slab")]
+    assert request.right == [MatchItem(str(free), "CE-3 — Slab concrete")]
     assert "contractor" not in request.instructions.lower()  # neutral to the contract role
     found = {(r.activity_code, r.basis, r.status) for r in await links(tenant, project)}
     assert found == {
@@ -158,7 +155,7 @@ async def test_ai_failure_keeps_rule_proposals_and_flags_ai_unavailable(
         [("A1010", "Excavation", None), ("ACT-2", "Formwork", None)],
     )
     await seed_element(tenant, project, "A1010", "Earthworks")
-    await seed_element(tenant, project, "CE-2", "Shuttering")
+    await seed_element(tenant, project, "CE-2", "Formwork shuttering")
     ctx = ctx_with(worker_ctx, scripted(status="error"))
 
     await run_job(tenant, project, ctx)  # attempt 1 fails: the job is queued again, with backoff
@@ -219,7 +216,13 @@ async def test_refused_or_permanent_chunk_skipped_later_chunks_still_proposed(
 ) -> None:
     tenant = pmo_tenants[0]
     project = await seed_project(tenant)
-    await _bulk(tenant, project, 151, 1)  # two chunks: activities 0-149, then 150
+    # 151 activities that all share "slab" with the one element: two calls, 150 then 1
+    await _bulk(
+        tenant,
+        project,
+        [(f"ACT-{n:03}", f"Pour slab {n}") for n in range(151)],
+        [("CE-1", "Slab")],
+    )
     async with tenant_session(tenant) as session:
         element = (
             await session.execute(
@@ -234,7 +237,8 @@ async def test_refused_or_permanent_chunk_skipped_later_chunks_still_proposed(
     with caplog.at_level(logging.WARNING, logger="app.pmo.links"):
         await run_job(tenant, project, ctx_with(worker_ctx, backend))
 
-    assert len(backend.match_requests) == 2  # the skipped chunk is not retried
+    # the skipped chunk is not retried
+    assert [(len(r.left), len(r.right)) for r in backend.match_requests] == [(150, 1), (1, 1)]
     assert [j.status for j in await proposal_jobs(owner_engine, project)] == ["done"]
     found = [(r.activity_code, r.basis, r.status) for r in await links(tenant, project)]
     assert found == [("ACT-150", "ai", "proposed")]
@@ -254,7 +258,7 @@ async def test_transient_error_still_raises_ai_unavailable(
     tenant = pmo_tenants[0]
     project = await seed_project(tenant)
     await seed_update(tenant, project, datetime(2026, 2, 1), [("ACT-1", "Pour slab", None)])
-    await seed_element(tenant, project, "CE-9", "Concrete works")
+    await seed_element(tenant, project, "CE-9", "Slab concrete")
 
     class Failing(FakeBackend):
         async def match(self, req: MatchRequest) -> MatchResult:
@@ -281,7 +285,7 @@ async def test_stale_run_stops_and_leaves_the_job_to_its_new_owner(
     tenant = pmo_tenants[0]
     project = await seed_project(tenant)
     await seed_update(tenant, project, datetime(2026, 2, 1), [("ACT-1", "Pour slab", None)])
-    await seed_element(tenant, project, "CE-9", "Concrete works")
+    await seed_element(tenant, project, "CE-9", "Slab concrete")
     async with tenant_session(tenant) as session:
         await request_proposals(session, tenant, project)
     stale = await queue.claim(["pmo_propose_links"])
@@ -310,38 +314,168 @@ async def test_stale_run_stops_and_leaves_the_job_to_its_new_owner(
     await queue.complete(owner)
 
 
-async def _bulk(tenant: uuid.UUID, project: uuid.UUID, activities: int, elements: int) -> None:
-    await seed_update(
-        tenant,
-        project,
-        datetime(2026, 2, 1),
-        [(f"ACT-{n:03}", f"Task {n}", None) for n in range(activities)],
-    )
+async def _bulk(
+    tenant: uuid.UUID,
+    project: uuid.UUID,
+    activities: list[tuple[str, str]],
+    elements: list[tuple[str, str | None]],
+) -> None:
+    """One schedule update with ``activities`` (code, name), unless there are none, and the
+    ``elements`` (code, name)."""
+    if activities:
+        await seed_update(
+            tenant, project, datetime(2026, 2, 1), [(c, n, None) for c, n in activities]
+        )
     async with tenant_session(tenant) as session:
         await session.execute(
             text(
                 "insert into cost_elements (tenant_id, project_id, erp_system, code, name) "
                 "values (:t, :p, 'sap_s4hana', :c, :n)"
             ),
-            [
-                {"t": tenant, "p": project, "c": f"CE-{n:03}", "n": f"Item {n}"}
-                for n in range(elements)
-            ],
+            [{"t": tenant, "p": project, "c": c, "n": n} for c, n in elements],
         )
 
 
-async def test_chunking_150_by_300(pmo_tenants: list[uuid.UUID], worker_ctx: WorkerContext) -> None:
+async def _element_ids(tenant: uuid.UUID, project: uuid.UUID) -> dict[str, str]:
+    async with tenant_session(tenant) as session:
+        rows = await session.execute(
+            text("select code, id from cost_elements where project_id = :p"), {"p": project}
+        )
+        return {code: str(id_) for code, id_ in rows.all()}
+
+
+def _bays(activities: int) -> tuple[list[tuple[str, str]], list[tuple[str, str | None]]]:
+    """Activity n shares the word ``BAYnnn`` with exactly three elements, and nothing else."""
+    return (
+        [(f"ACT-{n:03}", f"Pour bay{n:03} concrete") for n in range(activities)],
+        [(f"CE-{n:03}-{k}", f"Bay{n:03}") for n in range(activities) for k in range(3)],
+    )
+
+
+async def test_calls_hold_at_most_150_activities_and_300_elements(
+    pmo_tenants: list[uuid.UUID], worker_ctx: WorkerContext
+) -> None:
     tenant = pmo_tenants[0]
     project = await seed_project(tenant)
-    await _bulk(tenant, project, 151, 301)
+    await _bulk(tenant, project, *_bays(151))
     backend = FakeBackend()  # no pairs
 
     await run_job(tenant, project, ctx_with(worker_ctx, backend))
 
+    # 100 activities bring their 300 candidates; the 101st would make 303
     sizes = [(len(r.left), len(r.right)) for r in backend.match_requests]
-    assert sizes == [(150, 300), (150, 1), (1, 300), (1, 1)]
+    assert sizes == [(100, 300), (51, 153)]
     assert {r.task for r in backend.match_requests} == {TASK}
-    for left in (0, 2):  # each block of activities meets every element exactly once
-        keys = [i.key for r in backend.match_requests[left : left + 2] for i in r.right]
-        assert len(keys) == len(set(keys)) == 301
-    assert await links(tenant, project) == []
+    sent = [i.key for r in backend.match_requests for i in r.right]
+    assert len(sent) == len(set(sent)) == 453  # every element once
+    async with tenant_session(tenant) as session:
+        state = await proposal_state(session, project)
+    assert (state.ai_warning, state.ai_pairs_not_sent) == (None, None)
+
+
+async def test_cross_product_is_never_sent(
+    pmo_tenants: list[uuid.UUID], worker_ctx: WorkerContext
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await seed_update(
+        tenant,
+        project,
+        datetime(2026, 2, 1),
+        [
+            ("ACT-1", "Pour slab level 3", None),  # a name word: "slab"
+            ("ACT-2", "Paint", "W7"),  # a WBS branch: B.07 and element B-07-55
+            ("ACT-3", "Landscaping", None),  # shares nothing
+            ("ACT-4", "Civil works", None),  # "works" is on too many elements to count
+        ],
+        wbs=[("W7", "B07", "Finishes package", "B.07")],
+    )
+    await _bulk(
+        tenant,
+        project,
+        [],
+        [
+            ("CE-1", "Slab concrete"),
+            ("B-07-55", "Decoration"),
+            ("CE-9", "Lift installation"),
+            *[(f"W-{n:02}", f"Works item{n:02}") for n in range(25)],
+        ],
+    )
+    ids = await _element_ids(tenant, project)
+    backend = scripted(
+        MatchedPair("ACT-1", ids["CE-1"], "high", "Slab."),
+        MatchedPair("ACT-2", ids["B-07-55"], "medium", "Same WBS branch."),
+        MatchedPair("ACT-1", ids["B-07-55"], "low", "Sent together, but not a candidate."),
+    )
+
+    await run_job(tenant, project, ctx_with(worker_ctx, backend))
+
+    (request,) = backend.match_requests
+    assert [i.key for i in request.left] == ["ACT-1", "ACT-2"]
+    assert {i.key for i in request.right} == {ids["CE-1"], ids["B-07-55"]}
+    found = {(r.activity_code, r.cost_element_id) for r in await links(tenant, project)}
+    assert found == {
+        ("ACT-1", uuid.UUID(ids["CE-1"])),
+        ("ACT-2", uuid.UUID(ids["B-07-55"])),
+    }
+
+
+async def test_budget_stops_the_step_at_exactly_n_calls_and_the_job_is_done(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    budget = get_settings().model_copy(update={"pmo_ai_match_max_calls": 1})
+    monkeypatch.setattr(links_module, "get_settings", lambda: budget)
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await _bulk(tenant, project, *_bays(151))  # unbounded, this would be 2 calls
+    backend = FakeBackend()
+
+    with caplog.at_level(logging.WARNING, logger="app.pmo.links"):
+        await run_job(tenant, project, ctx_with(worker_ctx, backend))
+
+    assert [(len(r.left), len(r.right)) for r in backend.match_requests] == [(100, 300)]
+    assert [j.status for j in await proposal_jobs(owner_engine, project)] == ["done"]
+    assert "ai_budget_reached after 1 calls, 153 candidate pairs not sent" in caplog.text
+    response = await client.get(f"/projects/{project}/pmo/links", headers=bearer(tenant, "viewer"))
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    assert (body["proposing"], body["ai_unavailable"]) == (False, False)
+    assert (body["ai_warning"], body["ai_pairs_not_sent"]) == ("ai_budget_reached", 153)
+    assert MESSAGES["ai_budget_reached"].startswith("AI suggestions stopped at the limit")
+
+
+async def test_zero_budget_sends_nothing_and_rules_still_run(
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    budget = get_settings().model_copy(update={"pmo_ai_match_max_calls": 0})
+    monkeypatch.setattr(links_module, "get_settings", lambda: budget)
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await seed_update(
+        tenant,
+        project,
+        datetime(2026, 2, 1),
+        [("A1010", "Excavation", None), ("ACT-1", "Pour slab", None)],
+    )
+    await seed_element(tenant, project, "A1010", "Earthworks")
+    await seed_element(tenant, project, "CE-9", "Slab concrete")
+    backend = FakeBackend()
+
+    await run_job(tenant, project, ctx_with(worker_ctx, backend))
+
+    assert backend.match_requests == []
+    assert [(r.activity_code, r.basis) for r in await links(tenant, project)] == [
+        ("A1010", "code_match")
+    ]
+    assert [j.status for j in await proposal_jobs(owner_engine, project)] == ["done"]
+    async with tenant_session(tenant) as session:
+        state = await proposal_state(session, project)
+    assert (state.ai_warning, state.ai_pairs_not_sent) == ("ai_budget_reached", 1)

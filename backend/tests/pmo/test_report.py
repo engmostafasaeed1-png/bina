@@ -14,6 +14,7 @@ def test_every_code_has_an_english_sentence() -> None:
         | set(get_args(reasons.RequestErrorCode))
         | set(get_args(reasons.EvReason))
         | set(get_args(reasons.CpiReason))
+        | set(get_args(reasons.LinkWarningCode))
     )
     assert codes <= set(reasons.MESSAGES)
     assert set(reasons.MESSAGES) <= codes  # no message without a code

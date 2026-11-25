@@ -23,19 +23,22 @@ elements that still have no ``activity_cost_element`` link in any status. Only c
 (and the activity's WBS name) are sent. Its pairs are stored ``basis="ai"``, ``proposed``. A
 transient model failure raises ``JobStepError("ai_unavailable")`` after the rule proposals are
 committed, so the job is retried, and the links API shows ``ai_unavailable`` once it has failed.
-A refused chunk, or one with a permanent error, is skipped and logged.
+A refused chunk, or one with a permanent error, is skipped and logged. Only candidate pairs
+(a shared name word or code branch) are sent, and a job makes at most
+``pmo_ai_match_max_calls`` calls (see "the model" below).
 
 A finished import asks for one ``pmo_propose_links`` job (``request_proposals``) in the
 transaction that ends it, so an import that rolls back never queues one.
 """
 
 import asyncio
+import json
 import logging
 import re
 import unicodedata
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final, get_args
@@ -46,9 +49,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.gateway import ModelBackend
 from app.ai.types import MatchedPair, MatchItem, MatchRequest
+from app.config import get_settings
 from app.db import tenant_session
 from app.pmo.models import Confidence, LinkBasis, LinkKind, PmoLink
 from app.pmo.prompts import LINK_MATCH_INSTRUCTIONS, LINK_MATCH_TASK
+from app.pmo.reasons import LinkWarningCode
 from app.worker import queue
 from app.worker.ai_jobs import JobStepError, run_ai_job
 from app.worker.queue import ClaimedJob, JobKind
@@ -382,6 +387,29 @@ async def propose_by_rules(
 
 
 # --- the model ---------------------------------------------------------------------------
+#
+# The model never sees the cross product of activities and elements. An activity and an element
+# are a *candidate pair* only when they share a key:
+#
+# - a name word: a word (folded like ``norm``) of at least ``MIN_KEY_WORD`` characters, not
+#   only digits, in the activity's name or WBS name and in the element's name;
+# - a code branch: the leading segments, two or more, of a code split on its separators
+#   (``P-1.2.3`` gives ``P1``, ``P12`` and ``P123``), from the activity's code, WBS path code or
+#   WBS code and from the element's code. A same WBS branch or cost-code prefix shares one.
+#
+# A key carried by more than 1/20 of the unlinked elements (and by more than 20 of them) says
+# nothing and is not used. An activity keeps at most ``MATCH_RIGHT_CHUNK`` candidates, those
+# sharing the most keys (ties to the element first by code). Activities are taken in code
+# order and grouped greedily into calls of at most 150 activities and the union of their
+# candidates, at most 300 elements. A pair the model writes is kept only if it is a candidate.
+#
+# A job makes at most ``pmo_ai_match_max_calls`` calls (setting, default 40). The candidate
+# pairs left over are counted, logged and recorded on the job as ``ai_budget_reached``.
+
+MIN_KEY_WORD: Final = 3
+COMMON_KEY_SHARE: Final = (1, 20)
+COMMON_KEY_MIN: Final = 20
+AI_BUDGET_REACHED: Final[LinkWarningCode] = "ai_budget_reached"
 
 
 def activity_text(a: Any) -> str:
@@ -394,12 +422,82 @@ def element_text(e: Any) -> str:
     return " — ".join(part for part in (e.code, e.name) if part)
 
 
-async def model_candidates(
-    session: AsyncSession, project_id: uuid.UUID
-) -> tuple[list[MatchItem], list[MatchItem]]:
-    """The latest update's activities (keyed by code) and the cost elements (keyed by id) with
-    no ``activity_cost_element`` link in any status. A rejected pair links both its ends, so it
-    is never sent again, and nothing a rule proposed is sent."""
+def _word_keys(*names: str | None) -> set[str]:
+    return {
+        f"w:{w}"
+        for name in names
+        for w in tokens(name)
+        if len(w) >= MIN_KEY_WORD and not w.isdigit()
+    }
+
+
+def _code_keys(*codes: str | None) -> set[str]:
+    keys: set[str] = set()
+    for code in codes:
+        parts = _WORD.findall(_fold(code)) if code else []
+        keys.update(f"c:{''.join(parts[:k])}" for k in range(2, len(parts) + 1))
+    return keys
+
+
+def activity_keys(a: Any) -> set[str]:
+    """The keys an activity shares with the elements it may be paired with."""
+    return _word_keys(a.name, a.wbs_name) | _code_keys(a.code, a.wbs_path_code, a.wbs_code)
+
+
+def element_keys(e: Any) -> set[str]:
+    """The keys a cost element shares with the activities it may be paired with."""
+    return _word_keys(e.name) | _code_keys(e.code)
+
+
+class _ElementIndex:
+    """The unlinked elements by key, without the keys too common to say anything."""
+
+    def __init__(self, elements: list[Any]) -> None:
+        self.items = [MatchItem(str(e.id), element_text(e)) for e in elements]
+        keys = [element_keys(e) for e in elements]
+        count = Counter(k for ks in keys for k in ks)
+        num, den = COMMON_KEY_SHARE
+        limit = max(COMMON_KEY_MIN, len(elements) * num // den)
+        self._by_key: dict[str, list[int]] = defaultdict(list)
+        for i, ks in enumerate(keys):
+            for k in ks:
+                if count[k] <= limit:
+                    self._by_key[k].append(i)
+
+    def candidates(self, keys: set[str]) -> list[int]:
+        """The elements (by position, in code order) sharing a key, the best 300 at most."""
+        score = Counter(i for k in keys for i in self._by_key.get(k, ()))
+        best = sorted(score, key=lambda i: (-score[i], i))[:MATCH_RIGHT_CHUNK]
+        return sorted(best)
+
+
+@dataclass
+class ModelCall:
+    """One planned call: the items sent and the candidate pairs it may answer."""
+
+    left: list[MatchItem]
+    right: list[MatchItem]
+    candidates: dict[str, set[str]]  # activity code -> keys of its candidate elements
+
+
+@dataclass
+class ModelPlan:
+    calls: list[ModelCall]
+    pairs_not_sent: int  # candidate pairs left out because the call budget was reached
+
+    @property
+    def budget_reached(self) -> bool:
+        return self.pairs_not_sent > 0
+
+
+async def plan_model_calls(
+    session: AsyncSession, project_id: uuid.UUID, max_calls: int
+) -> ModelPlan:
+    """The calls for the latest update's activities and the cost elements that have no
+    ``activity_cost_element`` link in any status (a rejected pair links both its ends, so it is
+    never sent again, and nothing a rule proposed is sent), at most ``max_calls`` of them.
+
+    Activities are streamed in batches; only those in a planned call are kept."""
     linked = await _rows(
         session,
         "select activity_code, cost_element_id from pmo_links "
@@ -409,7 +507,7 @@ async def model_candidates(
     linked_codes = {row.activity_code for row in linked}
     linked_elements = {row.cost_element_id for row in linked}
     elements = [
-        MatchItem(str(e.id), element_text(e))
+        e
         for e in await _rows(
             session,
             "select id, code, name from cost_elements where project_id = :p order by code",
@@ -417,30 +515,51 @@ async def model_candidates(
         )
         if e.id not in linked_elements
     ]
-    activities: dict[str, MatchItem] = {}
-    if elements:  # nothing to pair with: the activities are not read
-        async for batch in _activity_batches(session, project_id):
-            for a in batch:
-                if a.code not in linked_codes:
-                    activities[a.code] = MatchItem(a.code, activity_text(a))
-    return list(activities.values()), elements
+    plan = ModelPlan(calls=[], pairs_not_sent=0)
+    if not elements:  # nothing to pair with: the activities are not read
+        return plan
+    index = _ElementIndex(elements)
+    left: list[MatchItem] = []
+    right: set[int] = set()
+    candidates: dict[str, set[str]] = {}
+
+    def close_call() -> None:
+        plan.calls.append(
+            ModelCall(
+                left=left.copy(),
+                right=[index.items[i] for i in sorted(right)],
+                candidates=dict(candidates),
+            )
+        )
+        left.clear()
+        right.clear()
+        candidates.clear()
+
+    async for batch in _activity_batches(session, project_id):
+        for a in batch:
+            if a.code in linked_codes:
+                continue
+            found = index.candidates(activity_keys(a))
+            if not found:
+                continue
+            if left and (
+                len(left) >= MATCH_LEFT_CHUNK or len(right | set(found)) > MATCH_RIGHT_CHUNK
+            ):
+                close_call()
+            if len(plan.calls) >= max_calls:
+                plan.pairs_not_sent += len(found)
+                continue
+            left.append(MatchItem(a.code, activity_text(a)))
+            right.update(found)
+            candidates[a.code] = {index.items[i].key for i in found}
+    if left:  # started only while the budget had room
+        close_call()
+    return plan
 
 
-def match_chunks(
-    left: list[MatchItem], right: list[MatchItem]
-) -> Iterator[tuple[list[MatchItem], list[MatchItem]]]:
-    """Every block of up to 150 activities against every block of up to 300 elements."""
-    for i in range(0, len(left), MATCH_LEFT_CHUNK):
-        for j in range(0, len(right), MATCH_RIGHT_CHUNK):
-            yield left[i : i + MATCH_LEFT_CHUNK], right[j : j + MATCH_RIGHT_CHUNK]
-
-
-async def _store_model_pairs(
-    job: ClaimedJob, pairs: list[MatchedPair], left: list[MatchItem], right: list[MatchItem]
-) -> int:
-    """Store one call's pairs as ``proposed`` ``ai`` links; returns how many were added."""
-    sent_left = {item.key for item in left}
-    sent_right = {item.key for item in right}
+async def _store_model_pairs(job: ClaimedJob, pairs: list[MatchedPair], call: ModelCall) -> int:
+    """Store one call's candidate pairs as ``proposed`` ``ai`` links; returns how many were
+    added. A pair that is not a candidate of the call is dropped."""
     rows = [
         {
             "tenant_id": job.tenant_id,
@@ -454,7 +573,7 @@ async def _store_model_pairs(
             "reason": pair.reason.strip()[:AI_REASON_MAX] or None,
         }
         for pair in pairs
-        if pair.left_key in sent_left and pair.right_key in sent_right
+        if pair.right_key in call.candidates.get(pair.left_key, ())
     ]
     if not rows:
         return 0
@@ -465,12 +584,26 @@ async def _store_model_pairs(
         return len(added.all())  # a pair linked meanwhile (a rule, a person) is left as it is
 
 
-async def propose_by_model(job: ClaimedJob, backend: ModelBackend) -> int:
+async def _record_result(job: ClaimedJob, result: dict[str, Any] | None) -> None:
+    """Leave the model step's warning (or none) on this run's job row, for ``proposal_state``."""
+    async with tenant_session(job.tenant_id) as session:
+        await session.execute(
+            text(
+                "update jobs set result = cast(:r as jsonb) "
+                "where id = :id and status = 'running' and attempts = :a"
+            ),
+            {"r": None if result is None else json.dumps(result), "id": job.id, "a": job.attempts},
+        )
+
+
+async def propose_by_model(job: ClaimedJob, backend: ModelBackend, max_calls: int) -> int:
     """Ask the model for activity <-> cost element pairs the rules left; returns links added.
 
-    Reads the candidates in a short transaction, calls the model with no connection held and
-    stores each call's pairs in a transaction of its own, so a retry sends only what is still
-    unlinked.
+    Plans the calls in a short transaction (at most ``max_calls``), calls the model with no
+    connection held and stores each call's pairs in a transaction of its own, so a retry sends
+    only what is still unlinked. When the plan stopped at the budget, the warning
+    ``ai_budget_reached`` and the number of candidate pairs not sent are logged and recorded on
+    the job; the job still ends done.
 
     A chunk the model refuses, or that fails with a permanent error (``document_too_large``,
     ``answer_cut_off`` or any code other than ``ai_unavailable``), would fail the same way
@@ -484,13 +617,16 @@ async def propose_by_model(job: ClaimedJob, backend: ModelBackend) -> int:
     left to the worker that took it over.
     """
     async with tenant_session(job.tenant_id) as session:
-        left, right = await model_candidates(session, job.ref_id)
+        plan = await plan_model_calls(session, job.ref_id, max_calls)
     added = 0
-    for number, (lefts, rights) in enumerate(match_chunks(left, right), 1):
+    for number, call in enumerate(plan.calls, 1):
         if not await queue.heartbeat(job):  # another worker took the job: it owns the result
             return added
         request = MatchRequest(
-            task=LINK_MATCH_TASK, left=lefts, right=rights, instructions=LINK_MATCH_INSTRUCTIONS
+            task=LINK_MATCH_TASK,
+            left=call.left,
+            right=call.right,
+            instructions=LINK_MATCH_INSTRUCTIONS,
         )
         try:
             result = await asyncio.wait_for(backend.match(request), timeout=MODEL_TIMEOUT_SECONDS)
@@ -507,7 +643,23 @@ async def propose_by_model(job: ClaimedJob, backend: ModelBackend) -> int:
                 result.error_code if result.status == "error" else result.status,
             )
             continue
-        added += await _store_model_pairs(job, result.pairs, lefts, rights)
+        added += await _store_model_pairs(job, result.pairs, call)
+    outcome: dict[str, Any] | None = None
+    if plan.budget_reached:
+        outcome = {
+            "warning": AI_BUDGET_REACHED,
+            "calls": len(plan.calls),
+            "pairs_not_sent": plan.pairs_not_sent,
+        }
+        logger.warning(
+            "Link match for project %s (job %s): %s after %d calls, %d candidate pairs not sent",
+            job.ref_id,
+            job.id,
+            AI_BUDGET_REACHED,
+            len(plan.calls),
+            plan.pairs_not_sent,
+        )
+    await _record_result(job, outcome)
     return added
 
 
@@ -543,20 +695,43 @@ async def confirmed_links(
     ]
 
 
-async def proposal_state(session: AsyncSession, project_id: uuid.UUID) -> tuple[bool, bool]:
-    """(``proposing``, ``ai_unavailable``): a proposal job is queued or running; the project's
-    latest proposal job failed (the model step could not run)."""
+@dataclass(frozen=True)
+class ProposalState:
+    """What the Links screen says about proposing.
+
+    ``proposing``: a proposal job is queued or running. ``ai_unavailable``: the project's latest
+    proposal job failed (the model step could not run). ``ai_warning`` and
+    ``ai_pairs_not_sent``: the latest job that finished stopped its model step at the call
+    budget (``ai_budget_reached``), leaving that many candidate pairs unsent."""
+
+    proposing: bool
+    ai_unavailable: bool
+    ai_warning: LinkWarningCode | None
+    ai_pairs_not_sent: int | None
+
+
+async def proposal_state(session: AsyncSession, project_id: uuid.UUID) -> ProposalState:
+    """The project's ``ProposalState``, from its proposal jobs."""
     rows = (
         await session.execute(
             text(
-                "select status from jobs where kind = :k and ref_id = :p order by created_at desc"
+                "select status, result from jobs where kind = :k and ref_id = :p "
+                "order by created_at desc"
             ),
             {"k": JOB_KIND, "p": project_id},
         )
-    ).scalars()
-    statuses = list(rows)
-    proposing = any(s in ("queued", "running") for s in statuses)
-    return proposing, bool(statuses) and statuses[0] == "failed"
+    ).all()
+    proposing = any(row.status in ("queued", "running") for row in rows)
+    done = next((row.result for row in rows if row.status == "done"), None) or {}
+    if isinstance(done, str):  # jsonb as text, when the driver has no json codec
+        done = json.loads(done)
+    warning = done.get("warning")
+    return ProposalState(
+        proposing=proposing,
+        ai_unavailable=bool(rows) and rows[0].status == "failed",
+        ai_warning=AI_BUDGET_REACHED if warning == AI_BUDGET_REACHED else None,
+        ai_pairs_not_sent=done.get("pairs_not_sent") if warning == AI_BUDGET_REACHED else None,
+    )
 
 
 # --- the proposal job ----------------------------------------------------------------------
@@ -616,7 +791,7 @@ async def _propose(job: ClaimedJob, backend: ModelBackend) -> None:
     logger.info("Links proposed by rules for project %s: %s", job.ref_id, counts)
     # The rule proposals are committed, so a failing model step leaves them in place. It runs
     # outside both locks: imports and other proposal jobs never wait on the model.
-    added = await propose_by_model(job, backend)
+    added = await propose_by_model(job, backend, get_settings().pmo_ai_match_max_calls)
     logger.info("Links proposed by the model for project %s: %d", job.ref_id, added)
 
 

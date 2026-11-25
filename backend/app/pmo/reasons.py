@@ -2,10 +2,11 @@
 
 No other module adds a code without adding it here. A report's skip reasons are ``ReasonCode``,
 an import's ``error_code`` is an ``ImportErrorCode`` (or a licence code written by the worker),
-``warnings`` are ``WarningCode``, earned value says why it is not shown with ``EvReason`` or
-``CpiReason``, and a refused request answers ``{"detail", "code"}`` with a
-``RequestErrorCode`` or an ``ImportErrorCode``. The screens show these in words in English and
-Arabic; ``MESSAGES`` is the English text the API sends in ``detail``.
+``warnings`` are ``WarningCode``, the link proposal job warns with ``LinkWarningCode``, earned
+value says why it is not shown with ``EvReason`` or ``CpiReason``, and a refused request
+answers ``{"detail", "code"}`` with a ``RequestErrorCode`` or an ``ImportErrorCode``. The
+screens show these in words in English and Arabic; ``MESSAGES`` is the English text the API
+sends in ``detail``.
 """
 
 from typing import Any, Final, Literal
@@ -59,6 +60,9 @@ WarningCode = Literal[
     "empty_snapshot",
     "period_ignored",
 ]
+
+# Warnings of the link proposal job, shown on the Links screen (``proposal_state``).
+LinkWarningCode = Literal["ai_budget_reached"]
 
 # Why earned value is not shown (``EvReason``), or why its CPI is not (``CpiReason``).
 EvReason = Literal["no_schedule", "no_links", "no_budget", "no_baseline", "no_counted_elements"]
@@ -135,6 +139,10 @@ MESSAGES: Final[dict[str, str]] = {
     ),
     "empty_snapshot": "No row of the file was imported, so the earlier snapshot stays current.",
     "period_ignored": "The lines have ids, so the period you entered was ignored.",
+    # link proposal warnings: the job finished, but check this
+    "ai_budget_reached": (
+        "AI suggestions stopped at the limit for this run. Ask for proposals again to get more."
+    ),
     # earned value not shown, or its CPI not shown
     "no_schedule": "No P6 update imported yet.",
     "no_links": "No P6 activities are linked to cost elements yet.",

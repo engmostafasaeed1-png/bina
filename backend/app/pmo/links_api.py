@@ -28,7 +28,7 @@ from app.pmo.models import (
     PmoLink,
     UnifierRecord,
 )
-from app.pmo.reasons import PmoError, RequestErrorCode
+from app.pmo.reasons import LinkWarningCode, PmoError, RequestErrorCode
 from app.pmo.settings import ensure_project
 from app.roles import CAN_READ, CAN_UPLOAD, require_roles
 
@@ -73,6 +73,9 @@ class LinkPage(BaseModel):
     total: int
     proposing: bool
     ai_unavailable: bool
+    # "ai_budget_reached" when the last finished run stopped its AI step at the call limit
+    ai_warning: LinkWarningCode | None
+    ai_pairs_not_sent: int | None  # candidate pairs that run did not send
 
 
 class LinkIn(BaseModel):
@@ -191,7 +194,9 @@ async def list_links(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> LinkPage:
     """The project's links, the strongest proposals first. ``proposing`` is true while a
-    proposal job is queued or running; ``ai_unavailable`` while the latest one failed."""
+    proposal job is queued or running; ``ai_unavailable`` while the latest one failed;
+    ``ai_warning`` is ``ai_budget_reached`` when the last finished one stopped its AI step at
+    the call limit, with ``ai_pairs_not_sent``."""
     where = [PmoLink.project_id == project_id]
     if status:
         where.append(PmoLink.status == status)
@@ -213,9 +218,14 @@ async def list_links(
             .offset(offset)
         )
         items = await link_items(session, project_id, found.scalars())
-        proposing, ai_unavailable = await proposal_state(session, project_id)
+        state = await proposal_state(session, project_id)
     return LinkPage(
-        items=items, total=int(total), proposing=proposing, ai_unavailable=ai_unavailable
+        items=items,
+        total=int(total),
+        proposing=state.proposing,
+        ai_unavailable=state.ai_unavailable,
+        ai_warning=state.ai_warning,
+        ai_pairs_not_sent=state.ai_pairs_not_sent,
     )
 
 
