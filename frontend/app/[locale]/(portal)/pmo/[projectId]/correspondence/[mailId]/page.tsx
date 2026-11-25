@@ -34,8 +34,12 @@ export default function PmoMailPage({
       .then((m) => {
         if (cancelled) return;
         // A mail of another project opened under this one's address is not shown here.
-        if (m.project_id === projectId) setMail(m);
-        else setOtherProject(true);
+        // UUIDs compare without regard to case. Each mail opened sets both, so a notice from
+        // the last mail never stays on the next one.
+        const ours = m.project_id.toLowerCase() === projectId.toLowerCase();
+        setMail(ours ? m : null);
+        setOtherProject(!ours);
+        setError(null);
       })
       .catch((err) => !cancelled && setError(toNotice(err)));
     return () => {

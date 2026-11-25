@@ -4,6 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import PmoSchedulePage from "@/app/[locale]/(portal)/pmo/[projectId]/schedule/page";
+import { CriticalPath as CriticalPathTable } from "@/components/pmo/CriticalPath";
 import { FinishTrend, POINT_STEP } from "@/components/pmo/FinishTrend";
 import { ApiError } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
@@ -226,6 +227,46 @@ describe("PMO schedule", () => {
     expect(within(rows[1]).getAllByRole("cell")[4].textContent).toBe("1 day");
     expect(within(rows[0]).getByTestId("driving-badge")).toHaveTextContent("Driving path");
     expect(within(rows[1]).queryByTestId("driving-badge")).toBeNull();
+  });
+
+  const FLOATS = [-1, -2, 0, 1, 2, 2.5, 11];
+  const floatCells = () =>
+    screen.getAllByTestId("critical-row").map((r) => within(r).getAllByRole("cell")[4].textContent);
+  const withFloats = (): CriticalPath => ({
+    ...CRITICAL,
+    activities: FLOATS.map((f, i) => activity({ id: `f${i}`, total_float_days: f })),
+  });
+
+  it("float days keep the signed number in every plural form (en)", () => {
+    wrap(<CriticalPathTable data={withFloats()} />);
+    const n = new Intl.NumberFormat("en-u-nu-latn", { maximumFractionDigits: 1 });
+    expect(floatCells()).toEqual([
+      `${n.format(-1)} day`,
+      `${n.format(-2)} days`,
+      "0 days",
+      "1 day",
+      "2 days",
+      "2.5 days",
+      "11 days",
+    ]);
+  });
+
+  it("float days keep the signed number in every plural form (ar)", () => {
+    wrap(<CriticalPathTable data={withFloats()} />, "ar");
+    const n = new Intl.NumberFormat("ar-u-nu-latn", { maximumFractionDigits: 1 });
+    const cells = floatCells();
+    expect(cells).toEqual([
+      `${n.format(-1)} يوم`,
+      `${n.format(-2)} يوم`,
+      `${n.format(0)} يوم`,
+      `${n.format(1)} يوم`,
+      `${n.format(2)} يوم`,
+      `${n.format(2.5)} يوم`,
+      `${n.format(11)} يومًا`,
+    ]);
+    // the minus sign is never lost
+    expect(cells[0]).toContain("-1");
+    expect(cells[1]).toContain("-2");
   });
 
   it("shows no critical path and says so when there is no update", async () => {

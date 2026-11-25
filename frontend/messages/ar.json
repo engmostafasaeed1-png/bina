@@ -1223,7 +1223,7 @@
           "totalFloat": "الفائض الكلي",
           "path": "المسار"
         },
-        "floatDays": "{count, plural, zero {{days} يوم} one {يوم واحد} two {يومان} few {{days} أيام} many {{days} يومًا} other {{days} يوم}}",
+        "floatDays": "{count, plural, zero {{days} يوم} one {{days} يوم} two {{days} يوم} few {{days} أيام} many {{days} يومًا} other {{days} يوم}}",
         "driving": "المسار الحاكم (Driving)",
         "criticalBadge": "نشاط حرج"
       }

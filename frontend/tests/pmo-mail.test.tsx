@@ -274,6 +274,39 @@ describe("PMO correspondence", () => {
     expect(screen.queryByText("Elsewhere")).toBeNull();
   });
 
+  it("the project id compares without regard to case", async () => {
+    vi.spyOn(pmoApi, "getMail").mockResolvedValue({
+      ...mail({ project_id: "AB12-CD", subject: "Ours" }),
+      attachments: [],
+      thread: [],
+    });
+    wrap(<PmoMailPage params={params({ projectId: "ab12-cd", mailId: "m1" })} />);
+    expect(await screen.findByText("Ours")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("the not-in-this-project notice clears on the next mail", async () => {
+    vi.spyOn(pmoApi, "getMail").mockImplementation(async (id) => ({
+      ...mail({
+        id,
+        project_id: id === "m-other" ? "p2" : "p1",
+        subject: id === "m-other" ? "Elsewhere" : "Ours",
+      }),
+      attachments: [],
+      thread: [],
+    }));
+    const ui = (mailId: string) => (
+      <NextIntlClientProvider locale="en" messages={en}>
+        {withEntitlements(<PmoMailPage params={params({ projectId: "p1", mailId })} />)}
+      </NextIntlClientProvider>
+    );
+    const { rerender } = render(ui("m-other"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.pmo.mail.detail.notFound);
+    rerender(ui("m-ours"));
+    expect(await screen.findByText("Ours")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("arabic layout is rtl", async () => {
     vi.spyOn(pmoApi, "listMail").mockResolvedValue({
       items: [mail({ response_required_by: "2020-02-01" })],
