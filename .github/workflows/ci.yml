@@ -51,6 +51,11 @@ jobs:
           docker compose up -d --wait db s3
       - run: uv run python -m alembic upgrade head
       - run: uv run pytest -m "not live and not slow"
+      # The PMO evaluation imports its synthetic project into a tenant of its own, so it needs the
+      # database and object storage that only this job has (the evals-plumbing job has neither).
+      # It exits 1 only when an import count differs from the truth table.
+      - name: PMO evaluation (rules only, no model)
+        run: uv run python -m evals.pmo.run --backend fake
       - name: Compose logs on failure
         if: failure()
         working-directory: .

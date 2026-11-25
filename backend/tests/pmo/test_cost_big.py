@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.worker.handlers import WorkerContext
+from tests.pmo.conftest import token, upload
 from tests.pmo.test_cost_import import counts, project_for, run_erp_import
 from tests.pmo.test_mail_import import rows
 
@@ -69,6 +70,19 @@ async def test_a_million_keyed_lines_load_and_reload_within_the_lease(
     assert second["status"] == "done", second
     assert (counts(second)["unchanged"], counts(second)["updated"]) == (N_LINES - 1, 1)
     assert max(first_seconds, second_seconds) < LEASE_SECONDS
+    # the very same file again is refused, whatever its size (409 already_imported)
+    again = await upload(
+        client,
+        token(tenant, "contracts_manager"),
+        project,
+        "erp",
+        tmp_path / "a.csv",
+        profile_key="generic_lines",
+        record_kind=options["record_kind"],
+    )
+    assert again.status_code == 409, again.text
+    assert again.json()["code"] == "already_imported"
+    assert again.json()["existing_import_id"] == first["id"]
     current = await rows(
         owner_engine,
         "select count(*) as n from cost_lines where project_id = :p and superseded_at is null",
