@@ -12,16 +12,20 @@ An ERP export is one of three things, by its profile:
   ``superseded_by`` naming its successor) and counts ``updated``; a new key is ``imported``. So
   an overlapping export never counts a line twice.
 - **Period** (SAP Business One, or ``generic_lines`` without a line id): the file is every line
-  of a period. Current sets of the same project and system (and an overlapping kind) that lie
-  wholly inside the period are replaced, their lines superseded; one that overlaps it only in
-  part refuses the import (``period_overlaps``).
+  of a period. A current set of the same project and system that lies wholly inside the
+  period, and whose kinds are all among the file's, is replaced and its lines superseded; any
+  other set it meets with a kind in common (partly outside, or holding a kind the file does
+  not) refuses the import (``period_overlaps``). Keyed and period sets of a kind never both
+  stay current: the second way refuses ``mode_conflict``.
 
 Every row is checked the same way first: a row of another ERP project is skipped, an amount is
 rounded to the four decimals the column keeps before it is checked against what the column can
 hold, and a line with no project amount, or a project currency other than the project's, is
-stored but flagged (and left out of every total). B1 credit memos arrive from ``map_row`` with
-their amounts already negative (``supplier_credit`` / ``customer_credit``); here they become
-invoice lines and are never negated again.
+stored with a flag for the report. The totals judge the currency again when they are asked for,
+against the project currency then, so a corrected currency setting puts the right lines back.
+B1 credit memos arrive from ``map_row`` with their amounts already negative
+(``supplier_credit`` / ``customer_credit``); here they become invoice lines and are never
+negated again.
 
 The whole import is one tenant transaction which also ends the import (``runner.commit_point``),
 so a failure leaves nothing and the retry counts as a clean run would. The file is read on the
@@ -191,7 +195,8 @@ class _Load:
     kind: str | None  # the record's kind; None for B1 mixed lines (each row has its own)
     period: tuple[date, date] | None
     value_maps: dict[str, dict[str, str]] = field(default_factory=dict)
-    target_id: uuid.UUID | None = None  # the snapshot or the line set
+    target_id: uuid.UUID | None = None  # the snapshot (once it has a line) or the line set
+    as_of: date | None = None  # the snapshot's date
     elements: dict[str, tuple[uuid.UUID, str | None]] = field(default_factory=dict)
 
     @property
@@ -218,7 +223,10 @@ def _prepare(
         return None
     if ref is not None:
         project = _row_project(load, values, raw)
-        if project and _norm(project) != ref:
+        if not project:  # the file names projects, but not this row's: it cannot be placed
+            report.skip(number, "missing_required", "erp_project")
+            return None
+        if _norm(project) != ref:
             report.skip(number, "other_project", project)
             return None
     amounts: dict[str, Decimal | None] = {}
@@ -364,10 +372,16 @@ async def write_batch(session: AsyncSession, load: _Load, batch: list[dict[str, 
         )
         return
     if load.mode == "snapshot":
+        if load.target_id is None:
+            await _create_snapshot(session, load)
         await session.execute(
             insert(CostSnapshotLine),
             [
-                {"tenant_id": ictx.tenant_id, "snapshot_id": load.target_id}
+                {
+                    "tenant_id": ictx.tenant_id,
+                    "project_id": ictx.project_id,
+                    "snapshot_id": load.target_id,
+                }
                 | {c: line[c] for c in _SNAPSHOT_VALUES}
                 for line in batch
             ],
@@ -393,12 +407,17 @@ async def write_batch(session: AsyncSession, load: _Load, batch: list[dict[str, 
 
 
 async def _begin_snapshot(session: AsyncSession, load: _Load) -> None:
+    """Settle the snapshot's date. The snapshot row comes with its first line, so an export
+    whose rows were all skipped never becomes the current snapshot."""
     as_of = load.ictx.options.get("as_of_date")
     if as_of:
-        day = date.fromisoformat(str(as_of))
+        load.as_of = date.fromisoformat(str(as_of))
     else:  # today where the tenant is
         zone = (await tenant_settings.current(session, load.ictx.tenant_id))[0]
-        day = datetime.now(ZoneInfo(zone)).date()
+        load.as_of = datetime.now(ZoneInfo(zone)).date()
+
+
+async def _create_snapshot(session: AsyncSession, load: _Load) -> None:
     load.target_id = (
         await session.execute(
             insert(CostSnapshot)
@@ -408,7 +427,7 @@ async def _begin_snapshot(session: AsyncSession, load: _Load) -> None:
                 import_id=load.ictx.import_id,
                 erp_system=load.erp_system,
                 kind=load.kind,
-                as_of=day,
+                as_of=load.as_of,
             )
             .returning(CostSnapshot.id)
         )
@@ -420,20 +439,41 @@ def _kinds(load: _Load) -> list[str]:
 
 
 async def _begin_set(session: AsyncSession, load: _Load) -> None:
-    """Insert the import's line set. A period first checks the current period sets it meets:
-    one that overlaps only in part refuses the import, the ones inside it are replaced."""
+    """Insert the import's line set. A current set of the other mode with a kind in common
+    refuses the import (``mode_conflict``). A period then checks the current period sets it
+    meets: one lying wholly inside it whose kinds are all among its own is replaced; any other
+    (partly outside, or holding a kind this file does not) refuses ``period_overlaps``."""
     ictx = load.ictx
+    kinds = _kinds(load)
+    other_mode = await session.execute(
+        select(CostLineSet.id)
+        .where(
+            CostLineSet.project_id == ictx.project_id,
+            CostLineSet.erp_system == load.erp_system,
+            CostLineSet.mode == ("key" if load.period is not None else "period"),
+            CostLineSet.replaced_at.is_(None),
+            CostLineSet.kinds.overlap(kinds),
+        )
+        .limit(1)
+    )
+    if other_mode.first() is not None:  # keyed and period lines of one kind would add up twice
+        raise ImportRefused("mode_conflict")
     contained: list[uuid.UUID] = []
     if load.period is not None:
         start, end = load.period
         met = await session.execute(
-            select(CostLineSet.id, CostLineSet.period_start, CostLineSet.period_end)
+            select(
+                CostLineSet.id,
+                CostLineSet.period_start,
+                CostLineSet.period_end,
+                CostLineSet.kinds,
+            )
             .where(
                 CostLineSet.project_id == ictx.project_id,
                 CostLineSet.erp_system == load.erp_system,
                 CostLineSet.mode == "period",
                 CostLineSet.replaced_at.is_(None),
-                CostLineSet.kinds.overlap(_kinds(load)),
+                CostLineSet.kinds.overlap(kinds),
                 CostLineSet.period_start <= end,
                 CostLineSet.period_end >= start,
             )
@@ -442,7 +482,8 @@ async def _begin_set(session: AsyncSession, load: _Load) -> None:
         conflicts: list[list[str]] = []
         for row in met:
             assert row.period_start is not None and row.period_end is not None
-            if start <= row.period_start and row.period_end <= end:
+            inside = start <= row.period_start and row.period_end <= end
+            if inside and set(row.kinds) <= set(kinds):  # this file holds all it held
                 contained.append(row.id)
             else:
                 conflicts.append([row.period_start.isoformat(), row.period_end.isoformat()])
@@ -457,7 +498,7 @@ async def _begin_set(session: AsyncSession, load: _Load) -> None:
                 import_id=ictx.import_id,
                 erp_system=load.erp_system,
                 mode="period" if load.period is not None else "key",
-                kinds=_kinds(load),
+                kinds=kinds,
                 period_start=load.period[0] if load.period else None,
                 period_end=load.period[1] if load.period else None,
             )
@@ -482,6 +523,7 @@ async def _begin_set(session: AsyncSession, load: _Load) -> None:
 async def _finish_keys(session: AsyncSession, load: _Load) -> None:
     """Compare the staged rows with the current lines, in SQL, and write the outcome."""
     report = load.ictx.report
+    await session.execute(text("analyze pmo_stage_lines"))  # autovacuum never sees temp tables
     params = {
         "t": load.ictx.tenant_id,
         "p": load.ictx.project_id,
@@ -536,7 +578,7 @@ async def _finish_keys(session: AsyncSession, load: _Load) -> None:
     flags = await session.execute(
         text(
             "select flag, count(*) as n from pmo_stage_lines "
-            "where not dup and flag is not null group by flag"
+            "where outcome in ('imported', 'updated') and flag is not null group by flag"
         )
     )
     for row in flags:
@@ -573,9 +615,12 @@ async def load_cost(
     if identity is None or identity.mode == "snapshot":
         mode = "snapshot"
     elif identity.mode == "key" or (
-        identity.mode == "key_or_period" and saved.mapping.get(identity.parts[0]) is not None
+        identity.mode == "key_or_period"
+        and all(saved.mapping.get(part) is not None for part in identity.parts)
     ):
         mode = "key"
+        if identity.mode == "key_or_period" and (start is not None or end is not None):
+            ictx.report.warn("period_ignored")  # lines with ids replace by id, not by period
     else:
         mode = "period"
     if mode == "period" and (start is None or end is None):
@@ -620,7 +665,9 @@ async def load_cost(
         await write_batch(session, load, batch)
     if mode == "key":
         await _finish_keys(session, load)
-    elif mode == "snapshot":
+    elif load.target_id is None:  # every row was skipped: the current snapshot stays current
+        ictx.report.warn("empty_snapshot")
+    else:
         flags = ictx.report.to_json()["flags"]
         await session.execute(
             update(CostSnapshot)
@@ -709,6 +756,27 @@ _CURRENT_SNAPSHOTS: Final = (
     "select distinct on (erp_system, kind) id, kind, as_of from cost_snapshots "
     "where project_id = :p order by erp_system, kind, as_of desc, created_at desc, id desc"
 )
+# The current lines of the project (snapshot and set lines alike) with why each is left out
+# of the totals, if it is: no project amount, or a project currency other than the project's
+# currency now. The currency is compared when the totals are asked for, not when the line
+# came in, so correcting the project currency puts the right lines back (``flag`` keeps what
+# the import reported).
+_CURRENT_LINES: Final = (
+    f"with snap as ({_CURRENT_SNAPSHOTS}),"
+    " cur as (select currency from pmo_projects where project_id = :p),"
+    " lines as ("
+    " select l.cost_element_id, snap.kind, l.amount_project, l.project_currency"
+    " from cost_snapshot_lines l join snap on snap.id = l.snapshot_id"
+    " union all"
+    " select cost_element_id, kind, amount_project, project_currency from cost_lines"
+    " where project_id = :p and superseded_at is null),"
+    " judged as ("
+    " select lines.cost_element_id, lines.kind, lines.amount_project, case"
+    " when lines.amount_project is null then 'no_project_amount'"
+    " when coalesce(lines.project_currency, cur.currency) is distinct from cur.currency"
+    " then 'currency_mismatch' end as left_out"
+    " from lines left join cur on true) "
+)
 
 
 async def element_totals(session: AsyncSession, project_id: uuid.UUID) -> list[ElementTotals]:
@@ -719,14 +787,9 @@ async def element_totals(session: AsyncSession, project_id: uuid.UUID) -> list[E
     )
     found = await session.execute(
         text(
-            f"with snap as ({_CURRENT_SNAPSHOTS}), sums as ("
-            " select l.cost_element_id, snap.kind, sum(l.amount_project) as amount"
-            " from cost_snapshot_lines l join snap on snap.id = l.snapshot_id"
-            " where l.flag is null group by l.cost_element_id, snap.kind"
-            " union all"
-            " select cost_element_id, kind, sum(amount_project) from cost_lines"
-            " where project_id = :p and superseded_at is null and flag is null"
-            " group by cost_element_id, kind) "
+            _CURRENT_LINES
+            + ", sums as (select cost_element_id, kind, sum(amount_project) as amount"
+            " from judged where left_out is null group by cost_element_id, kind) "
             f"select e.id as cost_element_id, e.code, e.name, {sums} "
             "from cost_elements e left join sums s on s.cost_element_id = e.id "
             "where e.project_id = :p group by e.id, e.code, e.name order by e.code, e.erp_system"
@@ -737,17 +800,12 @@ async def element_totals(session: AsyncSession, project_id: uuid.UUID) -> list[E
 
 
 async def left_out_counts(session: AsyncSession, project_id: uuid.UUID) -> dict[str, int]:
-    """The current lines left out of the totals, by ``"<kind>.<flag>"``."""
+    """The current lines left out of the totals, by ``"<kind>.<reason>"`` (the flag codes,
+    judged against the project currency now)."""
     found = await session.execute(
         text(
-            f"with snap as ({_CURRENT_SNAPSHOTS}) "
-            "select kind || '.' || flag as key, count(*) as n from ("
-            " select snap.kind, l.flag from cost_snapshot_lines l"
-            " join snap on snap.id = l.snapshot_id where l.flag is not null"
-            " union all"
-            " select kind, flag from cost_lines"
-            " where project_id = :p and superseded_at is null and flag is not null"
-            ") left_out group by 1 order by 1"
+            _CURRENT_LINES + "select kind || '.' || left_out as key, count(*) as n from judged"
+            " where left_out is not null group by 1 order by 1"
         ),
         {"p": project_id},
     )
@@ -755,12 +813,16 @@ async def left_out_counts(session: AsyncSession, project_id: uuid.UUID) -> dict[
 
 
 async def snapshot_dates(
-    session: AsyncSession, project_id: uuid.UUID
+    session: AsyncSession, project_id: uuid.UUID, erp_system: str | None
 ) -> dict[SnapshotKind, date | None]:
-    """The date of the newest snapshot of each kind (the current one)."""
+    """The date of the current snapshot of each kind in the project's ERP system (the newest of
+    any system when none is set)."""
+    where = [CostSnapshot.project_id == project_id]
+    if erp_system is not None:
+        where.append(CostSnapshot.erp_system == erp_system)
     found = await session.execute(
         select(CostSnapshot.kind, func.max(CostSnapshot.as_of))
-        .where(CostSnapshot.project_id == project_id)
+        .where(*where)
         .group_by(CostSnapshot.kind)
     )
     dates: dict[SnapshotKind, date | None] = dict.fromkeys(SNAPSHOT_KINDS)

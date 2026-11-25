@@ -46,10 +46,11 @@ def export(
     lines: list[ErpRow],
     *,
     title_rows: int = 0,
+    omit: tuple[str, ...] = (),
 ) -> Path:
     xlsx = name.endswith(".xlsx")
     path = tmp_path / name
-    path.write_bytes(erp_export(profile_key, lines, xlsx=xlsx, title_rows=title_rows))
+    path.write_bytes(erp_export(profile_key, lines, xlsx=xlsx, title_rows=title_rows, omit=omit))
     return path
 
 
@@ -498,6 +499,18 @@ async def test_missing_project_amount_flagged_left_out_and_counted(
         left_out = await cost.left_out_counts(session, project)
     assert left_out == {"actual_cost.no_project_amount": 2}
 
+    more = [*lines, erp_rows("sap_cji3_actuals", 9)[8]]  # one new line with an amount
+    again = await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "b.xlsx", "sap_cji3_actuals", more),
+        "sap_cji3_actuals",
+    )
+    assert (counts(again)["imported"], counts(again)["unchanged"]) == (1, 8)
+    assert again["report"]["flags"] == {}  # flags count only the lines this import stored
+
 
 async def test_currency_mismatch_flagged(
     client: httpx.AsyncClient,
@@ -537,6 +550,7 @@ async def test_other_erp_project_rows_skipped(
     lines = erp_rows("sap_cji3_actuals", 9)
     for line in lines[:3]:
         line["erp_project"] = "P-2002"
+    lines[3]["erp_project"] = ""  # a project column with a blank cell: the row cannot be placed
 
     body = await run_erp_import(
         client,
@@ -556,8 +570,10 @@ async def test_other_erp_project_rows_skipped(
         "sap_cji3_actuals",
     )
 
-    assert counts(body)["imported"] == 6
-    assert body["report"]["skipped_by_reason"] == {"other_project": 3}
+    assert counts(body)["imported"] == 5
+    assert body["report"]["skipped_by_reason"] == {"other_project": 3, "missing_required": 1}
+    skipped = body["report"]["skipped_rows"]
+    assert {"row": 5, "code": "missing_required", "detail": "erp_project"} in skipped
     assert body["report"]["warnings"] == []
     assert counts(unfiltered)["imported"] == 9
     assert unfiltered["report"]["warnings"] == ["no_erp_project_filter"]
@@ -832,3 +848,225 @@ async def test_a_file_without_a_project_column_warns_that_it_is_not_filtered(
         "A": {"budget": Decimal("10.50")},
         "B": {"budget": Decimal("20")},
     }
+
+
+async def test_period_does_not_replace_a_set_with_kinds_it_lacks(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    """A generic actual-cost period cannot replace a B1 set that also holds invoices and
+    receipts (T8-R1): it is refused, and the B1 lines stay current."""
+    tenant = pmo_tenants[0]
+    project = await project_for(tenant, "sap_b1")
+    feb = erp_rows("b1_project_lines", 10, start=date(2025, 2, 1))
+    await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "feb.csv", "b1_project_lines", feb),
+        "b1_project_lines",
+        **FEB,
+    )
+    actuals = erp_rows("generic_lines", 6, start=date(2025, 1, 10), seed=6)
+
+    body = await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "q1.csv", "generic_lines", actuals, omit=("line_id",)),
+        "generic_lines",
+        record_kind="actual_cost",
+        period_start="2025-01-01",
+        period_end="2025-03-31",
+    )
+
+    assert (body["status"], body["error_code"]) == ("failed", "period_overlaps")
+    assert body["report"]["error_detail"] == {"conflicts": [["2025-02-01", "2025-02-28"]]}
+    assert await totals(tenant, project) == expected_totals("b1_project_lines", feb)
+
+
+async def test_period_replaces_a_set_whose_kinds_it_holds(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+) -> None:
+    """The reverse: a B1 period holds every kind, so it replaces a generic actual-cost set."""
+    tenant = pmo_tenants[0]
+    project = await project_for(tenant, "sap_b1")
+    actuals = erp_rows("generic_lines", 6, start=date(2025, 2, 1), seed=6)
+    first = await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "feb.csv", "generic_lines", actuals, omit=("line_id",)),
+        "generic_lines",
+        record_kind="actual_cost",
+        **FEB,
+    )
+    assert first["status"] == "done", first
+    b1 = erp_rows("b1_project_lines", 30, start=date(2025, 2, 1))
+
+    body = await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "b1.csv", "b1_project_lines", b1),
+        "b1_project_lines",
+        period_start="2025-02-01",
+        period_end="2025-03-31",
+    )
+
+    assert body["status"] == "done", body
+    assert await totals(tenant, project) == expected_totals("b1_project_lines", b1)
+    replaced = await rows(
+        owner_engine,
+        "select replaced_at from cost_line_sets where import_id = :i",
+        i=uuid.UUID(first["id"]),
+    )
+    assert replaced[0].replaced_at is not None
+
+
+async def test_keyed_and_period_lines_of_a_kind_cannot_both_be_current(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await project_for(tenant, "oracle_fusion")
+    keyed = erp_rows("generic_lines", 6, start=date(2025, 2, 1))
+    first = await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "keyed.csv", "generic_lines", keyed),
+        "generic_lines",
+        record_kind="actual_cost",
+        **FEB,  # ignored: the lines have ids
+    )
+    receipts = await run_erp_import(  # another kind is no conflict
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "r.csv", "generic_lines", erp_rows("generic_lines", 3, seed=8)),
+        "generic_lines",
+        record_kind="receipt",
+    )
+    before = await totals(tenant, project)
+    periods = erp_rows("generic_lines", 6, start=date(2025, 3, 1), seed=7)
+
+    body = await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "period.csv", "generic_lines", periods, omit=("line_id",)),
+        "generic_lines",
+        record_kind="actual_cost",
+        **MAR,
+    )
+
+    assert first["status"] == "done", first
+    assert first["report"]["warnings"] == ["period_ignored"]
+    assert receipts["status"] == "done", receipts
+    assert (body["status"], body["error_code"]) == ("failed", "mode_conflict")
+    assert await totals(tenant, project) == before
+
+
+async def test_currency_is_judged_against_the_project_currency_now(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    """A wrong project currency corrected later puts its lines back in the totals, and a
+    changed one takes them out (T8-R2); the import's report keeps what it flagged."""
+    tenant = pmo_tenants[0]
+    wrong = await seed_project(tenant)
+    await seed_pmo_settings(tenant, wrong, currency="USD", erp_project_ref=REF)
+    budget = erp_rows("sap_budget", 6)
+    body = await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        wrong,
+        export(tmp_path, "a.xlsx", "sap_budget", budget),
+        "sap_budget",
+    )
+    assert body["report"]["flags"] == {"currency_mismatch": 6}
+    assert await totals(tenant, wrong) == {}
+
+    await seed_pmo_settings(tenant, wrong, currency="SAR", erp_project_ref=REF)  # USD -> SAR
+
+    assert await totals(tenant, wrong) == expected_totals("sap_budget", budget)
+    async with tenant_session(tenant) as session:
+        assert await cost.left_out_counts(session, wrong) == {}
+
+    right = await project_for(tenant)
+    actuals = erp_rows("sap_cji3_actuals", 5)
+    await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        right,
+        export(tmp_path, "b.xlsx", "sap_cji3_actuals", actuals),
+        "sap_cji3_actuals",
+    )
+    assert await totals(tenant, right) == expected_totals("sap_cji3_actuals", actuals)
+
+    await seed_pmo_settings(tenant, right, currency="USD", erp_project_ref=REF)  # SAR -> USD
+
+    assert await totals(tenant, right) == {}
+    async with tenant_session(tenant) as session:
+        assert await cost.left_out_counts(session, right) == {"actual_cost.currency_mismatch": 5}
+
+
+async def test_an_export_with_no_stored_row_never_becomes_the_current_snapshot(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await project_for(tenant)
+    budget = erp_rows("sap_budget", 6)
+    await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "a.xlsx", "sap_budget", budget),
+        "sap_budget",
+        as_of_date="2025-03-01",
+    )
+    elsewhere = erp_rows("sap_budget", 4, erp_project="P-9999")
+
+    body = await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "b.xlsx", "sap_budget", elsewhere),
+        "sap_budget",
+        as_of_date="2025-04-01",
+    )
+
+    assert body["status"] == "done", body
+    assert body["report"]["skipped_by_reason"] == {"other_project": 4}
+    assert body["report"]["warnings"] == ["empty_snapshot"]
+    assert await totals(tenant, project) == expected_totals("sap_budget", budget)
+    snapshots = await rows(
+        owner_engine, "select as_of from cost_snapshots where project_id = :p", p=project
+    )
+    assert [s.as_of.isoformat() for s in snapshots] == ["2025-03-01"]

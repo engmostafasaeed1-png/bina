@@ -84,16 +84,19 @@ async def list_cost_elements(
     """The project's cost elements with their totals (current, unflagged project amounts)."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
-        currency = (
+        settings = (
             await session.execute(
-                select(PmoProject.currency).where(PmoProject.project_id == project_id)
+                select(PmoProject.currency, PmoProject.erp_system).where(
+                    PmoProject.project_id == project_id
+                )
             )
-        ).scalar_one_or_none()
+        ).one_or_none()
+        currency, erp_system = settings if settings is not None else (None, None)
         return CostElementsView(
             currency=currency,
             items=await cost.element_totals(session, project_id),
             left_out=await cost.left_out_counts(session, project_id),
-            as_of=await cost.snapshot_dates(session, project_id),
+            as_of=await cost.snapshot_dates(session, project_id, erp_system),
         )
 
 

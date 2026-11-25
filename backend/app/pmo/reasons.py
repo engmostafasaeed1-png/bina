@@ -41,6 +41,7 @@ ImportErrorCode = Literal[
     "unexpected_table_order",
     "period_overlaps",
     "period_required",
+    "mode_conflict",
     "not_tabular",
     "no_header",
     "link_exists",
@@ -54,6 +55,8 @@ WarningCode = Literal[
     "data_date_option_ignored",
     "own_organisation_not_set",
     "no_erp_project_filter",
+    "empty_snapshot",
+    "period_ignored",
 ]
 
 # Codes of requests the API refuses before any import exists.
@@ -106,6 +109,10 @@ MESSAGES: Final[dict[str, str]] = {
     "unexpected_table_order": "The tables of the file are in an order Bina cannot read.",
     "period_overlaps": "The period of the file overlaps a period that was already imported.",
     "period_required": "Enter the period that this file covers.",
+    "mode_conflict": (
+        "Lines of this kind were imported before with line ids in one way and by period in the "
+        "other. Import them the same way as before."
+    ),
     "not_tabular": "The file is not a table Bina can read.",
     "no_header": "No header row was found in the file.",
     "link_exists": "This link already exists.",
@@ -119,6 +126,8 @@ MESSAGES: Final[dict[str, str]] = {
     "no_erp_project_filter": (
         "No ERP project reference is set, so every project in the file was read."
     ),
+    "empty_snapshot": "No row of the file was imported, so the earlier snapshot stays current.",
+    "period_ignored": "The lines have ids, so the period you entered was ignored.",
     # requests refused before an import exists
     "invalid_currency": "The currency must be three capital letters, such as SAR.",
     "invalid_erp_system": "The ERP system must be oracle_fusion, sap_s4hana or sap_b1.",

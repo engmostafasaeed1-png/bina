@@ -50,6 +50,7 @@ def test_code_sets_are_the_ones_the_plan_names() -> None:
         "unexpected_table_order",
         "period_overlaps",
         "period_required",
+        "mode_conflict",
         "not_tabular",
         "no_header",
         "link_exists",
@@ -62,6 +63,8 @@ def test_code_sets_are_the_ones_the_plan_names() -> None:
         "data_date_option_ignored",
         "own_organisation_not_set",
         "no_erp_project_filter",
+        "empty_snapshot",
+        "period_ignored",
     }
 
 

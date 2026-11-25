@@ -383,6 +383,7 @@ class CostSnapshot(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         UniqueConstraint("tenant_id", "import_id"),
+        UniqueConstraint("tenant_id", "project_id", "id"),
         ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"]),
         ForeignKeyConstraint(
             ["tenant_id", "project_id", "import_id"],
@@ -410,10 +411,12 @@ class CostSnapshotLine(Base):
     __tablename__ = "cost_snapshot_lines"
     __table_args__ = (
         ForeignKeyConstraint(
-            ["tenant_id", "snapshot_id"], ["cost_snapshots.tenant_id", "cost_snapshots.id"]
+            ["tenant_id", "project_id", "snapshot_id"],
+            ["cost_snapshots.tenant_id", "cost_snapshots.project_id", "cost_snapshots.id"],
         ),
         ForeignKeyConstraint(
-            ["tenant_id", "cost_element_id"], ["cost_elements.tenant_id", "cost_elements.id"]
+            ["tenant_id", "project_id", "cost_element_id"],
+            ["cost_elements.tenant_id", "cost_elements.project_id", "cost_elements.id"],
         ),
     )
 
@@ -421,6 +424,7 @@ class CostSnapshotLine(Base):
         primary_key=True, server_default=text("gen_random_uuid()")
     )
     tenant_id: Mapped[uuid.UUID]
+    project_id: Mapped[uuid.UUID]
     snapshot_id: Mapped[uuid.UUID]
     cost_element_id: Mapped[uuid.UUID]
     erp_ref: Mapped[str | None] = mapped_column(Text)

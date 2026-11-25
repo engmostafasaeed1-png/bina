@@ -1394,17 +1394,23 @@ def _erp_cell(profile: Profile, name: str, value: ErpValue | None) -> str:
 
 
 def erp_export(
-    profile_key: str, rows: Sequence[Mapping[str, ErpValue]], *, xlsx: bool, title_rows: int = 0
+    profile_key: str,
+    rows: Sequence[Mapping[str, ErpValue]],
+    *,
+    xlsx: bool,
+    title_rows: int = 0,
+    omit: Sequence[str] = (),
 ) -> bytes:
     """The rows as the profile's export: each column under the field's first header alias (a
     field whose first alias another field already took reads that column, so it gets none),
     amounts and dates in the profile's format, all cells as text. ``title_rows`` report-title
-    lines come above the header, as an ALV export writes them."""
+    lines come above the header, as an ALV export writes them. The fields in ``omit`` get no
+    column (an export without line ids, say)."""
     profile = _erp_profile(profile_key)
     columns: list[tuple[str, str]] = []
     used: set[str] = set()
     for name, spec in profile.mappable().items():
-        if spec.header[0] not in used:
+        if spec.header[0] not in used and name not in omit:
             used.add(spec.header[0])
             columns.append((name, spec.header[0]))
     lines: list[list[str]] = [

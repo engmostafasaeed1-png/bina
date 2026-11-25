@@ -117,6 +117,9 @@ def upgrade() -> None:
         sa.Column("left_out_count", sa.Integer(), nullable=False, server_default=sa.text("0")),
         _created(),
         sa.UniqueConstraint("tenant_id", "id", name="cost_snapshots_tenant_id_id_key"),
+        sa.UniqueConstraint(
+            "tenant_id", "project_id", "id", name="cost_snapshots_tenant_project_id_key"
+        ),
         # One snapshot per import: a load that ran twice fails instead of doubling a snapshot.
         sa.UniqueConstraint("tenant_id", "import_id", name="cost_snapshots_import_key"),
         _project_fk("cost_snapshots"),
@@ -133,20 +136,21 @@ def upgrade() -> None:
         "cost_snapshot_lines",
         _id(),
         sa.Column("tenant_id", sa.Uuid(), nullable=False),
+        sa.Column("project_id", sa.Uuid(), nullable=False),
         sa.Column("snapshot_id", sa.Uuid(), nullable=False),
         sa.Column("cost_element_id", sa.Uuid(), nullable=False),
         sa.Column("erp_ref", sa.Text(), nullable=True),
         sa.Column("budget_version", sa.Text(), nullable=True),
         *_amounts(),
         sa.ForeignKeyConstraint(
-            ["tenant_id", "snapshot_id"],
-            ["cost_snapshots.tenant_id", "cost_snapshots.id"],
+            ["tenant_id", "project_id", "snapshot_id"],
+            ["cost_snapshots.tenant_id", "cost_snapshots.project_id", "cost_snapshots.id"],
             name="cost_snapshot_lines_snapshot_fkey",
             ondelete="cascade",
         ),
         sa.ForeignKeyConstraint(
-            ["tenant_id", "cost_element_id"],
-            ["cost_elements.tenant_id", "cost_elements.id"],
+            ["tenant_id", "project_id", "cost_element_id"],
+            ["cost_elements.tenant_id", "cost_elements.project_id", "cost_elements.id"],
             name="cost_snapshot_lines_element_fkey",
             ondelete="cascade",
         ),
@@ -257,6 +261,20 @@ def upgrade() -> None:
         postgresql_where=sa.text("superseded_at is null"),
     )
     op.create_index("cost_lines_set_idx", "cost_lines", ["set_id"])
+    # Every foreign key needs an index on its referencing columns, or deleting a project (its
+    # cascade) checks each deleted line by scanning all lines: hours for a million lines.
+    op.create_index("cost_lines_superseded_by_idx", "cost_lines", ["tenant_id", "superseded_by"])
+    op.create_index(
+        "cost_lines_element_fk_idx", "cost_lines", ["tenant_id", "project_id", "cost_element_id"]
+    )
+    op.create_index(
+        "cost_line_sets_replaced_by_idx", "cost_line_sets", ["tenant_id", "replaced_by_set_id"]
+    )
+    op.create_index(
+        "cost_snapshot_lines_element_fk_idx",
+        "cost_snapshot_lines",
+        ["tenant_id", "project_id", "cost_element_id"],
+    )
 
     for table in TABLES:
         enable_tenant_rls(table)

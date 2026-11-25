@@ -10,7 +10,7 @@ import httpx
 
 from app.worker.handlers import WorkerContext
 from evals.pmo.synth import erp_rows
-from tests.pmo.conftest import bearer, seed_project
+from tests.pmo.conftest import bearer, seed_pmo_settings, seed_project
 from tests.pmo.test_cost_import import expected_totals, export, project_for, run_erp_import
 
 CM = "contracts_manager"
@@ -176,3 +176,36 @@ async def test_empty_project_has_no_elements(
         "left_out": {},
         "as_of": {"budget": None, "commitment": None},
     }
+
+
+async def test_as_of_is_the_current_snapshot_of_the_project_erp_system(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await project_for(tenant)
+    await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "sap.xlsx", "sap_budget", erp_rows("sap_budget", 3)),
+        "sap_budget",
+        as_of_date="2025-03-31",
+    )
+    await seed_pmo_settings(tenant, project, erp_system="oracle_fusion", erp_project_ref="P-1001")
+    await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        export(tmp_path, "fusion.csv", "fusion_budgets", erp_rows("fusion_budgets", 3)),
+        "fusion_budgets",
+        as_of_date="2025-01-31",
+    )
+
+    body = await get(client, tenant, f"/projects/{project}/pmo/cost/elements")
+
+    assert body["as_of"]["budget"] == "2025-01-31"  # Fusion's, not the newer SAP snapshot
