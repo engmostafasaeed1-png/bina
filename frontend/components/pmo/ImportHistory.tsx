@@ -47,7 +47,7 @@ export function ImportHistory({
             >
               <td className={cell}>{say.source(i.source_kind)}</td>
               <td className={cell} dir="auto">
-                {i.filenames.join(", ")}
+                {say.list(i.filenames)}
               </td>
               <td className={cell}>
                 <p className="font-medium">{say.status(i.status)}</p>

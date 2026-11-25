@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import PmoProjectsPage from "@/app/[locale]/(portal)/pmo/page";
 import PmoImportPage from "@/app/[locale]/(portal)/pmo/[projectId]/imports/[importId]/page";
 import PmoImportsPage from "@/app/[locale]/(portal)/pmo/[projectId]/imports/page";
+import PmoProjectLayout from "@/app/[locale]/(portal)/pmo/[projectId]/layout";
 import PmoSettingsPage from "@/app/[locale]/(portal)/pmo/[projectId]/settings/page";
 import { ImportReport } from "@/components/pmo/ImportReport";
 import { MappingEditor } from "@/components/pmo/MappingEditor";
@@ -101,6 +102,7 @@ const PROFILES: ProfileView[] = [
     record: "actual_cost",
     status: "draft",
     source_report: "CJI3 Display Actual Cost Line Items (ALV, export to XLSX)",
+    line_identity_mode: "key",
     fields: [
       { name: "cost_element", required: true, type: "text" },
       { name: "posting_date", required: true, type: "date" },
@@ -113,6 +115,7 @@ const PROFILES: ProfileView[] = [
     record: "budget",
     status: "verified",
     source_report: "Project budget per WBS element",
+    line_identity_mode: "snapshot",
     fields: [{ name: "cost_element", required: true, type: "text" }],
   },
   {
@@ -121,7 +124,27 @@ const PROFILES: ProfileView[] = [
     record: "actual_cost",
     status: "draft",
     source_report: "Oracle Fusion Project Costing: expenditure items",
+    line_identity_mode: "key",
     fields: [],
+  },
+  // Line records read by period, whatever the record: the period follows the mode.
+  {
+    key: "sap_receipts_by_period",
+    system: "sap_s4hana",
+    record: "receipt",
+    status: "verified",
+    source_report: "Goods receipts per period",
+    line_identity_mode: "period",
+    fields: [{ name: "cost_element", required: true, type: "text" }],
+  },
+  {
+    key: "sap_invoices_any_way",
+    system: "sap_s4hana",
+    record: "supplier_invoice",
+    status: "verified",
+    source_report: "Supplier invoices, with or without ids",
+    line_identity_mode: "key_or_period",
+    fields: [{ name: "cost_element", required: true, type: "text" }],
   },
 ];
 
@@ -227,8 +250,37 @@ describe("PMO settings and contract role", () => {
     expect(await screen.findByRole("radio", { name: "المقاول" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "المطور (صاحب العمل)" })).toBeInTheDocument();
     expect(
-      screen.getByRole("radio", { name: "مدير المشروع أو المهندس عن المطور" }),
+      screen.getByRole("radio", { name: "استشاري إدارة المشروع أو المهندس عن المطوّر" }),
     ).toBeInTheDocument();
+  });
+
+  it("the project header shows the new role after a save", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([project()]);
+    vi.spyOn(pmoApi, "getPmoSettings").mockResolvedValue(settings());
+    vi.spyOn(pmoApi, "setContractRole").mockResolvedValue(
+      project({ contract_role: "employer_agent" }),
+    );
+    const user = userEvent.setup();
+    const p = params({ projectId: "p1" });
+    wrap(
+      <Suspense fallback={null}>
+        <PmoProjectLayout params={p}>
+          <PmoSettingsPage params={p} />
+        </PmoProjectLayout>
+      </Suspense>,
+      "ar",
+    );
+    const header = await screen.findByRole("banner");
+    expect(header).toHaveTextContent("المقاول");
+    await user.click(
+      await screen.findByRole("radio", { name: "استشاري إدارة المشروع أو المهندس عن المطوّر" }),
+    );
+    await user.click(screen.getByRole("button", { name: ar.pmo.settings.role.save }));
+    await waitFor(() =>
+      expect(header).toHaveTextContent("استشاري إدارة المشروع أو المهندس عن المطوّر"),
+    );
+    expect(pmoApi.listProjects).toHaveBeenCalledTimes(1); // the page uses the layout's project
   });
 
   it("the project list shows our role on each project", async () => {
@@ -239,7 +291,7 @@ describe("PMO settings and contract role", () => {
     wrap(<PmoProjectsPage />, "ar");
     const rows = await screen.findAllByTestId("pmo-project");
     expect(rows[0]).toHaveTextContent("المقاول");
-    expect(rows[1]).toHaveTextContent("مدير المشروع أو المهندس عن المطور");
+    expect(rows[1]).toHaveTextContent("استشاري إدارة المشروع أو المهندس عن المطوّر");
     expect(within(rows[1]).getByRole("link", { name: "Tower B" })).toHaveAttribute(
       "href",
       "/pmo/p2/schedule",
@@ -396,6 +448,46 @@ describe("imports screen", () => {
     expect(screen.getByTestId("profile-draft")).toHaveTextContent("مسودة — تحقق بملف حقيقي");
   });
 
+  it("period fields follow the line identity mode, not the record", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    const send = vi.spyOn(pmoApi, "uploadImport").mockResolvedValue({ import_id: "imp-9" });
+    const user = userEvent.setup();
+    renderImports();
+    await user.selectOptions(await screen.findByLabelText(en.pmo.upload.source), "erp");
+    const profile = await screen.findByLabelText(en.pmo.upload.profile);
+
+    // mode "key": no period, no as-of date
+    await user.selectOptions(profile, "sap_cji3_actuals");
+    expect(screen.queryByLabelText(en.pmo.upload.periodStart)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(en.pmo.upload.asOfDate)).not.toBeInTheDocument();
+
+    // mode "key_or_period" on a supplier-invoice record: the period is offered, not required
+    await user.selectOptions(profile, "sap_invoices_any_way");
+    expect(screen.getByLabelText(en.pmo.upload.periodStart)).toBeInTheDocument();
+    expect(screen.getByText(en.pmo.upload.periodOptional)).toBeInTheDocument();
+    await user.upload(screen.getByLabelText(en.pmo.upload.erpFile), new File(["a"], "inv.csv"));
+    expect(screen.getByRole("button", { name: en.pmo.upload.submit })).toBeEnabled();
+
+    // mode "period" on a receipt record: the period is required before upload
+    await user.selectOptions(profile, "sap_receipts_by_period");
+    expect(screen.queryByText(en.pmo.upload.periodOptional)).not.toBeInTheDocument();
+    const file = new File(["a"], "gr.csv");
+    await user.upload(screen.getByLabelText(en.pmo.upload.erpFile), file);
+    const submit = screen.getByRole("button", { name: en.pmo.upload.submit });
+    expect(submit).toBeDisabled();
+    await user.type(screen.getByLabelText(en.pmo.upload.periodStart), "2026-10-01");
+    await user.type(screen.getByLabelText(en.pmo.upload.periodEnd), "2026-10-31");
+    await user.click(submit);
+    expect(send).toHaveBeenCalledWith("p1", "erp", file, null, {
+      profile_key: "sap_receipts_by_period",
+      record_kind: undefined,
+      as_of_date: undefined,
+      period_start: "2026-10-01",
+      period_end: "2026-10-31",
+    });
+  });
+
   it("erp upload blocked until settings complete", async () => {
     signedInAs("project_user");
     mockImportsScreen(settings({ currency: null }));
@@ -542,7 +634,7 @@ describe("import report", () => {
 
     wrap(<ImportReport report={report()} errorCode={null} />, "ar");
     expect(screen.getByTestId("skipped-bad_date")).toHaveTextContent(ar.pmo.codes.bad_date);
-    expect(screen.getByTestId("skipped-bad_date")).toHaveTextContent("الصفوف 14, 15, 31");
+    expect(screen.getByTestId("skipped-bad_date")).toHaveTextContent("الصفوف 14، 15، 31");
   });
 
   it("a failed import says why, with the P6 projects to choose from", () => {
@@ -593,6 +685,49 @@ describe("import detail", () => {
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(get).toHaveBeenCalledTimes(3);
     expect(await screen.findByTestId("mapping-editor")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["done", importView({ status: "done", report: report() })],
+    ["failed", importView({ status: "failed", error_code: "interrupted" })],
+  ])("polling stops on %s", async (_status, ended) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    signedInAs("viewer");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    const get = vi
+      .spyOn(pmoApi, "getImport")
+      .mockResolvedValueOnce(importView({ status: "parsing" }))
+      .mockResolvedValue(ended);
+    renderDetail();
+    expect(await screen.findByTestId("import-status")).toHaveTextContent("Reading the file");
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(get).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(en.pmo.detail.running)).not.toBeInTheDocument();
+  });
+
+  it("polling stops on a failed request and says the status is not updated", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    signedInAs("viewer");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    const get = vi
+      .spyOn(pmoApi, "getImport")
+      .mockResolvedValueOnce(importView({ status: "parsing" }))
+      .mockRejectedValueOnce(new ApiError(503, null))
+      .mockResolvedValue(importView({ status: "parsing" }));
+    renderDetail();
+    expect(await screen.findByText(en.pmo.detail.running)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("poll-failed")).toHaveTextContent(
+      "Status not updated; reload to try again.",
+    );
+    expect(screen.queryByText(en.pmo.detail.running)).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(get).toHaveBeenCalledTimes(2);
   });
 
   it("polling stops on unmount and after 15 minutes", async () => {
@@ -683,6 +818,7 @@ describe("mapping editor", () => {
       record: "aconex_mail",
       status: "draft",
       source_report: "Aconex mail register export (CSV or XLSX)",
+      line_identity_mode: null,
       fields: [
         { name: "mail_number", required: true, type: "text" },
         { name: "mail_type", required: false, type: "enum" },

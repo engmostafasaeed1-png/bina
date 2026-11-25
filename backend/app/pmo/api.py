@@ -43,7 +43,14 @@ from app.pmo.reasons import MESSAGES, PmoError
 from app.pmo.schedule_api import schedule_router
 from app.pmo.settings import ensure_project, settings_router
 from app.pmo.sources.mapping import missing_required
-from app.pmo.sources.profiles import ENUM_VALUES, FieldType, Profile, get_profile, load_profiles
+from app.pmo.sources.profiles import (
+    ENUM_VALUES,
+    FieldType,
+    IdentityMode,
+    Profile,
+    get_profile,
+    load_profiles,
+)
 from app.pmo.sources.tabular import normalize_header
 from app.pmo.unifier_api import unifier_router
 from app.roles import CAN_READ, CAN_UPLOAD, ForbiddenError, forbidden_handler, require_roles
@@ -401,6 +408,9 @@ class ProfileView(BaseModel):
     record: str
     status: str
     source_report: str
+    # How a line is told apart (key, period, key_or_period, snapshot); the upload asks for a
+    # period or an as-of date by it. None for profiles that are not ERP cost.
+    line_identity_mode: IdentityMode | None
     fields: list[ProfileFieldView]
 
 
@@ -411,6 +421,7 @@ def _profile_view(profile: Profile) -> ProfileView:
         record=profile.record,
         status=profile.status,
         source_report=profile.source_report,
+        line_identity_mode=profile.line_identity.mode if profile.line_identity else None,
         fields=[
             ProfileFieldView(name=name, required=spec.required, type=profile.field_type(name))
             for name, spec in profile.mappable().items()

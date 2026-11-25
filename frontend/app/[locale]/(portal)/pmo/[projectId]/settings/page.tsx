@@ -7,14 +7,14 @@ import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { PmoSettingsForm } from "@/components/pmo/PmoSettingsForm";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
-import { usePmoProject } from "@/components/pmo/usePmoProject";
+import { useCurrentPmoProject } from "@/components/pmo/usePmoProject";
 import { pmoApi, type PmoSettings } from "@/lib/pmo-api";
 
 export default function PmoSettingsPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = use(params);
   const t = useTranslations("pmo");
   const toNotice = usePmoErrorNotice();
-  const { project, setProject, error: projectError } = usePmoProject(projectId);
+  const { project, setProject, error: projectError } = useCurrentPmoProject(projectId);
   const [settings, setSettings] = useState<PmoSettings | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
 

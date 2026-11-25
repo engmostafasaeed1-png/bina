@@ -41,6 +41,7 @@ export default function PmoImportPage({
   const [profiles, setProfiles] = useState<ProfileView[]>([]);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [stopped, setStopped] = useState(false);
+  const [pollFailed, setPollFailed] = useState(false);
   // Bumped after the mapping is confirmed: the import is queued again, so polling restarts.
   const [round, setRound] = useState(0);
 
@@ -49,6 +50,7 @@ export default function PmoImportPage({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const started = Date.now();
     setStopped(false);
+    setPollFailed(false);
     const poll = async () => {
       try {
         const found = await pmoApi.getImport(importId);
@@ -59,6 +61,7 @@ export default function PmoImportPage({
       } catch (err) {
         if (cancelled) return;
         setError(toNotice(err));
+        setPollFailed(true); // polling ends here: the page must not say it is still checking
         return;
       }
       if (Date.now() - started >= POLL_LIMIT_MS) {
@@ -107,7 +110,14 @@ export default function PmoImportPage({
             <p data-testid="import-status" className="font-medium">
               {say.status(view.status)}
             </p>
-            {running && !stopped && <p className="text-sm text-muted">{t("running")}</p>}
+            {running && !stopped && !pollFailed && (
+              <p className="text-sm text-muted">{t("running")}</p>
+            )}
+            {running && pollFailed && (
+              <p role="status" data-testid="poll-failed" className="text-sm">
+                {t("pollFailed")}
+              </p>
+            )}
             {running && stopped && (
               <p role="status" className="text-sm">
                 {t("stopped")}
@@ -121,7 +131,7 @@ export default function PmoImportPage({
             </p>
             {view.filenames.length > 0 && (
               <p className="text-sm">
-                {t("files")}: <span dir="auto">{view.filenames.join(", ")}</span>
+                {t("files")}: <span dir="auto">{say.list(view.filenames)}</span>
               </p>
             )}
           </header>

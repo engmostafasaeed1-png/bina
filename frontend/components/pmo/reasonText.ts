@@ -26,6 +26,7 @@ export function usePmoText() {
     extra: (name: string) => named(`extra.${name}`, name),
     source: (kind: string) => named(`sources.${kind}`, kind),
     status: (status: string) => named(`statuses.${status}`, status),
+    list: (items: readonly (string | number | null)[]) => items.join(t("listSeparator")),
     profile: (p: { key: string; source_report: string }) =>
       named(`profiles.${p.key}`, p.source_report),
   };

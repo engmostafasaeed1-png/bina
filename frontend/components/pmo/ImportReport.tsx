@@ -47,7 +47,7 @@ export function ImportReport({
           </p>
           {errorCode === "choose_p6_project" && Array.isArray(p6Codes) && (
             <p dir="auto" className="text-sm">
-              {t("p6Codes", { codes: p6Codes.join(", ") })}
+              {t("p6Codes", { codes: say.list(p6Codes as string[]) })}
             </p>
           )}
         </Section>
@@ -75,7 +75,7 @@ export function ImportReport({
                       <span className="font-medium tabular-nums">{count}</span> — {say.code(code)}
                       {rows.length > 0 && (
                         <span className="block text-xs text-muted tabular-nums">
-                          {t("rows", { rows: rows.join(", ") })}
+                          {t("rows", { rows: say.list(rows) })}
                         </span>
                       )}
                     </li>

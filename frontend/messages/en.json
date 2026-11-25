@@ -845,6 +845,7 @@
     },
     "back": "All PMO projects",
     "loading": "Loading…",
+    "listSeparator": ", ",
     "notFound": "This project was not found.",
     "settings": {
       "title": "PMO settings",
@@ -954,6 +955,7 @@
       "running": "The page checks for progress every few seconds.",
       "stopped": "Still running after 15 minutes. Reload the page to check again.",
       "files": "Files",
+      "pollFailed": "Status not updated; reload to try again.",
       "created": "Imported by {name} on {date}"
     },
     "report": {

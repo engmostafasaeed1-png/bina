@@ -103,6 +103,12 @@ async def test_profiles_list(client: httpx.AsyncClient, pmo_tenants: list[uuid.U
         "draft",
     )
     assert cji3["source_report"].startswith("CJI3")
+    # The upload form asks for an as-of date or a period by the line identity mode.
+    assert cji3["line_identity_mode"] == "key"
+    assert profiles["b1_project_lines"]["line_identity_mode"] == "period"
+    assert profiles["generic_lines"]["line_identity_mode"] == "key_or_period"
+    assert profiles["sap_budget"]["line_identity_mode"] == "snapshot"
+    assert profiles["aconex_mail_register"]["line_identity_mode"] is None
     fields = {f["name"]: f for f in cji3["fields"]}
     assert fields["cost_element"]["required"] is True
     assert fields["amount_project"] == {

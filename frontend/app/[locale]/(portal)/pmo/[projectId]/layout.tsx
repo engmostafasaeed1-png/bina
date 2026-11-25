@@ -5,7 +5,7 @@ import { use } from "react";
 
 import { PmoTabs } from "@/components/pmo/PmoTabs";
 import { Notice } from "@/components/pmo/ui";
-import { usePmoProject } from "@/components/pmo/usePmoProject";
+import { PmoProjectContext, usePmoProject } from "@/components/pmo/usePmoProject";
 import { Link } from "@/i18n/navigation";
 
 /** One PMO project: its name, our role, and the section tabs above the section. */
@@ -18,7 +18,8 @@ export default function PmoProjectLayout({
 }) {
   const { projectId } = use(params);
   const t = useTranslations("pmo");
-  const { project, error } = usePmoProject(projectId);
+  const state = usePmoProject(projectId);
+  const { project, error } = state;
 
   return (
     <section className="space-y-4">
@@ -42,7 +43,11 @@ export default function PmoProjectLayout({
         </header>
       )}
       <PmoTabs projectId={projectId} />
-      {project !== null && <div>{children}</div>}
+      {project !== null && (
+        <PmoProjectContext.Provider value={state}>
+          <div>{children}</div>
+        </PmoProjectContext.Provider>
+      )}
     </section>
   );
 }

@@ -127,6 +127,8 @@ export type ProfileView = {
   record: string;
   status: "draft" | "verified" | string;
   source_report: string;
+  /** How a line is told apart; null for profiles that are not ERP cost. */
+  line_identity_mode: "key" | "period" | "key_or_period" | "snapshot" | null;
   fields: ProfileField[];
 };
 
@@ -179,9 +181,9 @@ export function isErpProfile(p: ProfileView): boolean {
 }
 
 /**
- * What the upload asks for besides the file, by the profile's line identity (backend
- * `cost.import_problem`): a snapshot takes an as-of date (blank: today), lines read by period
- * need the period, generic lines take a period only when they have no ids, and the generic
+ * What the upload asks for besides the file (backend `cost.import_problem`). By the line identity
+ * mode: a snapshot takes an as-of date (blank: today), `period` lines need the period, and
+ * `key_or_period` lines take one only when they have no ids. By the record: the generic
  * profiles need the kind of record.
  */
 export function profileNeeds(p: ProfileView): {
@@ -189,10 +191,10 @@ export function profileNeeds(p: ProfileView): {
   period: "required" | "optional" | null;
   recordKinds: readonly string[] | null;
 } {
-  const snapshot = SNAPSHOT_RECORDS.has(p.record);
+  const mode = p.line_identity_mode;
   return {
-    asOfDate: snapshot,
-    period: p.record === "mixed_lines" ? "required" : p.record === "any_line" ? "optional" : null,
+    asOfDate: mode === "snapshot",
+    period: mode === "period" ? "required" : mode === "key_or_period" ? "optional" : null,
     recordKinds:
       p.record === "any_line" ? LINE_KINDS : p.record === "any_snapshot" ? SNAPSHOT_KINDS : null,
   };
