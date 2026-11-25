@@ -27,7 +27,7 @@ export default function PmoCostPage({ params }: { params: Promise<{ projectId: s
   const { projectId } = use(params);
   const t = useTranslations("pmo.cost");
   const toNotice = usePmoErrorNotice();
-  const { project } = useCurrentPmoProject(projectId);
+  const { project, error: projectError } = useCurrentPmoProject(projectId);
   const [view, setView] = useState<CostElementsView | null>(null);
   const [ev, setEv] = useState<EarnedValue | null>(null);
   const [open, setOpen] = useState<CostElementTotals | null>(null);
@@ -47,7 +47,12 @@ export default function PmoCostPage({ params }: { params: Promise<{ projectId: s
     };
   }, [projectId, toNotice]);
 
-  const role = project?.contract_role;
+  // the default role's words when the project cannot be read (the layout says why)
+  const role = project
+    ? project.contract_role
+    : project === null || projectError
+      ? "contractor"
+      : undefined;
   return (
     <section className="space-y-3">
       <h2 className="font-display text-lg font-medium">{t("title")}</h2>

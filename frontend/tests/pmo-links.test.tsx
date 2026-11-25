@@ -7,7 +7,15 @@ import PmoLinksPage from "@/app/[locale]/(portal)/pmo/[projectId]/links/page";
 import { ApiError } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import type { Entitlements } from "@/lib/entitlements";
-import { POLL_LIMIT_MS, POLL_MS, pmoApi, type LinkItem, type LinkPage } from "@/lib/pmo-api";
+import {
+  PICKER_DEBOUNCE_MS,
+  PICKER_LIMIT,
+  POLL_LIMIT_MS,
+  POLL_MS,
+  pmoApi,
+  type LinkItem,
+  type LinkPage,
+} from "@/lib/pmo-api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
@@ -298,6 +306,7 @@ describe("PMO links", () => {
 
   it("proposing state", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2027-04-05T09:00:00Z"));
     signedInAs("project_user");
     const list = mockApi({ proposing: false }, { proposing: true });
     const propose = vi.spyOn(pmoApi, "proposeLinks").mockResolvedValue({ proposing: true });
@@ -322,6 +331,7 @@ describe("PMO links", () => {
 
   it("stops asking after the poll limit and says so", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2027-04-05T09:00:00Z"));
     signedInAs("viewer");
     const list = mockApi({ proposing: true });
     page();
@@ -425,43 +435,13 @@ describe("PMO links", () => {
         ],
         total: 1,
       });
-      vi.spyOn(pmoApi, "listCostElements").mockResolvedValue({
-        currency: "SAR",
-        items: [
-          {
-            cost_element_id: "e1",
-            code: "C-100",
-            name: "Concrete works",
-            budget: "0",
-            committed: "0",
-            actual: "0",
-            supplier_invoiced: "0",
-            billed: "0",
-            received: "0",
-          },
-          {
-            cost_element_id: "e2",
-            code: "C-200",
-            name: "Steel",
-            budget: "0",
-            committed: "0",
-            actual: "0",
-            supplier_invoiced: "0",
-            billed: "0",
-            received: "0",
-          },
-        ],
-        totals: {
-          budget: "0",
-          committed: "0",
-          actual: "0",
-          supplier_invoiced: "0",
-          billed: "0",
-          received: "0",
-        },
-        left_out: {},
-        as_of: { budget: null, commitment: null },
-      });
+      // the backend searches; this stands in for its "code or name contains q"
+      vi.spyOn(pmoApi, "searchCostElements").mockImplementation(async (_p, q) =>
+        [
+          { cost_element_id: "e1", code: "C-100", name: "Concrete works" },
+          { cost_element_id: "e2", code: "C-200", name: "Steel" },
+        ].filter((e) => `${e.code} ${e.name}`.toLowerCase().includes(q.toLowerCase())),
+      );
       return activities;
     }
 
@@ -475,7 +455,6 @@ describe("PMO links", () => {
         within(form).getByRole("searchbox", { name: t.manual.ends.activity }),
         "slab",
       );
-      await userEvent.click(within(form).getAllByRole("button", { name: t.manual.find })[0]);
       await userEvent.click(
         await within(form).findByRole("radio", { name: "A1030 — Cure level 3 slab" }),
       );
@@ -483,7 +462,6 @@ describe("PMO links", () => {
         within(form).getByRole("searchbox", { name: t.manual.ends.cost_element }),
         "steel",
       );
-      await userEvent.click(within(form).getAllByRole("button", { name: t.manual.find })[1]);
       await userEvent.click(await within(form).findByRole("radio", { name: "C-200 — Steel" }));
       expect(within(form).queryByRole("radio", { name: "C-100 — Concrete works" })).toBeNull();
       return form;
@@ -501,7 +479,7 @@ describe("PMO links", () => {
       await rolesSettled();
       const form = await pickBoth();
       // activities come from the latest update by data date
-      expect(activities).toHaveBeenCalledWith("u2", "slab");
+      expect(activities).toHaveBeenCalledWith("u2", "slab", PICKER_LIMIT);
       await userEvent.click(within(form).getByRole("button", { name: t.manual.create }));
       expect(create).toHaveBeenCalledWith("p1", {
         kind: "activity_cost_element",
@@ -526,6 +504,104 @@ describe("PMO links", () => {
       await userEvent.click(within(form).getByRole("button", { name: t.manual.create }));
       expect(await within(form).findByTestId("link-exists")).toHaveTextContent(
         "These two records are already linked. Status of that link: Rejected.",
+      );
+    });
+
+    it("the picker searches the backend after a pause, from 2 characters", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.setSystemTime(new Date("2027-04-05T09:00:00Z"));
+      signedInAs("project_user");
+      mockApi();
+      mockPickers();
+      const search = vi.mocked(pmoApi.searchCostElements);
+      page();
+      await screen.findAllByTestId("link-row");
+      await rolesSettled();
+      const form = await screen.findByTestId("manual-link");
+      await userEvent.selectOptions(
+        within(form).getByRole("combobox", { name: t.manual.kind }),
+        "unifier_cost_element",
+      );
+      const box = within(form).getByRole("searchbox", { name: t.manual.ends.cost_element });
+      await userEvent.type(box, "s");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PICKER_DEBOUNCE_MS * 2);
+      });
+      expect(search).not.toHaveBeenCalled();
+      expect(within(form).getAllByText("Type at least 2 characters to search.")).toHaveLength(2);
+      await userEvent.type(box, "teel");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(PICKER_DEBOUNCE_MS);
+      });
+      expect(await within(form).findByRole("radio", { name: "C-200 — Steel" })).toBeInTheDocument();
+      // one search, for the whole word: the keys before it were within the pause
+      expect(search.mock.calls).toEqual([["p1", "steel", PICKER_LIMIT]]);
+    });
+
+    it("the picker says when it shows only the first matches", async () => {
+      signedInAs("project_user");
+      mockApi();
+      mockPickers();
+      vi.mocked(pmoApi.searchCostElements).mockResolvedValue(
+        Array.from({ length: PICKER_LIMIT }, (_, n) => ({
+          cost_element_id: `e${n}`,
+          code: `C-${n}`,
+          name: "Concrete",
+        })),
+      );
+      page();
+      await screen.findAllByTestId("link-row");
+      await rolesSettled();
+      const form = await screen.findByTestId("manual-link");
+      await userEvent.selectOptions(
+        within(form).getByRole("combobox", { name: t.manual.kind }),
+        "activity_cost_element",
+      );
+      await userEvent.type(
+        within(form).getByRole("searchbox", { name: t.manual.ends.cost_element }),
+        "co",
+      );
+      expect(await within(form).findByTestId("picker-more")).toHaveTextContent(
+        `Showing the first ${PICKER_LIMIT} matches.`,
+      );
+      expect(within(form).getAllByRole("radio")).toHaveLength(PICKER_LIMIT);
+    });
+
+    it("the activity picker says when there is no schedule update", async () => {
+      signedInAs("project_user");
+      mockApi();
+      const activities = mockPickers();
+      vi.mocked(pmoApi.listScheduleUpdates).mockResolvedValue([]);
+      page();
+      await screen.findAllByTestId("link-row");
+      await rolesSettled();
+      const form = await screen.findByTestId("manual-link");
+      await userEvent.selectOptions(
+        within(form).getByRole("combobox", { name: t.manual.kind }),
+        "activity_cost_element",
+      );
+      await userEvent.type(
+        within(form).getByRole("searchbox", { name: t.manual.ends.activity }),
+        "slab",
+      );
+      expect(await within(form).findByText(t.manual.noSchedule)).toBeInTheDocument();
+      expect(activities).not.toHaveBeenCalled();
+    });
+
+    it("a 409 without a status still says the link exists", async () => {
+      signedInAs("project_user");
+      mockApi();
+      mockPickers();
+      vi.spyOn(pmoApi, "createLink").mockRejectedValue(
+        new ApiError(409, "This link already exists.", "link_exists", "l7"),
+      );
+      page();
+      await screen.findAllByTestId("link-row");
+      await rolesSettled();
+      const form = await pickBoth();
+      await userEvent.click(within(form).getByRole("button", { name: t.manual.create }));
+      expect(await within(form).findByTestId("link-exists")).toHaveTextContent(
+        en.pmo.codes.link_exists,
       );
     });
 

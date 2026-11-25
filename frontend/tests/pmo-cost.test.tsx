@@ -327,8 +327,12 @@ describe("PMO cost", () => {
         />,
         "ar",
       );
-      expect(screen.getByTestId("left-out-no-amount").textContent).toContain(String(n));
-      expect(screen.getByTestId("left-out-currency").textContent).toContain(String(n));
+      expect(screen.getByTestId("left-out-no-amount").textContent).toBe(
+        ar.pmo.cost.leftOut.noAmount.replace("{count}", String(n)),
+      );
+      expect(screen.getByTestId("left-out-currency").textContent).toBe(
+        ar.pmo.cost.leftOut.currency.replace("{count}", String(n)),
+      );
       unmount();
     }
   });
@@ -421,7 +425,12 @@ describe("PMO cost", () => {
           ...EV,
           activities_left_out: 3,
           elements_left_out: 1,
-          lines_left_out: { "actual_cost.no_project_amount": 2, "budget.currency_mismatch": 1 },
+          not_in_baseline: 4,
+          lines_left_out: {
+            "actual_cost.no_project_amount": 2,
+            "actual_cost.currency_mismatch": 1,
+            "budget.currency_mismatch": 1,
+          },
         }}
         currency="SAR"
       />,
@@ -431,7 +440,13 @@ describe("PMO cost", () => {
       "3 linked activities are not in the latest update and are left out of PV and EV.",
     );
     expect(said).toHaveTextContent(
-      "3 budget or actual cost lines of the linked elements are left out of BAC and AC: they have no project-currency amount or are in another currency.",
+      "1 budget line of the linked elements is left out of BAC: it has no project-currency amount or is in another currency.",
+    );
+    expect(said).toHaveTextContent(
+      "3 actual cost lines of the linked elements are left out of AC: they have no project-currency amount or are in another currency.",
+    );
+    expect(said).toHaveTextContent(
+      "4 activities of the budgeted elements have no baseline dates and are left out.",
     );
     expect(said).toHaveTextContent(
       "1 linked cost element has no budget or no activity in the baseline and is left out.",
@@ -445,7 +460,8 @@ describe("PMO cost", () => {
           ...EV,
           activities_left_out: 1,
           elements_left_out: 2,
-          lines_left_out: { "actual_cost.no_project_amount": 11 },
+          not_in_baseline: 7,
+          lines_left_out: { "actual_cost.no_project_amount": 11, "budget.no_project_amount": 3 },
         }}
         currency="SAR"
       />,
@@ -454,10 +470,87 @@ describe("PMO cost", () => {
     const items = within(screen.getByTestId("ev-left-out"))
       .getAllByRole("listitem")
       .map((i) => i.textContent ?? "");
-    expect(items).toHaveLength(3);
-    expect(items[0]).toContain("1");
-    expect(items[1]).toContain("11");
-    expect(items[2]).toContain("2");
+    // the "label: {count}." form keeps every number
+    expect(items).toEqual([
+      ar.pmo.ev.leftOut.activities.replace("{count}", "1"),
+      ar.pmo.ev.leftOut.budgetLines.replace("{count}", "3"),
+      ar.pmo.ev.leftOut.actualLines.replace("{count}", "11"),
+      ar.pmo.ev.leftOut.elements.replace("{count}", "2"),
+      ar.pmo.ev.leftOut.notInBaseline.replace("{count}", "7"),
+    ]);
+  });
+
+  const notShown = (over: Partial<EarnedValue>): EarnedValue => ({
+    ...EV,
+    shown: false,
+    pv: null,
+    ev: null,
+    ac: null,
+    spi: null,
+    cpi: null,
+    bac: null,
+    bac_source: null,
+    elements_counted: 0,
+    ...over,
+  });
+
+  it("not shown for no_budget: says the budget lines were left out for currency or amount", () => {
+    wrap(
+      <EarnedValuePanel
+        ev={notShown({
+          reason: "no_budget",
+          elements_left_out: 2,
+          lines_left_out: { "budget.currency_mismatch": 5, "budget.no_project_amount": 1 },
+        })}
+        currency="SAR"
+      />,
+    );
+    expect(screen.getByTestId("ev-reason")).toHaveTextContent(en.pmo.codes.no_budget);
+    expect(screen.getByTestId("ev-budget-left-out")).toHaveTextContent(
+      "none has an amount in the project currency (the amount is missing or in another currency)",
+    );
+    const said = screen.getByTestId("ev-left-out");
+    expect(said).toHaveTextContent(
+      "6 budget lines of the linked elements are left out of BAC: they have no project-currency amount or are in another currency.",
+    );
+    expect(said).toHaveTextContent(
+      "2 linked cost elements have no budget or no activity in the baseline and are left out.",
+    );
+    expect(screen.queryByTestId("ev-pv")).toBeNull();
+  });
+
+  it("not shown for no_budget with no budget line left out: no currency sentence", () => {
+    wrap(<EarnedValuePanel ev={notShown({ reason: "no_budget" })} currency="SAR" />);
+    expect(screen.getByTestId("ev-reason")).toHaveTextContent(en.pmo.codes.no_budget);
+    expect(screen.queryByTestId("ev-budget-left-out")).toBeNull();
+    expect(screen.queryByTestId("ev-left-out")).toBeNull();
+  });
+
+  it("not shown for no_counted_elements: says how many activities have no baseline dates", () => {
+    wrap(
+      <EarnedValuePanel
+        ev={notShown({ reason: "no_counted_elements", elements_left_out: 3, not_in_baseline: 9 })}
+        currency="SAR"
+      />,
+      "ar",
+    );
+    expect(screen.getByTestId("ev-reason")).toHaveTextContent(ar.pmo.codes.no_counted_elements);
+    const items = within(screen.getByTestId("ev-left-out"))
+      .getAllByRole("listitem")
+      .map((i) => i.textContent);
+    expect(items).toEqual([
+      ar.pmo.ev.leftOut.elements.replace("{count}", "3"),
+      ar.pmo.ev.leftOut.notInBaseline.replace("{count}", "9"),
+    ]);
+  });
+
+  it("the page shows the cost with the contractor's words when the project cannot be read", async () => {
+    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([]);
+    vi.spyOn(pmoApi, "listCostElements").mockResolvedValue(COST);
+    vi.spyOn(pmoApi, "getEarnedValue").mockResolvedValue(EV);
+    page();
+    expect(await screen.findAllByTestId("cost-row")).toHaveLength(2);
+    expect(headers()).toEqual(contractor);
   });
 
   it("the page shows earned value from the API", async () => {
@@ -514,6 +607,6 @@ describe("PMO cost", () => {
     expect(budgetRows).toHaveLength(1);
     expect(budgetRows[0]).toHaveTextContent("WBS-1");
     expect(budgetRows[0]).toHaveTextContent(money("1000000.0000"));
-    expect(panel).toHaveTextContent(formatDual("2027-03-31", "en"));
+    expect(panel).toHaveTextContent(`Budget as of ${formatDual("2027-03-31", "en")}`);
   });
 });

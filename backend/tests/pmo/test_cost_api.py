@@ -8,6 +8,8 @@ from typing import Any
 
 import httpx
 
+from app.db import tenant_session
+from app.pmo.models import CostElement
 from app.worker.handlers import WorkerContext
 from evals.pmo.synth import erp_rows
 from tests.pmo.conftest import bearer, seed_pmo_settings, seed_project
@@ -225,3 +227,90 @@ async def test_as_of_is_the_current_snapshot_of_the_project_erp_system(
     body = await get(client, tenant, f"/projects/{project}/pmo/cost/elements")
 
     assert body["as_of"]["budget"] == "2025-01-31"  # Fusion's, not the newer SAP snapshot
+
+
+async def seed_elements(
+    tenant: uuid.UUID, project: uuid.UUID, rows: list[tuple[str, str | None]]
+) -> None:
+    async with tenant_session(tenant) as session:
+        for code, name in rows:
+            session.add(
+                CostElement(
+                    tenant_id=tenant,
+                    project_id=project,
+                    erp_system="sap_s4hana",
+                    code=code,
+                    name=name,
+                )
+            )
+
+
+SEARCH = "/projects/{p}/pmo/cost-elements/search"
+
+
+async def test_search_elements_by_code_or_name_ignoring_case(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await seed_elements(
+        tenant,
+        project,
+        [
+            ("C-100", "Concrete works"),
+            ("C-200", "Steel"),
+            ("M-300", "Mechanical concrete pumps"),
+            ("X_1", None),
+        ],
+    )
+    url = SEARCH.format(p=project)
+
+    by_name = await get(client, tenant, f"{url}?q=CONCRETE")
+    by_code = await get(client, tenant, f"{url}?q=c-2")
+    wildcard = await get(client, tenant, f"{url}?q=_1")  # LIKE wildcards match literally
+    none = await get(client, tenant, f"{url}?q=zzz")
+
+    assert [i["code"] for i in by_name] == ["C-100", "M-300"]
+    assert set(by_name[0]) == {"cost_element_id", "code", "name"}
+    assert by_name[0]["name"] == "Concrete works"
+    assert [i["code"] for i in by_code] == ["C-200"]
+    assert [i["code"] for i in wildcard] == ["X_1"]
+    assert none == []
+
+
+async def test_search_elements_limit_and_short_query(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await seed_elements(tenant, project, [(f"E-{n:03}", f"Element {n}") for n in range(60)])
+    url = SEARCH.format(p=project)
+    headers = bearer(tenant, "viewer")
+
+    default = await get(client, tenant, f"{url}?q=element")
+    five = await get(client, tenant, f"{url}?q=element&limit=5")
+    short = await get(client, tenant, f"{url}?q=e")
+    empty = await get(client, tenant, url)
+    too_many = await client.get(f"{url}?q=element&limit=51", headers=headers)
+
+    assert len(default) == 20
+    assert [i["code"] for i in five] == ["E-000", "E-001", "E-002", "E-003", "E-004"]
+    assert short == [] and empty == []
+    assert len(await get(client, tenant, f"{url}?q=element&limit=50")) == 50
+    assert too_many.status_code == 422
+
+
+async def test_search_elements_is_tenant_isolated(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    owner, other = pmo_tenants[0], pmo_tenants[1]
+    project = await seed_project(owner)
+    await seed_elements(owner, project, [("C-100", "Concrete works")])
+    url = SEARCH.format(p=project)
+
+    seen = await client.get(f"{url}?q=concrete", headers=bearer(other, "viewer"))
+    own_project = await seed_project(other)
+    elsewhere = await get(client, other, f"{SEARCH.format(p=own_project)}?q=concrete")
+
+    assert seen.status_code == 404
+    assert elsewhere == []

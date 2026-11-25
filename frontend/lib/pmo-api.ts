@@ -484,14 +484,29 @@ export type LinkIn = {
 
 export type LinkFilters = { status?: LinkStatus; kind?: LinkKind | "" };
 
+/**
+ * A record picker (manual links) searches once the text has this many characters, this long
+ * after the last key, and shows at most this many matches (backend search default 20, max 50).
+ */
+export const PICKER_MIN_CHARS = 2;
+export const PICKER_DEBOUNCE_MS = 300;
+export const PICKER_LIMIT = 20;
+
+/** A cost element as a picker lists it (backend `cost_api.CostElementChoice`), no amounts. */
+export type CostElementChoice = { cost_element_id: string; code: string; name: string | null };
+
 /** A query string of the filters and the page; blank filters are left out. */
-export function listQuery(filters: Record<string, string | undefined>, offset = 0): string {
+export function listQuery(
+  filters: Record<string, string | undefined>,
+  offset = 0,
+  limit = PAGE_SIZE,
+): string {
   const query = new URLSearchParams();
   for (const [name, value] of Object.entries(filters)) {
     const trimmed = value?.trim();
     if (trimmed) query.set(name, trimmed);
   }
-  query.set("limit", String(PAGE_SIZE));
+  query.set("limit", String(limit));
   if (offset > 0) query.set("offset", String(offset));
   return query.toString();
 }
@@ -581,8 +596,13 @@ export const pmoApi = {
       json("PATCH", { is_baseline: isBaseline }),
     );
   },
-  listMail(projectId: string, filters: MailFilters, offset = 0): Promise<Page<MailView>> {
-    return request(`/projects/${id(projectId)}/pmo/mail?${listQuery(filters, offset)}`);
+  listMail(
+    projectId: string,
+    filters: MailFilters,
+    offset = 0,
+    limit = PAGE_SIZE,
+  ): Promise<Page<MailView>> {
+    return request(`/projects/${id(projectId)}/pmo/mail?${listQuery(filters, offset, limit)}`);
   },
   getMail(mailId: string): Promise<MailDetail> {
     return request(`/pmo/mail/${id(mailId)}`);
@@ -591,11 +611,23 @@ export const pmoApi = {
     projectId: string,
     filters: ChangeRecordFilters,
     offset = 0,
+    limit = PAGE_SIZE,
   ): Promise<Page<ChangeRecordView>> {
-    return request(`/projects/${id(projectId)}/pmo/change-records?${listQuery(filters, offset)}`);
+    return request(
+      `/projects/${id(projectId)}/pmo/change-records?${listQuery(filters, offset, limit)}`,
+    );
   },
   listCostElements(projectId: string): Promise<CostElementsView> {
     return request(`/projects/${id(projectId)}/pmo/cost/elements`);
+  },
+  /** Cost elements whose code or name contains `q` (2+ characters), without amounts. */
+  searchCostElements(
+    projectId: string,
+    q: string,
+    limit = PICKER_LIMIT,
+  ): Promise<CostElementChoice[]> {
+    const query = new URLSearchParams({ q, limit: String(limit) });
+    return request(`/projects/${id(projectId)}/pmo/cost-elements/search?${query}`);
   },
   getEarnedValue(projectId: string): Promise<EarnedValue> {
     return request(`/projects/${id(projectId)}/pmo/earned-value`);
@@ -608,8 +640,10 @@ export const pmoApi = {
       `/pmo/cost-elements/${id(elementId)}/snapshot-lines?kind=${encodeURIComponent(kind)}`,
     );
   },
-  listActivities(updateId: string, q: string): Promise<Page<ActivityView>> {
-    return request(`/pmo/schedule-updates/${id(updateId)}/activities?${listQuery({ q })}`);
+  listActivities(updateId: string, q: string, limit = PAGE_SIZE): Promise<Page<ActivityView>> {
+    return request(
+      `/pmo/schedule-updates/${id(updateId)}/activities?${listQuery({ q }, 0, limit)}`,
+    );
   },
   listLinks(projectId: string, filters: LinkFilters, offset = 0): Promise<LinkPage> {
     return request(`/projects/${id(projectId)}/pmo/links?${listQuery(filters, offset)}`);

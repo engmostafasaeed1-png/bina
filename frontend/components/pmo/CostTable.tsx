@@ -217,7 +217,11 @@ export function ElementLines({
       {error && <Notice notice={error} />}
       {lines === null && !error && <p className="text-muted">{t("loading")}</p>}
       {lines?.snapshot && lines.asOf && (
-        <p className="text-muted">{t("asOf", { date: dualDateText(lines.asOf, locale) })}</p>
+        <p className="text-muted">
+          {t(kind === "budget" ? "asOfBudget" : "asOfCommitment", {
+            date: dualDateText(lines.asOf, locale),
+          })}
+        </p>
       )}
       {lines && lines.items.length === 0 && <p className="text-muted">{t("empty")}</p>}
       {lines && lines.items.length > 0 && (

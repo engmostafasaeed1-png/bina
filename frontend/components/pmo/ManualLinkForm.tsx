@@ -1,13 +1,16 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { ApiError } from "@/lib/api";
 import {
   LINK_ENDS,
   LINK_KINDS,
+  PICKER_DEBOUNCE_MS,
+  PICKER_LIMIT,
+  PICKER_MIN_CHARS,
   pmoApi,
   type LinkEndType,
   type LinkIn,
@@ -18,39 +21,48 @@ import { usePmoErrorNotice } from "./reasonText";
 import { Notice, field, primary } from "./ui";
 
 type Choice = { value: string; label: string };
+/** The matches, or `null` when activities cannot be searched: no schedule update yet. */
+type Found = Choice[] | null;
 
 const label = (code: string, name: string | null) => (name ? `${code} — ${name}` : code);
 
-/** Records of one end type that match `q` (code, number, name or subject), as choices. */
-async function findRecords(projectId: string, type: LinkEndType, q: string): Promise<Choice[]> {
+/**
+ * At most PICKER_LIMIT records of one end type that match `q` (code, number, name or subject),
+ * searched by the backend. Activities are picked from `latestUpdate`, the latest update by data
+ * date (as earned value counts them).
+ */
+async function findRecords(
+  projectId: string,
+  type: LinkEndType,
+  q: string,
+  latestUpdate: () => Promise<string | null>,
+): Promise<Found> {
   switch (type) {
     case "activity": {
-      // activities are picked from the latest update by data date
-      const updates = await pmoApi.listScheduleUpdates(projectId);
-      const latest = [...updates].sort((a, b) => b.data_date.localeCompare(a.data_date))[0];
-      if (!latest) return [];
-      const page = await pmoApi.listActivities(latest.id, q);
+      const updateId = await latestUpdate();
+      if (!updateId) return null;
+      const page = await pmoApi.listActivities(updateId, q, PICKER_LIMIT);
       return page.items.map((a) => ({ value: a.code, label: label(a.code, a.name) }));
     }
     case "cost_element": {
-      const view = await pmoApi.listCostElements(projectId);
-      const needle = q.trim().toLocaleLowerCase();
-      return view.items
-        .filter((e) => `${e.code} ${e.name ?? ""}`.toLocaleLowerCase().includes(needle))
-        .map((e) => ({ value: e.cost_element_id, label: label(e.code, e.name) }));
+      const found = await pmoApi.searchCostElements(projectId, q, PICKER_LIMIT);
+      return found.map((e) => ({ value: e.cost_element_id, label: label(e.code, e.name) }));
     }
     case "mail": {
-      const page = await pmoApi.listMail(projectId, { q });
+      const page = await pmoApi.listMail(projectId, { q }, 0, PICKER_LIMIT);
       return page.items.map((m) => ({ value: m.id, label: label(m.mail_number, m.subject) }));
     }
     case "unifier_record": {
-      const page = await pmoApi.listChangeRecords(projectId, { q });
+      const page = await pmoApi.listChangeRecords(projectId, { q }, 0, PICKER_LIMIT);
       return page.items.map((r) => ({ value: r.id, label: label(r.record_number, r.title) }));
     }
   }
 }
 
-/** A search box for one end of the link and the matching records to choose from. */
+/**
+ * A search box for one end of the link and the matching records to choose from. It searches
+ * PICKER_DEBOUNCE_MS after the last key once the text has PICKER_MIN_CHARS characters.
+ */
 function RecordPicker({
   projectId,
   type,
@@ -66,46 +78,69 @@ function RecordPicker({
   const toNotice = usePmoErrorNotice();
   const name = useId();
   const [q, setQ] = useState("");
-  const [found, setFound] = useState<Choice[] | null>(null);
+  const [found, setFound] = useState<Found | undefined>(undefined);
   const [error, setError] = useState<ErrorNotice | null>(null);
-  const search = () => {
-    setError(null);
-    findRecords(projectId, type, q)
-      .then(setFound)
-      .catch((err) => setError(toNotice(err)));
-  };
+  const latest = useRef<Promise<string | null> | null>(null);
+  const term = q.trim();
+  const enough = term.length >= PICKER_MIN_CHARS;
+
+  useEffect(() => {
+    if (!enough) return;
+    let cancelled = false;
+    const latestUpdate = () => {
+      // one schedule lookup per picker, not one per search
+      latest.current ??= pmoApi
+        .listScheduleUpdates(projectId)
+        .then(
+          (updates) =>
+            [...updates].sort((a, b) => b.data_date.localeCompare(a.data_date))[0]?.id ?? null,
+        )
+        .catch((err) => {
+          latest.current = null;
+          throw err;
+        });
+      return latest.current;
+    };
+    const timer = setTimeout(() => {
+      findRecords(projectId, type, term, latestUpdate)
+        .then((f) => {
+          if (cancelled) return;
+          setFound(f);
+          setError(null);
+        })
+        .catch((err) => !cancelled && setError(toNotice(err)));
+    }, PICKER_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [projectId, type, term, enough, toNotice]);
+
+  const shown = enough ? found : undefined;
   return (
     <fieldset className="space-y-2">
       <legend className="font-medium">{t(`ends.${type}`)}</legend>
-      <div className="flex flex-wrap items-end gap-2">
-        <input
-          type="search"
-          aria-label={t(`ends.${type}`)}
-          placeholder={t("searchHint")}
-          className={field}
-          dir="auto"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              search();
-            }
-          }}
-        />
-        <button
-          type="button"
-          className="rounded-sm border border-line px-3 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-steel"
-          onClick={search}
-        >
-          {t("find")}
-        </button>
-      </div>
+      <input
+        type="search"
+        aria-label={t(`ends.${type}`)}
+        placeholder={t("searchHint")}
+        className={field}
+        dir="auto"
+        value={q}
+        onChange={(e) => {
+          setQ(e.target.value);
+          setFound(undefined);
+        }}
+      />
+      {!enough && (
+        <p className="text-xs text-muted">{t("minChars", { count: PICKER_MIN_CHARS })}</p>
+      )}
       {error && <Notice notice={error} />}
-      {found && found.length === 0 && <p className="text-muted">{t("noMatch")}</p>}
-      {found && found.length > 0 && (
+      {shown === null && <p className="text-muted">{t("noSchedule")}</p>}
+      {shown && shown.length === 0 && <p className="text-muted">{t("noMatch")}</p>}
+      {shown && shown.length > 0 && (
         <ul className="max-h-48 space-y-1 overflow-y-auto">
-          {found.map((c) => (
+          {shown.map((c) => (
             <li key={c.value}>
               <label className="flex items-center gap-2">
                 <input
@@ -119,6 +154,11 @@ function RecordPicker({
             </li>
           ))}
         </ul>
+      )}
+      {shown && shown.length >= PICKER_LIMIT && (
+        <p data-testid="picker-more" className="text-xs text-muted">
+          {t("refine", { count: PICKER_LIMIT })}
+        </p>
       )}
       {chosen && (
         <p className="text-muted" dir="auto">
@@ -141,6 +181,7 @@ export function ManualLinkForm({
   onCreated: () => void;
 }) {
   const t = useTranslations("pmo.links");
+  const codes = useTranslations("pmo.codes");
   const toNotice = usePmoErrorNotice();
   const [kind, setKind] = useState<LinkKind | "">("");
   const [ends, setEnds] = useState<[Choice | null, Choice | null]>([null, null]);
@@ -242,7 +283,7 @@ export function ManualLinkForm({
           role="alert"
           className="rounded-sm border-s-4 border-s-urgent p-2"
         >
-          {t("manual.exists", { status: statusWord(exists) })}
+          {exists ? t("manual.exists", { status: statusWord(exists) }) : codes("link_exists")}
         </p>
       )}
       {error && <Notice notice={error} />}

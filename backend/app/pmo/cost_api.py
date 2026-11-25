@@ -11,7 +11,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import CurrentUser
@@ -24,6 +24,8 @@ from app.pmo.settings import ensure_project
 from app.roles import CAN_READ, require_roles
 
 LIST_LIMIT = 200
+SEARCH_LIMIT = 50
+SEARCH_MIN_CHARS = 2
 
 cost_router = APIRouter(tags=["pmo"])
 
@@ -85,6 +87,20 @@ class SnapshotLinesView(BaseModel):
     items: list[SnapshotLineView]
 
 
+class CostElementChoice(BaseModel):
+    """A cost element as a picker lists it: no amounts."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    cost_element_id: uuid.UUID
+    code: str
+    name: str | None
+
+
+def _escaped(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 async def _ensure_element(session: AsyncSession, cost_element_id: uuid.UUID) -> None:
     found = (
         await session.execute(select(CostElement.id).where(CostElement.id == cost_element_id))
@@ -122,6 +138,38 @@ async def list_cost_elements(
             left_out=await cost.left_out_counts(session, project_id),
             as_of=await cost.snapshot_dates(session, project_id, erp_system),
         )
+
+
+@cost_router.get("/projects/{project_id}/pmo/cost-elements/search")
+async def search_cost_elements(
+    project_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    q: Annotated[str, Query(max_length=200)] = "",
+    limit: Annotated[int, Query(ge=1, le=SEARCH_LIMIT)] = 20,
+) -> list[CostElementChoice]:
+    """The project's cost elements whose code or name contains ``q`` (ignoring case), by code,
+    for a picker; no totals are worked out. A ``q`` shorter than 2 characters finds nothing."""
+    term = q.strip()
+    async with tenant_session(user.tenant_id) as session:
+        await ensure_project(session, project_id)
+        if len(term) < SEARCH_MIN_CHARS:
+            return []
+        pattern = f"%{_escaped(term)}%"
+        found = await session.execute(
+            select(CostElement.id, CostElement.code, CostElement.name)
+            .where(
+                CostElement.project_id == project_id,
+                or_(
+                    CostElement.code.ilike(pattern, escape="\\"),
+                    CostElement.name.ilike(pattern, escape="\\"),
+                ),
+            )
+            .order_by(CostElement.code, CostElement.erp_system)
+            .limit(limit)
+        )
+        return [
+            CostElementChoice(cost_element_id=i, code=code, name=name) for i, code, name in found
+        ]
 
 
 @cost_router.get("/projects/{project_id}/pmo/earned-value")

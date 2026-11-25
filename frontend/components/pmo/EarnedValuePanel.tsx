@@ -19,17 +19,26 @@ function Ratio({ value }: { value: string }) {
 /**
  * PV, EV, AC, SPI and CPI on the latest update's data date, with the BAC and where it came
  * from; or the sentence that says why earned value is not shown. What the backend left out is
- * said in words.
+ * said in words in both cases.
  */
 export function EarnedValuePanel({ ev, currency }: { ev: EarnedValue; currency: string | null }) {
   const t = useTranslations("pmo.ev");
   const codes = useTranslations("pmo.codes");
   const locale = useLocale() === "ar" ? "ar" : "en";
-  const linesLeftOut = Object.values(ev.lines_left_out).reduce((a, b) => a + b, 0);
+  // line counts (never amounts) by kind: "budget.<flag>" and "actual_cost.<flag>"
+  let budgetLines = 0;
+  let actualLines = 0;
+  for (const [key, n] of Object.entries(ev.lines_left_out)) {
+    if (key.startsWith("budget.")) budgetLines += n;
+    else actualLines += n;
+  }
+  // Said whether or not earned value is shown: when it is not, they often explain why.
   const leftOut = [
     ev.activities_left_out > 0 && t("leftOut.activities", { count: ev.activities_left_out }),
-    linesLeftOut > 0 && t("leftOut.lines", { count: linesLeftOut }),
+    budgetLines > 0 && t("leftOut.budgetLines", { count: budgetLines }),
+    actualLines > 0 && t("leftOut.actualLines", { count: actualLines }),
     ev.elements_left_out > 0 && t("leftOut.elements", { count: ev.elements_left_out }),
+    ev.not_in_baseline > 0 && t("leftOut.notInBaseline", { count: ev.not_in_baseline }),
   ].filter((s): s is string => !!s);
   const figure = (key: "pv" | "ev" | "ac", value: string | null) => (
     <div>
@@ -50,7 +59,12 @@ export function EarnedValuePanel({ ev, currency }: { ev: EarnedValue; currency: 
         {t("title")}
       </h3>
       {!ev.shown ? (
-        <p data-testid="ev-reason">{ev.reason ? codes(ev.reason) : t("intro")}</p>
+        <>
+          <p data-testid="ev-reason">{ev.reason ? codes(ev.reason) : t("intro")}</p>
+          {ev.reason === "no_budget" && budgetLines > 0 && (
+            <p data-testid="ev-budget-left-out">{t("noBudgetLeftOut")}</p>
+          )}
+        </>
       ) : (
         <>
           {ev.data_date && (
@@ -90,14 +104,14 @@ export function EarnedValuePanel({ ev, currency }: { ev: EarnedValue; currency: 
               </dd>
             </div>
           </dl>
-          {leftOut.length > 0 && (
-            <ul data-testid="ev-left-out" className="list-disc space-y-1 ps-5 text-muted">
-              {leftOut.map((s) => (
-                <li key={s}>{s}</li>
-              ))}
-            </ul>
-          )}
         </>
+      )}
+      {leftOut.length > 0 && (
+        <ul data-testid="ev-left-out" className="list-disc space-y-1 ps-5 text-muted">
+          {leftOut.map((s) => (
+            <li key={s}>{s}</li>
+          ))}
+        </ul>
       )}
     </section>
   );

@@ -1343,7 +1343,8 @@
         "close": "Close the lines",
         "loading": "Loading the lines…",
         "empty": "No current lines of this kind.",
-        "asOf": "Snapshot as of {date}",
+        "asOfBudget": "Budget as of {date}",
+        "asOfCommitment": "Commitments as of {date}",
         "columns": {
           "ref": "Reference",
           "description": "Description",
@@ -1373,9 +1374,12 @@
       },
       "leftOut": {
         "activities": "{count, plural, one {# linked activity is not in the latest update and is left out of PV and EV.} other {# linked activities are not in the latest update and are left out of PV and EV.}}",
-        "lines": "{count, plural, one {# budget or actual cost line of the linked elements is left out of BAC and AC: it has no project-currency amount or is in another currency.} other {# budget or actual cost lines of the linked elements are left out of BAC and AC: they have no project-currency amount or are in another currency.}}",
-        "elements": "{count, plural, one {# linked cost element has no budget or no activity in the baseline and is left out.} other {# linked cost elements have no budget or no activity in the baseline and are left out.}}"
-      }
+        "budgetLines": "{count, plural, one {# budget line of the linked elements is left out of BAC: it has no project-currency amount or is in another currency.} other {# budget lines of the linked elements are left out of BAC: they have no project-currency amount or are in another currency.}}",
+        "actualLines": "{count, plural, one {# actual cost line of the linked elements is left out of AC: it has no project-currency amount or is in another currency.} other {# actual cost lines of the linked elements are left out of AC: they have no project-currency amount or are in another currency.}}",
+        "elements": "{count, plural, one {# linked cost element has no budget or no activity in the baseline and is left out.} other {# linked cost elements have no budget or no activity in the baseline and are left out.}}",
+        "notInBaseline": "{count, plural, one {# activity of the budgeted elements has no baseline dates and is left out.} other {# activities of the budgeted elements have no baseline dates and are left out.}}"
+      },
+      "noBudgetLeftOut": "The linked cost elements do have budget lines, but none has an amount in the project currency (the amount is missing or in another currency), so no budget counts. Check the project currency in Settings."
     },
     "links": {
       "title": "Links",
@@ -1449,8 +1453,9 @@
           "mail": "Mail",
           "unifier_record": "Change record"
         },
-        "find": "Find",
         "searchHint": "Code, number, name or subject",
+        "minChars": "Type at least {count} characters to search.",
+        "refine": "Showing the first {count} matches. Type more to narrow the search.",
         "noMatch": "Nothing matches.",
         "noSchedule": "No schedule update yet.",
         "chosen": "Chosen: {label}",
