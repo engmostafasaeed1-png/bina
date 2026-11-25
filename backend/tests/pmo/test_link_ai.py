@@ -1,17 +1,20 @@
 """The model step of the proposal job: activity <-> cost element pairs through gateway match()."""
 
+import logging
 import uuid
 from datetime import datetime
 from typing import Any, Literal
 
 import httpx
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
-from app.ai.types import MatchedPair, MatchItem, MatchResult
+from app.ai.types import MatchedPair, MatchItem, MatchRequest, MatchResult
 from app.db import tenant_session
-from app.pmo.links import request_proposals
+from app.pmo.links import propose_links_job, request_proposals
+from app.worker import queue
 from app.worker.handlers import WorkerContext
 from app.worker.queue import MAX_ATTEMPTS
 from tests.pmo.conftest import bearer, drain_jobs, seed_project
@@ -182,18 +185,129 @@ async def test_ai_failure_keeps_rule_proposals_and_flags_ai_unavailable(
     assert (body["total"], body["proposing"], body["ai_unavailable"]) == (1, False, True)
 
 
-async def test_refusal_fails_the_step_too(
-    pmo_tenants: list[uuid.UUID], worker_ctx: WorkerContext, owner_engine: AsyncEngine
+class SequenceBackend(FakeBackend):
+    """Answers the match calls in order with the given results."""
+
+    def __init__(self, *results: MatchResult) -> None:
+        super().__init__()
+        self._results = list(results)
+
+    async def match(self, req: MatchRequest) -> MatchResult:
+        self.match_requests.append(req)
+        return self._results.pop(0)
+
+
+def _result(
+    status: Literal["done", "refused", "error"],
+    code: str | None = None,
+    *pairs: MatchedPair,
+) -> MatchResult:
+    return MatchResult(status, list(pairs), "fake", 0, 0, code)
+
+
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [("refused", None), ("error", "document_too_large"), ("error", "answer_cut_off")],
+)
+async def test_refused_or_permanent_chunk_skipped_later_chunks_still_proposed(
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
+    status: Literal["refused", "error"],
+    code: str | None,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await _bulk(tenant, project, 151, 1)  # two chunks: activities 0-149, then 150
+    async with tenant_session(tenant) as session:
+        element = (
+            await session.execute(
+                text("select id from cost_elements where project_id = :p"), {"p": project}
+            )
+        ).scalar_one()
+    backend = SequenceBackend(
+        _result(status, code),
+        _result("done", None, MatchedPair("ACT-150", str(element), "low", "Same item.")),
+    )
+
+    with caplog.at_level(logging.WARNING, logger="app.pmo.links"):
+        await run_job(tenant, project, ctx_with(worker_ctx, backend))
+
+    assert len(backend.match_requests) == 2  # the skipped chunk is not retried
+    assert [j.status for j in await proposal_jobs(owner_engine, project)] == ["done"]
+    found = [(r.activity_code, r.basis, r.status) for r in await links(tenant, project)]
+    assert found == [("ACT-150", "ai", "proposed")]
+    assert f"chunk 1 skipped, {code or status}" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [_result("error", "ai_unavailable"), _result("error", None), TimeoutError()],
+)
+async def test_transient_error_still_raises_ai_unavailable(
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    failure: MatchResult | Exception,
 ) -> None:
     tenant = pmo_tenants[0]
     project = await seed_project(tenant)
     await seed_update(tenant, project, datetime(2026, 2, 1), [("ACT-1", "Pour slab", None)])
     await seed_element(tenant, project, "CE-9", "Concrete works")
 
-    await run_job(tenant, project, ctx_with(worker_ctx, scripted(status="refused")))
+    class Failing(FakeBackend):
+        async def match(self, req: MatchRequest) -> MatchResult:
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+
+    await run_job(tenant, project, ctx_with(worker_ctx, Failing()))
 
     assert [j.status for j in await proposal_jobs(owner_engine, project)] == ["queued"]
+    async with owner_engine.connect() as conn:
+        error = (
+            await conn.execute(
+                text("select last_error from jobs where ref_id = :p"), {"p": project}
+            )
+        ).scalar_one()
+    assert "ai_unavailable" in error
     assert await links(tenant, project) == []
+
+
+async def test_stale_run_stops_and_leaves_the_job_to_its_new_owner(
+    pmo_tenants: list[uuid.UUID], worker_ctx: WorkerContext, owner_engine: AsyncEngine
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await seed_update(tenant, project, datetime(2026, 2, 1), [("ACT-1", "Pour slab", None)])
+    await seed_element(tenant, project, "CE-9", "Concrete works")
+    async with tenant_session(tenant) as session:
+        await request_proposals(session, tenant, project)
+    stale = await queue.claim(["pmo_propose_links"])
+    assert stale is not None
+    async with owner_engine.begin() as conn:  # the lease runs out; another worker takes it
+        await conn.execute(
+            text("update jobs set lease_until = now() - interval '1 second' where id = :i"),
+            {"i": stale.id},
+        )
+    owner = await queue.claim(["pmo_propose_links"])
+    assert owner is not None and owner.id == stale.id and owner.attempts == 2
+    backend = FakeBackend()
+
+    # what the worker does with the stale run: the handler, then complete()
+    await propose_links_job(stale, ctx_with(worker_ctx, backend))
+    await queue.complete(stale)
+
+    assert backend.match_requests == []  # the heartbeat found the run stale: no model call
+    async with owner_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("select status, attempts from jobs where id = :i"), {"i": stale.id}
+            )
+        ).one()
+    assert tuple(row) == ("running", 2)  # still the new owner's run, not done or failed
+    await queue.complete(owner)
 
 
 async def _bulk(tenant: uuid.UUID, project: uuid.UUID, activities: int, elements: int) -> None:

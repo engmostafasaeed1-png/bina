@@ -21,8 +21,9 @@ not let a weaker match of the same activity take its place.
 After the rules, the job asks the model (gateway ``match``) to pair the activities and cost
 elements that still have no ``activity_cost_element`` link in any status. Only codes and names
 (and the activity's WBS name) are sent. Its pairs are stored ``basis="ai"``, ``proposed``. A
-model failure raises ``JobStepError("ai_unavailable")`` after the rule proposals are committed,
-so the job is retried, and the links API shows ``ai_unavailable`` once it has failed.
+transient model failure raises ``JobStepError("ai_unavailable")`` after the rule proposals are
+committed, so the job is retried, and the links API shows ``ai_unavailable`` once it has failed.
+A refused chunk, or one with a permanent error, is skipped and logged.
 
 A finished import asks for one ``pmo_propose_links`` job (``request_proposals``) in the
 transaction that ends it, so an import that rolls back never queues one.
@@ -67,6 +68,9 @@ MATCH_LEFT_CHUNK: Final = 150  # activities per model call
 MATCH_RIGHT_CHUNK: Final = 300  # cost elements per model call
 AI_REASON_MAX: Final = 300  # characters of the model's reason kept on a link
 MODEL_TIMEOUT_SECONDS: float = 14 * 60  # under the 15-minute lease, renewed before each call
+# The only model error worth retrying (rate limit, overload, 5xx, connection); every other
+# error code would fail the same way again.
+TRANSIENT_MATCH_ERROR: Final = "ai_unavailable"
 
 _DIGITS = str.maketrans(
     "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹",  # Arabic-Indic, then Extended Arabic-Indic (Persian/Urdu)
@@ -432,12 +436,23 @@ async def propose_by_model(job: ClaimedJob, backend: ModelBackend) -> int:
 
     Reads the candidates in a short transaction, calls the model with no connection held and
     stores each call's pairs in a transaction of its own, so a retry sends only what is still
-    unlinked. Raises ``JobStepError("ai_unavailable")`` when a call fails or is refused.
+    unlinked.
+
+    A chunk the model refuses, or that fails with a permanent error (``document_too_large``,
+    ``answer_cut_off`` or any code other than ``ai_unavailable``), would fail the same way
+    again: it is skipped with a warning naming its code, and the next chunk runs (as
+    ``app.notices.register`` treats a refusal as final). A transient failure (rate limit,
+    overload, connection, timeout) raises ``JobStepError("ai_unavailable")``, so the job is
+    retried.
+
+    When the heartbeat finds the run stale, it returns at once. The worker then calls
+    ``queue.complete``, which only updates the run it holds (``_CURRENT_RUN``), so the job is
+    left to the worker that took it over.
     """
     async with tenant_session(job.tenant_id) as session:
         left, right = await model_candidates(session, job.ref_id)
     added = 0
-    for lefts, rights in match_chunks(left, right):
+    for number, (lefts, rights) in enumerate(match_chunks(left, right), 1):
         if not await queue.heartbeat(job):  # another worker took the job: it owns the result
             return added
         request = MatchRequest(
@@ -446,15 +461,18 @@ async def propose_by_model(job: ClaimedJob, backend: ModelBackend) -> int:
         try:
             result = await asyncio.wait_for(backend.match(request), timeout=MODEL_TIMEOUT_SECONDS)
         except Exception as exc:  # a timeout, a backend bug or a network fault
-            raise JobStepError("ai_unavailable") from exc
+            raise JobStepError(TRANSIENT_MATCH_ERROR) from exc
+        if result.status == "error" and result.error_code in (TRANSIENT_MATCH_ERROR, None):
+            raise JobStepError(TRANSIENT_MATCH_ERROR)
         if result.status != "done":
-            logger.info(
-                "Link match for project %s ended %s (%s)",
+            logger.warning(
+                "Link match for project %s (job %s): chunk %d skipped, %s",
                 job.ref_id,
-                result.status,
-                result.error_code,
+                job.id,
+                number,
+                result.error_code if result.status == "error" else result.status,
             )
-            raise JobStepError("ai_unavailable")
+            continue
         added += await _store_model_pairs(job, result.pairs, lefts, rights)
     return added
 
