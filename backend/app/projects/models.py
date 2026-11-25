@@ -1,10 +1,13 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import DateTime, ForeignKeyConstraint, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.documents.models import Base
+
+ContractRole = Literal["contractor", "employer", "employer_agent"]
 
 
 class Project(Base):
@@ -18,6 +21,8 @@ class Project(Base):
     tenant_id: Mapped[uuid.UUID]
     name: Mapped[str] = mapped_column(Text)
     code: Mapped[str] = mapped_column(Text)
+    # Which side of the contract the tenant is on for this project (migration 0025).
+    contract_role: Mapped[str] = mapped_column(Text, server_default=text("'contractor'"))
     created_by: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
