@@ -3,16 +3,22 @@
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
 import httpx
+import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app.db import tenant_session
+from app.licensing import state
 from app.pmo.earned_value import EvActivity, EvElement, compute_ev, earned_value
+from tests.licensing.conftest import accept, lic_tenants
 from tests.pmo.conftest import bearer, seed_pmo_settings, seed_project
+
+__all__ = ["lic_tenants"]
 
 D = Decimal
 DATA_DATE = datetime(2026, 3, 1)
@@ -88,6 +94,7 @@ def test_compute_ev_hand_checked_example() -> None:
     assert result.cpi == D("1.14")
     assert result.cpi_reason is None
     assert (result.elements_counted, result.elements_left_out, result.not_in_baseline) == (2, 0, 0)
+    assert (result.bac, result.bac_source) == (D("1500.0000"), "mixed")
 
 
 def test_linear_planned_percent_boundaries() -> None:
@@ -146,6 +153,19 @@ def test_no_budget_and_no_actuals_from_the_pure_computation() -> None:
     assert free.shown is True
     assert (free.cpi, free.cpi_reason) == (None, "no_actuals")
     assert free.spi == D("0.40")
+
+
+def test_no_counted_elements_is_not_shown() -> None:
+    # a BAC and actuals, but no activity with baseline dates: nothing can be measured
+    unplanned = element("400", [act("B1", start=None, finish=None)], actual="250")
+
+    result = compute_ev(DATA_DATE, [unplanned, element(None, [act("C1")])])
+
+    assert (result.shown, result.reason) == (False, "no_counted_elements")
+    assert (result.pv, result.ev, result.ac, result.spi, result.cpi) == (None,) * 5
+    assert result.cpi_reason is None  # actuals exist: "no actual cost" would be false
+    assert (result.elements_counted, result.elements_left_out, result.not_in_baseline) == (0, 2, 1)
+    assert (result.bac, result.bac_source) == (None, None)
 
 
 # --- seeding (as the runtime role, under row-level security) ---------------------------
@@ -512,3 +532,81 @@ async def test_flagged_and_future_actuals_excluded(
         "actual_cost.no_project_amount": 1,
         "budget.currency_mismatch": 1,
     }
+
+
+async def test_shared_activity_cost_is_split_between_its_elements(
+    pmo_tenants: list[uuid.UUID],
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await seed_pmo_settings(tenant, project)
+    e1, e2 = [await seed_element(tenant, project, c) for c in ("E1", "E2")]
+    await seed_link(tenant, project, "A1", e1)
+    await seed_link(tenant, project, "A1", e2)
+    await seed_update(tenant, project, datetime(2026, 1, 1), baseline=True, activities=[Act("A1")])
+    await seed_update(tenant, project, DATA_DATE, [Act("A1", percent="50", costs=("400", "200"))])
+
+    async with tenant_session(tenant) as session:
+        result = await earned_value(session, project)
+
+    # the activity's 600 is counted once: 300 to each element, not 600 to each
+    assert (result.bac, result.bac_source) == (D("600.0000"), "p6_cost_loading")
+    assert (result.ev, result.pv) == (D("300.0000"), D("600.0000"))
+    assert result.elements_counted == 2
+
+
+async def test_activity_missing_from_latest_update_left_out(
+    pmo_tenants: list[uuid.UUID],
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await seed_pmo_settings(tenant, project)
+    e1 = await seed_element(tenant, project, "E1")
+    for code in ("A1", "A2", "GONE"):
+        await seed_link(tenant, project, code, e1)
+    await seed_budget(tenant, project, [(e1, "1000", "SAR")])
+    await seed_update(
+        tenant,
+        project,
+        datetime(2026, 1, 1),
+        baseline=True,
+        activities=[Act("A1", weight="10"), Act("A2", weight="10"), Act("GONE", weight="980")],
+    )
+    await seed_update(tenant, project, DATA_DATE, [Act("A1", percent="50"), Act("A2")])
+
+    async with tenant_session(tenant) as session:
+        result = await earned_value(session, project)
+
+    # GONE is in neither PV nor EV (as 0 % it would have dragged SPI to 0.03)
+    assert (result.ev, result.pv, result.spi) == (D("250.0000"), D("1000.0000"), D("0.25"))
+    assert result.activities_left_out == 1
+    assert result.not_in_baseline == 0
+
+
+async def test_one_flagged_baseline_per_project(pmo_tenants: list[uuid.UUID]) -> None:
+    """Earned value reads ``current_baseline``; a second flagged baseline cannot exist
+    (unique index ``schedule_updates_one_baseline_key``, migration 0021)."""
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await seed_update(tenant, project, datetime(2026, 1, 1), baseline=True, activities=[])
+    with pytest.raises(IntegrityError):
+        await seed_update(tenant, project, datetime(2026, 2, 1), baseline=True, activities=[])
+
+
+@pytest.mark.real_licence
+@pytest.mark.usefixtures("lic_tenants")
+async def test_earned_value_guarded_by_pmo_module(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(state, "now", lambda: datetime(2027, 3, 4, 9, tzinfo=UTC))
+    one_year = {"starts_on": "2027-01-01", "ends_on": "2027-12-31"}
+    notices_only, pmo_only = pmo_tenants
+    await accept(notices_only, modules=["notices_claims"], **one_year)
+    await accept(pmo_only, modules=["pmo"], **one_year)
+    blocked, allowed = await seed_project(notices_only), await seed_project(pmo_only)
+
+    denied = await client.get(
+        f"/projects/{blocked}/pmo/earned-value", headers=bearer(notices_only, "viewer")
+    )
+    assert (denied.status_code, denied.json()["code"]) == (403, "module_not_licensed")
+    assert (await ev_body(client, pmo_only, allowed))["reason"] == "no_schedule"

@@ -8,15 +8,17 @@ contract role.
 Per element with a BAC (budget at completion), EV and PV are the BAC times the weighted earned
 and planned share of its linked activities. The weights are the baseline original durations
 (equal weights when they sum to zero). The planned share of an activity grows linearly in time
-between its baseline start and finish. Activities without both baseline dates are left out and
-counted. AC is the element's current actual cost posted up to the data date, counted lines only:
-lines with no project amount, or in another currency than the project's, are left out of AC and
-BAC alike and counted in ``lines_left_out``. Amounts are rounded to 4 places, SPI and CPI to 2
-(half even).
+between its baseline start and finish. Activities without both baseline dates, and linked codes
+missing from the latest update, are left out of both and counted. The P6 cost loading of an
+activity linked to n elements is split equally, target_cost / n to each element's BAC, so the
+project's BAC (and so its PV and EV) counts each activity's cost once. AC is the element's
+current actual cost posted up to the data date, counted lines only: lines with no project
+amount, or in another currency than the project's, are left out of AC and BAC alike and counted
+in ``lines_left_out``. Amounts are rounded to 4 places, SPI and CPI to 2 (half even).
 """
 
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -31,6 +33,7 @@ from app.pmo.reasons import CpiReason, EvReason
 from app.pmo.schedule import current_baseline, latest_update
 
 BacSource = Literal["erp_budget", "p6_cost_loading"]
+ResultBacSource = Literal["erp_budget", "p6_cost_loading", "mixed"]
 
 AMOUNT: Final = Decimal("0.0001")
 RATIO: Final = Decimal("0.01")
@@ -71,7 +74,12 @@ class EvResult:
     cpi_reason: CpiReason | None
     elements_counted: int  # linked elements with a BAC and an activity in the baseline
     elements_left_out: int  # linked elements without a BAC or any activity in the baseline
-    not_in_baseline: int  # activities of elements with a BAC that lack baseline dates
+    not_in_baseline: int  # distinct activities of elements with a BAC lacking baseline dates
+    # The BAC of the counted elements, and where it came from ("mixed": some from each).
+    bac: Decimal | None = None
+    bac_source: ResultBacSource | None = None
+    # Distinct linked activity codes missing from the latest update: left out of PV and EV.
+    activities_left_out: int = 0
     # The budget and actual cost lines of linked elements left out of BAC and AC, by
     # "<kind>.<reason>" (as the cost screen counts them).
     lines_left_out: dict[str, int] = field(default_factory=dict)
@@ -112,11 +120,14 @@ def _ratio(numerator: Decimal, denominator: Decimal) -> Decimal:
 
 
 def compute_ev(data_date: datetime, elements: list[EvElement]) -> EvResult:
-    """Earned value of ``elements`` on ``data_date``; ``no_budget`` when none has a BAC."""
+    """Earned value of ``elements`` on ``data_date``; ``no_budget`` when none has a BAC, and
+    ``no_counted_elements`` when no element with a BAC has an activity in the baseline."""
     if all(e.bac is None for e in elements):
         return _not_shown("no_budget", data_date, elements_left_out=len(elements))
-    pv = ev = ac = Decimal(0)
-    counted = left_out = not_in_baseline = 0
+    pv = ev = ac = bac = Decimal(0)
+    counted = left_out = 0
+    unplanned: set[str] = set()
+    sources: set[BacSource] = set()
     for element in elements:
         if element.bac is None:
             left_out += 1
@@ -124,7 +135,7 @@ def compute_ev(data_date: datetime, elements: list[EvElement]) -> EvResult:
         planned = [
             a for a in element.activities if a.bl_start is not None and a.bl_finish is not None
         ]
-        not_in_baseline += len(element.activities) - len(planned)
+        unplanned.update(a.code for a in element.activities if a not in planned)
         if not planned:
             left_out += 1
             continue
@@ -138,7 +149,14 @@ def compute_ev(data_date: datetime, elements: list[EvElement]) -> EvResult:
         ev += element.bac * earned / total
         pv += element.bac * due / total
         ac += element.actual_to_date
+        bac += element.bac
+        if element.bac_source is not None:
+            sources.add(element.bac_source)
         counted += 1
+    if counted == 0:
+        result = _not_shown("no_counted_elements", data_date, elements_left_out=left_out)
+        result.not_in_baseline = len(unplanned)
+        return result
     return EvResult(
         shown=True,
         reason=None,
@@ -151,7 +169,9 @@ def compute_ev(data_date: datetime, elements: list[EvElement]) -> EvResult:
         cpi_reason=None if ac > 0 else "no_actuals",
         elements_counted=counted,
         elements_left_out=left_out,
-        not_in_baseline=not_in_baseline,
+        not_in_baseline=len(unplanned),
+        bac=bac.quantize(AMOUNT, rounding=ROUND_HALF_EVEN),
+        bac_source=sources.pop() if len(sources) == 1 else "mixed",
     )
 
 
@@ -215,16 +235,20 @@ async def earned_value(session: AsyncSession, project_id: uuid.UUID) -> EvResult
         session, project_id, list(codes), data_date.date()
     )
 
+    # An activity's P6 cost is shared equally among the elements it is linked to.
+    shares = Counter(code for element_codes in codes.values() for code in element_codes)
     elements = []
     for element_id, element_codes in codes.items():
         activities = []
         for code in element_codes:
             now, base = progress.get(code), planned.get(code)
+            if now is None:  # not in the latest update: no progress to read (counted below)
+                continue
             activities.append(
                 EvActivity(
                     code=code,
-                    percent=Decimal(0) if now is None else now.percent_complete or Decimal(0),
-                    complete=now is not None and now.status == "complete",
+                    percent=now.percent_complete or Decimal(0),
+                    complete=now.status == "complete",
                     weight_hours=Decimal(0)
                     if base is None
                     else base.original_duration_hours or Decimal(0),
@@ -233,7 +257,9 @@ async def earned_value(session: AsyncSession, project_id: uuid.UUID) -> EvResult
                 )
             )
         budget = amounts[element_id].budget
-        cost_loaded = sum((loaded.get(code, Decimal(0)) for code in element_codes), Decimal(0))
+        cost_loaded = sum(
+            (loaded.get(code, Decimal(0)) / shares[code] for code in element_codes), Decimal(0)
+        )
         bac: Decimal | None
         source: BacSource | None
         if budget is not None:
@@ -252,5 +278,6 @@ async def earned_value(session: AsyncSession, project_id: uuid.UUID) -> EvResult
             )
         )
     result = compute_ev(data_date, elements)
+    result.activities_left_out = sum(1 for code in linked if code not in progress)
     result.lines_left_out = lines_left_out  # also when no_budget: a budget may be all left out
     return result

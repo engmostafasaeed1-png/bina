@@ -61,7 +61,7 @@ WarningCode = Literal[
 ]
 
 # Why earned value is not shown (``EvReason``), or why its CPI is not (``CpiReason``).
-EvReason = Literal["no_schedule", "no_links", "no_budget", "no_baseline"]
+EvReason = Literal["no_schedule", "no_links", "no_budget", "no_baseline", "no_counted_elements"]
 CpiReason = Literal["no_actuals"]
 
 # Codes of requests the API refuses before any import exists.
@@ -140,6 +140,10 @@ MESSAGES: Final[dict[str, str]] = {
     "no_links": "No P6 activities are linked to cost elements yet.",
     "no_baseline": "Flag a baseline update to compute planned value.",
     "no_budget": "Linked cost elements have no budget or cost-loaded figure.",
+    "no_counted_elements": (
+        "No cost element has both a budget and a linked baseline activity, so earned value "
+        "cannot be worked out."
+    ),
     "no_actuals": "No actual cost up to the data date.",
     # requests refused before an import exists
     "invalid_currency": "The currency must be three capital letters, such as SAR.",
