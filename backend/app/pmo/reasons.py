@@ -141,7 +141,7 @@ MESSAGES: Final[dict[str, str]] = {
     "period_ignored": "The lines have ids, so the period you entered was ignored.",
     # link proposal warnings: the job finished, but check this
     "ai_budget_reached": (
-        "AI suggestions stopped at the limit for this run. Ask for proposals again to get more."
+        "AI suggestions stopped at the limit for this run. Ask for proposals again to continue."
     ),
     # earned value not shown, or its CPI not shown
     "no_schedule": "No P6 update imported yet.",

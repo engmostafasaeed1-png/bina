@@ -270,11 +270,11 @@ ACTIVITY_BATCH: Final = 5000  # activities read at a time
 
 
 async def _activity_batches(
-    session: AsyncSession, project_id: uuid.UUID
+    session: AsyncSession, project_id: uuid.UUID, after: str = "", through: str | None = None
 ) -> AsyncIterator[list[Any]]:
     """The activities of the update with the latest data date, with their WBS codes, by code in
     batches of ``ACTIVITY_BATCH`` (keyed on the code, unique within an update): a large schedule
-    is never held whole."""
+    is never held whole. Only codes after ``after`` and, with ``through``, up to it are read."""
     update_id = (
         await session.execute(
             text(
@@ -286,7 +286,7 @@ async def _activity_batches(
     ).scalar_one_or_none()
     if update_id is None:
         return
-    after = ""
+    upper = "" if through is None else "and a.code <= :through "
     while True:
         batch = list(
             (
@@ -296,9 +296,10 @@ async def _activity_batches(
                         "w.name as wbs_name from schedule_activities a "
                         "left join schedule_wbs w on w.update_id = a.update_id "
                         "and w.source_id = a.wbs_source_id "
-                        "where a.update_id = :u and a.code > :after order by a.code limit :n"
+                        f"where a.update_id = :u and a.code > :after {upper}"
+                        "order by a.code limit :n"
                     ),
-                    {"u": update_id, "after": after, "n": ACTIVITY_BATCH},
+                    {"u": update_id, "after": after, "through": through, "n": ACTIVITY_BATCH},
                 )
             ).all()
         )
@@ -403,8 +404,27 @@ async def propose_by_rules(
 # order and grouped greedily into calls of at most 150 activities and the union of their
 # candidates, at most 300 elements. A pair the model writes is kept only if it is a candidate.
 #
-# A job makes at most ``pmo_ai_match_max_calls`` calls (setting, default 40). The candidate
-# pairs left over are counted, logged and recorded on the job as ``ai_budget_reached``.
+# A job makes at most ``pmo_ai_match_max_calls`` calls (setting, default 40) over all its
+# attempts: the calls used are recorded on the job row (``jobs.result``) before each call, and a
+# retry plans only what is left. The candidate pairs the budget cut are counted, logged and
+# recorded as ``ai_budget_reached``.
+#
+# A pass goes through the activities in code order. A job that stops at the budget records the
+# last activity code it sent (``resume_after``). The project's next proposal job starts after
+# it, reaches the last code and wraps around to the first, up to that code: asking again
+# continues, and repeated asks cover the whole schedule. A job that covers its pass within the
+# budget records no resume point, so the next one starts from the first code. A retry of the
+# same job continues after the last call it finished (``progress``), in the same pass.
+#
+# jobs.result of a proposal job:
+#   start_after    the code its pass starts after (null: from the first code)
+#   calls_used     model calls made so far, by every attempt
+#   progress       [segment, code] of the last activity of the last call handled (segment 0:
+#                  codes after start_after; 1: wrapped, codes up to it)
+#   warning        "ai_budget_reached" or null, when the job finished
+#   pairs_not_sent candidate pairs cut by the budget only (pairs that are not candidates, or
+#                  beyond an activity's 300, are not candidate pairs and are not counted)
+#   resume_after   the code the next job starts after, or null
 
 MIN_KEY_WORD: Final = 3
 COMMON_KEY_SHARE: Final = (1, 20)
@@ -478,24 +498,55 @@ class ModelCall:
     left: list[MatchItem]
     right: list[MatchItem]
     candidates: dict[str, set[str]]  # activity code -> keys of its candidate elements
+    last: tuple[int, str]  # (segment, code) of its last activity in the pass
 
 
 @dataclass
 class ModelPlan:
     calls: list[ModelCall]
-    pairs_not_sent: int  # candidate pairs left out because the call budget was reached
+    # Candidate pairs left out because the call budget was reached, and only those: pairs that
+    # share no key, or beyond an activity's 300 best, are not candidate pairs.
+    pairs_not_sent: int
 
     @property
     def budget_reached(self) -> bool:
         return self.pairs_not_sent > 0
 
 
+async def _pass(
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    start_after: str | None,
+    progress: tuple[int, str] | None,
+) -> AsyncIterator[tuple[int, Any]]:
+    """(segment, activity) of the latest update in the order of a pass that starts after
+    ``start_after`` (segment 0) and wraps around to the first code, up to it (segment 1), from
+    just after ``progress``."""
+    segments = (
+        [(0, "", None)] if start_after is None else [(0, start_after, None), (1, "", start_after)]
+    )
+    for segment, after, through in segments:
+        if progress is not None:
+            if segment < progress[0]:
+                continue
+            if segment == progress[0]:
+                after = progress[1]
+        async for batch in _activity_batches(session, project_id, after, through):
+            for a in batch:
+                yield segment, a
+
+
 async def plan_model_calls(
-    session: AsyncSession, project_id: uuid.UUID, max_calls: int
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    max_calls: int,
+    start_after: str | None = None,
+    progress: tuple[int, str] | None = None,
 ) -> ModelPlan:
     """The calls for the latest update's activities and the cost elements that have no
     ``activity_cost_element`` link in any status (a rejected pair links both its ends, so it is
-    never sent again, and nothing a rule proposed is sent), at most ``max_calls`` of them.
+    never sent again, and nothing a rule proposed is sent), at most ``max_calls`` of them, in
+    the order of the pass that starts after ``start_after``, from just after ``progress``.
 
     Activities are streamed in batches; only those in a planned call are kept."""
     linked = await _rows(
@@ -522,6 +573,7 @@ async def plan_model_calls(
     left: list[MatchItem] = []
     right: set[int] = set()
     candidates: dict[str, set[str]] = {}
+    last = (0, "")
 
     def close_call() -> None:
         plan.calls.append(
@@ -529,29 +581,28 @@ async def plan_model_calls(
                 left=left.copy(),
                 right=[index.items[i] for i in sorted(right)],
                 candidates=dict(candidates),
+                last=last,
             )
         )
         left.clear()
         right.clear()
         candidates.clear()
 
-    async for batch in _activity_batches(session, project_id):
-        for a in batch:
-            if a.code in linked_codes:
-                continue
-            found = index.candidates(activity_keys(a))
-            if not found:
-                continue
-            if left and (
-                len(left) >= MATCH_LEFT_CHUNK or len(right | set(found)) > MATCH_RIGHT_CHUNK
-            ):
-                close_call()
-            if len(plan.calls) >= max_calls:
-                plan.pairs_not_sent += len(found)
-                continue
-            left.append(MatchItem(a.code, activity_text(a)))
-            right.update(found)
-            candidates[a.code] = {index.items[i].key for i in found}
+    async for segment, a in _pass(session, project_id, start_after, progress):
+        if a.code in linked_codes:
+            continue
+        found = index.candidates(activity_keys(a))
+        if not found:
+            continue
+        if left and (len(left) >= MATCH_LEFT_CHUNK or len(right | set(found)) > MATCH_RIGHT_CHUNK):
+            close_call()
+        if len(plan.calls) >= max_calls:
+            plan.pairs_not_sent += len(found)
+            continue
+        left.append(MatchItem(a.code, activity_text(a)))
+        right.update(found)
+        candidates[a.code] = {index.items[i].key for i in found}
+        last = (segment, a.code)
     if left:  # started only while the budget had room
         close_call()
     return plan
@@ -584,26 +635,64 @@ async def _store_model_pairs(job: ClaimedJob, pairs: list[MatchedPair], call: Mo
         return len(added.all())  # a pair linked meanwhile (a rule, a person) is left as it is
 
 
-async def _record_result(job: ClaimedJob, result: dict[str, Any] | None) -> None:
-    """Leave the model step's warning (or none) on this run's job row, for ``proposal_state``."""
-    async with tenant_session(job.tenant_id) as session:
-        await session.execute(
-            text(
-                "update jobs set result = cast(:r as jsonb) "
-                "where id = :id and status = 'running' and attempts = :a"
-            ),
-            {"r": None if result is None else json.dumps(result), "id": job.id, "a": job.attempts},
-        )
+def _as_dict(value: Any) -> dict[str, Any]:
+    """A jsonb value as a dict (the driver may hand it over as text); {} for null."""
+    if isinstance(value, str):
+        value = json.loads(value)
+    return value if isinstance(value, dict) else {}
+
+
+async def _record_result(
+    job: ClaimedJob, result: dict[str, Any], session: AsyncSession | None = None
+) -> None:
+    """Write the model step's state (see "the model" above) on the job row, for this run only:
+    a stale run writes nothing."""
+    statement = text(
+        "update jobs set result = cast(:r as jsonb) "
+        "where id = :id and status = 'running' and attempts = :a"
+    )
+    values = {"r": json.dumps(result), "id": job.id, "a": job.attempts}
+    if session is not None:
+        await session.execute(statement, values)
+        return
+    async with tenant_session(job.tenant_id) as own:
+        await own.execute(statement, values)
+
+
+async def _step_state(session: AsyncSession, job: ClaimedJob) -> dict[str, Any]:
+    """This job's model-step state: what an earlier attempt recorded, or, on its first attempt,
+    a new pass that starts after the resume point of the project's latest finished job."""
+    own = _as_dict(
+        (
+            await session.execute(text("select result from jobs where id = :id"), {"id": job.id})
+        ).scalar_one_or_none()
+    )
+    if "calls_used" in own:
+        return own
+    previous = _as_dict(
+        (
+            await session.execute(
+                text(
+                    "select result from jobs where kind = :k and ref_id = :p and status = 'done' "
+                    "and id <> :id order by created_at desc limit 1"
+                ),
+                {"k": JOB_KIND, "p": job.ref_id, "id": job.id},
+            )
+        ).scalar_one_or_none()
+    )
+    return {"start_after": previous.get("resume_after"), "calls_used": 0, "progress": None}
 
 
 async def propose_by_model(job: ClaimedJob, backend: ModelBackend, max_calls: int) -> int:
     """Ask the model for activity <-> cost element pairs the rules left; returns links added.
 
-    Plans the calls in a short transaction (at most ``max_calls``), calls the model with no
-    connection held and stores each call's pairs in a transaction of its own, so a retry sends
-    only what is still unlinked. When the plan stopped at the budget, the warning
-    ``ai_budget_reached`` and the number of candidate pairs not sent are logged and recorded on
-    the job; the job still ends done.
+    Plans the calls in a short transaction (at most what is left of ``max_calls`` for the whole
+    job), calls the model with no connection held and stores each call's pairs in a
+    transaction of its own. Each call is counted on the job row before it is made, and its end
+    of the pass after it is handled, so a retry continues after it with the calls left. When
+    the plan stopped at the budget, the warning ``ai_budget_reached``, the number of candidate
+    pairs the budget cut and the resume point are logged and recorded on the job; the job still
+    ends done.
 
     A chunk the model refuses, or that fails with a permanent error (``document_too_large``,
     ``answer_cut_off`` or any code other than ``ai_unavailable``), would fail the same way
@@ -617,11 +706,22 @@ async def propose_by_model(job: ClaimedJob, backend: ModelBackend, max_calls: in
     left to the worker that took it over.
     """
     async with tenant_session(job.tenant_id) as session:
-        plan = await plan_model_calls(session, job.ref_id, max_calls)
+        state = await _step_state(session, job)
+        progress = state.get("progress")
+        plan = await plan_model_calls(
+            session,
+            job.ref_id,
+            max(0, max_calls - int(state["calls_used"])),
+            state.get("start_after"),
+            None if progress is None else (int(progress[0]), str(progress[1])),
+        )
+        await _record_result(job, state, session)
     added = 0
     for number, call in enumerate(plan.calls, 1):
         if not await queue.heartbeat(job):  # another worker took the job: it owns the result
             return added
+        state["calls_used"] = int(state["calls_used"]) + 1
+        await _record_result(job, state)  # counted before it is made: a failed call costs too
         request = MatchRequest(
             task=LINK_MATCH_TASK,
             left=call.left,
@@ -642,24 +742,28 @@ async def propose_by_model(job: ClaimedJob, backend: ModelBackend, max_calls: in
                 number,
                 result.error_code if result.status == "error" else result.status,
             )
-            continue
-        added += await _store_model_pairs(job, result.pairs, call)
-    outcome: dict[str, Any] | None = None
+        else:
+            added += await _store_model_pairs(job, result.pairs, call)
+        state["progress"] = list(call.last)
+        await _record_result(job, state)
+    state["warning"] = state["pairs_not_sent"] = state["resume_after"] = None
     if plan.budget_reached:
-        outcome = {
-            "warning": AI_BUDGET_REACHED,
-            "calls": len(plan.calls),
-            "pairs_not_sent": plan.pairs_not_sent,
-        }
+        progress = state.get("progress")
+        # the last code sent; none sent at all: the pass did not move
+        state["resume_after"] = progress[1] if progress else state.get("start_after")
+        state["warning"] = AI_BUDGET_REACHED
+        state["pairs_not_sent"] = plan.pairs_not_sent
         logger.warning(
-            "Link match for project %s (job %s): %s after %d calls, %d candidate pairs not sent",
+            "Link match for project %s (job %s): %s after %d calls, %d candidate pairs not sent, "
+            "next pass starts after %s",
             job.ref_id,
             job.id,
             AI_BUDGET_REACHED,
-            len(plan.calls),
+            state["calls_used"],
             plan.pairs_not_sent,
+            state["resume_after"],
         )
-    await _record_result(job, outcome)
+    await _record_result(job, state)
     return added
 
 

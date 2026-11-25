@@ -1,5 +1,6 @@
 """The model step of the proposal job: activity <-> cost element pairs through gateway match()."""
 
+import json
 import logging
 import uuid
 from datetime import datetime
@@ -479,3 +480,138 @@ async def test_zero_budget_sends_nothing_and_rules_still_run(
     async with tenant_session(tenant) as session:
         state = await proposal_state(session, project)
     assert (state.ai_warning, state.ai_pairs_not_sent) == ("ai_budget_reached", 1)
+
+
+def _budget(monkeypatch: pytest.MonkeyPatch, calls: int) -> None:
+    budget = get_settings().model_copy(update={"pmo_ai_match_max_calls": calls})
+    monkeypatch.setattr(links_module, "get_settings", lambda: budget)
+
+
+async def _job_results(owner_engine: AsyncEngine, project: uuid.UUID) -> list[dict[str, Any]]:
+    async with owner_engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "select result from jobs where kind = 'pmo_propose_links' and ref_id = :p "
+                "order by created_at"
+            ),
+            {"p": project},
+        )
+        return [r if isinstance(r, dict) else json.loads(r) for (r,) in rows.all()]
+
+
+async def _slabs(tenant: uuid.UUID, project: uuid.UUID, activities: int) -> None:
+    """``activities`` activities ACT-1 ... that all share "slab" with the one element."""
+    await _bulk(
+        tenant,
+        project,
+        [(f"ACT-{n}", f"Pour slab {n}") for n in range(1, activities + 1)],
+        [("CE-1", "Slab")],
+    )
+
+
+async def test_retry_after_a_transient_error_uses_only_the_remaining_calls(
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _budget(monkeypatch, 2)
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await _slabs(tenant, project, 151)  # unbounded: (150, 1) then (1, 1)
+    backend = SequenceBackend(_result("error", "ai_unavailable"), _result("done"))
+    ctx = ctx_with(worker_ctx, backend)
+
+    await run_job(tenant, project, ctx)  # attempt 1: the first call fails, the job is requeued
+    assert [j.status for j in await proposal_jobs(owner_engine, project)] == ["queued"]
+    (first,) = await _job_results(owner_engine, project)
+    assert first["calls_used"] == 1 and first["progress"] is None
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update jobs set run_after = now() where ref_id = :p"), {"p": project}
+        )
+    await drain_jobs(ctx)  # attempt 2: one call left of two, the failed chunk again
+
+    sizes = [(len(r.left), len(r.right)) for r in backend.match_requests]
+    assert sizes == [(150, 1), (150, 1)]  # 2 calls in all, never 3
+    assert backend.match_requests[0].left == backend.match_requests[1].left
+    assert [j.status for j in await proposal_jobs(owner_engine, project)] == ["done"]
+    (done,) = await _job_results(owner_engine, project)
+    assert (done["calls_used"], done["warning"], done["pairs_not_sent"]) == (
+        2,
+        "ai_budget_reached",
+        1,
+    )
+    assert done["resume_after"] == backend.match_requests[1].left[-1].key  # the last code sent
+
+
+async def test_next_job_continues_after_the_resume_point_and_wraps_around(
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(links_module, "MATCH_LEFT_CHUNK", 2)
+    _budget(monkeypatch, 1)
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await _slabs(tenant, project, 5)  # calls of two: [1, 2], [3, 4], [5]
+    backend = FakeBackend()  # no pairs: every activity stays a candidate
+    ctx = ctx_with(worker_ctx, backend)
+
+    for _ in range(3):
+        await run_job(tenant, project, ctx)
+
+    lefts = [[i.key for i in r.left] for r in backend.match_requests]
+    assert lefts == [["ACT-1", "ACT-2"], ["ACT-3", "ACT-4"], ["ACT-5", "ACT-1"]]  # wrapped
+    results = await _job_results(owner_engine, project)
+    assert [r["start_after"] for r in results] == [None, "ACT-2", "ACT-4"]
+    assert [r["resume_after"] for r in results] == ["ACT-2", "ACT-4", "ACT-1"]
+    assert {r["warning"] for r in results} == {"ai_budget_reached"}
+
+    # with room for the rest of its pass, the next job ends it (after ACT-1, round to ACT-1)
+    # and leaves no resume point: the one after starts from the first code again
+    _budget(monkeypatch, 40)
+    backend.match_requests.clear()
+    await run_job(tenant, project, ctx)
+    await run_job(tenant, project, ctx)
+
+    lefts = [[i.key for i in r.left] for r in backend.match_requests]
+    assert lefts == [
+        ["ACT-2", "ACT-3"],
+        ["ACT-4", "ACT-5"],
+        ["ACT-1"],
+        ["ACT-1", "ACT-2"],
+        ["ACT-3", "ACT-4"],
+        ["ACT-5"],
+    ]
+    fourth, fifth = (await _job_results(owner_engine, project))[3:]
+    assert (fourth["start_after"], fourth["resume_after"], fourth["warning"]) == (
+        "ACT-1",
+        None,
+        None,
+    )
+    assert fifth["start_after"] is None
+
+
+async def test_without_the_budget_reached_there_is_no_resume_point(
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(links_module, "MATCH_LEFT_CHUNK", 2)
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await _slabs(tenant, project, 3)
+    backend = FakeBackend()
+    ctx = ctx_with(worker_ctx, backend)
+
+    await run_job(tenant, project, ctx)
+    await run_job(tenant, project, ctx)
+
+    lefts = [[i.key for i in r.left] for r in backend.match_requests]
+    assert lefts == [["ACT-1", "ACT-2"], ["ACT-3"], ["ACT-1", "ACT-2"], ["ACT-3"]]
+    first, second = await _job_results(owner_engine, project)
+    assert (first["calls_used"], first["resume_after"], first["warning"]) == (2, None, None)
+    assert second["start_after"] is None
