@@ -1,0 +1,90 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+import { use, useEffect, useState } from "react";
+
+import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { CostTable, ElementLines } from "@/components/pmo/CostTable";
+import { DualDate } from "@/components/pmo/DualDate";
+import { EarnedValuePanel } from "@/components/pmo/EarnedValuePanel";
+import { LeftOutNotice } from "@/components/pmo/LeftOutNotice";
+import { usePmoErrorNotice } from "@/components/pmo/reasonText";
+import { Notice } from "@/components/pmo/ui";
+import { useCurrentPmoProject } from "@/components/pmo/usePmoProject";
+import {
+  SNAPSHOT_KINDS,
+  pmoApi,
+  type CostElementTotals,
+  type CostElementsView,
+  type EarnedValue,
+} from "@/lib/pmo-api";
+
+/**
+ * The project's cost by element (labels by our contract role), the lines left out of the
+ * totals, an element's lines, and earned value.
+ */
+export default function PmoCostPage({ params }: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = use(params);
+  const t = useTranslations("pmo.cost");
+  const toNotice = usePmoErrorNotice();
+  const { project } = useCurrentPmoProject(projectId);
+  const [view, setView] = useState<CostElementsView | null>(null);
+  const [ev, setEv] = useState<EarnedValue | null>(null);
+  const [open, setOpen] = useState<CostElementTotals | null>(null);
+  const [error, setError] = useState<ErrorNotice | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([pmoApi.listCostElements(projectId), pmoApi.getEarnedValue(projectId)])
+      .then(([v, e]) => {
+        if (cancelled) return;
+        setView(v);
+        setEv(e);
+      })
+      .catch((err) => !cancelled && setError(toNotice(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, toNotice]);
+
+  const role = project?.contract_role;
+  return (
+    <section className="space-y-3">
+      <h2 className="font-display text-lg font-medium">{t("title")}</h2>
+      {error && <Notice notice={error} />}
+      {(view === null || !role) && !error && <p className="text-muted">{t("loading")}</p>}
+      {view && role && (
+        <>
+          <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            {SNAPSHOT_KINDS.map((kind) => (
+              <div key={kind} className="flex gap-2">
+                <dt className="text-muted">{t(`asOf.${kind}`)}</dt>
+                <dd data-testid={`as-of-${kind}`}>
+                  {view.as_of[kind] ? <DualDate value={view.as_of[kind]} /> : t("notImported")}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-sm text-muted">
+            {view.currency ? t("currency", { currency: view.currency }) : t("noCurrency")}
+          </p>
+          <LeftOutNotice leftOut={view.left_out} />
+          {view.items.length === 0 ? (
+            <p className="text-muted">{t("empty")}</p>
+          ) : (
+            <CostTable view={view} role={role} onOpen={setOpen} />
+          )}
+          {open && (
+            <ElementLines
+              key={open.cost_element_id}
+              element={open}
+              role={role}
+              onClose={() => setOpen(null)}
+            />
+          )}
+        </>
+      )}
+      {ev && <EarnedValuePanel ev={ev} currency={view?.currency ?? null} />}
+    </section>
+  );
+}

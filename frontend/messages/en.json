@@ -1300,6 +1300,165 @@
         "amount": "Amount",
         "approved": "Approved amount"
       }
+    },
+    "cost": {
+      "title": "Cost",
+      "loading": "Loading the cost…",
+      "empty": "No cost elements yet. Import an ERP export on the Imports tab.",
+      "tableCaption": "Cost by cost element",
+      "currency": "Amounts in {currency}. Totals count current lines in the project currency only.",
+      "noCurrency": "The project currency is not set in Settings, so no line is counted in the totals.",
+      "total": "Total",
+      "asOf": {
+        "budget": "Budget as of",
+        "commitment": "Commitments as of"
+      },
+      "notImported": "Not imported yet",
+      "columns": {
+        "code": "Code",
+        "name": "Cost element",
+        "budget": "Budget",
+        "committed": "Committed",
+        "actual": "Actual cost",
+        "supplier_invoiced": "Supplier invoiced",
+        "billed": "Billed",
+        "received": "Received",
+        "lines": "Lines"
+      },
+      "developerColumns": {
+        "committed": "Committed (contracts awarded)",
+        "supplier_invoiced": "Contractor and consultant invoices",
+        "billed": "Billed to buyers",
+        "received": "Received from buyers"
+      },
+      "showLines": "Lines",
+      "linesOf": "Lines of {code}",
+      "leftOut": {
+        "noAmount": "{count, plural, one {# line has no project-currency amount and is left out of totals.} other {# lines have no project-currency amount and are left out of totals.}}",
+        "currency": "{count, plural, one {# line is in another currency and is left out of totals.} other {# lines are in another currency and are left out of totals.}}"
+      },
+      "lines": {
+        "title": "Lines of {element}",
+        "kind": "Kind of line",
+        "close": "Close the lines",
+        "loading": "Loading the lines…",
+        "empty": "No current lines of this kind.",
+        "asOf": "Snapshot as of {date}",
+        "columns": {
+          "ref": "Reference",
+          "description": "Description",
+          "party": "Party",
+          "date": "Posting date",
+          "amount": "Amount (project currency)",
+          "txn": "Amount (transaction currency)",
+          "flag": "Left out of totals"
+        }
+      }
+    },
+    "ev": {
+      "title": "Earned value",
+      "intro": "Worked out only where P6 activities are linked to cost elements with a budget or cost-loaded figure.",
+      "dataDate": "On the data date {date}",
+      "pv": "Planned value (PV)",
+      "ev": "Earned value (EV)",
+      "ac": "Actual cost (AC)",
+      "spi": "Schedule performance index (SPI)",
+      "cpi": "Cost performance index (CPI)",
+      "bac": "Budget at completion (BAC)",
+      "spiNone": "No planned value yet on the data date.",
+      "bacSources": {
+        "erp_budget": "From the ERP budget",
+        "p6_cost_loading": "From P6 cost loading",
+        "mixed": "Partly from the ERP budget, partly from P6 cost loading"
+      },
+      "leftOut": {
+        "activities": "{count, plural, one {# linked activity is not in the latest update and is left out of PV and EV.} other {# linked activities are not in the latest update and are left out of PV and EV.}}",
+        "lines": "{count, plural, one {# budget or actual cost line of the linked elements is left out of BAC and AC: it has no project-currency amount or is in another currency.} other {# budget or actual cost lines of the linked elements are left out of BAC and AC: they have no project-currency amount or are in another currency.}}",
+        "elements": "{count, plural, one {# linked cost element has no budget or no activity in the baseline and is left out.} other {# linked cost elements have no budget or no activity in the baseline and are left out.}}"
+      }
+    },
+    "links": {
+      "title": "Links",
+      "intro": "Links join records of different systems. Bina proposes them, and a person confirms or rejects each one.",
+      "loading": "Loading the links…",
+      "empty": "No links here.",
+      "tabs": {
+        "label": "Links by status",
+        "proposed": "Proposed",
+        "confirmed": "Confirmed",
+        "rejected": "Rejected"
+      },
+      "kindFilter": "Kind of link",
+      "kinds": {
+        "activity_cost_element": "Activity ↔ cost element",
+        "mail_unifier": "Mail ↔ change record",
+        "unifier_cost_element": "Change record ↔ cost element"
+      },
+      "statuses": {
+        "proposed": "Proposed",
+        "confirmed": "Confirmed",
+        "rejected": "Rejected"
+      },
+      "basis": {
+        "code_match": "Same code",
+        "name_match": "Similar names",
+        "reference_match": "Named in the record",
+        "ai": "AI match",
+        "manual": "Linked by hand"
+      },
+      "confidence": {
+        "high": "High confidence",
+        "medium": "Medium confidence",
+        "low": "Low confidence"
+      },
+      "columns": {
+        "link": "Link",
+        "basis": "Basis",
+        "confidence": "Confidence",
+        "reason": "Reason"
+      },
+      "aiBadge": "Suggested by Claude",
+      "selectAll": "Select all on this page",
+      "select": "Select {left} ↔ {right}",
+      "propose": "Propose links again",
+      "proposing": "Proposing…",
+      "pollStopped": "Still proposing after 15 minutes. Reload the page to check again.",
+      "aiUnavailable": "AI suggestions are unavailable right now; rule-based proposals are shown.",
+      "pairsNotSent": "Pairs not sent in this run: {count}.",
+      "bulk": {
+        "label": "Selected links",
+        "selected": "{count} selected",
+        "confirm": "Confirm",
+        "reject": "Reject",
+        "reason": "Why are these links rejected?",
+        "reasonHint": "Required, up to 500 characters. A rejected pair is never proposed again.",
+        "rejectSend": "Reject the selected links",
+        "cancel": "Cancel",
+        "saving": "Saving…",
+        "confirmed": "{count, plural, one {# link confirmed.} other {# links confirmed.}}",
+        "rejected": "{count, plural, one {# link rejected.} other {# links rejected.}}",
+        "ignored": "{count, plural, one {# link was already decided and is left as it was.} other {# links were already decided and are left as they were.}}"
+      },
+      "manual": {
+        "title": "Link two records by hand",
+        "kind": "Kind of link to make",
+        "chooseKind": "Choose a kind",
+        "ends": {
+          "activity": "Activity",
+          "cost_element": "Cost element",
+          "mail": "Mail",
+          "unifier_record": "Change record"
+        },
+        "find": "Find",
+        "searchHint": "Code, number, name or subject",
+        "noMatch": "Nothing matches.",
+        "noSchedule": "No schedule update yet.",
+        "chosen": "Chosen: {label}",
+        "create": "Create the link",
+        "saving": "Saving…",
+        "created": "Link created and confirmed.",
+        "exists": "These two records are already linked. Status of that link: {status}."
+      }
     }
   }
 }

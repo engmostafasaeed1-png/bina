@@ -72,6 +72,14 @@ async def test_elements_with_totals_left_out_and_as_of(
         assert Decimal(item["billed"]) == 0
         assert isinstance(item["actual"], str)  # decimals travel as strings, never floats
         assert item["name"] == f"Element {code[-1]}"
+    # the totals row: the sum of the elements' totals, exact decimals as strings
+    totals = body["totals"]
+    for name in ("budget", "committed", "actual", "supplier_invoiced", "billed", "received"):
+        assert isinstance(totals[name], str)
+        assert Decimal(totals[name]) == sum((Decimal(i[name]) for i in body["items"]), Decimal(0))
+    assert Decimal(totals["actual"]) == sum(
+        (t.get("actual", 0) for t in actual.values()), Decimal(0)
+    )
 
 
 async def test_element_lines_by_kind_with_paging(
@@ -173,6 +181,14 @@ async def test_empty_project_has_no_elements(
     assert body == {
         "currency": None,
         "items": [],
+        "totals": {
+            "budget": "0",
+            "committed": "0",
+            "actual": "0",
+            "supplier_invoiced": "0",
+            "billed": "0",
+            "received": "0",
+        },
         "left_out": {},
         "as_of": {"budget": None, "commitment": None},
     }

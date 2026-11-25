@@ -28,9 +28,24 @@ LIST_LIMIT = 200
 cost_router = APIRouter(tags=["pmo"])
 
 
+class CostTotals(BaseModel):
+    """The totals row: each column summed over the elements (exact decimals)."""
+
+    budget: Decimal
+    committed: Decimal
+    actual: Decimal
+    supplier_invoiced: Decimal
+    billed: Decimal
+    received: Decimal
+
+
+TOTAL_COLUMNS = tuple(CostTotals.model_fields)
+
+
 class CostElementsView(BaseModel):
     currency: str | None
     items: list[cost.ElementTotals]
+    totals: CostTotals
     left_out: dict[str, int]  # current lines left out of the totals, by "<kind>.<flag>"
     as_of: dict[SnapshotKind, date | None]  # the date of the current snapshot of each kind
 
@@ -82,7 +97,8 @@ async def _ensure_element(session: AsyncSession, cost_element_id: uuid.UUID) -> 
 async def list_cost_elements(
     project_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
 ) -> CostElementsView:
-    """The project's cost elements with their totals (current, unflagged project amounts)."""
+    """The project's cost elements with their totals (current, unflagged project amounts), and
+    the totals row."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
         settings = (
@@ -93,9 +109,16 @@ async def list_cost_elements(
             )
         ).one_or_none()
         currency, erp_system = settings if settings is not None else (None, None)
+        items = await cost.element_totals(session, project_id)
         return CostElementsView(
             currency=currency,
-            items=await cost.element_totals(session, project_id),
+            items=items,
+            totals=CostTotals(
+                **{
+                    name: sum((getattr(i, name) for i in items), Decimal(0))
+                    for name in TOTAL_COLUMNS
+                }
+            ),
             left_out=await cost.left_out_counts(session, project_id),
             as_of=await cost.snapshot_dates(session, project_id, erp_system),
         )

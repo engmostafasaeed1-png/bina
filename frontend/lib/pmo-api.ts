@@ -334,6 +334,156 @@ export type ChangeRecordView = {
   aconex_mail_ref: string | null;
 };
 
+/** The six cost columns, as the API names them (backend `cost.ElementTotals`). */
+export const COST_COLUMNS = [
+  "budget",
+  "committed",
+  "actual",
+  "supplier_invoiced",
+  "billed",
+  "received",
+] as const;
+export type CostColumn = (typeof COST_COLUMNS)[number];
+/** Decimal strings, never floats. */
+export type CostAmounts = Record<CostColumn, string>;
+
+export type CostElementTotals = CostAmounts & {
+  cost_element_id: string;
+  code: string;
+  name: string | null;
+};
+
+/** `GET /projects/{id}/pmo/cost/elements` (backend `cost_api.CostElementsView`). */
+export type CostElementsView = {
+  currency: string | null;
+  items: CostElementTotals[];
+  /** The totals row, summed by the backend (exact decimals). */
+  totals: CostAmounts;
+  /** Current lines left out of the totals, by `"<kind>.<flag>"`. */
+  left_out: Record<string, number>;
+  /** The date of the current budget and commitment snapshot. */
+  as_of: { budget: string | null; commitment: string | null };
+};
+
+/** The ERP kind behind each cost column: snapshots (budget, commitment) or lines. */
+export const COLUMN_KIND: Record<CostColumn, string> = {
+  budget: "budget",
+  committed: "commitment",
+  actual: "actual_cost",
+  supplier_invoiced: "supplier_invoice",
+  billed: "customer_invoice",
+  received: "receipt",
+};
+
+type LineAmounts = {
+  id: string;
+  description: string | null;
+  party: string | null;
+  amount_project: string | null;
+  project_currency: string | null;
+  amount_txn: string | null;
+  txn_currency: string | null;
+  flag: string | null;
+};
+
+export type CostLineView = LineAmounts & {
+  kind: string;
+  erp_line_id: string | null;
+  posting_date: string;
+  document_ref: string | null;
+};
+
+export type SnapshotLineView = LineAmounts & {
+  erp_ref: string | null;
+  budget_version: string | null;
+};
+
+export type SnapshotLines = { as_of: string | null; items: SnapshotLineView[] };
+
+export type EvReason =
+  "no_schedule" | "no_links" | "no_budget" | "no_baseline" | "no_counted_elements";
+export const BAC_SOURCES = ["erp_budget", "p6_cost_loading", "mixed"] as const;
+
+/** `GET /projects/{id}/pmo/earned-value` (backend `earned_value.EvResult`). */
+export type EarnedValue = {
+  shown: boolean;
+  reason: EvReason | null;
+  /** The latest update's data date (a naive P6 timestamp). */
+  data_date: string | null;
+  pv: string | null;
+  ev: string | null;
+  ac: string | null;
+  spi: string | null;
+  cpi: string | null;
+  cpi_reason: "no_actuals" | null;
+  elements_counted: number;
+  elements_left_out: number;
+  not_in_baseline: number;
+  bac: string | null;
+  bac_source: (typeof BAC_SOURCES)[number] | null;
+  activities_left_out: number;
+  lines_left_out: Record<string, number>;
+};
+
+export const LINK_KINDS = [
+  "activity_cost_element",
+  "mail_unifier",
+  "unifier_cost_element",
+] as const;
+export type LinkKind = (typeof LINK_KINDS)[number];
+export const LINK_STATUSES = ["proposed", "confirmed", "rejected"] as const;
+export type LinkStatus = (typeof LINK_STATUSES)[number];
+export type LinkEndType = "activity" | "cost_element" | "mail" | "unifier_record";
+
+/** The two ends each kind of link joins, left then right, and the field naming each. */
+export const LINK_ENDS: Record<
+  LinkKind,
+  readonly [{ type: LinkEndType; field: keyof LinkIn }, { type: LinkEndType; field: keyof LinkIn }]
+> = {
+  activity_cost_element: [
+    { type: "activity", field: "activity_code" },
+    { type: "cost_element", field: "cost_element_id" },
+  ],
+  mail_unifier: [
+    { type: "mail", field: "mail_id" },
+    { type: "unifier_record", field: "unifier_record_id" },
+  ],
+  unifier_cost_element: [
+    { type: "unifier_record", field: "unifier_record_id" },
+    { type: "cost_element", field: "cost_element_id" },
+  ],
+};
+
+export type LinkItem = {
+  id: string;
+  kind: LinkKind;
+  status: LinkStatus;
+  basis: "code_match" | "name_match" | "reference_match" | "ai" | "manual";
+  confidence: "low" | "medium" | "high";
+  reason: string | null;
+  left: { type: LinkEndType; id: string; label: string };
+  right: { type: LinkEndType; id: string; label: string };
+};
+
+/** `GET /projects/{id}/pmo/links` (backend `links_api.LinkPage`). */
+export type LinkPage = Page<LinkItem> & {
+  proposing: boolean;
+  ai_unavailable: boolean;
+  ai_warning: "ai_budget_reached" | null;
+  ai_pairs_not_sent: number | null;
+};
+
+/** A manual link: the kind and exactly the two ends it joins. */
+export type LinkIn = {
+  kind: LinkKind;
+  activity_code?: string;
+  cost_element_id?: string;
+  mail_id?: string;
+  unifier_record_id?: string;
+};
+
+export type LinkFilters = { status?: LinkStatus; kind?: LinkKind | "" };
+
 /** A query string of the filters and the page; blank filters are left out. */
 export function listQuery(filters: Record<string, string | undefined>, offset = 0): string {
   const query = new URLSearchParams();
@@ -443,5 +593,41 @@ export const pmoApi = {
     offset = 0,
   ): Promise<Page<ChangeRecordView>> {
     return request(`/projects/${id(projectId)}/pmo/change-records?${listQuery(filters, offset)}`);
+  },
+  listCostElements(projectId: string): Promise<CostElementsView> {
+    return request(`/projects/${id(projectId)}/pmo/cost/elements`);
+  },
+  getEarnedValue(projectId: string): Promise<EarnedValue> {
+    return request(`/projects/${id(projectId)}/pmo/earned-value`);
+  },
+  listElementLines(elementId: string, kind: string, offset = 0): Promise<Page<CostLineView>> {
+    return request(`/pmo/cost-elements/${id(elementId)}/lines?${listQuery({ kind }, offset)}`);
+  },
+  listElementSnapshotLines(elementId: string, kind: string): Promise<SnapshotLines> {
+    return request(
+      `/pmo/cost-elements/${id(elementId)}/snapshot-lines?kind=${encodeURIComponent(kind)}`,
+    );
+  },
+  listActivities(updateId: string, q: string): Promise<Page<ActivityView>> {
+    return request(`/pmo/schedule-updates/${id(updateId)}/activities?${listQuery({ q })}`);
+  },
+  listLinks(projectId: string, filters: LinkFilters, offset = 0): Promise<LinkPage> {
+    return request(`/projects/${id(projectId)}/pmo/links?${listQuery(filters, offset)}`);
+  },
+  confirmLinks(projectId: string, ids: string[]): Promise<{ confirmed: number; ignored: number }> {
+    return request(`/projects/${id(projectId)}/pmo/links/confirm`, json("POST", { ids }));
+  },
+  rejectLinks(
+    projectId: string,
+    ids: string[],
+    reason: string,
+  ): Promise<{ rejected: number; ignored: number }> {
+    return request(`/projects/${id(projectId)}/pmo/links/reject`, json("POST", { ids, reason }));
+  },
+  createLink(projectId: string, body: LinkIn): Promise<LinkItem> {
+    return request(`/projects/${id(projectId)}/pmo/links`, json("POST", body));
+  },
+  proposeLinks(projectId: string): Promise<{ proposing: boolean }> {
+    return request(`/projects/${id(projectId)}/pmo/links/propose`, { method: "POST" });
   },
 };
