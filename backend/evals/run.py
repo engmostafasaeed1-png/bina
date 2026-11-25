@@ -18,6 +18,8 @@ from app.ai.types import (
     Citation,
     ExtractRequest,
     ExtractResult,
+    MatchRequest,
+    MatchResult,
     SourceDocument,
 )
 from app.config import Settings
@@ -119,6 +121,9 @@ class OracleBackend:
 
     async def extract(self, req: ExtractRequest) -> ExtractResult:
         raise NotImplementedError("the Q&A evals never extract")
+
+    async def match(self, req: MatchRequest) -> MatchResult:
+        raise NotImplementedError("the Q&A evals never match")
 
 
 def _build_backend(name: str, cases: list[Case]) -> ModelBackend:

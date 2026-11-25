@@ -7,7 +7,7 @@ A link joins two records of one project that come from different systems:
 - ``mail_unifier``: an Aconex mail and a Unifier record;
 - ``unifier_cost_element``: a Unifier change order or variation and a cost element.
 
-Rules and later the model (Task 10) only ever *propose*. A person confirms or rejects (the
+Rules and the model only ever *propose*. A person confirms or rejects (the
 links API); a rejected link stays, so its pair is never proposed again. Links do not depend on
 the project's contract role: the same records link the same way on every side of a contract.
 
@@ -18,16 +18,23 @@ WBS code (medium), else names whose token Jaccard is at least 0.8 (low). The bes
 among all candidates, before pairs that already exist are left out: a rejected code match does
 not let a weaker match of the same activity take its place.
 
+After the rules, the job asks the model (gateway ``match``) to pair the activities and cost
+elements that still have no ``activity_cost_element`` link in any status. Only codes and names
+(and the activity's WBS name) are sent. Its pairs are stored ``basis="ai"``, ``proposed``. A
+model failure raises ``JobStepError("ai_unavailable")`` after the rule proposals are committed,
+so the job is retried, and the links API shows ``ai_unavailable`` once it has failed.
+
 A finished import asks for one ``pmo_propose_links`` job (``request_proposals``) in the
 transaction that ends it, so an import that rolls back never queues one.
 """
 
+import asyncio
 import logging
 import re
 import unicodedata
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final, get_args
@@ -36,10 +43,13 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.gateway import ModelBackend
+from app.ai.types import MatchedPair, MatchItem, MatchRequest
 from app.db import tenant_session
 from app.pmo.models import Confidence, LinkBasis, LinkKind, PmoLink
+from app.pmo.prompts import LINK_MATCH_INSTRUCTIONS, LINK_MATCH_TASK
 from app.worker import queue
-from app.worker.ai_jobs import run_ai_job
+from app.worker.ai_jobs import JobStepError, run_ai_job
 from app.worker.queue import ClaimedJob, JobKind
 
 if TYPE_CHECKING:  # app.worker.handlers imports this module to register the handler
@@ -53,6 +63,10 @@ NAME_MATCH_MIN: Final = (4, 5)  # token Jaccard of at least 4/5 = 0.8 (kept as a
 MIN_SUBJECT_NUMBER: Final = 3  # a shorter record number would be found in almost any subject
 COST_CATEGORIES: Final = ("change_order", "variation")
 BATCH: Final = 2000
+MATCH_LEFT_CHUNK: Final = 150  # activities per model call
+MATCH_RIGHT_CHUNK: Final = 300  # cost elements per model call
+AI_REASON_MAX: Final = 300  # characters of the model's reason kept on a link
+MODEL_TIMEOUT_SECONDS: float = 14 * 60  # under the 15-minute lease, renewed before each call
 
 _DIGITS = str.maketrans(
     "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹",  # Arabic-Indic, then Extended Arabic-Indic (Persian/Urdu)
@@ -247,7 +261,8 @@ async def _latest_activities(session: AsyncSession, project_id: uuid.UUID) -> li
     """The activities of the update with the latest data date, with their WBS codes."""
     return await _rows(
         session,
-        "select a.code, a.name, w.code as wbs_code, w.path_code as wbs_path_code "
+        "select a.code, a.name, w.code as wbs_code, w.path_code as wbs_path_code, "
+        "w.name as wbs_name "
         "from schedule_activities a "
         "left join schedule_wbs w on w.update_id = a.update_id and w.source_id = a.wbs_source_id "
         "where a.update_id = (select id from schedule_updates where project_id = :p "
@@ -330,6 +345,120 @@ async def propose_by_rules(
     return counts
 
 
+# --- the model ---------------------------------------------------------------------------
+
+
+def activity_text(a: Any) -> str:
+    """What the model sees of an activity: ``code — name — WBS name`` (the parts it has)."""
+    return " — ".join(part for part in (a.code, a.name, a.wbs_name) if part)
+
+
+def element_text(e: Any) -> str:
+    """What the model sees of a cost element: ``code — name``."""
+    return " — ".join(part for part in (e.code, e.name) if part)
+
+
+async def model_candidates(
+    session: AsyncSession, project_id: uuid.UUID
+) -> tuple[list[MatchItem], list[MatchItem]]:
+    """The latest update's activities (keyed by code) and the cost elements (keyed by id) with
+    no ``activity_cost_element`` link in any status. A rejected pair links both its ends, so it
+    is never sent again, and nothing a rule proposed is sent."""
+    linked = await _rows(
+        session,
+        "select activity_code, cost_element_id from pmo_links "
+        "where project_id = :p and kind = 'activity_cost_element'",
+        project_id,
+    )
+    linked_codes = {row.activity_code for row in linked}
+    linked_elements = {row.cost_element_id for row in linked}
+    activities: dict[str, MatchItem] = {}
+    for a in await _latest_activities(session, project_id):
+        if a.code not in linked_codes and a.code not in activities:
+            activities[a.code] = MatchItem(a.code, activity_text(a))
+    elements = [
+        MatchItem(str(e.id), element_text(e))
+        for e in await _rows(
+            session,
+            "select id, code, name from cost_elements where project_id = :p order by code",
+            project_id,
+        )
+        if e.id not in linked_elements
+    ]
+    return list(activities.values()), elements
+
+
+def match_chunks(
+    left: list[MatchItem], right: list[MatchItem]
+) -> Iterator[tuple[list[MatchItem], list[MatchItem]]]:
+    """Every block of up to 150 activities against every block of up to 300 elements."""
+    for i in range(0, len(left), MATCH_LEFT_CHUNK):
+        for j in range(0, len(right), MATCH_RIGHT_CHUNK):
+            yield left[i : i + MATCH_LEFT_CHUNK], right[j : j + MATCH_RIGHT_CHUNK]
+
+
+async def _store_model_pairs(
+    job: ClaimedJob, pairs: list[MatchedPair], left: list[MatchItem], right: list[MatchItem]
+) -> int:
+    """Store one call's pairs as ``proposed`` ``ai`` links; returns how many were added."""
+    sent_left = {item.key for item in left}
+    sent_right = {item.key for item in right}
+    rows = [
+        {
+            "tenant_id": job.tenant_id,
+            "project_id": job.ref_id,
+            "status": "proposed",
+            "kind": "activity_cost_element",
+            "basis": "ai",
+            "confidence": pair.confidence,
+            "activity_code": pair.left_key,
+            "cost_element_id": uuid.UUID(pair.right_key),
+            "reason": pair.reason.strip()[:AI_REASON_MAX] or None,
+        }
+        for pair in pairs
+        if pair.left_key in sent_left and pair.right_key in sent_right
+    ]
+    if not rows:
+        return 0
+    async with tenant_session(job.tenant_id) as session:
+        added = await session.execute(
+            pg_insert(PmoLink).values(rows).on_conflict_do_nothing().returning(PmoLink.id)
+        )
+        return len(added.all())  # a pair linked meanwhile (a rule, a person) is left as it is
+
+
+async def propose_by_model(job: ClaimedJob, backend: ModelBackend) -> int:
+    """Ask the model for activity <-> cost element pairs the rules left; returns links added.
+
+    Reads the candidates in a short transaction, calls the model with no connection held and
+    stores each call's pairs in a transaction of its own, so a retry sends only what is still
+    unlinked. Raises ``JobStepError("ai_unavailable")`` when a call fails or is refused.
+    """
+    async with tenant_session(job.tenant_id) as session:
+        left, right = await model_candidates(session, job.ref_id)
+    added = 0
+    for lefts, rights in match_chunks(left, right):
+        if not await queue.heartbeat(job):  # another worker took the job: it owns the result
+            return added
+        request = MatchRequest(
+            task=LINK_MATCH_TASK, left=lefts, right=rights, instructions=LINK_MATCH_INSTRUCTIONS
+        )
+        try:
+            result = await asyncio.wait_for(backend.match(request), timeout=MODEL_TIMEOUT_SECONDS)
+        except Exception as exc:  # a timeout, a backend bug or a network fault
+            raise JobStepError("ai_unavailable") from exc
+        if result.status != "done":
+            logger.info(
+                "Link match for project %s ended %s (%s)",
+                job.ref_id,
+                result.status,
+                result.error_code,
+            )
+            raise JobStepError("ai_unavailable")
+        added += await _store_model_pairs(job, result.pairs, lefts, rights)
+    return added
+
+
 # --- reading -------------------------------------------------------------------------------
 
 
@@ -364,7 +493,7 @@ async def confirmed_links(
 
 async def proposal_state(session: AsyncSession, project_id: uuid.UUID) -> tuple[bool, bool]:
     """(``proposing``, ``ai_unavailable``): a proposal job is queued or running; the project's
-    latest proposal job failed (Task 10: the model step could not run)."""
+    latest proposal job failed (the model step could not run)."""
     rows = (
         await session.execute(
             text(
@@ -410,7 +539,7 @@ async def request_proposals(
         await queue.enqueue(session, tenant_id, JOB_KIND, project_id)
 
 
-async def _propose(job: ClaimedJob) -> None:
+async def _propose(job: ClaimedJob, backend: ModelBackend) -> None:
     # An import that saw this job queued and so queued none holds the request lock until it
     # commits. The claim does not take that lock, so wait for it here (a short transaction of
     # its own, so finishing imports are not held up by the rule run): the reads below then see
@@ -433,7 +562,10 @@ async def _propose(job: ClaimedJob) -> None:
         )
         counts = await propose_by_rules(session, job.tenant_id, job.ref_id)
     logger.info("Links proposed by rules for project %s: %s", job.ref_id, counts)
-    # Task 10: the model step runs here, after the rule proposals are committed.
+    # The rule proposals are committed, so a failing model step leaves them in place. It runs
+    # outside both locks: imports and other proposal jobs never wait on the model.
+    added = await propose_by_model(job, backend)
+    logger.info("Links proposed by the model for project %s: %d", job.ref_id, added)
 
 
 async def _nothing_to_mark(job: ClaimedJob, code: str) -> None:
@@ -442,7 +574,7 @@ async def _nothing_to_mark(job: ClaimedJob, code: str) -> None:
 
 async def propose_links_job(job: ClaimedJob, ctx: "WorkerContext") -> None:
     """Worker handler for ``pmo_propose_links`` jobs (``job.ref_id`` is the project id)."""
-    await run_ai_job(job, lambda: _propose(job), _nothing_to_mark)
+    await run_ai_job(job, lambda: _propose(job, ctx.backend), _nothing_to_mark)
 
 
 async def skip_proposals(job: ClaimedJob, reason: str) -> None:
