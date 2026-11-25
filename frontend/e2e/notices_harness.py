@@ -1,4 +1,5 @@
-"""Backend side of the notices e2e test (frontend/e2e/notices.spec.ts). Test harness only.
+"""Backend side of the notices and PMO e2e tests (frontend/e2e/notices.spec.ts, pmo.spec.ts).
+Test harness only.
 
     uv run python ../frontend/e2e/notices_harness.py pdfs     # from backend/
     uv run python ../frontend/e2e/notices_harness.py worker   # from backend/
@@ -15,6 +16,8 @@ the fake backend scripted for that synthetic set, as the notices eval's oracle i
   the first document sent, with their triggers, and 20.2.1 leading to 20.2.4;
 - reading a letter whose title starts with the scripted letter's reference returns its one
   triggering event (20.2.1, 1 September 2026); any other letter holds no event;
+- the PMO link match (``pmo_link_match``) returns the synthetic set's one AI pair, activity
+  A010 with cost element EL-EARTH (``pmo_fixtures.AI_PAIR``), whenever both are sent;
 - everything else (drafting, Q&A) is the plain fake backend.
 
 Nothing here changes the product: the worker, its handlers and the record mapping are the
@@ -31,14 +34,20 @@ from typing import TYPE_CHECKING
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
 sys.path.insert(0, str(BACKEND))
 
+from pmo_fixtures import AI_PAIR  # noqa: E402
+
 from app.ai.fake_backend import FakeBackend  # noqa: E402
 from app.ai.types import (  # noqa: E402
     Citation,
     ExtractedRecord,
     ExtractRequest,
     ExtractResult,
+    MatchedPair,
+    MatchRequest,
+    MatchResult,
 )
 from app.notices import letters, register  # noqa: E402
+from app.pmo.prompts import LINK_MATCH_TASK  # noqa: E402
 
 if TYPE_CHECKING:
     from evals.notices.run import ContractCase, LetterCase
@@ -118,6 +127,24 @@ class ScriptedBackend(FakeBackend):
             self.extract_requests.append(req)
             return self._letter(req)
         return await super().extract(req)
+
+    async def match(self, req: MatchRequest) -> MatchResult:
+        if req.task != LINK_MATCH_TASK:
+            return await super().match(req)
+        self.match_requests.append(req)
+        activity, element = AI_PAIR
+        left = next((i for i in req.left if i.key == activity), None)
+        # the model sees a cost element as "code — name" (app.pmo.links.element_text)
+        right = next(
+            (i for i in req.right if i.text == element or i.text.startswith(f"{element} — ")),
+            None,
+        )
+        pairs = (
+            [MatchedPair(left.key, right.key, "medium", "Both are excavation of the earthworks.")]
+            if left is not None and right is not None
+            else []
+        )
+        return MatchResult("done", pairs, "fake-e2e", 0, 0)
 
 
 def build_pdfs() -> None:

@@ -28,7 +28,11 @@ export type LicenceOptions = {
   graceDays?: number;
   /** ISO timestamp with a timezone; default now, so a later call is always newer. */
   issuedAt?: string;
+  /** The tool's `--modules` (default both modules the e2e specs use: notices and PMO). */
+  modules?: string;
 };
+
+const DEFAULT_MODULES = "notices_claims,pmo";
 
 function dayOffset(days: number): string {
   const d = new Date();
@@ -90,8 +94,9 @@ function runTool(args: string[], outPath: string): void {
 }
 
 /**
- * Issues a pooled `notices_claims` licence signed with the committed dev key, writes it under
- * e2e/.auth/ and returns its path. Defaults: tenant A, 5 seats, running now for a year.
+ * Issues a pooled licence signed with the committed dev key, writes it under e2e/.auth/ and
+ * returns its path. Defaults: tenant A, `notices_claims` and `pmo`, 5 seats, running now for a
+ * year.
  */
 export function issueDevLicence(opts: LicenceOptions = {}): string {
   mkdirSync(AUTH_DIR, { recursive: true });
@@ -111,7 +116,7 @@ export function issueDevLicence(opts: LicenceOptions = {}): string {
     "--mode",
     "pooled",
     "--modules",
-    "notices_claims",
+    opts.modules ?? DEFAULT_MODULES,
     "--seats",
     String(opts.seats ?? 5),
     "--starts",
