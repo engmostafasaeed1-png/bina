@@ -1,4 +1,4 @@
-"""The cost API: a project's cost elements with totals, and an element's lines.
+"""The cost API: a project's cost elements with totals, an element's lines, and earned value.
 
 No licence guard here: ``app.pmo.api.router`` includes this router and holds the one
 ``module_guard("pmo")``. Amounts are decimal strings.
@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import CurrentUser
 from app.db import tenant_session
 from app.pmo import cost
+from app.pmo.earned_value import EvResult, earned_value
 from app.pmo.models import CostElement, CostLineKind, PmoProject, SnapshotKind
 from app.pmo.reasons import PmoError
 from app.pmo.settings import ensure_project
@@ -98,6 +99,16 @@ async def list_cost_elements(
             left_out=await cost.left_out_counts(session, project_id),
             as_of=await cost.snapshot_dates(session, project_id, erp_system),
         )
+
+
+@cost_router.get("/projects/{project_id}/pmo/earned-value")
+async def get_earned_value(
+    project_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
+) -> EvResult:
+    """PV, EV, AC, SPI and CPI on the latest update's data date, or why they are not shown."""
+    async with tenant_session(user.tenant_id) as session:
+        await ensure_project(session, project_id)
+        return await earned_value(session, project_id)
 
 
 @cost_router.get("/pmo/cost-elements/{cost_element_id}/lines")

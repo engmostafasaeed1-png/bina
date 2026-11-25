@@ -760,18 +760,19 @@ _CURRENT_SNAPSHOTS: Final = (
 # of the totals, if it is: no project amount, or a project currency other than the project's
 # currency now. The currency is compared when the totals are asked for, not when the line
 # came in, so correcting the project currency puts the right lines back (``flag`` keeps what
-# the import reported).
+# the import reported). Snapshot lines have no posting date.
 _CURRENT_LINES: Final = (
     f"with snap as ({_CURRENT_SNAPSHOTS}),"
     " cur as (select currency from pmo_projects where project_id = :p),"
     " lines as ("
-    " select l.cost_element_id, snap.kind, l.amount_project, l.project_currency"
+    " select l.cost_element_id, snap.kind, l.amount_project, l.project_currency,"
+    " null::date as posting_date"
     " from cost_snapshot_lines l join snap on snap.id = l.snapshot_id"
     " union all"
-    " select cost_element_id, kind, amount_project, project_currency from cost_lines"
-    " where project_id = :p and superseded_at is null),"
+    " select cost_element_id, kind, amount_project, project_currency, posting_date"
+    " from cost_lines where project_id = :p and superseded_at is null),"
     " judged as ("
-    " select lines.cost_element_id, lines.kind, lines.amount_project, case"
+    " select lines.cost_element_id, lines.kind, lines.amount_project, lines.posting_date, case"
     " when lines.amount_project is null then 'no_project_amount'"
     " when coalesce(lines.project_currency, cur.currency) is distinct from cur.currency"
     " then 'currency_mismatch' end as left_out"
@@ -810,6 +811,44 @@ async def left_out_counts(session: AsyncSession, project_id: uuid.UUID) -> dict[
         {"p": project_id},
     )
     return {row.key: int(row.n) for row in found}
+
+
+@dataclass
+class ElementAmounts:
+    """What earned value reads of one element: ``budget`` is None when no line of the current
+    budget snapshot counts (none, or all left out); ``actual`` is up to the given date."""
+
+    budget: Decimal | None
+    actual: Decimal
+
+
+async def element_amounts(
+    session: AsyncSession, project_id: uuid.UUID, element_ids: list[uuid.UUID], actuals_to: date
+) -> tuple[dict[uuid.UUID, ElementAmounts], dict[str, int]]:
+    """The current budget and the current actual cost posted up to ``actuals_to`` of each
+    element (counted lines only, as in ``element_totals``), and the lines of these two kinds
+    left out, by ``"<kind>.<reason>"`` (as in ``left_out_counts``)."""
+    found = await session.execute(
+        text(
+            _CURRENT_LINES + "select cost_element_id, kind, left_out, count(*) as n,"
+            " sum(amount_project) as amount from judged"
+            " where cost_element_id = any(:ids) and (kind = 'budget'"
+            " or (kind = 'actual_cost' and posting_date <= :d))"
+            " group by cost_element_id, kind, left_out"
+        ),
+        {"p": project_id, "ids": element_ids, "d": actuals_to},
+    )
+    amounts = {e: ElementAmounts(budget=None, actual=Decimal(0)) for e in element_ids}
+    left_out: dict[str, int] = {}
+    for row in found:
+        if row.left_out is not None:
+            key = f"{row.kind}.{row.left_out}"
+            left_out[key] = left_out.get(key, 0) + int(row.n)
+        elif row.kind == "budget":
+            amounts[row.cost_element_id].budget = row.amount
+        else:
+            amounts[row.cost_element_id].actual = row.amount
+    return amounts, dict(sorted(left_out.items()))
 
 
 async def snapshot_dates(

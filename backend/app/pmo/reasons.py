@@ -2,7 +2,8 @@
 
 No other module adds a code without adding it here. A report's skip reasons are ``ReasonCode``,
 an import's ``error_code`` is an ``ImportErrorCode`` (or a licence code written by the worker),
-``warnings`` are ``WarningCode``, and a refused request answers ``{"detail", "code"}`` with a
+``warnings`` are ``WarningCode``, earned value says why it is not shown with ``EvReason`` or
+``CpiReason``, and a refused request answers ``{"detail", "code"}`` with a
 ``RequestErrorCode`` or an ``ImportErrorCode``. The screens show these in words in English and
 Arabic; ``MESSAGES`` is the English text the API sends in ``detail``.
 """
@@ -58,6 +59,10 @@ WarningCode = Literal[
     "empty_snapshot",
     "period_ignored",
 ]
+
+# Why earned value is not shown (``EvReason``), or why its CPI is not (``CpiReason``).
+EvReason = Literal["no_schedule", "no_links", "no_budget", "no_baseline"]
+CpiReason = Literal["no_actuals"]
 
 # Codes of requests the API refuses before any import exists.
 RequestErrorCode = Literal[
@@ -130,6 +135,12 @@ MESSAGES: Final[dict[str, str]] = {
     ),
     "empty_snapshot": "No row of the file was imported, so the earlier snapshot stays current.",
     "period_ignored": "The lines have ids, so the period you entered was ignored.",
+    # earned value not shown, or its CPI not shown
+    "no_schedule": "No P6 update imported yet.",
+    "no_links": "No P6 activities are linked to cost elements yet.",
+    "no_baseline": "Flag a baseline update to compute planned value.",
+    "no_budget": "Linked cost elements have no budget or cost-loaded figure.",
+    "no_actuals": "No actual cost up to the data date.",
     # requests refused before an import exists
     "invalid_currency": "The currency must be three capital letters, such as SAR.",
     "invalid_erp_system": "The ERP system must be oracle_fusion, sap_s4hana or sap_b1.",

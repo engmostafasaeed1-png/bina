@@ -12,6 +12,8 @@ def test_every_code_has_an_english_sentence() -> None:
         | set(get_args(reasons.ImportErrorCode))
         | set(get_args(reasons.WarningCode))
         | set(get_args(reasons.RequestErrorCode))
+        | set(get_args(reasons.EvReason))
+        | set(get_args(reasons.CpiReason))
     )
     assert codes <= set(reasons.MESSAGES)
     assert set(reasons.MESSAGES) <= codes  # no message without a code
