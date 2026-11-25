@@ -7,7 +7,10 @@ imports each file through the product's own import path (the stored file, the ``
 the reader and the loader), then asks for link proposals: ``propose_by_rules`` with ``fake``, the
 whole proposal job (rules, then the model's ``match``) with ``claude``. It needs the database and
 object storage the tests use (``bina_app`` and owner URLs, S3), and works in a tenant of its own
-that it deletes afterwards. Run it against a development or test database, never a customer's.
+that it deletes afterwards. It refuses to run unless BINA_EVAL_DB_OK=1 is set, the edition is
+saas and the database host is local (or the Compose service ``db``); it prints its tenant id
+and, at the start, removes the tenants an earlier killed run left behind. Never point it at a
+customer's database.
 
 It prints each import's counts against the truth table, and the precision and recall of the
 links per kind and basis. Exit 1 only when an import's counts (or the number of schedule updates)
@@ -46,6 +49,7 @@ import yaml
 from pydantic import SecretStr
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.ai.fake_backend import FakeBackend
@@ -74,6 +78,8 @@ FAKE_BANNER = "Plumbing check with the rules only — not a measure of model acc
 UNVERIFIED = "unverified — skipped"
 EVAL_USER = "pmo-eval"
 EVAL_BUCKET = "bina-eval-documents"
+OPT_IN_ENV = "BINA_EVAL_DB_OK"
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "db")  # "db": the Compose service
 SEED = 1
 MAX_MAPPING_ROUNDS = 3  # a file is read, mapped, read again: more means something is wrong
 SOURCE_KINDS = ("p6_xer", "p6_xml", "aconex", "unifier", "erp")
@@ -385,7 +391,8 @@ class Harness:
                         "update jobs set status = 'running', attempts = attempts + 1, "
                         "lease_until = now() + interval '15 minutes', updated_at = now() "
                         "where id = (select id from jobs where tenant_id = :t and kind = :k "
-                        "and status = 'queued' order by created_at, id limit 1 for update "
+                        "and status = 'queued' and run_after <= now() "
+                        "order by created_at, id limit 1 for update "
                         "skip locked) returning id, tenant_id, kind, ref_id, attempts"
                     ),
                     {"t": self.tenant, "k": kind},
@@ -511,13 +518,52 @@ class Harness:
 
     async def cleanup(self) -> None:
         """Remove the tenant's rows and objects (the owner role can delete audit rows)."""
-        async with self.owner.begin() as conn:
-            params = {"t": self.tenant}
-            await conn.execute(text("delete from projects where tenant_id = :t"), params)
-            for table in ("documents", "audit_events", "pmo_mappings", "jobs"):
-                await conn.execute(text(f"delete from {table} where tenant_id = :t"), params)
-        for key in await self.store.keys(f"{self.tenant}/"):
-            await self.store.delete(key)
+        await purge_tenant(self.owner, self.store, self.tenant)
+
+
+async def purge_tenant(owner: AsyncEngine, store: ObjectStore, tenant: uuid.UUID) -> None:
+    """Delete everything of one eval tenant: projects (and what cascades from them), documents,
+    audit rows, mappings, jobs and stored objects."""
+    async with owner.begin() as conn:
+        params = {"t": tenant}
+        await conn.execute(text("delete from projects where tenant_id = :t"), params)
+        for table in ("documents", "audit_events", "pmo_mappings", "jobs"):
+            await conn.execute(text(f"delete from {table} where tenant_id = :t"), params)
+    for key in await store.keys(f"{tenant}/"):
+        await store.delete(key)
+
+
+async def sweep_leftovers(owner: AsyncEngine, store: ObjectStore) -> list[uuid.UUID]:
+    """Remove the tenants an earlier run left behind (it was killed before its cleanup): those
+    with a project created by the eval user."""
+    async with owner.connect() as conn:
+        found = (
+            await conn.execute(
+                text("select distinct tenant_id from projects where created_by = :u"),
+                {"u": EVAL_USER},
+            )
+        ).scalars()
+        leftovers = list(found)
+    for tenant in leftovers:
+        await purge_tenant(owner, store, tenant)
+    return leftovers
+
+
+def check_target() -> None:
+    """Refuse to run against anything but a development or test database: an explicit opt-in
+    (``BINA_EVAL_DB_OK=1``), a saas edition, and a database on this machine or the compose
+    network. The eval writes into that database and its object store."""
+    if os.environ.get(OPT_IN_ENV) != "1":
+        raise CaseError(
+            f"refusing to run: this evaluation writes projects, jobs and objects into the "
+            f"configured database. Set {OPT_IN_ENV}=1 to confirm it is a development or test one."
+        )
+    settings = get_settings()
+    if settings.edition == "on_premise":
+        raise CaseError("refusing to run with BINA_EDITION=on_premise (a customer's installation)")
+    host = make_url(settings.database_owner_url).host or ""
+    if host not in LOCAL_HOSTS:
+        raise CaseError(f"refusing to run: the database host {host!r} is not local")
 
 
 # --- The run -------------------------------------------------------------------------------
@@ -546,6 +592,7 @@ async def run_eval(
 ) -> EvalResult:
     """Run ``selected`` in a tenant of its own and return what came of it. ``backend`` replaces
     the model of ``claude`` (a test scripts it)."""
+    check_target()
     store = ObjectStore.from_settings(bucket=EVAL_BUCKET)
     owner = create_async_engine(get_settings().database_owner_url)
     ctx = WorkerContext(
@@ -558,6 +605,9 @@ async def run_eval(
     result = EvalResult()
     try:
         await store.ensure_bucket()
+        for tenant in await sweep_leftovers(owner, store):
+            print(f"removed the leftovers of an earlier run (tenant {tenant})")
+        print(f"eval tenant {harness.tenant}")
         for case in selected.cases:
             await harness.add_project(case)
         for step in selected.imports:

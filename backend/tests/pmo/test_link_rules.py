@@ -507,3 +507,41 @@ async def test_rolled_back_import_queues_no_proposal_job(
             raise RuntimeError("the load failed after the import ended")
 
     assert await proposal_jobs(owner_engine, project) == []
+
+
+async def test_proposals_are_the_same_when_activities_are_read_in_small_batches(
+    pmo_tenants: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.pmo import links as link_rules
+
+    monkeypatch.setattr(link_rules, "ACTIVITY_BATCH", 2)
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await seed_update(
+        tenant,
+        project,
+        datetime(2026, 2, 1),
+        [
+            ("A1", "Pour concrete - Level 3 slab", "W1"),
+            ("A2", "Columns", "W1"),
+            ("A3", "Install curtain wall north", None),
+            ("A4", "Facade", None),
+            ("A5", "Level 3 slab: concrete pour", None),
+            ("A6", "Paint", None),
+            ("A7", "Handover", None),
+        ],
+        wbs=[("W1", "C1", "Structure", "TWR.C1")],
+    )
+    by_code = await seed_element(tenant, project, "a2", "Other")
+    by_path = await seed_element(tenant, project, "TWR-C1", "Structure package")
+    by_name = await seed_element(tenant, project, "E-1", "Level 3 slab: concrete pour")
+
+    counts = await propose(tenant, project)
+
+    assert counts["activity_cost_element"] == 3
+    found = {(r.activity_code, r.cost_element_id, r.basis) for r in await links(tenant, project)}
+    assert found == {  # A1 has a WBS tier, so its equal name is not proposed
+        ("A2", by_code, "code_match"),
+        ("A1", by_path, "code_match"),
+        ("A5", by_name, "name_match"),
+    }

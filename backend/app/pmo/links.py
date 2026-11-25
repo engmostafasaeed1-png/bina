@@ -35,7 +35,7 @@ import re
 import unicodedata
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final, get_args
@@ -146,43 +146,43 @@ def _by_code(elements: Iterable[Any]) -> dict[str, list[uuid.UUID]]:
     return found
 
 
-def _prefix(words: frozenset[str], rank: Mapping[str, tuple[int, str]]) -> list[str]:
-    """The rarest words of a name: two names with Jaccard >= 0.8 share at least one of them
-    (prefix filtering, ``|x| - ceil(0.8 |x|) + 1`` words under one global order)."""
-    ordered = sorted(words, key=rank.__getitem__)
-    num, den = NAME_MATCH_MIN
-    return ordered[: len(ordered) - (num * len(ordered) + den - 1) // den + 1]
+class _NameIndex:
+    """The cost elements' names, indexed for the 0.8 token Jaccard test (prefix filtering: two
+    names whose Jaccard is at least 0.8 share one of their rarest words, ``|x| - ceil(0.8 |x|) +
+    1`` of them, under one global order). Built from the elements only, so it stays small
+    however many activities are streamed against it."""
 
+    def __init__(self, elements: list[tuple[uuid.UUID, frozenset[str]]]) -> None:
+        self._elements = elements
+        self._frequency = Counter(w for _, words in elements for w in words)
+        self._index: dict[str, list[int]] = defaultdict(list)
+        for i, (_, words) in enumerate(elements):
+            for w in self._prefix(words):
+                self._index[w].append(i)
 
-def _name_matches(
-    activities: list[tuple[str, frozenset[str]]], elements: list[tuple[uuid.UUID, frozenset[str]]]
-) -> dict[str, list[uuid.UUID]]:
-    """Elements whose name has a token Jaccard of at least 0.8 with each activity's name."""
-    frequency = Counter(w for _, words in (*activities, *elements) for w in words)
-    rank = {w: (n, w) for w, n in frequency.items()}
-    index: dict[str, list[int]] = defaultdict(list)
-    for i, (_, words) in enumerate(elements):
-        for w in _prefix(words, rank):
-            index[w].append(i)
-    num, den = NAME_MATCH_MIN
-    found: dict[str, list[uuid.UUID]] = {}
-    for code, words in activities:
-        seen = {i for w in _prefix(words, rank) for i in index.get(w, ())}
+    def _prefix(self, words: frozenset[str]) -> list[str]:
+        ordered = sorted(words, key=lambda w: (self._frequency.get(w, 0), w))
+        num, den = NAME_MATCH_MIN
+        return ordered[: len(ordered) - (num * len(ordered) + den - 1) // den + 1]
+
+    def matches(self, words: frozenset[str]) -> list[uuid.UUID]:
+        """The elements whose name has a token Jaccard of at least 0.8 with ``words``."""
+        seen = {i for w in self._prefix(words) for i in self._index.get(w, ())}
+        num, den = NAME_MATCH_MIN
         hits = []
         for i in sorted(seen):
-            other = elements[i][1]
+            other = self._elements[i][1]
             shared = len(words & other)
             if shared * den >= num * (len(words) + len(other) - shared):
-                hits.append(elements[i][0])
-        if hits:
-            found[code] = hits
-    return found
+                hits.append(self._elements[i][0])
+        return hits
 
 
-def _activity_proposals(activities: list[Any], elements: list[Any]) -> list[Proposal]:
-    by_code = _by_code(elements)
+def _activity_proposals(
+    activities: Iterable[Any], by_code: Mapping[str, list[uuid.UUID]], names: _NameIndex
+) -> list[Proposal]:
+    """The proposals of one batch of activities: each gets only its best tier."""
     proposals: list[Proposal] = []
-    unmatched: list[tuple[str, frozenset[str]]] = []
     for a in activities:
         key = norm(a.code)
         if key and (hits := by_code.get(key)):
@@ -209,10 +209,10 @@ def _activity_proposals(activities: list[Any], elements: list[Any]) -> list[Prop
             ]
             continue
         if words := tokens(a.name):
-            unmatched.append((a.code, words))
-    named = [(e.id, words) for e in elements if (words := tokens(e.name))]
-    for code, hits in _name_matches(unmatched, named).items():
-        proposals += [Proposal("activity_cost_element", "name_match", "low", code, e) for e in hits]
+            proposals += [
+                Proposal("activity_cost_element", "name_match", "low", a.code, e)
+                for e in names.matches(words)
+            ]
     return proposals
 
 
@@ -261,69 +261,57 @@ async def _rows(session: AsyncSession, sql: str, project_id: uuid.UUID) -> list[
     return list((await session.execute(text(sql), {"p": project_id})).all())
 
 
-async def _latest_activities(session: AsyncSession, project_id: uuid.UUID) -> list[Any]:
-    """The activities of the update with the latest data date, with their WBS codes."""
-    return await _rows(
-        session,
-        "select a.code, a.name, w.code as wbs_code, w.path_code as wbs_path_code, "
-        "w.name as wbs_name "
-        "from schedule_activities a "
-        "left join schedule_wbs w on w.update_id = a.update_id and w.source_id = a.wbs_source_id "
-        "where a.update_id = (select id from schedule_updates where project_id = :p "
-        "order by data_date desc limit 1) order by a.code",
-        project_id,
-    )
+ACTIVITY_BATCH: Final = 5000  # activities read at a time
 
 
-async def _existing(session: AsyncSession, project_id: uuid.UUID) -> dict[str, set[Any]]:
-    found: dict[str, set[Any]] = {k: set() for k in KINDS}
-    for row in await _rows(
-        session,
-        "select kind, activity_code, cost_element_id, mail_id, unifier_record_id "
-        "from pmo_links where project_id = :p",
-        project_id,
-    ):
-        found[row.kind].add(pair_of(row.kind, row))
-    return found
-
-
-async def propose_by_rules(
-    session: AsyncSession, tenant_id: uuid.UUID, project_id: uuid.UUID
-) -> dict[str, int]:
-    """Propose the rule links of the project in the caller's transaction; counts by kind.
-
-    Reads the latest update's activities and the current cost elements, mails and records. A
-    pair that already exists in any status is never proposed again.
-    """
-    elements = await _rows(
-        session,
-        "select id, code, name from cost_elements where project_id = :p order by code",
-        project_id,
-    )
-    mails = await _rows(
-        session,
-        "select id, mail_number, subject from mail_items where project_id = :p "
-        "order by mail_number",
-        project_id,
-    )
-    records = await _rows(
-        session,
-        'select id, category, record_number, cost_code, "references", aconex_mail_ref '
-        "from unifier_records where project_id = :p order by bp_type, record_number",
-        project_id,
-    )
-    activities = await _latest_activities(session, project_id)
-    existing = await _existing(session, project_id)
-    proposals = [
-        p
-        for p in (
-            *_activity_proposals(activities, elements),
-            *_mail_proposals(mails, records),
-            *_record_proposals(records, elements),
+async def _activity_batches(
+    session: AsyncSession, project_id: uuid.UUID
+) -> AsyncIterator[list[Any]]:
+    """The activities of the update with the latest data date, with their WBS codes, by code in
+    batches of ``ACTIVITY_BATCH`` (keyed on the code, unique within an update): a large schedule
+    is never held whole."""
+    update_id = (
+        await session.execute(
+            text(
+                "select id from schedule_updates where project_id = :p "
+                "order by data_date desc limit 1"
+            ),
+            {"p": project_id},
         )
-        if p.pair not in existing[p.kind]
-    ]
-    counts: dict[str, int] = dict.fromkeys(KINDS, 0)
+    ).scalar_one_or_none()
+    if update_id is None:
+        return
+    after = ""
+    while True:
+        batch = list(
+            (
+                await session.execute(
+                    text(
+                        "select a.code, a.name, w.code as wbs_code, w.path_code as wbs_path_code, "
+                        "w.name as wbs_name from schedule_activities a "
+                        "left join schedule_wbs w on w.update_id = a.update_id "
+                        "and w.source_id = a.wbs_source_id "
+                        "where a.update_id = :u and a.code > :after order by a.code limit :n"
+                    ),
+                    {"u": update_id, "after": after, "n": ACTIVITY_BATCH},
+                )
+            ).all()
+        )
+        if not batch:
+            return
+        yield batch
+        after = batch[-1].code
+
+
+async def _store_proposals(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    project_id: uuid.UUID,
+    proposals: list[Proposal],
+    counts: dict[str, int],
+) -> None:
+    """Insert ``proposals`` in batches. A pair that exists in any status (the unique index of
+    its kind) is left as it is, so a rejected pair is never proposed again."""
     for start in range(0, len(proposals), BATCH):
         batch = [
             {
@@ -346,6 +334,50 @@ async def propose_by_rules(
         )
         for kind in added.scalars():  # a pair a person linked meanwhile is left as it is
             counts[kind] += 1
+
+
+async def propose_by_rules(
+    session: AsyncSession, tenant_id: uuid.UUID, project_id: uuid.UUID
+) -> dict[str, int]:
+    """Propose the rule links of the project in the caller's transaction; counts by kind.
+
+    Reads the latest update's activities (streamed in batches against small indexes of the cost
+    elements; none are read when the project has no cost element), and the current cost
+    elements, mails and records. A pair that already exists in any status is never proposed
+    again.
+    """
+    elements = await _rows(
+        session,
+        "select id, code, name from cost_elements where project_id = :p order by code",
+        project_id,
+    )
+    mails = await _rows(
+        session,
+        "select id, mail_number, subject from mail_items where project_id = :p "
+        "order by mail_number",
+        project_id,
+    )
+    records = await _rows(
+        session,
+        'select id, category, record_number, cost_code, "references", aconex_mail_ref '
+        "from unifier_records where project_id = :p order by bp_type, record_number",
+        project_id,
+    )
+    counts: dict[str, int] = dict.fromkeys(KINDS, 0)
+    await _store_proposals(
+        session,
+        tenant_id,
+        project_id,
+        [*_mail_proposals(mails, records), *_record_proposals(records, elements)],
+        counts,
+    )
+    if elements:
+        by_code = _by_code(elements)
+        names = _NameIndex([(e.id, words) for e in elements if (words := tokens(e.name))])
+        async for batch in _activity_batches(session, project_id):
+            await _store_proposals(
+                session, tenant_id, project_id, _activity_proposals(batch, by_code, names), counts
+            )
     return counts
 
 
@@ -376,10 +408,6 @@ async def model_candidates(
     )
     linked_codes = {row.activity_code for row in linked}
     linked_elements = {row.cost_element_id for row in linked}
-    activities: dict[str, MatchItem] = {}
-    for a in await _latest_activities(session, project_id):
-        if a.code not in linked_codes and a.code not in activities:
-            activities[a.code] = MatchItem(a.code, activity_text(a))
     elements = [
         MatchItem(str(e.id), element_text(e))
         for e in await _rows(
@@ -389,6 +417,12 @@ async def model_candidates(
         )
         if e.id not in linked_elements
     ]
+    activities: dict[str, MatchItem] = {}
+    if elements:  # nothing to pair with: the activities are not read
+        async for batch in _activity_batches(session, project_id):
+            for a in batch:
+                if a.code not in linked_codes:
+                    activities[a.code] = MatchItem(a.code, activity_text(a))
     return list(activities.values()), elements
 
 

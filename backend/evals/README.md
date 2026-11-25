@@ -56,7 +56,8 @@ Real answer keys verified so far: none.
 `evals/pmo/` checks the PMO data foundation on synthetic data (see its README): every import
 against the counts it must report, and the precision and recall of the proposed links per kind
 and basis. It covers a contractor project and a developer (employer) project. CI runs
-`python -m evals.pmo.run --backend fake` in the `backend` job, where the database and object
+`python -m evals.pmo.run --backend fake` (with `BINA_EVAL_DB_OK=1`, which the eval requires
+before it writes into a database) in the `backend` job, where the database and object
 storage are up (the `evals-plumbing` job has neither); it exits 1 only when an import count
 differs from the truth table. Link scores are reported, not gated.
 
@@ -78,11 +79,14 @@ neither is part of CI. Both finish far inside the 15-minute job lease.
 
 | Check | Size | Result | Time | Memory (resident, growth) |
 |-------|------|--------|------|---------------------------|
-| `test_100mb_xer_imports_within_lease_and_flat_memory` | 100 MB XER, 332,049 activities, one project | `done`, 3 heartbeats | upload 1 s, import 46 s (limit 10 min) | import job +68 MB (limit 300 MB); the upload to storage +114 MB (S3 part buffers) |
-| the same file's link proposal job (reported, not limited) | 332,049 activities | `done` | 10 s | +513 MB: the rules read every activity of the latest update into memory |
-| `test_a_million_keyed_lines_load_and_reload_within_the_lease` (ERP, `generic_lines`, one million lines) | 1,000,000 lines per file, 50 MB CSV | first load `done`, reload 999,999 unchanged and 1 updated, the identical file again refused 409 `already_imported` | first load 88 s, reload 68 s (lease 15 min) | not measured |
+| `test_100mb_xer_imports_within_lease_and_flat_memory` | 100 MB XER, 332,049 activities, one project (no cost elements) | `done`, 3 heartbeats | upload 1 s; the whole worker drain (import and the link proposal job it queues) 45 s (limit 10 min) | whole drain +104 MB (limit 300 MB, asserted); the upload to storage +118 MB (S3 part buffers) |
+| `test_a_million_keyed_lines_load_and_reload_within_the_lease` (ERP, `generic_lines`, one million lines) | 1,000,000 lines per file, 50 MB CSV | first load `done`, reload 999,999 unchanged and 1 updated, the identical file again refused 409 `already_imported` | first load 84 s, reload 71 s (lease 15 min) | not measured |
+
+Before the fix round the link proposal job alone peaked at +513 MB on the same file, because the
+rules read every activity into memory. They now read none when the project has no cost element,
+and otherwise stream activities in batches of 5,000 against small indexes of the elements.
 
 The million-line ERP check is the existing `tests/pmo/test_cost_big.py`; it was extended with the
 refusal of the identical file rather than duplicated in `test_big_files.py`. Whole run: 3 min
-49 s for both tests. A real customer export has fewer, wider rows than these synthetic ones, so
+38 s for both tests. A real customer export has fewer, wider rows than these synthetic ones, so
 read the numbers as an upper bound on the lease risk, not as a promise for every file.

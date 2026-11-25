@@ -55,6 +55,8 @@ jobs:
       # database and object storage that only this job has (the evals-plumbing job has neither).
       # It exits 1 only when an import count differs from the truth table.
       - name: PMO evaluation (rules only, no model)
+        env:
+          BINA_EVAL_DB_OK: "1"  # the database above is a throwaway one
         run: uv run python -m evals.pmo.run --backend fake
       - name: Compose logs on failure
         if: failure()

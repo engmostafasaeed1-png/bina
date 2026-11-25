@@ -1,7 +1,6 @@
 """A 100 MB P6 file through upload and the worker (slow: run with -m slow).
 
-The import job runs on its own, so its memory is the importer's; the link proposal job it queues
-is run afterwards and only reported.
+The 300 MB budget covers the whole worker drain: the import and the link proposal job it queues.
 
 The million-line ERP file is ``tests/pmo/test_cost_big.py``. Both finish well inside the 15-minute
 job lease; ``backend/evals/README.md`` records the timings.
@@ -18,7 +17,7 @@ import httpx
 import pytest
 
 from app.worker import queue
-from app.worker.handlers import HANDLERS, WorkerContext
+from app.worker.handlers import WorkerContext
 from evals.pmo.synth import write_xer_of_size
 from tests.pmo.conftest import bearer, drain_jobs, seed_project
 from tests.pmo.test_cost_big import LEASE_SECONDS
@@ -99,31 +98,22 @@ async def test_100mb_xer_imports_within_lease_and_flat_memory(
     uploaded = time.monotonic()
     gc.collect()
     before_import = rss_bytes()
-    job = await queue.claim(["pmo_import"])
-    assert job is not None
-    with PeakRss() as import_memory:
-        await HANDLERS["pmo_import"](job, worker_ctx)
-    await queue.complete(job)
+    with PeakRss() as drain_memory:
+        await drain_jobs(worker_ctx)  # the import and the link proposal job it queues
     finished = time.monotonic()
-    # the link proposal job the import queued: reported, not limited (it reads every activity)
-    gc.collect()
-    before_proposals = rss_bytes()
-    with PeakRss() as proposal_memory:
-        await drain_jobs(worker_ctx)
-    proposals = time.monotonic()
 
     shown = await client.get(
         f"/pmo/imports/{response.json()['import_id']}", headers=bearer(tenant, "viewer")
     )
     body = shown.json()
-    growth = import_memory.peak - before_import
+    growth = drain_memory.peak - before_import
     print(
         f"\n100 MB XER ({path.stat().st_size / 1024**2:.0f} MB, "
         f"{body['report']['counts']['imported']} activities): upload {uploaded - started:.0f}s, "
-        f"import {finished - uploaded:.0f}s, heartbeats {len(beats)}, "
+        f"heartbeats {len(beats)}, "
         f"peak RSS growth: upload {(upload_memory.peak - before_upload) / 1024**2:.0f} MB, "
-        f"import {growth / 1024**2:.0f} MB; link proposals {proposals - finished:.0f}s, "
-        f"{(proposal_memory.peak - before_proposals) / 1024**2:.0f} MB"
+        f"worker drain (import and proposals) {finished - uploaded:.0f}s, "
+        f"{growth / 1024**2:.0f} MB"
     )
 
     assert body["status"] == "done", body

@@ -4,14 +4,19 @@ import csv
 import dataclasses
 import io
 import re
+import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
 from app.ai.types import MatchedPair, MatchRequest, MatchResult
+from app.db import tenant_session
 from app.documents.storage import ObjectStore
+from app.projects.models import Project
 from evals.pmo import run as pmo_run
 from evals.pmo.check_profile import main as check_profile_main
 from evals.pmo.run import (
@@ -33,7 +38,16 @@ from tests.documents.conftest import store
 
 __all__ = ["store"]
 
-N_IMPORTS = 13  # 6 + 2 P6 updates, Aconex, Unifier, and the SAP, Fusion and B1 exports
+N_IMPORTS = 13
+
+
+@pytest.fixture(autouse=True)
+def opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tests run against the test database, so they confirm it as the eval requires."""
+    monkeypatch.setenv(pmo_run.OPT_IN_ENV, "1")
+
+
+# 6 + 2 P6 updates, Aconex, Unifier, and the SAP, Fusion and B1 exports
 
 
 def link(kind: str, basis: str, left: str, right: str, case: str = "main") -> ExpectedLink:
@@ -261,3 +275,55 @@ def test_check_profile_rejects_an_unknown_profile(
 
     assert code == 2
     assert "sap_cji3_actuals" in capsys.readouterr().err
+
+
+async def test_run_refuses_without_the_opt_in(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv(pmo_run.OPT_IN_ENV)
+
+    assert await pmo_run.main(["--backend", "fake"]) == 2
+    assert pmo_run.OPT_IN_ENV in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("edition", "url", "expected"),
+    [
+        ("on_premise", "postgresql+asyncpg://u:p@localhost:5432/bina", "on_premise"),
+        ("saas", "postgresql+asyncpg://u:p@db.customer.example:5432/bina", "not local"),
+    ],
+)
+def test_run_refuses_on_premise_and_a_database_that_is_not_local(
+    monkeypatch: pytest.MonkeyPatch, edition: str, url: str, expected: str
+) -> None:
+    monkeypatch.setattr(
+        pmo_run, "get_settings", lambda: SimpleNamespace(edition=edition, database_owner_url=url)
+    )
+
+    with pytest.raises(pmo_run.CaseError, match=expected):
+        pmo_run.check_target()
+
+
+async def test_sweep_removes_a_tenant_an_earlier_run_left_behind(
+    owner_engine: AsyncEngine, store: ObjectStore, app_engine_reset: None
+) -> None:
+    tenant = uuid.uuid4()
+    async with tenant_session(tenant) as session:
+        session.add(
+            Project(
+                id=uuid.uuid4(), tenant_id=tenant, name="Left", code="LEFT", created_by="pmo-eval"
+            )
+        )
+    await store.put(f"{tenant}/pmo/leftover", b"x", "application/octet-stream")
+
+    removed = await pmo_run.sweep_leftovers(owner_engine, store)
+
+    assert tenant in removed
+    async with owner_engine.connect() as conn:
+        left = (
+            await conn.execute(
+                text("select count(*) from projects where tenant_id = :t"), {"t": tenant}
+            )
+        ).scalar_one()
+    assert left == 0
+    assert await store.keys(f"{tenant}/") == []

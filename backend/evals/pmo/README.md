@@ -13,9 +13,11 @@ Run from `backend/`. It needs the database and object storage of the tests (`doc
     uv run python -m evals.pmo.run --backend fake --cases-dir D:\dev\bina-private-evals\pmo
 
 CI runs the first form in the `backend` job (after the migrations, where the database and storage
-are up); the `evals-plumbing` job has neither. Run it against a development or test database: it
-works in a tenant of its own and deletes that tenant's rows and objects afterwards, but the job
-queue is shared.
+are up); the `evals-plumbing` job has neither. It refuses to run unless `BINA_EVAL_DB_OK=1` is
+set (CI and the Docker test runner set it), the edition is `saas` and the database host is
+local. It prints its tenant id, works in that tenant only, deletes it afterwards, and at the
+start removes the tenants an earlier killed run left behind. Run it against a development or
+test database only.
 
 ## What it does
 
@@ -79,4 +81,6 @@ Then, for each file:
 3. Once the profile passes on a real file and the counts match, change its `status:` to
    `verified`. The "Draft — verify with a real file" badge then goes away.
 
-The run prints counts and codes, never the contents of a sample.
+The run prints counts and codes, never the contents of a sample. `check_profile` is different:
+it prints cell values (skip details, unmapped values). Run it only in your own terminal, and
+never paste its output on a private sample into a chat, a ticket or a commit.
