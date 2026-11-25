@@ -1,6 +1,7 @@
 """The mail routes: the register list with its filters, one mail with its thread, isolation."""
 
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db import tenant_session
 from app.worker.handlers import WorkerContext
-from evals.pmo.synth import aconex_mail_set, aconex_register, aconex_zip
+from evals.pmo.synth import (
+    SynthMail,
+    SynthMailSet,
+    aconex_mail_set,
+    aconex_register,
+    aconex_zip,
+)
 from tests.pmo.conftest import bearer, seed_project
 from tests.pmo.test_mail_import import run_mail_import, set_own_organisation
 
@@ -65,6 +72,7 @@ async def test_mail_list_filters_and_thread_view(
     assert numbers(everything)[:2] == ["PRJ-COR-0024", "PRJ-COR-0023"]  # newest first
     first = everything["items"][-1]
     assert first["mail_number"] == "PRJ-COR-0001"
+    assert first["project_id"] == str(project)
     assert set(first) >= {
         "id",
         "mail_type_raw",
@@ -215,3 +223,92 @@ async def test_tenant_isolation(
     async with owner_engine.connect() as conn:
         total = (await conn.execute(text("select count(*) from mail_items"))).scalar_one()
     assert total >= 24
+
+
+OWN = "Bina Contracting"
+THEM = "Gulf Employer Authority"
+
+
+def _mail(
+    number: str,
+    thread: str,
+    sent: str,
+    sender: str,
+    to: str,
+    in_reply_to: str | None = None,
+) -> SynthMail:
+    return SynthMail(
+        mail_number=number,
+        mail_type="Letter",
+        subject=f"Letter {number}",
+        from_user="someone@example.test",
+        from_org=sender,
+        to_users=("other@example.test",),
+        to_orgs=(to,),
+        cc=(),
+        sent_at=datetime.fromisoformat(sent),
+        response_required_by=None,
+        in_reply_to=in_reply_to,
+        thread_ref=thread,
+        status="Open",
+        attachments=(),
+    )
+
+
+# Threads by thread_ref (no in_reply_to unless named), one case each (Ruling T14-R1).
+REPLY_CASES = SynthMailSet(
+    OWN,
+    (
+        # their letter answered by ours the same day, later in the day: a reply
+        _mail("A-1", "T-A", "2027-01-04T09:00", THEM, OWN),
+        _mail("A-2", "T-A", "2027-01-04T15:00", OWN, THEM),
+        # our letter followed by our own reminder: no reply
+        _mail("B-1", "T-B", "2027-01-05T09:00", OWN, THEM),
+        _mail("B-2", "T-B", "2027-01-09T09:00", OWN, THEM),
+        # their letter followed by their chaser: no reply
+        _mail("C-1", "T-C", "2027-01-06T09:00", THEM, OWN),
+        _mail("C-2", "T-C", "2027-01-10T09:00", THEM, OWN),
+        # their letter followed by a mail neither from nor to us: no reply
+        _mail("D-1", "T-D", "2027-01-07T09:00", THEM, OWN),
+        _mail("D-2", "T-D", "2027-01-11T09:00", "Desert Steel", "Al Noor Consultants"),
+        # our reminder that names our letter in in_reply_to: a reply (clause 1)
+        _mail("E-1", "T-E", "2027-01-08T09:00", OWN, THEM),
+        _mail("E-2", "T-E", "2027-01-12T09:00", OWN, THEM, in_reply_to="E-1"),
+        # same day, ours sent first: theirs answers ours, not the other way round
+        _mail("F-1", "T-F", "2027-01-13T08:00", OWN, THEM),
+        _mail("F-2", "T-F", "2027-01-13T16:00", THEM, OWN),
+    ),
+    (),
+)
+
+
+async def test_has_reply_counts_only_answers_from_the_other_side(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await set_own_organisation(client, tenant, project, OWN)
+    aconex_register(tmp_path / "r.csv", REPLY_CASES)
+    done = await run_mail_import(client, worker_ctx, tenant, project, tmp_path / "r.csv")
+    assert done["status"] == "done", done
+
+    items = {i["mail_number"]: i for i in (await listing(client, tenant, project))["items"]}
+
+    assert items["D-2"]["direction"] == "other"
+    assert {n: i["has_reply"] for n, i in items.items()} == {
+        "A-1": True,  # same-day reply, ordered by the sent time
+        "A-2": False,
+        "B-1": False,  # our own reminder is not a reply
+        "B-2": False,
+        "C-1": False,  # their chaser is not a reply
+        "C-2": False,
+        "D-1": False,  # a mail neither from nor to us never counts
+        "D-2": False,
+        "E-1": True,  # named in in_reply_to, whatever the direction
+        "E-2": False,
+        "F-1": True,
+        "F-2": False,  # the earlier mail of the other side does not answer it
+    }

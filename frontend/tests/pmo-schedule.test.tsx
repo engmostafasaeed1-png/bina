@@ -4,9 +4,10 @@ import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import PmoSchedulePage from "@/app/[locale]/(portal)/pmo/[projectId]/schedule/page";
-import { FinishTrend } from "@/components/pmo/FinishTrend";
+import { FinishTrend, POINT_STEP } from "@/components/pmo/FinishTrend";
 import { ApiError } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
+import type { Entitlements } from "@/lib/entitlements";
 import { formatDual } from "@/lib/hijri";
 import {
   pmoApi,
@@ -18,7 +19,7 @@ import {
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
-import { withEntitlements } from "./helpers/entitlements";
+import { entitlements, withEntitlements } from "./helpers/entitlements";
 
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
@@ -35,10 +36,10 @@ vi.mock("@/lib/auth", () => ({
 
 type Locale = "en" | "ar";
 
-function wrap(ui: React.ReactElement, locale: Locale = "en") {
+function wrap(ui: React.ReactElement, locale: Locale = "en", ent?: Entitlements) {
   return render(
     <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
-      {withEntitlements(ui)}
+      {withEntitlements(ui, ent)}
     </NextIntlClientProvider>,
   );
 }
@@ -131,7 +132,13 @@ const CRITICAL: CriticalPath = {
   statement_key: "critical_path_as_scheduled",
   activities: [
     activity(),
-    activity({ id: "a2", code: "A1020", name: "Strip formwork", driving_path: false }),
+    activity({
+      id: "a2",
+      code: "A1020",
+      name: "Strip formwork",
+      driving_path: false,
+      total_float_days: 1,
+    }),
   ],
 };
 
@@ -145,8 +152,8 @@ function mockApi(critical: CriticalPath | null = CRITICAL) {
   return list;
 }
 
-const page = (locale: Locale = "en") =>
-  wrap(<PmoSchedulePage params={params({ projectId: "p1" })} />, locale);
+const page = (locale: Locale = "en", ent?: Entitlements) =>
+  wrap(<PmoSchedulePage params={params({ projectId: "p1" })} />, locale, ent);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -195,9 +202,9 @@ describe("PMO schedule", () => {
     const rows = await screen.findAllByTestId("update-row");
     expect(rows.map((r) => within(r).getByTestId("finish-change").textContent)).toEqual([
       ar.pmo.schedule.notCompared,
-      "تأخّر 9 أيام",
+      "تأخير 9 أيام",
       ar.pmo.schedule.noChange,
-      "تقدّم يومًا واحدًا",
+      "تبكير يوم واحد",
     ]);
   });
 
@@ -216,6 +223,7 @@ describe("PMO schedule", () => {
     expect(rows[0]).toHaveTextContent(formatDual("2027-04-06", "en"));
     expect(rows[0]).toHaveTextContent(formatDual("2027-04-20", "en"));
     expect(rows[0]).toHaveTextContent("2.5 days");
+    expect(within(rows[1]).getAllByRole("cell")[4].textContent).toBe("1 day");
     expect(within(rows[0]).getByTestId("driving-badge")).toHaveTextContent("Driving path");
     expect(within(rows[1]).queryByTestId("driving-badge")).toBeNull();
   });
@@ -251,10 +259,22 @@ describe("PMO schedule", () => {
     expect(rows[3]).toHaveTextContent(formatDual("2027-12-28", "en"));
   });
 
-  it("the baseline toggle is for users who may upload", async () => {
-    signedInAs("viewer");
+  it.each<[string, string[], Entitlements | undefined]>([
+    ["viewer", ["viewer"], undefined],
+    [
+      "unseated project user (per-module seats)",
+      ["project_user"],
+      entitlements({ seat_mode: "per_module" }, { pmo: { seated: false, needs_seat: true } }),
+    ],
+    [
+      "project user on a read-only licence",
+      ["project_user"],
+      entitlements({ read_only: true, status: "read_only" }),
+    ],
+  ])("the baseline toggle is hidden (%s)", async (_name, roles, ent) => {
+    signedInAs(...roles);
     mockApi();
-    page();
+    page("en", ent);
     await screen.findAllByTestId("update-row");
     await rolesSettled();
     expect(screen.queryByRole("button", { name: en.pmo.schedule.makeBaseline })).toBeNull();
@@ -294,6 +314,35 @@ describe("PMO schedule", () => {
       formatDual("2027-01-04", "ar"),
     );
   });
+
+  it.each(["en", "ar"] as const)(
+    "labels of 15 updates do not meet: the chart grows and scrolls (%s)",
+    (locale) => {
+      const many: TrendPoint[] = Array.from({ length: 15 }, (_, i) => ({
+        number: i + 1,
+        data_date: `2027-${String((i % 12) + 1).padStart(2, "0")}-01T00:00:00`,
+        // close finish dates put the labels at almost the same height
+        finish_date: `2028-06-${String(10 + (i % 3)).padStart(2, "0")}T17:00:00`,
+        baseline_finish_date: "2028-06-10T17:00:00",
+      }));
+      const messages = locale === "ar" ? ar : en;
+      wrap(<FinishTrend points={many} />, locale);
+      const points = screen.getAllByTestId("trend-point");
+      expect(points).toHaveLength(15);
+      const xs = points.map((p) => Number(p.dataset.x)).sort((a, b) => a - b);
+      for (let i = 1; i < xs.length; i++) {
+        expect(xs[i] - xs[i - 1]).toBeGreaterThanOrEqual(POINT_STEP);
+      }
+      // the chart keeps its real width, so the box around it scrolls instead of squeezing it
+      const svg = screen.getByRole("img", { name: messages.pmo.schedule.trend.chartLabel });
+      expect(Number(svg.getAttribute("width"))).toBeGreaterThanOrEqual(14 * POINT_STEP);
+      // the baseline label is a legend outside the chart, clear of every point
+      const legend = screen.getByTestId("baseline-legend");
+      expect(legend).toHaveTextContent(messages.pmo.schedule.trend.baselineFinish);
+      expect(svg).not.toContainElement(legend);
+      expect(svg.querySelectorAll("text")).toHaveLength(15 * 1 + 15); // point labels + numbers
+    },
+  );
 
   it("the trend runs left to right in English", () => {
     wrap(<FinishTrend points={TREND} />);

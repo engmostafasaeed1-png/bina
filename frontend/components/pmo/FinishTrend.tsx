@@ -8,9 +8,11 @@ import type { TrendPoint } from "@/lib/pmo-api";
 import { DualDate, dualDateText } from "./DualDate";
 import { cell } from "./ui";
 
-const W = 720;
+const MIN_W = 720;
 const H = 260;
-const SIDE = 70; // room for the first and last labels
+const SIDE = 80; // room for half a label at the first and last points
+/** Room between neighbouring points: wider than the longest date label, so labels never meet. */
+export const POINT_STEP = 150;
 const TOP = 46; // room for the labels above the highest point
 const BOTTOM = 34; // room for the update numbers
 const DAY = 86_400_000;
@@ -45,6 +47,8 @@ export function FinishTrend({ points }: { points: readonly TrendPoint[] }) {
   const high = days.length ? Math.max(...days) : 1;
   const span = high > low ? high - low : 2;
   const bottom = high > low ? low : low - 1;
+  // The chart grows with the updates, and the box around it scrolls sideways.
+  const W = Math.max(MIN_W, 2 * SIDE + (points.length - 1) * POINT_STEP);
   const x = (i: number) => {
     const ltr = points.length > 1 ? SIDE + (i * (W - 2 * SIDE)) / (points.length - 1) : W / 2;
     return rtl ? W - ltr : ltr;
@@ -66,36 +70,38 @@ export function FinishTrend({ points }: { points: readonly TrendPoint[] }) {
   return (
     <figure className="space-y-2" dir={rtl ? "rtl" : "ltr"} data-testid="finish-trend">
       <figcaption className="font-display text-lg font-medium">{t("title")}</figcaption>
-      {!baseline && <p className="text-sm text-muted">{t("noBaseline")}</p>}
+      {baseline ? (
+        // The legend sits outside the chart, so it never runs under a point's label.
+        <p data-testid="baseline-legend" className="flex items-center gap-2 text-sm text-muted">
+          <svg width="28" height="8" aria-hidden="true">
+            <line x1="0" x2="28" y1="4" y2="4" stroke="var(--color-muted)" strokeDasharray="6 4" />
+          </svg>
+          {t("baselineFinish")}: {dualDateText(baseline, locale)}
+        </p>
+      ) : (
+        <p className="text-sm text-muted">{t("noBaseline")}</p>
+      )}
       <div className="overflow-x-auto rounded-sm bg-surface">
         <svg
           viewBox={`0 0 ${W} ${H}`}
+          width={W}
+          height={H}
           role="img"
           aria-labelledby={titleId}
-          className="min-w-[36rem] text-steel"
+          className="max-w-none text-steel"
           data-direction={rtl ? "rtl" : "ltr"}
         >
           <title id={titleId}>{t("chartLabel")}</title>
           {baseline && (
-            <g data-testid="baseline-line">
-              <line
-                x1={SIDE / 2}
-                x2={W - SIDE / 2}
-                y1={y(baseline)}
-                y2={y(baseline)}
-                stroke="var(--color-muted)"
-                strokeDasharray="6 4"
-              />
-              <text
-                x={rtl ? W - SIDE / 2 : SIDE / 2}
-                y={y(baseline) + 14}
-                textAnchor="start"
-                fontSize="11"
-                fill="var(--color-muted)"
-              >
-                {t("baselineFinish")}: {dualDateText(baseline, locale)}
-              </text>
-            </g>
+            <line
+              data-testid="baseline-line"
+              x1={SIDE / 2}
+              x2={W - SIDE / 2}
+              y1={y(baseline)}
+              y2={y(baseline)}
+              stroke="var(--color-muted)"
+              strokeDasharray="6 4"
+            />
           )}
           <path d={path.trim()} fill="none" stroke="currentColor" strokeWidth="2" />
           {points.map((p, i) => {

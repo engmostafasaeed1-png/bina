@@ -25,17 +25,23 @@ export default function PmoMailPage({
   const toNotice = usePmoErrorNotice();
   const [mail, setMail] = useState<MailDetail | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
+  const [otherProject, setOtherProject] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     pmoApi
       .getMail(mailId)
-      .then((m) => !cancelled && setMail(m))
+      .then((m) => {
+        if (cancelled) return;
+        // A mail of another project opened under this one's address is not shown here.
+        if (m.project_id === projectId) setMail(m);
+        else setOtherProject(true);
+      })
       .catch((err) => !cancelled && setError(toNotice(err)));
     return () => {
       cancelled = true;
     };
-  }, [mailId, toNotice]);
+  }, [mailId, projectId, toNotice]);
 
   const list = (items: string[]) => (items.length ? say.list(items) : null);
   const fields: [string, React.ReactNode][] = mail
@@ -70,7 +76,8 @@ export default function PmoMailPage({
         {t("detail.back")}
       </Link>
       {error && <Notice notice={error} />}
-      {!mail && !error && <p className="text-muted">{t("detail.loading")}</p>}
+      {otherProject && <Notice notice={{ text: t("detail.notFound"), signInAgain: false }} />}
+      {!mail && !error && !otherProject && <p className="text-muted">{t("detail.loading")}</p>}
       {mail && (
         <>
           <header>

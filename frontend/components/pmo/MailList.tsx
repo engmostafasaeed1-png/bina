@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 
 import { Link } from "@/i18n/navigation";
 import { replyOverdue, type MailView } from "@/lib/pmo-api";
@@ -51,10 +51,15 @@ export function MailList({
   today: string;
 }) {
   const t = useTranslations("pmo.mail");
+  const rtl = useLocale() === "ar";
   const columns = ["number", "subject", "orgs", "sent", "replyBy", "attachments"] as const;
   if (mails.length === 0) return <p className="text-muted">{t("empty")}</p>;
   return (
-    <div className="overflow-x-auto rounded-sm bg-surface">
+    <div
+      className="overflow-x-auto rounded-sm bg-surface"
+      dir={rtl ? "rtl" : "ltr"}
+      data-testid="mail-list"
+    >
       <table className="w-full text-start text-sm">
         <thead>
           <tr className="border-b border-line text-muted">

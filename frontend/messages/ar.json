@@ -1175,7 +1175,7 @@
     "directions": {
       "incoming": "وارد (إلينا)",
       "outgoing": "صادر (منا)",
-      "other": "ليس منا ولا إلينا"
+      "other": "غير ذلك (لا منا ولا إلينا)"
     },
     "schedule": {
       "title": "تحديثات الجدول الزمني",
@@ -1190,8 +1190,8 @@
         "activities": "الأنشطة",
         "critical": "الأنشطة الحرجة"
       },
-      "later": "{count, plural, one {تأخّر يومًا واحدًا} two {تأخّر يومين} few {تأخّر # أيام} many {تأخّر # يومًا} other {تأخّر # يوم}}",
-      "earlier": "{count, plural, one {تقدّم يومًا واحدًا} two {تقدّم يومين} few {تقدّم # أيام} many {تقدّم # يومًا} other {تقدّم # يوم}}",
+      "later": "{count, plural, one {تأخير يوم واحد} two {تأخير يومين} few {تأخير # أيام} many {تأخير # يومًا} other {تأخير # يوم}}",
+      "earlier": "{count, plural, one {تبكير يوم واحد} two {تبكير يومين} few {تبكير # أيام} many {تبكير # يومًا} other {تبكير # يوم}}",
       "noChange": "دون تغيير",
       "notCompared": "دون مقارنة",
       "baselineBadge": "خط الأساس",
@@ -1223,7 +1223,7 @@
           "totalFloat": "الفائض الكلي",
           "path": "المسار"
         },
-        "floatDays": "{days} يوم",
+        "floatDays": "{count, plural, zero {{days} يوم} one {يوم واحد} two {يومان} few {{days} أيام} many {{days} يومًا} other {{days} يوم}}",
         "driving": "المسار الحاكم (Driving)",
         "criticalBadge": "نشاط حرج"
       }
@@ -1247,11 +1247,11 @@
         "subject": "الموضوع",
         "orgs": "من ← إلى",
         "sent": "تاريخ الإرسال",
-        "replyBy": "الرد مطلوب قبل",
+        "replyBy": "آخر موعد للرد",
         "attachments": "المرفقات"
       },
       "arrow": "←",
-      "overdue": "تجاوز موعد الرد دون رد",
+      "overdue": "متأخر: لا رد بعد",
       "noSubject": "(دون موضوع)",
       "detail": {
         "back": "كل المراسلات",
@@ -1264,7 +1264,7 @@
           "to": "إلى",
           "cc": "نسخة إلى",
           "sent": "تاريخ الإرسال",
-          "replyBy": "الرد مطلوب قبل",
+          "replyBy": "آخر موعد للرد",
           "inReplyTo": "ردًا على",
           "status": "الحالة في Aconex"
         },
@@ -1272,7 +1272,8 @@
         "noAttachments": "لا توجد مرفقات PDF.",
         "thread": "سلسلة المراسلات",
         "threadIntro": "مراسلات هذه السلسلة بترتيب إرسالها.",
-        "thisMail": "هذه المراسلة"
+        "thisMail": "هذه المراسلة",
+        "notFound": "هذه المراسلة ليست من مراسلات هذا المشروع."
       }
     },
     "changes": {

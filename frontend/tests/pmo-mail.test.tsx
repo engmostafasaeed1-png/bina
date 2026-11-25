@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import PmoChangeRecordsPage from "@/app/[locale]/(portal)/pmo/[projectId]/change-records/page";
 import PmoCorrespondencePage from "@/app/[locale]/(portal)/pmo/[projectId]/correspondence/page";
@@ -49,6 +49,7 @@ function params<T extends object>(value: T): Promise<T> {
 
 const mail = (over: Partial<MailView> = {}): MailView => ({
   id: "m1",
+  project_id: "p1",
   mail_number: "PRJ-COR-0001",
   mail_type_raw: "Letter",
   category: "letter",
@@ -80,7 +81,15 @@ function stubEmptyPages() {
   return () => fetchMock.mock.calls.map((c) => new URL((c as unknown as [string])[0], "http://x"));
 }
 
+// Overdue compares with the user's day: it is fixed at 10 March 2027. Only Date is faked, so
+// user events and waitFor keep their real timers.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2027, 2, 10, 12, 0));
+});
+
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -123,7 +132,7 @@ describe("PMO correspondence", () => {
 
   it("lists number, subject, organisations, dates and attachments", async () => {
     vi.spyOn(pmoApi, "listMail").mockResolvedValue({
-      items: [mail({ attachment_count: 2, response_required_by: "2030-01-10" })],
+      items: [mail({ attachment_count: 2, response_required_by: "2027-04-10" })],
       total: 1,
     });
     wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />);
@@ -136,7 +145,7 @@ describe("PMO correspondence", () => {
     expect(cells[1]).toHaveTextContent("Access to level 3");
     expect(cells[2]).toHaveTextContent("Gulf Engineering → Acme Contracting, Riyadh PMC");
     expect(cells[3]).toHaveTextContent(formatDual("2027-01-04", "en"));
-    expect(cells[4]).toHaveTextContent(formatDual("2030-01-10", "en"));
+    expect(cells[4]).toHaveTextContent(formatDual("2027-04-10", "en"));
     expect(cells[5]).toHaveTextContent("2");
   });
 
@@ -150,7 +159,7 @@ describe("PMO correspondence", () => {
           response_required_by: "2020-02-01",
           has_reply: true,
         }),
-        mail({ id: "future", mail_number: "N-3", response_required_by: "2030-02-01" }),
+        mail({ id: "future", mail_number: "N-3", response_required_by: "2027-04-01" }),
         mail({ id: "none", mail_number: "N-4" }),
       ],
       total: 4,
@@ -161,7 +170,17 @@ describe("PMO correspondence", () => {
     for (const row of rows.slice(1)) expect(within(row).queryByTestId("reply-overdue")).toBeNull();
   });
 
-  it("a reply-by date of today is not overdue yet", () => {
+  it("a reply-by date of today is not overdue yet", async () => {
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({
+      items: [mail({ response_required_by: "2027-03-10" })],
+      total: 1,
+    });
+    wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />);
+    await screen.findAllByTestId("mail-row");
+    expect(screen.queryByTestId("reply-overdue")).toBeNull();
+  });
+
+  it("replyOverdue compares with the given day", () => {
     const m = mail({ response_required_by: "2027-03-10" });
     expect(replyOverdue(m, "2027-03-10")).toBe(false);
     expect(replyOverdue(m, "2027-03-11")).toBe(true);
@@ -235,13 +254,24 @@ describe("PMO correspondence", () => {
 
   it("the mail page marks an unanswered mail overdue", async () => {
     vi.spyOn(pmoApi, "getMail").mockResolvedValue({
-      ...mail({ response_required_by: "2020-01-10" }),
+      ...mail({ response_required_by: "2027-03-01" }),
       attachments: [],
       thread: [],
     });
     wrap(<PmoMailPage params={params({ projectId: "p1", mailId: "m1" })} />);
     expect(await screen.findByTestId("reply-overdue")).toHaveTextContent(en.pmo.mail.overdue);
     expect(screen.getByText(en.pmo.mail.detail.noAttachments)).toBeInTheDocument();
+  });
+
+  it("a mail of another project is not shown under this one", async () => {
+    vi.spyOn(pmoApi, "getMail").mockResolvedValue({
+      ...mail({ project_id: "p2", subject: "Elsewhere" }),
+      attachments: [],
+      thread: [],
+    });
+    wrap(<PmoMailPage params={params({ projectId: "p1", mailId: "m1" })} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.pmo.mail.detail.notFound);
+    expect(screen.queryByText("Elsewhere")).toBeNull();
   });
 
   it("arabic layout is rtl", async () => {
@@ -251,6 +281,7 @@ describe("PMO correspondence", () => {
     });
     wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />, "ar");
     const [row] = await screen.findAllByTestId("mail-row");
+    expect(screen.getByTestId("mail-list")).toHaveAttribute("dir", "rtl");
     const cells = within(row).getAllByRole("cell");
     // the arrow points the way Arabic reads, and the list uses the Arabic comma
     expect(cells[2]).toHaveTextContent("Gulf Engineering ← Acme Contracting، Riyadh PMC");

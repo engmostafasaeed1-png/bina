@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import aliased
 
 from app.auth import CurrentUser
@@ -43,6 +43,7 @@ Direction = Literal["incoming", "outgoing", "other"]
 
 class MailView(BaseModel):
     id: uuid.UUID
+    project_id: uuid.UUID
     mail_number: str
     mail_type_raw: str | None
     category: str
@@ -61,8 +62,9 @@ class MailView(BaseModel):
     thread_root: str
     status_raw: str | None
     attachment_count: int
-    # Another mail of its thread answers it (names it in ``in_reply_to``) or was sent on a later
-    # day; the screens mark a mail overdue only when this is false.
+    # Ruling T14-R1: another mail of its thread names it in ``in_reply_to``, or was sent later
+    # in the opposite direction (our reminder or their chaser is no reply; ``other`` never
+    # counts). The screens mark a mail overdue only when this is false.
     has_reply: bool
 
 
@@ -103,6 +105,7 @@ _ATTACHMENTS = (
     .where(MailAttachment.mail_id == MailItem.id)
     .scalar_subquery()
 )
+_SIDES = ("incoming", "outgoing")
 _LATER = aliased(MailItem)
 _HAS_REPLY = (
     exists()
@@ -110,7 +113,22 @@ _HAS_REPLY = (
         _LATER.project_id == MailItem.project_id,
         _LATER.thread_root == MailItem.thread_root,
         _LATER.id != MailItem.id,
-        or_(_LATER.in_reply_to == MailItem.mail_number, _LATER.sent_on > MailItem.sent_on),
+        or_(
+            _LATER.in_reply_to == MailItem.mail_number,
+            and_(
+                MailItem.direction.in_(_SIDES),
+                _LATER.direction.in_(_SIDES),
+                _LATER.direction != MailItem.direction,
+                # later by the sent time; on the same day only when both times are known
+                or_(
+                    _LATER.sent_on > MailItem.sent_on,
+                    and_(
+                        _LATER.sent_on == MailItem.sent_on,
+                        _LATER.sent_at > MailItem.sent_at,
+                    ),
+                ),
+            ),
+        ),
     )
     .correlate(MailItem)
 )
@@ -124,6 +142,7 @@ _ORDER = (
 def _view(mail: MailItem, attachments: int, has_reply: bool) -> MailView:
     return MailView(
         id=mail.id,
+        project_id=mail.project_id,
         mail_number=mail.mail_number,
         mail_type_raw=mail.mail_type_raw,
         category=mail.category,

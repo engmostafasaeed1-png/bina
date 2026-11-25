@@ -60,7 +60,10 @@ export function CriticalPath({ data }: { data: CriticalPathData }) {
                   </td>
                   <td className={`${cell} tabular-nums`}>
                     {a.total_float_days !== null &&
-                      t("floatDays", { days: days.format(a.total_float_days) })}
+                      t("floatDays", {
+                        count: a.total_float_days,
+                        days: days.format(a.total_float_days),
+                      })}
                   </td>
                   <td className={cell}>
                     <div className="flex flex-wrap gap-1">

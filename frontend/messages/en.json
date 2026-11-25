@@ -1223,7 +1223,7 @@
           "totalFloat": "Total float",
           "path": "Path"
         },
-        "floatDays": "{days} days",
+        "floatDays": "{count, plural, one {{days} day} other {{days} days}}",
         "driving": "Driving path",
         "criticalBadge": "Critical"
       }
@@ -1272,7 +1272,8 @@
         "noAttachments": "No PDF attachments.",
         "thread": "Thread",
         "threadIntro": "The mails of this thread, in the order they were sent.",
-        "thisMail": "This mail"
+        "thisMail": "This mail",
+        "notFound": "This mail is not in this project."
       }
     },
     "changes": {

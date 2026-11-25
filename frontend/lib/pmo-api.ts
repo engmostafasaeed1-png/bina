@@ -259,6 +259,7 @@ export const MAIL_DIRECTIONS = ["incoming", "outgoing", "other"] as const;
 
 export type MailView = {
   id: string;
+  project_id: string;
   mail_number: string;
   mail_type_raw: string | null;
   category: string;
@@ -277,7 +278,10 @@ export type MailView = {
   thread_root: string;
   status_raw: string | null;
   attachment_count: number;
-  /** A later mail of the thread, or one naming it in `in_reply_to`, answers it. */
+  /**
+   * Ruling T14-R1: a mail of the thread names it in `in_reply_to`, or a later mail in the
+   * opposite direction answers it (our reminder or their chaser does not).
+   */
   has_reply: boolean;
 };
 
