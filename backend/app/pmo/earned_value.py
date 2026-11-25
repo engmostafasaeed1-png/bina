@@ -10,8 +10,9 @@ and planned share of its linked activities. The weights are the baseline origina
 (equal weights when they sum to zero). The planned share of an activity grows linearly in time
 between its baseline start and finish. Activities without both baseline dates, and linked codes
 missing from the latest update, are left out of both and counted. The P6 cost loading of an
-activity linked to n elements is split equally, target_cost / n to each element's BAC, so the
-project's BAC (and so its PV and EV) counts each activity's cost once. AC is the element's
+activity is split equally among the n linked elements that have no ERP budget line (target_cost / n
+to each of their BACs; an element with an ERP budget takes none), so the project's BAC counts
+each activity's cost at most once. AC is the element's
 current actual cost posted up to the data date, counted lines only: lines with no project
 amount, or in another currency than the project's, are left out of AC and BAC alike and counted
 in ``lines_left_out``. Amounts are rounded to 4 places, SPI and CPI to 2 (half even).
@@ -235,8 +236,14 @@ async def earned_value(session: AsyncSession, project_id: uuid.UUID) -> EvResult
         session, project_id, list(codes), data_date.date()
     )
 
-    # An activity's P6 cost is shared equally among the elements it is linked to.
-    shares = Counter(code for element_codes in codes.values() for code in element_codes)
+    # An activity's P6 cost is shared equally among the linked elements without an ERP budget
+    # (only they take their BAC from P6 cost loading); with an ERP budget it takes none.
+    shares = Counter(
+        code
+        for element_id, element_codes in codes.items()
+        if amounts[element_id].budget is None
+        for code in element_codes
+    )
     elements = []
     for element_id, element_codes in codes.items():
         activities = []
@@ -257,8 +264,10 @@ async def earned_value(session: AsyncSession, project_id: uuid.UUID) -> EvResult
                 )
             )
         budget = amounts[element_id].budget
-        cost_loaded = sum(
-            (loaded.get(code, Decimal(0)) / shares[code] for code in element_codes), Decimal(0)
+        cost_loaded = (
+            sum((loaded.get(code, Decimal(0)) / shares[code] for code in element_codes), Decimal(0))
+            if budget is None
+            else Decimal(0)
         )
         bac: Decimal | None
         source: BacSource | None

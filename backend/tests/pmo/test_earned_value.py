@@ -555,6 +555,28 @@ async def test_shared_activity_cost_is_split_between_its_elements(
     assert result.elements_counted == 2
 
 
+async def test_shared_activity_cost_goes_only_to_elements_without_an_erp_budget(
+    pmo_tenants: list[uuid.UUID],
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await seed_pmo_settings(tenant, project)
+    a, b = [await seed_element(tenant, project, c) for c in ("A", "B")]
+    await seed_link(tenant, project, "A1", a)
+    await seed_link(tenant, project, "A1", b)
+    await seed_budget(tenant, project, [(a, "1000", "SAR")])
+    await seed_update(tenant, project, datetime(2026, 1, 1), baseline=True, activities=[Act("A1")])
+    await seed_update(tenant, project, DATA_DATE, [Act("A1", percent="50", costs=("600",))])
+
+    async with tenant_session(tenant) as session:
+        result = await earned_value(session, project)
+
+    # A keeps its ERP budget 1000; B takes all of the activity's 600 (A takes none of it)
+    assert (result.bac, result.bac_source) == (D("1600.0000"), "mixed")
+    assert (result.ev, result.pv) == (D("800.0000"), D("1600.0000"))  # 500 + 300; 1000 + 600
+    assert result.elements_counted == 2
+
+
 async def test_activity_missing_from_latest_update_left_out(
     pmo_tenants: list[uuid.UUID],
 ) -> None:
