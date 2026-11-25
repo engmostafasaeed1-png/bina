@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Every Plan 01, 02 and 03 Global Constraint still holds.
-- **Migrations:** Plan 03 as built ends at `0018` (0015 licences … 0018 licence_notices). Plan 04 uses `0019`–`0025`, with `0019` having down_revision `0018`. If Plan 03 as built ends at another head (for example, its signed-copies migration is dropped because Plan 02's `0014` already made `signed_copies`), number Plan 04's migrations consecutively after that head, and give `0019`'s replacement that head as `down_revision`.
+- **Migrations:** Plan 03 as built ends at `0018` (0015 licences … 0018 licence_notices). Plan 04 uses `0019`–`0026` (0025 is Task 8a, added 2026-11-25), with `0019` having down_revision `0018`. If Plan 03 as built ends at another head (for example, its signed-copies migration is dropped because Plan 02's `0014` already made `signed_copies`), number Plan 04's migrations consecutively after that head, and give `0019`'s replacement that head as `down_revision`.
 - **Licensing:** every PMO router has the router-level dependency `Depends(module_guard("pmo"))` from Plan 03. The spec calls it `require_module("pmo")`: use whichever name Plan 03 shipped, with the same semantics. Catalogue key `pmo`. `JOB_MODULES` maps `pmo_import` and `pmo_propose_links` to `pmo`. `ON_SKIP["pmo_import"]` marks the import `failed` with the licence code, and `ON_SKIP["pmo_propose_links"]` does nothing.
 - **PMO alone (decision 6):** no Plan 04 route, job or screen needs `notices_claims`. A tenant licensed for `pmo` only gets all of Plan 04. Plan 04 does not read or write Plan 02 tables.
 - **Read-only:** Bina never writes to P6, Aconex, Unifier or an ERP, and opens no connection to them.
@@ -68,7 +68,7 @@ backend/app/pmo/
   links.py links_api.py                                                  (Tasks 9–10)
   earned_value.py                                                        (Task 11)
 backend/app/ai/{types,gateway,claude_backend,fake_backend}.py  match()   (Task 10)
-backend/alembic/versions/0019…0025
+backend/alembic/versions/0019…0026
 backend/evals/pmo/{synth,run,check_profile}.py                           (Tasks 3–8, 12)
 frontend/lib/pmo-api.ts  frontend/components/pmo/…                       (Tasks 13–15)
 frontend/app/[locale]/(portal)/pmo/…                                     (Tasks 13–15)
@@ -532,15 +532,43 @@ value_maps: {}                # e.g. category: {"Site Instruction": site_instruc
 - [ ] **Step 4: Run; expect PASS.**
 - [ ] **Step 5: Commit** `feat(pmo): ERP cost import with snapshots, keyed lines and period replacement`
 
+### Task 8a: Contract role per project (developer fit)
+
+Added 2026-11-25 by owner approval of `docs/specs/2026-11-25-developer-fit-addendum.md` §4.1. Only the stored role and its API; no module changes behaviour on it yet (that is Plan 04b and Plan 05).
+
+**Files:**
+- Create: `backend/alembic/versions/0025_contract_role.py` (down_revision `"0024"`)
+- Modify: `backend/app/projects/models.py`, `backend/app/projects/router.py`, `backend/app/pmo/reasons.py` (no new codes expected; only if needed)
+- Test: `backend/tests/test_contract_role.py`
+
+**Interfaces:**
+- Produces: `projects.contract_role text not null default 'contractor' check (contract_role in ('contractor','employer','employer_agent'))`; `Project.contract_role: Mapped[str]`; `ContractRole = Literal["contractor", "employer", "employer_agent"]` in `app/projects/models.py`; `ProjectOut.contract_role`; `ProjectIn.contract_role: ContractRole = "contractor"`; `PUT /projects/{project_id}/contract-role` body `{contract_role}` → `ProjectOut`, roles `CAN_DECIDE` (admin always passes), audited `project.contract_role_changed` with `data={"from": old, "to": new}`; unchanged value → 200 with no audit event; unknown project → 404 `Project not found.`
+- Later plans read `Project.contract_role`; Plan 04b makes the notices prompts role-aware.
+
+- [ ] **Step 1: Write failing tests** in `test_contract_role.py`:
+  - `test_existing_projects_default_to_contractor` (migration on a row created before 0025 → `contractor`)
+  - `test_create_project_with_role` (`employer` round-trips in POST and GET `/projects`)
+  - `test_change_role_is_audited` (PUT `employer_agent` → audit row with from/to)
+  - `test_same_role_no_audit`
+  - `test_invalid_role_422` (`owner` → 422)
+  - `test_project_user_and_viewer_forbidden` (403 `forbidden`)
+  - `test_unknown_project_404`
+  - `test_tenant_isolation` (another tenant's project → 404)
+  - `test_runtime_role_cannot_bypass_check` (direct SQL update to `'owner'` fails the check constraint)
+- [ ] **Step 2: Run; expect FAIL.**
+- [ ] **Step 3: Implement** migration, model, schema fields and the PUT route.
+- [ ] **Step 4: Run; expect PASS**, plus the full suite, ruff, mypy and `alembic upgrade head` in Docker.
+- [ ] **Step 5: Commit** `feat(projects): contract role per project (contractor, employer, employer agent)`
+
 ### Task 9: Links between systems — rule proposals and confirmation
 
 **Files:**
-- Create: `backend/app/pmo/{links,links_api}.py`, `backend/alembic/versions/0025_links.py`
+- Create: `backend/app/pmo/{links,links_api}.py`, `backend/alembic/versions/0026_links.py` (down_revision `"0025"`)
 - Modify: `backend/app/pmo/{models,runner,api,unifier_api}.py`, `backend/app/worker/{queue,handlers}.py`, `backend/app/licensing/catalogue.py`
 - Test: `backend/tests/pmo/{test_link_rules,test_links_api}.py`
 
 **Interfaces:**
-- Migration 0025 creates `pmo_links(id, tenant_id, project_id, kind check in ('activity_cost_element','mail_unifier','unifier_cost_element'), activity_code text null, cost_element_id null, mail_id null, unifier_record_id null, status check in ('proposed','confirmed','rejected'), basis check in ('code_match','name_match','reference_match','ai','manual'), confidence check in ('low','medium','high'), reason text null, proposed_at, decided_by null, decided_at null, reject_reason null)`.
+- Migration 0026 creates `pmo_links(id, tenant_id, project_id, kind check in ('activity_cost_element','mail_unifier','unifier_cost_element'), activity_code text null, cost_element_id null, mail_id null, unifier_record_id null, status check in ('proposed','confirmed','rejected'), basis check in ('code_match','name_match','reference_match','ai','manual'), confidence check in ('low','medium','high'), reason text null, proposed_at, decided_by null, decided_at null, reject_reason null)`.
   - A check per kind requires exactly that kind's two columns.
   - One partial unique index per kind on its pair.
   - Composite FKs to `cost_elements`, `mail_items` and `unifier_records`, plus RLS.
@@ -729,8 +757,10 @@ value_maps: {}                # e.g. category: {"Site Instruction": site_instruc
 - Import detail polls `getImport` every 3 s while the import is `queued` or `parsing`. It stops on unmount, on `done`/`failed`/`needs_mapping`, and after 15 min.
   - `ImportReport` shows the counts, skipped grouped by reason in words with row numbers, unmapped values, warnings, flags and extra counts.
   - `MappingEditor` has one select per canonical field, listing the file headers plus "Not in file", with required fields marked and the 5 sample rows. Value maps for enum fields offer the unmapped values. Submit is disabled until every required field is mapped.
+- Contract role (Task 8a, developer fit): Settings shows "Our role on this contract" with Contractor / Developer (employer) / PMC or Engineer for the developer (AR: المقاول / المطور (صاحب العمل) / مدير المشروع أو المهندس عن المطور), saved by `PUT /projects/{id}/contract-role`, editable only for `CAN_DECIDE`. The `/pmo` project list shows the role per project. No screen text says "the contractor" when it means "you".
 
 - [ ] **Step 1: Write failing tests**
+  - `contract role shown and saved en and ar`
   - `nav shows PMO only when pmo readable`
   - `upload sends source kind and options`
   - `draft profile shows verify badge en and ar`
@@ -789,6 +819,7 @@ value_maps: {}                # e.g. category: {"Site Instruction": site_instruc
 - Consumes the Task 8–11 APIs.
 - Cost:
   - The table has one row per cost element: code, name, budget, committed, actual, supplier invoiced, billed, received. It has a totals row and the as-of dates (dual).
+  - Column labels follow the project's `contract_role` (Task 8a). Contractor: as above. Employer or employer agent: "Committed (contracts awarded)", "Supplier invoiced" → "Contractor and consultant invoices", "Billed" → "Billed to buyers", "Received" → "Received from buyers". Same data and kinds; only the words change, in EN and AR.
   - `LeftOutNotice` says "{n} lines have no project-currency amount and are left out of totals." and "{n} lines are in another currency and are left out of totals.", each when its count is > 0.
   - Element drill-down lists the lines.
   - `EarnedValuePanel` shows PV, EV, AC, SPI and CPI with the data date, or the reason sentence from Task 11 when `shown` is false, or `cpi_reason`.
@@ -802,6 +833,7 @@ value_maps: {}                # e.g. category: {"Site Instruction": site_instruc
 
 - [ ] **Step 1: Write failing tests**
   - `cost totals row and money format`
+  - `cost labels follow contract role`
   - `left out notice counts`
   - `earned value reason when not shown`
   - `bulk confirm sends selected ids`
@@ -833,6 +865,7 @@ value_maps: {}                # e.g. category: {"Site Instruction": site_instruc
   - The same CJI3 file again shows "already imported".
   - Links shows rule and AI proposals. `pat` bulk-confirms them, and Cost shows earned value after a baseline is flagged.
   - `vic` (viewer) sees every screen and no upload or confirm button.
+  - Developer fit: `ali` creates a second project with contract role "Developer (employer)". `pat` uploads one ERP export to it, and Cost shows the employer labels. The first project still shows the contractor labels.
   - Screenshots in EN and AR of Imports (with report), Schedule, Correspondence, Cost and Links go to `frontend/e2e/screenshots/`.
 - [ ] **Step 2: Run** `pnpm exec playwright test e2e/pmo.spec.ts`. Expect FAIL until the wiring is complete, then fix the wiring only.
 - [ ] **Step 3: Run the whole suite** and expect all green:
@@ -847,7 +880,7 @@ value_maps: {}                # e.g. category: {"Site Instruction": site_instruc
 
 ## Done when
 
-- All 16 tasks are complete and reviewed, and CI is green on the branch.
+- All 17 tasks (1–16 plus 8a) are complete and reviewed, and CI is green on the branch.
 - The slow large-file checks pass once, and their numbers are recorded in `backend/evals/README.md`. A live `evals.pmo.run --backend claude` run is recorded (not a gate).
 - The owner hand-offs are listed in the final report:
   - Anonymised sample exports go in `D:\dev\bina-private-evals\pmo\`: at least one pilot per ERP, one P6 update series, one Aconex mail export and one Unifier BP export.
