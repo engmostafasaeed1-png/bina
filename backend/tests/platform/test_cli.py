@@ -24,6 +24,8 @@ from app.demo.seed import DEMO_COMPANY, DemoUsers
 from app.demo.wipe import wipe_tenant
 from app.documents.storage import ObjectStore
 from app.platform import cli
+from app.platform.events import record_platform_event_now
+from app.platform.provisioning import KeycloakProvisioner
 from tests.demo.conftest import store
 
 __all__ = ["store"]
@@ -49,6 +51,8 @@ class FakeKeycloak:
         self.roles: dict[str, set[str]] = {}
         self.deleted: list[str] = []
         self.token_clients: list[str] = []
+        self.down = False  # Keycloak unreachable: every call fails to connect
+        self.go_down_on: tuple[str, str] | None = None  # (method, path suffix) that takes it down
 
     def add(self, email: str, tenant_ids: list[str], roles: set[str] | None = None) -> str:
         user_id = str(uuid.uuid4())
@@ -72,6 +76,12 @@ class FakeKeycloak:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if self.go_down_on is not None:
+            method, suffix = self.go_down_on
+            if request.method == method and path.endswith(suffix):
+                self.down = True
+        if self.down:
+            raise httpx.ConnectError("keycloak is down", request=request)
         if path == f"/realms/{REALM}/protocol/openid-connect/token":
             form = parse_qs(request.content.decode())
             assert form["client_secret"] == [CLIENT_SECRET]
@@ -119,6 +129,9 @@ class FakeKeycloak:
             if request.method == "POST":
                 self.roles[user_id] |= {r["name"] for r in json.loads(request.content)}
                 return httpx.Response(204)
+            if request.method == "DELETE":
+                self.roles[user_id] -= {r["name"] for r in json.loads(request.content)}
+                return httpx.Response(204)
             return httpx.Response(200, json=[{"name": r} for r in sorted(self.roles[user_id])])
         raise AssertionError(f"unexpected Keycloak call {request.method} {path}")
 
@@ -160,6 +173,14 @@ async def companies(owner_engine: AsyncEngine, store: ObjectStore) -> AsyncItera
                 await conn.execute(
                     text("delete from platform_events where subject = :s"), {"s": str(tenant_id)}
                 )
+        async with owner_engine.begin() as conn:  # companies already removed (rolled back)
+            await conn.execute(
+                text(
+                    "delete from platform_events where subject in (select subject from "
+                    "platform_events where data->>'name' = :n)"
+                ),
+                {"n": name},
+            )
 
 
 @pytest_asyncio.fixture
@@ -675,15 +696,19 @@ async def test_events_recorded(
         "company.created",
         "company.user_added",
         "company.wiped",
+        "company.wipe_step",
+        "company.wipe_step",
     ]
-    created, added, wiped = (data for _, data in events)
+    created, added, wiped, keycloak_step, row_step = (data for _, data in events)
     assert (
         created["name"] == name
         and created["seats"] == 5
         and created["licence_id"].startswith("DEV-")
     )
     assert added["role"] == "project_user" and added["seat"] is True
-    assert wiped["name"] == name and wiped["keycloak_users"] == 2
+    assert wiped["name"] == name and wiped["reason"] == "company_wipe"
+    assert keycloak_step == {"step": "keycloak_users", "ok": True, "deleted": 2}
+    assert row_step == {"step": "tenant_row", "ok": True}
     assert wiped["rows"] > 0 and wiped["tables"]["licences"] == 1 and wiped["objects"] == 0
     raw = json.dumps(events)
     assert PASSWORD not in raw and CLIENT_SECRET not in raw
@@ -709,3 +734,210 @@ def _no_real_keycloak(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     monkeypatch.setattr(httpx.AsyncClient, "__init__", guarded)
     yield
+
+
+# --- fix round 1: rollback, part-done wipes, argv echo, owner roles, paging ----------------
+
+
+def _create_argv(name: str, email: str) -> list[str]:
+    return ["company", "create", "--name", name, "--admin-email", email, "--password-stdin"]
+
+
+async def _count_named(owner: AsyncEngine, name: str) -> int:
+    return int(await _scalar(owner, "select count(*) from tenants where name = :n", n=name))
+
+
+async def test_create_with_keycloak_down_leaves_no_tenant_and_can_be_retried(
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    keycloak: FakeKeycloak,
+    companies: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = _name()
+    companies.append(name)
+    # Keycloak goes away when the admin is posted, after the tenant row is written.
+    keycloak.go_down_on = ("POST", "/users")
+    assert await _run(_create_argv(name, "late@cli.test"), keycloak, store) == 1
+    assert await _count_named(owner_engine, name) == 0
+    err = capsys.readouterr().err
+    assert "cleanup of keycloak_users failed (ProvisioningError)" in err
+    async with owner_engine.connect() as conn:
+        [(subject, data)] = (
+            await conn.execute(
+                text(
+                    "select subject, data from platform_events "
+                    "where action = 'company.create_rolled_back' and data->>'name' = :n"
+                ),
+                {"n": name},
+            )
+        ).all()
+    assert data["failed_step"] == "keycloak_user" and data["error"] == "ProvisioningError"
+    assert data["cleaned"] == ["rows_and_files", "tenant_row"]
+    assert data["not_cleaned"] == ["keycloak_users"]
+    assert f"python -m app.platform company keycloak-cleanup --tenant {subject}" in err
+
+    # Keycloak back: the cleanup command runs, and the same name can be created again.
+    keycloak.down, keycloak.go_down_on = False, None
+    assert await _run(["company", "keycloak-cleanup", "--tenant", subject], keycloak, store) == 0
+    assert await _run(_create_argv(name, "late@cli.test"), keycloak, store) == 0
+    await _tenant(owner_engine, name)
+
+
+async def test_create_with_keycloak_down_from_the_start_writes_nothing(
+    owner_engine: AsyncEngine, store: ObjectStore, keycloak: FakeKeycloak, companies: list[str]
+) -> None:
+    name = _name()
+    companies.append(name)
+    keycloak.down = True
+    assert await _run(_create_argv(name, "early@cli.test"), keycloak, store) == 1
+    assert await _count_named(owner_engine, name) == 0
+
+
+@pytest.mark.parametrize("broken", ["rows_and_files", "keycloak_users", "tenant_row", "event"])
+async def test_each_rollback_step_runs_when_another_fails(
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    keycloak: FakeKeycloak,
+    companies: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    broken: str,
+) -> None:
+    """The create fails late (its own event), with the admin, licence and seat made. One cleanup
+    step is broken; every other one still runs, and the original error is the one reported."""
+    name = _name()
+    companies.append(name)
+
+    async def event(owner: AsyncEngine, actor: str, action: str, subject: str, data: Any) -> None:
+        if action == "company.created":
+            raise cli.PlatformCliError("created event refused")
+        if action == "company.create_rolled_back" and broken == "event":
+            raise OSError("log down")
+        await record_platform_event_now(owner, actor, action, subject, data)
+
+    async def fail(*args: Any, **kwargs: Any) -> Any:
+        raise OSError(f"{broken} broken")
+
+    monkeypatch.setattr(cli, "record_platform_event_now", event)
+    if broken == "rows_and_files":
+        monkeypatch.setattr(cli, "wipe_tenant", fail)
+    elif broken == "keycloak_users":
+        monkeypatch.setattr(KeycloakProvisioner, "delete_tenant_users", fail)
+    elif broken == "tenant_row":
+        monkeypatch.setattr(cli, "_delete_tenant_row", fail)
+
+    assert await _run(_create_argv(name, "late2@cli.test"), keycloak, store) == 1
+    err = capsys.readouterr().err
+    assert "error: created event refused" in err  # the original error, not a cleanup one
+    if broken == "event":
+        assert "the rollback could not be recorded (OSError)" in err
+    else:
+        assert f"cleanup of {broken} failed (OSError)" in err
+    if broken == "rows_and_files":
+        assert f"company wipe --name '{name}' --confirm '{name}' --force" in err
+
+    kept = await _count_named(owner_engine, name) == 1
+    assert kept is (broken in ("rows_and_files", "tenant_row"))
+    assert (keycloak.users == {}) is (broken != "keycloak_users")
+    if broken != "rows_and_files":  # the wipe ran: no licence or seat is left
+        tenant_id = await _scalar(
+            owner_engine,
+            "select subject from platform_events where action = 'company.wiped' "
+            "and data->>'name' = :n",
+            n=name,
+        )
+        for table in ("licences", "licence_seats"):
+            left = await _scalar(
+                owner_engine,
+                f"select count(*) from {table} where tenant_id = :t",
+                uuid.UUID(tenant_id),
+            )
+            assert left == 0, table
+
+
+async def test_wipe_with_keycloak_down_still_records_the_wipe(
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    keycloak: FakeKeycloak,
+    companies: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = await _create(keycloak, store, companies)
+    tenant_id = await _tenant(owner_engine, name)
+    keycloak.down = True
+    wipe = ["company", "wipe", "--name", name, "--confirm", name]
+    assert await _run(wipe, keycloak, store) == 1
+    assert "run the same wipe again" in capsys.readouterr().err
+    events = await _events(owner_engine, str(tenant_id))
+    assert [action for action, _ in events][-2:] == ["company.wiped", "company.wipe_step"]
+    assert events[-2][1]["rows"] > 0 and events[-2][1]["tables"]["licences"] == 1
+    assert events[-1][1] == {"step": "keycloak_users", "ok": False, "error": "ProvisioningError"}
+    assert await _scalar(owner_engine, "select count(*) from tenants where id = :i", i=tenant_id)
+
+    keycloak.down = False  # the same command finishes it
+    assert await _run(wipe, keycloak, store) == 0
+    assert not await _scalar(
+        owner_engine, "select count(*) from tenants where id = :i", i=tenant_id
+    )
+    assert keycloak.of_tenant(tenant_id) == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["owner", "create", "--email", "e@x.test", "--password", "S3cret-typed-value"],
+        ["owner", "create", "--email", "e@x.test", "--password=S3cret-typed-value"],
+        [
+            "company",
+            "create",
+            "--name",
+            "N",
+            "--admin-email",
+            "e@x.test",
+            "--admin-password",
+            "S3cret-typed-value",
+        ],
+    ],
+)
+async def test_a_password_argument_is_refused_without_echo(
+    argv: list[str], keycloak: FakeKeycloak, store: ObjectStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert await _run(argv, keycloak, store) == 2
+    out = capsys.readouterr()
+    assert "S3cret-typed-value" not in out.out + out.err
+    assert "passwords are never arguments" in out.err
+
+
+@pytest.mark.usefixtures("platform_slots")
+async def test_existing_owner_keeps_only_platform_owner(
+    owner_engine: AsyncEngine, store: ObjectStore, keycloak: FakeKeycloak
+) -> None:
+    argv = ["owner", "create", "--email", "owner@cli.test", "--password-stdin"]
+    assert await _run(argv, keycloak, store) == 0
+    platform_id = await _scalar(
+        owner_engine, "select platform_tenant_id from platform_settings where id = 1"
+    )
+    [owner] = keycloak.of_tenant(platform_id)
+    keycloak.roles[owner["id"]] |= {"admin", "viewer", "default-roles-bina"}  # console edits
+
+    assert await _run(argv, keycloak, store) == 0
+    assert keycloak.roles[owner["id"]] == {"platform_owner", "default-roles-bina"}
+    events = await _events(owner_engine, str(platform_id))
+    assert events[-1] == (
+        "owner.roles_corrected",
+        {"user_id": owner["id"], "removed": ["admin", "viewer"], "added": []},
+    )
+
+
+async def test_tenant_users_pages_past_one_hundred(keycloak: FakeKeycloak) -> None:
+    tenant = uuid.uuid4()
+    mine = {keycloak.add(f"u{i}@cli.test", [str(tenant)]) for i in range(250)}
+    keycloak.add("other@cli.test", [str(uuid.uuid4())])
+    provisioner = KeycloakProvisioner.from_settings(_settings(), transport=keycloak.transport())
+    try:
+        assert {u.user_id for u in await provisioner.tenant_users(tenant)} == mine
+        assert await provisioner.delete_tenant_users(tenant) == 250
+    finally:
+        await provisioner.aclose()
+    assert set(keycloak.deleted) == mine and len(keycloak.users) == 1

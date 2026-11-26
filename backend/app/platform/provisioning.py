@@ -159,17 +159,29 @@ class KeycloakProvisioner:
         return user_id
 
     async def grant_roles(self, user_id: str, roles: Iterable[str]) -> None:
-        wanted = sorted(set(roles))
-        if not wanted:
-            return
+        reps = await self._role_reps(roles)
+        if reps:
+            await self._call(
+                "POST", f"{self._users_url}/{user_id}/role-mappings/realm", json=reps, allow=(204,)
+            )
+
+    async def _role_reps(self, roles: Iterable[str]) -> list[dict[str, Any]]:
         realm_url = f"{self.base_url}/admin/realms/{self.realm}"
         reps = []
-        for name in wanted:
+        for name in sorted(set(roles)):
             role = await self._json("GET", f"{realm_url}/roles/{name}")
             reps.append({"id": role["id"], "name": role["name"]})
-        await self._call(
-            "POST", f"{self._users_url}/{user_id}/role-mappings/realm", json=reps, allow=(204,)
-        )
+        return reps
+
+    async def remove_roles(self, user_id: str, roles: Iterable[str]) -> None:
+        reps = await self._role_reps(roles)
+        if reps:
+            await self._call(
+                "DELETE",
+                f"{self._users_url}/{user_id}/role-mappings/realm",
+                json=reps,
+                allow=(204,),
+            )
 
     async def realm_roles(self, user_id: str) -> frozenset[str]:
         found = await self._json("GET", f"{self._users_url}/{user_id}/role-mappings/realm")

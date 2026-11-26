@@ -6,6 +6,7 @@ Commands::
     company user add --company N --email E --role R [--seat] [--password-stdin]
     company list
     company wipe --name N --confirm N [--force]
+    company keycloak-cleanup --tenant ID
     owner create --email E [--password-stdin]
     demo-users [--out laptop/.state/demo-users.json] [--password-stdin]
 
@@ -20,7 +21,12 @@ history, ruling F28): they are asked for twice at a prompt, or read from stdin w
 each, admin, planner, viewer). They are never printed. A company user's password is temporary
 (changed at first sign-in); the owner's and the demo users' are not.
 
-Every change is recorded in ``platform_events`` (subject: the tenant id). Exit 0 when done,
+Every change is recorded in ``platform_events`` (subject: the tenant id). A wipe is recorded
+(``company.wiped``, with its counts) as soon as its rows and files are gone, and each later step
+as ``company.wipe_step``, ok or failed. A ``company create`` that fails part-way is undone step by
+step, each step tried whatever happened to the one before, and recorded as
+``company.create_rolled_back`` with what was and was not cleaned; Keycloak users it could not
+delete are removed later with ``company keycloak-cleanup``. Exit 0 when done,
 1 when refused or failed (the reason on stderr), 2 for bad usage.
 """
 
@@ -28,13 +34,14 @@ import argparse
 import asyncio
 import getpass
 import json
+import shlex
 import sys
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, NoReturn, TextIO
 
 import httpx
 from sqlalchemy import text
@@ -53,7 +60,7 @@ from app.licensing.cli import OPERATOR_ID
 from app.licensing.envelope import LicenceFileError
 from app.platform.dev_licence import DevLicenceError, install_dev_licence
 from app.platform.events import record_platform_event_now
-from app.platform.provisioning import KeycloakProvisioner, ProvisioningError
+from app.platform.provisioning import KeycloakProvisioner, ProvisioningError, UserExistsError
 
 ACTOR = "platform-cli"  # the platform log's actor for this CLI
 COUNTRIES = ("SA", "AE", "EG")
@@ -139,16 +146,98 @@ async def _company(owner: AsyncEngine, name: str) -> uuid.UUID:
     return uuid.UUID(str(found[0]))
 
 
-async def _remove_company(
-    p: Platform, tenant_id: uuid.UUID, *, force: bool
-) -> tuple[dict[str, Any], int]:
-    """Wipe the tenant's rows and files, delete its Keycloak users, then its tenant row.
-    Returns the wipe's counts and the number of Keycloak users deleted. Safe to re-run."""
-    report = await wipe_tenant(p.owner, p.store, tenant_id, force=force)
-    users = await p.keycloak.delete_tenant_users(tenant_id)
-    async with p.owner.begin() as conn:
+def keycloak_cleanup_command(tenant_id: uuid.UUID) -> str:
+    """The command that deletes a removed company's leftover Keycloak users later."""
+    return f"python -m app.platform company keycloak-cleanup --tenant {tenant_id}"
+
+
+async def _delete_tenant_row(owner: AsyncEngine, tenant_id: uuid.UUID) -> None:
+    async with owner.begin() as conn:
         await conn.execute(text("delete from tenants where id = :t"), {"t": tenant_id})
-    return report.summary(), users
+
+
+async def _wipe_rows(
+    p: Platform, tenant_id: uuid.UUID, name: str, *, force: bool, reason: str
+) -> dict[str, Any]:
+    """``wipe_tenant``, recorded as ``company.wiped`` with its counts as soon as it commits."""
+    summary = (await wipe_tenant(p.owner, p.store, tenant_id, force=force)).summary()
+    await record_platform_event_now(
+        p.owner,
+        ACTOR,
+        "company.wiped",
+        str(tenant_id),
+        {"name": name, "forced": force, "reason": reason, **summary},
+    )
+    return summary
+
+
+async def _wipe_step(
+    p: Platform, tenant_id: uuid.UUID, step: str, error: BaseException | None, **data: Any
+) -> None:
+    """A later wipe step, ok or failed (the error's class only: its text may hold a URL)."""
+    detail: dict[str, Any] = {"step": step, "ok": error is None, **data}
+    if error is not None:
+        detail["error"] = type(error).__name__
+    await record_platform_event_now(p.owner, ACTOR, "company.wipe_step", str(tenant_id), detail)
+
+
+async def _roll_back_create(
+    p: Platform, tenant_id: uuid.UUID, name: str, failed_step: str, original: BaseException
+) -> None:
+    """Undo a half-made company. Each step runs whatever happened to the steps before it; the
+    cleanup failures become notes on ``original``, which the caller re-raises."""
+    cleaned: list[str] = []
+    not_cleaned: list[str] = []
+    keycloak_users: int | None = None
+
+    async def attempt(step: str, action: Any) -> Any:
+        try:
+            result = await action()
+        except Exception as exc:
+            not_cleaned.append(step)
+            original.add_note(f"cleanup of {step} failed ({type(exc).__name__})")
+            return None
+        cleaned.append(step)
+        return result
+
+    await attempt(
+        "rows_and_files",
+        lambda: _wipe_rows(p, tenant_id, name, force=True, reason="create_rolled_back"),
+    )
+    keycloak_users = await attempt(
+        "keycloak_users", lambda: p.keycloak.delete_tenant_users(tenant_id)
+    )
+    if "rows_and_files" in cleaned:
+        await attempt("tenant_row", lambda: _delete_tenant_row(p.owner, tenant_id))
+    else:  # keep the row: without it the company's rows would be orphans no command can find
+        not_cleaned.append("tenant_row")
+        original.add_note(
+            "The company's rows were not wiped; once the database is reachable run: "
+            f"python -m app.platform company wipe --name {shlex.quote(name)} "
+            f"--confirm {shlex.quote(name)} --force"
+        )
+    if "keycloak_users" in not_cleaned:
+        original.add_note(
+            "Keycloak users of the company may remain; once Keycloak is reachable run: "
+            + keycloak_cleanup_command(tenant_id)
+        )
+    try:
+        await record_platform_event_now(
+            p.owner,
+            ACTOR,
+            "company.create_rolled_back",
+            str(tenant_id),
+            {
+                "name": name,
+                "failed_step": failed_step,
+                "error": type(original).__name__,
+                "cleaned": cleaned,
+                "not_cleaned": not_cleaned,
+                "keycloak_users_deleted": keycloak_users,
+            },
+        )
+    except Exception as exc:
+        original.add_note(f"the rollback could not be recorded ({type(exc).__name__})")
 
 
 class _OneUser:
@@ -185,6 +274,10 @@ async def create_company(
         raise PlatformCliError("The company needs a name.")
     if seat_count < 1:
         raise PlatformCliError("A company needs at least one seat.")
+    # Reach Keycloak before writing anything: a taken email or an unreachable Keycloak then
+    # leaves no tenant behind.
+    if await p.keycloak.find_by_email(admin_email) is not None:
+        raise UserExistsError(admin_email)
     async with p.owner.begin() as conn:
         taken = await conn.scalar(
             text("select exists (select 1 from tenants where lower(name) = lower(:n))"), {"n": name}
@@ -199,6 +292,7 @@ async def create_company(
                 )
             )
         )
+    step = "keycloak_user"
     try:
         user_id = await p.keycloak.create_user(
             email=admin_email,
@@ -207,10 +301,13 @@ async def create_company(
             tenant_id=tenant_id,
             roles=ADMIN_ROLES,
         )
+        step = "licence"
         accepted = await install_dev_licence(
             tenant_id, name, seat_count, LICENCE_MODULES, LICENCE_DAYS, settings=p.settings
         )
+        step = "seat"
         await _give_seat(tenant_id, DirectoryUser(user_id, admin_email, admin_email, ADMIN_ROLES))
+        step = "event"
         await record_platform_event_now(
             p.owner,
             ACTOR,
@@ -226,8 +323,8 @@ async def create_company(
                 "admin_user_id": user_id,
             },
         )
-    except BaseException:
-        await _remove_company(p, tenant_id, force=True)  # nothing half-made is left behind
+    except BaseException as exc:
+        await _roll_back_create(p, tenant_id, name, step, exc)  # nothing half-made is left
         raise
     print(f"Company {name}: tenant {tenant_id}")
     print(f"  admin {admin_email} ({user_id}), temporary password, seat given")
@@ -323,18 +420,41 @@ async def wipe_company(p: Platform, name: str, confirm: str, force: bool) -> Non
         raise PlatformCliError("The Platform tenant holds the owner's account; it is never wiped.")
     if tenant_id == special.demo:
         raise PlatformCliError("That is the demo company; use python -m app.demo reset instead.")
-    summary, users = await _remove_company(p, tenant_id, force=force)
-    await record_platform_event_now(
-        p.owner,
-        ACTOR,
-        "company.wiped",
-        str(tenant_id),
-        {"name": name, "forced": force, "keycloak_users": users, **summary},
-    )
+    # Each step is in the platform log as soon as it is done (or has failed). A step that fails
+    # stops the wipe with the tenant row kept, so the same command finishes it later.
+    summary = await _wipe_rows(p, tenant_id, name, force=force, reason="company_wipe")
+    try:
+        users = await p.keycloak.delete_tenant_users(tenant_id)
+    except Exception as exc:
+        await _wipe_step(p, tenant_id, "keycloak_users", exc)
+        exc.add_note("The rows and files are wiped; run the same wipe again to finish it.")
+        raise
+    await _wipe_step(p, tenant_id, "keycloak_users", None, deleted=users)
+    try:
+        await _delete_tenant_row(p.owner, tenant_id)
+    except Exception as exc:
+        await _wipe_step(p, tenant_id, "tenant_row", exc)
+        raise
+    await _wipe_step(p, tenant_id, "tenant_row", None)
     print(
         f"Company {name} ({tenant_id}) wiped: {summary['rows']} rows, {summary['objects']} files, "
         f"{users} Keycloak users"
     )
+
+
+async def keycloak_cleanup(p: Platform, tenant_id: uuid.UUID) -> int:
+    """Delete the Keycloak users of a company whose tenant row is gone already (what a rolled
+    back ``company create`` may leave when Keycloak was unreachable)."""
+    async with p.owner.connect() as conn:
+        exists = await conn.scalar(
+            text("select exists (select 1 from tenants where id = :t)"), {"t": tenant_id}
+        )
+    if exists:
+        raise PlatformCliError("That company still exists; use company wipe instead.")
+    users = await p.keycloak.delete_tenant_users(tenant_id)
+    await _wipe_step(p, tenant_id, "keycloak_users", None, deleted=users, reason="cleanup")
+    print(f"Deleted {users} Keycloak users of the removed company {tenant_id}")
+    return users
 
 
 async def _platform_tenant(owner: AsyncEngine) -> uuid.UUID:
@@ -359,6 +479,31 @@ async def _platform_tenant(owner: AsyncEngine) -> uuid.UUID:
     return uuid.UUID(str(tenant_id))
 
 
+def _realm_default(role: str) -> bool:
+    """Keycloak's own roles every user holds (no Manara rights)."""
+    return role.startswith("default-roles-") or role in ("offline_access", "uma_authorization")
+
+
+async def _keep_only_owner_role(p: Platform, tenant_id: uuid.UUID, user_id: str) -> None:
+    """An existing owner holds ``platform_owner`` and nothing else of ours: any other realm role
+    (a company role given in the Keycloak console, say) is removed, and the change recorded."""
+    held = await p.keycloak.realm_roles(user_id)
+    extra = sorted(r for r in held if r != OWNER_ROLE and not _realm_default(r))
+    missing = [] if OWNER_ROLE in held else [OWNER_ROLE]
+    if not extra and not missing:
+        return
+    await p.keycloak.remove_roles(user_id, extra)
+    await p.keycloak.grant_roles(user_id, missing)
+    await record_platform_event_now(
+        p.owner,
+        ACTOR,
+        "owner.roles_corrected",
+        str(tenant_id),
+        {"user_id": user_id, "removed": extra, "added": missing},
+    )
+    print(f"  roles corrected: removed {extra or 'none'}, added {missing or 'none'}")
+
+
 async def create_owner(p: Platform, email: str, password: str) -> str:
     """The owner's account: in the Platform tenant, holding only ``platform_owner`` (no company
     role, no seat, no licence), with a password that is not temporary. An owner that exists
@@ -368,7 +513,8 @@ async def create_owner(p: Platform, email: str, password: str) -> str:
     if existing is not None:
         if existing.tenant_ids != (str(tenant_id),):
             raise PlatformCliError(f"{email} is a user of another company; use another email.")
-        print(f"Owner {email} ({existing.user_id}) exists already; nothing was changed.")
+        await _keep_only_owner_role(p, tenant_id, existing.user_id)
+        print(f"Owner {email} ({existing.user_id}) exists already; its password was not changed.")
         return existing.user_id
     user_id = await p.keycloak.create_user(
         email=email, password=password, temporary=False, tenant_id=tenant_id, roles=[OWNER_ROLE]
@@ -459,6 +605,11 @@ async def create_demo_users(p: Platform, passwords: Sequence[str], out: Path) ->
             p.owner, ACTOR, "demo.users_created", str(tenant_id), {"user_ids": made}
         )
     print(f"Demo users in {DEMO_COMPANY} ({tenant_id}): {len(made)} made, {3 - len(made)} kept")
+    if len(made) < 3:
+        print(
+            "  kept users keep their passwords (the ones given were not used); to change one, "
+            "delete that user in Keycloak and run demo-users again"
+        )
     print(f"  users file {out}")
     return users
 
@@ -466,8 +617,25 @@ async def create_demo_users(p: Platform, passwords: Sequence[str], out: Path) ->
 # --- command line ------------------------------------------------------------------------
 
 
+class _SafeParser(argparse.ArgumentParser):
+    """No abbreviated options (``--password`` must not match ``--password-stdin``), and usage
+    errors that never repeat what was typed: a password given as an argument is not echoed."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
+    def error(self, message: str) -> NoReturn:
+        for prefix in ("unrecognized arguments", "ignored explicit argument"):
+            if message.startswith(prefix):
+                message = f"{prefix} (not shown); passwords are never arguments, use a prompt "
+                message += "or --password-stdin"
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: error: {message}\n")
+
+
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(
+    root = _SafeParser(
         prog="python -m app.platform", description="Companies, users, the owner and the demo users"
     )
     commands = root.add_subparsers(dest="command", required=True)
@@ -493,6 +661,10 @@ def parser() -> argparse.ArgumentParser:
     wipe.add_argument("--name", required=True)
     wipe.add_argument("--confirm", required=True, help="the company name again, exactly")
     wipe.add_argument("--force", action="store_true", help="wipe even with jobs queued or running")
+    cleanup = company_cmds.add_parser(
+        "keycloak-cleanup", help="delete a removed company's leftover Keycloak users"
+    )
+    cleanup.add_argument("--tenant", required=True, type=uuid.UUID)
 
     owner = commands.add_parser("owner", help="the platform owner's account")
     owner_cmds = owner.add_subparsers(dest="owner_command", required=True)
@@ -528,6 +700,8 @@ async def _dispatch(p: Platform, args: argparse.Namespace, stdin: TextIO) -> Non
             await add_user(p, args.company, args.email, args.role, password, args.seat)
         elif args.company_command == "list":
             await list_companies(p)
+        elif args.company_command == "keycloak-cleanup":
+            await keycloak_cleanup(p, args.tenant)
         else:
             await wipe_company(p, args.name, args.confirm, args.force)
     elif args.command == "owner":
@@ -535,6 +709,13 @@ async def _dispatch(p: Platform, args: argparse.Namespace, stdin: TextIO) -> Non
         await create_owner(p, args.email, password)
     else:
         await create_demo_users(p, _demo_passwords(args.password_stdin, stdin), args.out)
+
+
+def _fail(message: str, exc: BaseException) -> None:
+    """The error and its notes (what a rollback or a part-done wipe left, and what to run)."""
+    print(f"error: {message}", file=sys.stderr)
+    for note in getattr(exc, "__notes__", ()):
+        print(f"  {note}", file=sys.stderr)
 
 
 async def run(
@@ -563,16 +744,16 @@ async def run(
     try:
         await _dispatch(platform, args, stdin or sys.stdin)
     except WipeRefused as exc:
-        print(f"error: {exc}; wipe with --force to cancel them", file=sys.stderr)
+        _fail(f"{exc}; wipe with --force to cancel them", exc)
         return 1
     except LicenceFileError as exc:
-        print(f"error: the development licence was refused ({exc.code})", file=sys.stderr)
+        _fail(f"the development licence was refused ({exc.code})", exc)
         return 1
     except (PlatformCliError, ProvisioningError, DevLicenceError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        _fail(str(exc), exc)
         return 1
     except SQLAlchemyError as exc:
-        print(f"error: database error ({type(exc).__name__})", file=sys.stderr)
+        _fail(f"database error ({type(exc).__name__})", exc)
         return 1
     finally:
         await keycloak.aclose()
