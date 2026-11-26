@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.config import Settings
+from app.config import OwnerUrlMissing, Settings
 
 
 def test_env_vars_with_bina_prefix_populate_settings(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -71,3 +71,29 @@ def test_claude_backend_without_api_key_is_refused(key: str) -> None:
 def test_fake_backend_needs_no_api_key() -> None:
     assert _settings(ai_backend="fake").ai_backend == "fake"
     assert _settings(ai_backend="claude", anthropic_api_key="sk-test").ai_backend == "claude"
+
+
+_NEW = ("secrets_key", "oidc_internal_url", "provisioning_client_id", "provisioning_client_secret")
+
+
+@pytest.mark.usefixtures("no_env")
+def test_settings_load_without_owner_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The api and worker run without owner rights; owner-only commands get a clear error."""
+    for name in _NEW:
+        monkeypatch.delenv(f"BINA_{name.upper()}", raising=False)
+    settings = _settings(database_owner_url=None)
+
+    assert settings.database_owner_url == ""
+    assert settings.secrets_key is None
+    assert settings.oidc_internal_url == ""
+    assert settings.provisioning_client_id == "manara-provisioning"
+    assert settings.provisioning_client_secret.get_secret_value() == ""
+    with pytest.raises(OwnerUrlMissing, match="BINA_DATABASE_OWNER_URL is not set"):
+        settings.require_owner_url()
+    assert _settings().require_owner_url() == "postgresql+asyncpg://o:p@db/x"
+
+
+@pytest.mark.usefixtures("no_env")
+def test_secrets_key_is_secret() -> None:
+    settings = _settings(secrets_key="fernet-key-do-not-print")
+    assert "fernet-key-do-not-print" not in repr(settings)

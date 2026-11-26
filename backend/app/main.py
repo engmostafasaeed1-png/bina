@@ -18,6 +18,9 @@ from app.licensing.keys import require_release_keys
 from app.licensing.router import me_router as me_router
 from app.licensing.router import router as licence_router
 from app.notices.router import router as notices_router
+from app.platform.ai_settings_api import router as platform_ai_router
+from app.platform.ai_settings_api import secrets_error_handler
+from app.platform.secrets import SecretsKeyMissing, SecretUnreadable
 from app.pmo.api import pmo_error_handler
 from app.pmo.api import router as pmo_router
 from app.pmo.reasons import MESSAGES, PmoError
@@ -52,6 +55,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 async def validation_handler(request: Request, exc: Exception) -> Response:
     """PMO routes answer an unreadable request as ``{"detail", "code"}``, like their other 4xx."""
     assert isinstance(exc, RequestValidationError)
+    if request.url.path.startswith("/platform/"):
+        # Never echo the input: a platform request body can carry the AI key.
+        errors = [{"type": e["type"], "loc": e["loc"], "msg": e["msg"]} for e in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": errors, "code": "invalid_request"})
     if "/pmo/" in request.url.path or request.url.path.endswith("/pmo"):
         names = sorted({str(e["loc"][1]) for e in exc.errors() if len(e["loc"]) > 1})
         detail = MESSAGES["invalid_option"] + (f" ({', '.join(names)})" if names else "")
@@ -65,11 +72,14 @@ def create_app() -> FastAPI:
     app.add_exception_handler(LicenceDenied, licence_denied_handler)
     app.add_exception_handler(PmoError, pmo_error_handler)
     app.add_exception_handler(RequestValidationError, validation_handler)
+    app.add_exception_handler(SecretsKeyMissing, secrets_error_handler)
+    app.add_exception_handler(SecretUnreadable, secrets_error_handler)
     app.include_router(directory_router)
     app.include_router(documents_router)
     app.include_router(licence_router)
     app.include_router(me_router)
     app.include_router(notices_router)
+    app.include_router(platform_ai_router)
     app.include_router(pmo_router)
     app.include_router(projects_router)
     app.include_router(qa_router)

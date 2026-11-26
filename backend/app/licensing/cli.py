@@ -143,6 +143,8 @@ async def install(
     """
     if settings.edition != "on_premise":
         raise InstallError("install runs only when BINA_EDITION=on_premise.")
+    if not settings.database_owner_url.strip():
+        raise InstallError("BINA_DATABASE_OWNER_URL must be set: install creates the tenant row.")
     base, sep, realm = settings.oidc_issuer.rstrip("/").rpartition("/realms/")
     if not sep or not base or not realm:
         raise InstallError("BINA_OIDC_ISSUER must look like https://host/realms/<realm>.")

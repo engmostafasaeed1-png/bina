@@ -226,3 +226,47 @@ async def test_live_answer_cites_page() -> None:
     # The 365-day clause is on page 2 only; this pins the exclusive end_page_number mapping.
     citations = [c for p in result.parts for c in p.citations]
     assert any(c.start_page == 2 and c.end_page == 2 for c in citations)
+
+
+def _typed_error(status: int, body: object) -> anthropic.APIStatusError:
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx2.Response(status, request=request, json=body)
+    cls = {401: anthropic.AuthenticationError, 404: anthropic.NotFoundError}.get(
+        status, anthropic.APIStatusError
+    )
+    return cls("message that echoes sk-ant-secret", response=response, body=body)
+
+
+async def test_ping_maps_provider_errors_to_their_type(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    backend = ClaudeBackend(api_key="sk-ant-test-not-real")
+    calls: list[dict[str, Any]] = []
+    outcome: list[Exception | None] = [None]
+
+    async def create(**kwargs: Any) -> object:
+        calls.append(kwargs)
+        if outcome[0] is not None:
+            raise outcome[0]
+        return object()
+
+    monkeypatch.setattr(backend._client.messages, "create", create)
+    try:
+        assert await backend.ping() is None
+        assert calls[0]["max_tokens"] == 1
+        assert "thinking" not in calls[0]
+
+        auth_body = {"type": "error", "error": {"type": "authentication_error", "message": "x"}}
+        outcome[0] = _typed_error(401, auth_body)
+        assert await backend.ping() == "authentication_error"
+        outcome[0] = _typed_error(404, {"unexpected": True})
+        assert await backend.ping() == "not_found_error"
+        outcome[0] = _typed_error(418, "not json object")
+        assert await backend.ping() == "api_error"
+        outcome[0] = anthropic.APIConnectionError(
+            request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+        )
+        assert await backend.ping() == "connection_error"
+        assert "sk-ant-secret" not in caplog.text  # the provider's message is never logged
+    finally:
+        await backend.aclose()
