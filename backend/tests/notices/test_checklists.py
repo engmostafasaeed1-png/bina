@@ -1,6 +1,7 @@
 """Built-in notice checklists: load, are marked unverified, and cover the required clauses."""
 
 from pathlib import Path
+from typing import get_args
 
 import pytest
 import yaml
@@ -9,10 +10,14 @@ from app.notices.calendar import Period
 from app.notices.checklists import (
     CHECKLIST_DIR,
     FAMILIES,
+    ChecklistItem,
+    _item,
     checklist_for_form,
+    checklist_owed_by,
     load_checklist,
     parse_typical_period,
 )
+from app.notices.sides import PartyLabel
 
 FORMS = [
     "fidic_1999_red",
@@ -93,3 +98,124 @@ def test_forms_map_to_families() -> None:
 def test_bad_typical_period_rejected(bad: str) -> None:
     with pytest.raises(ValueError):
         parse_typical_period(bad)
+
+
+def _all_items() -> list[tuple[str, ChecklistItem]]:
+    return [(f, i) for f in FAMILIES for i in load_checklist(f).items]
+
+
+def test_every_item_has_owed_by_party() -> None:
+    for family in FAMILIES:
+        raw = yaml.safe_load(Path(CHECKLIST_DIR, f"{family}.yaml").read_text(encoding="utf-8"))
+        assert all(entry.get("owed_by_party") for entry in raw["items"]), family
+    for _, item in _all_items():
+        assert item.owed_by_party in get_args(PartyLabel), item.key
+
+
+def test_unknown_or_missing_owed_by_party_rejected() -> None:
+    base = {"key": "k", "clause_ref": "1", "title": "t", "kind": "claim"}
+    with pytest.raises(ValueError):
+        _item({**base, "owed_by_party": "tribunal"})
+    with pytest.raises(ValueError):
+        _item(base)
+
+
+def test_items_for_employer_role() -> None:
+    owed = checklist_owed_by("fidic_2017_red", "employer")
+    assert owed["f17_claim_notice"] == "us"  # 20.2.1, either party
+    assert owed["f17_interim_payment"] == "us"  # 14.7
+    assert owed["f17_engineer_initial_response"] == "us"  # the Engineer is the developer's own
+    assert owed["f17_delayed_drawings"] == "other_side"  # contractor-only
+    assert checklist_owed_by("fidic_2017_red", "employer_agent") == owed
+    assert checklist_owed_by("fidic_1999_red", "employer")["f99_dab_decision"] == "other_side"
+
+
+def test_items_for_contractor_role_unchanged() -> None:
+    for form in FORMS:
+        checklist = checklist_for_form(form)
+        assert checklist is not None
+        owed = checklist_owed_by(form, "contractor")
+        assert list(owed) == [i.key for i in checklist.items]
+        for item in checklist.items:
+            ours = item.owed_by_party in ("contractor", "either")
+            assert owed[item.key] == ("us" if ours else "other_side"), item.key
+    assert checklist_owed_by("other", "contractor") == {}
+    contractor = checklist_owed_by("fidic_2017_red", "contractor")
+    assert contractor["f17_interim_payment"] == "other_side"
+    assert contractor["f17_engineer_initial_response"] == "other_side"
+    assert contractor["f17_claim_notice"] == "us"
+
+
+def _item_of(family: str, key: str) -> ChecklistItem:
+    item = load_checklist(family).item(key)
+    assert item is not None, key
+    return item
+
+
+@pytest.mark.parametrize(
+    ("family", "key", "clause", "kind", "period", "party"),
+    [
+        (
+            "fidic_2017",
+            "f17_interim_certificate",
+            "14.6",
+            "reply_to_received",
+            "28 calendar_days",
+            "engineer",
+        ),
+        (
+            "fidic_2017",
+            "f17_interim_payment",
+            "14.7",
+            "reply_to_received",
+            "56 calendar_days",
+            "employer",
+        ),
+        (
+            "fidic_1999",
+            "f99_interim_certificate",
+            "14.6",
+            "reply_to_received",
+            "28 calendar_days",
+            "engineer",
+        ),
+        (
+            "fidic_1999",
+            "f99_interim_payment",
+            "14.7(b)",
+            "reply_to_received",
+            "56 calendar_days",
+            "employer",
+        ),
+    ],
+)
+def test_new_items_present_with_periods(
+    family: str, key: str, clause: str, kind: str, period: str, party: str
+) -> None:
+    item = _item_of(family, key)
+    assert (item.clause_ref, item.kind, item.typical_period, item.owed_by_party) == (
+        clause,
+        kind,
+        period,
+        party,
+    )
+    assert load_checklist(family).verified is False
+
+
+def test_existing_determination_and_response_items_gain_their_party() -> None:
+    # F16: f17 3.7.3 and f99 20.1 already exist; no duplicate is added.
+    assert _item_of("fidic_2017", "f17_engineer_determination").owed_by_party == "engineer"
+    assert _item_of("fidic_2017", "f17_engineer_determination").typical_period == "42 calendar_days"
+    assert _item_of("fidic_1999", "f99_engineer_response").owed_by_party == "engineer"
+    assert _item_of("fidic_1999", "f99_engineer_response").typical_period == "42 calendar_days"
+    assert [i.key for i in load_checklist("fidic_2017").items if i.clause_ref == "3.7.3"] == []
+    assert _item_of("fidic_1999", "f99_dab_decision").owed_by_party == "board"
+    assert _item_of("fidic_2017", "f17_daab_referral").owed_by_party == "either"
+    assert _item_of("fidic_2017", "f17_claim_notice").owed_by_party == "either"
+    assert _item_of("saudi_public_works", "sp_suspension_by_agency").owed_by_party == "employer"
+
+
+def test_saudi_adds_no_items_and_flags_owner_handoff() -> None:
+    checklist = load_checklist("saudi_public_works")
+    assert len(checklist.items) == 12
+    assert any("owner" in (i.note or "").lower() for i in checklist.items)

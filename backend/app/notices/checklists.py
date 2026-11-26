@@ -14,6 +14,8 @@ from typing import Any, Literal, cast, get_args
 import yaml
 
 from app.notices.calendar import MonthCalendar, Period, PeriodUnit
+from app.notices.sides import OwedBy, PartyLabel, owed_by_for
+from app.projects.models import ContractRole
 
 DutyKind = Literal["notice_to_send", "claim", "reply_to_received"]
 Family = Literal["fidic_1999", "fidic_2017", "saudi_public_works"]
@@ -39,6 +41,7 @@ class ChecklistItem:
     clause_ref: str
     title: str
     kind: DutyKind
+    owed_by_party: PartyLabel  # who the clause says must act
     typical_period: str | None  # "28 calendar_days", "1 months gregorian"
     follow_on: tuple[str, ...]
     note: str | None
@@ -69,6 +72,9 @@ def _item(raw: dict[str, Any]) -> ChecklistItem:
     kind = raw["kind"]
     if kind not in get_args(DutyKind):
         raise ValueError(f"Checklist item {raw['key']!r} has unknown kind {kind!r}")
+    party = raw.get("owed_by_party")
+    if party not in get_args(PartyLabel):
+        raise ValueError(f"Checklist item {raw['key']!r} has no valid owed_by_party: {party!r}")
     period = raw.get("typical_period")
     if period is not None:
         parse_typical_period(period)
@@ -77,6 +83,7 @@ def _item(raw: dict[str, Any]) -> ChecklistItem:
         clause_ref=str(raw["clause_ref"]),
         title=str(raw["title"]),
         kind=kind,
+        owed_by_party=cast(PartyLabel, party),
         typical_period=period,
         follow_on=tuple(raw.get("follow_on") or ()),
         note=raw.get("note"),
@@ -105,3 +112,16 @@ def load_checklist(family: Family) -> Checklist:
 def checklist_for_form(form: str) -> Checklist | None:
     family = FORM_FAMILY.get(form)
     return None if family is None else load_checklist(family)
+
+
+def item_owed_by(item: ChecklistItem, role: ContractRole) -> OwedBy:
+    """Whose the item's duty is for a project of ``role``."""
+    return owed_by_for(role, item.owed_by_party)
+
+
+def checklist_owed_by(form: str, role: ContractRole) -> dict[str, OwedBy]:
+    """Each checklist item's ``owed_by`` (by key) for ``role``; empty when the form has none."""
+    checklist = checklist_for_form(form)
+    if checklist is None:
+        return {}
+    return {item.key: item_owed_by(item, role) for item in checklist.items}
