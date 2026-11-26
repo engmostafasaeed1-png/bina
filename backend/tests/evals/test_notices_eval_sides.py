@@ -106,8 +106,13 @@ async def test_contractor_cases_unchanged_scores(
     out = capsys.readouterr().out
     assert "duty recall: 13/13 = 100%" in out
     assert "duty precision: 13/13 = 100%" in out
-    assert "event recall: 5/5 = 100%" in out or "skipped: Arabic font not found" in out
-    assert "due dates correct: 10/10 = 100%" in out or "skipped: Arabic font not found" in out
+    # Without an Arabic font (as in CI) the one Arabic letter is skipped: 4 events, 9 dues.
+    if "skipped:" in out:
+        assert "event recall: 4/4 = 100%" in out
+        assert "due dates correct: 9/9 = 100%" in out
+    else:
+        assert "event recall: 5/5 = 100%" in out
+        assert "due dates correct: 10/10 = 100%" in out
 
 
 async def test_a_read_with_no_sides_misses_the_employer_pairs(
