@@ -4,7 +4,7 @@ import asyncio
 import logging
 import signal
 
-from app.ai.gateway import get_backend
+from app.ai.gateway import make_backends
 from app.config import get_settings
 from app.db import check_runtime_role, get_engine
 from app.directory import KeycloakDirectory
@@ -14,6 +14,7 @@ from app.licensing.keys import require_release_keys
 from app.licensing.warnings import send_licence_warnings
 from app.mail import SmtpMailer
 from app.notices.reminders import send_due_reminders
+from app.worker.ai_jobs import JobEndedError
 from app.worker.handlers import HANDLERS, ON_SKIP, WorkerContext
 from app.worker.queue import ClaimedJob, claim, complete, fail, skip
 
@@ -40,7 +41,7 @@ async def _run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
             job.attempts,
             type(exc).__name__,
         )
-        await fail(job, f"{type(exc).__name__}: {exc}")
+        await fail(job, f"{type(exc).__name__}: {exc}", final=isinstance(exc, JobEndedError))
     else:
         await complete(job)
 
@@ -126,7 +127,7 @@ async def main() -> None:
     await check_runtime_role(get_engine())  # tenant isolation depends on RLS applying
     store = ObjectStore.from_settings()
     await store.ensure_bucket()
-    backend = get_backend(settings)
+    backends = make_backends(settings)
     directory = KeycloakDirectory.from_settings(settings)
     stop = asyncio.Event()
     _install_stop_signals(stop)
@@ -134,15 +135,13 @@ async def main() -> None:
     try:
         await run_worker(
             WorkerContext(
-                store=store, backend=backend, directory=directory, mailer=SmtpMailer(settings)
+                store=store, backends=backends, directory=directory, mailer=SmtpMailer(settings)
             ),
             stop=stop,
         )
     finally:
         await directory.aclose()
-        close = getattr(backend, "aclose", None)
-        if close is not None:
-            await close()
+        await backends.aclose()
         await store.aclose()
         await get_engine().dispose()
         logger.info("Worker stopped")

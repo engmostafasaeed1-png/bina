@@ -537,7 +537,7 @@ def _excerpt_title(excerpt: _Excerpt) -> str:
 
 
 async def _call_model(
-    ctx: "WorkerContext", loaded: _Loaded, excerpts: list[_Excerpt]
+    ctx: "WorkerContext", tenant_id: uuid.UUID, loaded: _Loaded, excerpts: list[_Excerpt]
 ) -> ExtractResult:
     roles = {"clause": "contract clause pages", "event": "project letter pages"}
     request = ExtractRequest(
@@ -558,8 +558,9 @@ async def _call_model(
         keys=DRAFT_KEYS,
         terminal_key="body",  # a key-like line inside the letter never cuts it short
     )
+    backend = await ctx.backends.for_tenant(tenant_id)
     try:
-        return await asyncio.wait_for(ctx.backend.extract(request), timeout=MODEL_TIMEOUT_SECONDS)
+        return await asyncio.wait_for(backend.extract(request), timeout=MODEL_TIMEOUT_SECONDS)
     except TimeoutError as exc:
         raise DraftingError("timeout") from exc
     except Exception as exc:  # a backend bug or network fault; its message may quote text
@@ -700,7 +701,7 @@ async def _draft(job: ClaimedJob, ctx: "WorkerContext") -> None:
     if not required_roles(loaded.manual) <= {e.source.role for e in excerpts}:
         await _fail(job, NO_SOURCE)  # the cited pages are not in the stored files
         return
-    result = await _call_model(ctx, loaded, excerpts)
+    result = await _call_model(ctx, job.tenant_id, loaded, excerpts)
     await _store(job, loaded, excerpts, result)
 
 

@@ -6,7 +6,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
-from app.ai.gateway import get_backend
+from app.ai.gateway import make_backends
 from app.config import get_settings
 from app.db import check_runtime_role, get_engine
 from app.directory import KeycloakDirectory
@@ -38,17 +38,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     store = ObjectStore.from_settings()
     await store.ensure_bucket()
     app.state.object_store = store
-    backend = get_backend(settings)  # built once: it owns an HTTP client
-    app.state.model_backend = backend
+    backends = make_backends(settings)  # built once: it owns the HTTP clients
+    app.state.backends = backends
     directory = KeycloakDirectory.from_settings(settings)
     app.state.directory = directory
     try:
         yield
     finally:
         await directory.aclose()
-        close = getattr(backend, "aclose", None)  # optional: not every backend holds a client
-        if close is not None:
-            await close()
+        await backends.aclose()
         await store.aclose()
 
 

@@ -16,6 +16,7 @@ from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.db import tenant_session
 from app.directory import Directory, DirectoryUnavailableError, DirectoryUser, FakeDirectory
 from app.documents.storage import ObjectStore
@@ -91,7 +92,7 @@ def people(tenant: uuid.UUID, *, owner: bool = True) -> FakeDirectory:
 def worker(directory: Directory, mailer: MemoryMailer | None = None) -> WorkerContext:
     return WorkerContext(
         store=ObjectStore.from_settings(),
-        backend=FakeBackend(),
+        backends=FixedBackends(FakeBackend()),
         directory=directory,
         mailer=mailer if mailer is not None else MemoryMailer(),
     )

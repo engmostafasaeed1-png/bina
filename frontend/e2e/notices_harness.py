@@ -307,7 +307,9 @@ def run_worker() -> None:
     if get_settings().ai_backend != "fake":
         sys.exit("the notices e2e worker needs BINA_AI_BACKEND=fake")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    setattr(worker, "get_backend", lambda settings: ScriptedBackend())  # noqa: B010
+    from app.ai.gateway import FixedBackends
+
+    setattr(worker, "make_backends", lambda settings: FixedBackends(ScriptedBackend()))  # noqa: B010
     asyncio.run(worker.main())
 
 

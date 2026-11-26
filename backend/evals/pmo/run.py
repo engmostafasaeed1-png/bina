@@ -53,7 +53,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.ai.fake_backend import FakeBackend
-from app.ai.gateway import ModelBackend, get_backend
+from app.ai.gateway import FixedBackends, ModelBackend, get_backend
 from app.config import Settings, get_settings
 from app.db import get_engine, tenant_session
 from app.directory import FakeDirectory
@@ -597,7 +597,7 @@ async def run_eval(
     owner = create_async_engine(get_settings().database_owner_url)
     ctx = WorkerContext(
         store=store,
-        backend=backend or _backend(backend_name),
+        backends=FixedBackends(backend or _backend(backend_name)),
         directory=FakeDirectory({}),
         mailer=MemoryMailer(),
     )

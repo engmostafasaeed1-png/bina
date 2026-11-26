@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.ai.types import ExtractedRecord, ExtractResult, SourceDocument
 from app.db import tenant_session
 from app.directory import FakeDirectory
@@ -449,7 +450,10 @@ async def test_their_claim_notice_proposes_watch_and_our_reply(
     await read_letter(
         ClaimedJob(uuid.uuid4(), tenant, "read_letter", letter_id, 1),
         WorkerContext(
-            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+            store=store,
+            backends=FixedBackends(backend),
+            directory=FakeDirectory({}),
+            mailer=MemoryMailer(),
         ),
     )
 
@@ -561,7 +565,10 @@ async def read(store: ObjectStore, seeded: SeededContract, letter_id: uuid.UUID)
     await read_letter(
         ClaimedJob(uuid.uuid4(), seeded.tenant_id, "read_letter", letter_id, 1),
         WorkerContext(
-            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+            store=store,
+            backends=FixedBackends(backend),
+            directory=FakeDirectory({}),
+            mailer=MemoryMailer(),
         ),
     )
     return backend

@@ -23,6 +23,8 @@ elements that still have no ``activity_cost_element`` link in any status. Only c
 (and the activity's WBS name) are sent. Its pairs are stored ``basis="ai"``, ``proposed``. A
 transient model failure raises ``JobStepError("ai_unavailable")`` after the rule proposals are
 committed, so the job is retried, and the links API shows ``ai_unavailable`` once it has failed.
+When the company may not use the AI (``no_ai_key``, ``ai_off``, ``spend_cap_reached``), the job
+ends failed at once with no retries, and the links API shows that code (``ai_error``).
 A refused chunk, or one with a permanent error, is skipped and logged. Only candidate pairs
 (a shared name word or code branch) are sent, and a job makes at most
 ``pmo_ai_match_max_calls`` calls (see "the model" below).
@@ -41,7 +43,7 @@ from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Final, get_args
+from typing import TYPE_CHECKING, Any, Final, cast, get_args
 
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -53,9 +55,9 @@ from app.config import get_settings
 from app.db import tenant_session
 from app.pmo.models import Confidence, LinkBasis, LinkKind, PmoLink
 from app.pmo.prompts import LINK_MATCH_INSTRUCTIONS, LINK_MATCH_TASK
-from app.pmo.reasons import LinkWarningCode
+from app.pmo.reasons import LinkErrorCode, LinkWarningCode
 from app.worker import queue
-from app.worker.ai_jobs import JobStepError, run_ai_job
+from app.worker.ai_jobs import JobEndedError, JobStepError, run_ai_job
 from app.worker.queue import ClaimedJob, JobKind
 
 if TYPE_CHECKING:  # app.worker.handlers imports this module to register the handler
@@ -76,6 +78,8 @@ MODEL_TIMEOUT_SECONDS: float = 14 * 60  # under the 15-minute lease, renewed bef
 # The only model error worth retrying (rate limit, overload, 5xx, connection); every other
 # error code would fail the same way again.
 TRANSIENT_MATCH_ERROR: Final = "ai_unavailable"
+# the company may not use the AI (the gateway's unavailable codes): the job ends at once
+LINK_ERROR_CODES: Final = frozenset(get_args(LinkErrorCode))
 
 _DIGITS = str.maketrans(
     "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹",  # Arabic-Indic, then Extended Arabic-Indic (Persian/Urdu)
@@ -699,7 +703,8 @@ async def propose_by_model(job: ClaimedJob, backend: ModelBackend, max_calls: in
     again: it is skipped with a warning naming its code, and the next chunk runs (as
     ``app.notices.register`` treats a refusal as final). A transient failure (rate limit,
     overload, connection, timeout) raises ``JobStepError("ai_unavailable")``, so the job is
-    retried.
+    retried. A ``LinkErrorCode`` (the company may not use the AI) is recorded on the job as
+    ``error_code`` and raises ``JobEndedError``: the job fails at once.
 
     When the heartbeat finds the run stale, it returns at once. The worker then calls
     ``queue.complete``, which only updates the run it holds (``_CURRENT_RUN``), so the job is
@@ -734,6 +739,11 @@ async def propose_by_model(job: ClaimedJob, backend: ModelBackend, max_calls: in
             raise JobStepError(TRANSIENT_MATCH_ERROR) from exc
         if result.status == "error" and result.error_code in (TRANSIENT_MATCH_ERROR, None):
             raise JobStepError(TRANSIENT_MATCH_ERROR)
+        if result.status == "error" and result.error_code in LINK_ERROR_CODES:
+            # no retry can help until the owner changes the AI settings: end the job now
+            state["error_code"] = result.error_code
+            await _record_result(job, state)
+            raise JobEndedError(result.error_code)
         if result.status != "done":
             logger.warning(
                 "Link match for project %s (job %s): chunk %d skipped, %s",
@@ -804,12 +814,14 @@ class ProposalState:
     """What the Links screen says about proposing.
 
     ``proposing``: a proposal job is queued or running. ``ai_unavailable``: the project's latest
-    proposal job failed (the model step could not run). ``ai_warning`` and
+    proposal job failed (the model step could not run); ``ai_error`` says why when the company
+    may not use the AI (a ``LinkErrorCode``). ``ai_warning`` and
     ``ai_pairs_not_sent``: the latest job that finished stopped its model step at the call
     budget (``ai_budget_reached``), leaving that many candidate pairs unsent."""
 
     proposing: bool
     ai_unavailable: bool
+    ai_error: LinkErrorCode | None
     ai_warning: LinkWarningCode | None
     ai_pairs_not_sent: int | None
 
@@ -830,9 +842,12 @@ async def proposal_state(session: AsyncSession, project_id: uuid.UUID) -> Propos
     if isinstance(done, str):  # jsonb as text, when the driver has no json codec
         done = json.loads(done)
     warning = done.get("warning")
+    failed = bool(rows) and rows[0].status == "failed"
+    error = _as_dict(rows[0].result).get("error_code") if failed else None
     return ProposalState(
         proposing=proposing,
-        ai_unavailable=bool(rows) and rows[0].status == "failed",
+        ai_unavailable=failed,
+        ai_error=cast(LinkErrorCode, error) if error in LINK_ERROR_CODES else None,
         ai_warning=AI_BUDGET_REACHED if warning == AI_BUDGET_REACHED else None,
         ai_pairs_not_sent=done.get("pairs_not_sent") if warning == AI_BUDGET_REACHED else None,
     )
@@ -905,7 +920,11 @@ async def _nothing_to_mark(job: ClaimedJob, code: str) -> None:
 
 async def propose_links_job(job: ClaimedJob, ctx: "WorkerContext") -> None:
     """Worker handler for ``pmo_propose_links`` jobs (``job.ref_id`` is the project id)."""
-    await run_ai_job(job, lambda: _propose(job, ctx.backend), _nothing_to_mark)
+
+    async def steps() -> None:
+        await _propose(job, await ctx.backends.for_tenant(job.tenant_id))
+
+    await run_ai_job(job, steps, _nothing_to_mark)
 
 
 async def skip_proposals(job: ClaimedJob, reason: str) -> None:

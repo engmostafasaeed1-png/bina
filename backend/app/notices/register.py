@@ -431,7 +431,9 @@ async def _load(job: ClaimedJob) -> RegisterInput | None:
         )
 
 
-async def _call_model(ctx: "WorkerContext", loaded: RegisterInput) -> ExtractResult:
+async def _call_model(
+    ctx: "WorkerContext", tenant_id: uuid.UUID, loaded: RegisterInput
+) -> ExtractResult:
     documents: list[SourceDocument] = []
     for source in loaded.sources:
         try:
@@ -440,8 +442,9 @@ async def _call_model(ctx: "WorkerContext", loaded: RegisterInput) -> ExtractRes
             raise ExtractionError("storage_unavailable") from exc
         documents.append(SourceDocument(source.document_id, source.title, pdf_bytes))
     request = build_request(loaded, documents)
+    backend = await ctx.backends.for_tenant(tenant_id)
     try:
-        return await asyncio.wait_for(ctx.backend.extract(request), timeout=MODEL_TIMEOUT_SECONDS)
+        return await asyncio.wait_for(backend.extract(request), timeout=MODEL_TIMEOUT_SECONDS)
     except TimeoutError as exc:
         raise ExtractionError("timeout") from exc
     except Exception as exc:  # a backend bug or network fault; its message may quote text
@@ -508,5 +511,5 @@ async def _extract(job: ClaimedJob, ctx: "WorkerContext") -> None:
     loaded = await _load(job)
     if loaded is None:
         return
-    result = await _call_model(ctx, loaded)
+    result = await _call_model(ctx, job.tenant_id, loaded)
     await _store(job, loaded, result)

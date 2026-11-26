@@ -12,7 +12,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.ai.types import MatchedPair, MatchItem, MatchRequest, MatchResult
+from app.ai.unavailable import UnavailableBackend
 from app.config import get_settings
 from app.db import tenant_session
 from app.pmo import links as links_module
@@ -37,7 +39,7 @@ def scripted(
 def ctx_with(worker_ctx: WorkerContext, backend: FakeBackend) -> WorkerContext:
     return WorkerContext(
         store=worker_ctx.store,
-        backend=backend,
+        backends=FixedBackends(backend),
         directory=worker_ctx.directory,
         mailer=worker_ctx.mailer,
     )
@@ -181,6 +183,71 @@ async def test_ai_failure_keeps_rule_proposals_and_flags_ai_unavailable(
     assert response.status_code == 200, response.text
     body: dict[str, Any] = response.json()
     assert (body["total"], body["proposing"], body["ai_unavailable"]) == (1, False, True)
+
+
+@pytest.mark.parametrize("code", ["no_ai_key", "ai_off", "spend_cap_reached"])
+async def test_company_without_ai_ends_the_job_at_once_with_its_code(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    code: str,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await seed_update(
+        tenant,
+        project,
+        datetime(2026, 2, 1),
+        [("A1010", "Excavation", None), ("ACT-2", "Formwork", None)],
+    )
+    await seed_element(tenant, project, "A1010", "Earthworks")
+    await seed_element(tenant, project, "CE-2", "Formwork shuttering")
+    backend = UnavailableBackend(code)
+    ctx = WorkerContext(
+        store=worker_ctx.store,
+        backends=FixedBackends(backend),
+        directory=worker_ctx.directory,
+        mailer=worker_ctx.mailer,
+    )
+
+    await run_job(tenant, project, ctx)  # the first attempt is the last: no retry can help
+
+    async with owner_engine.connect() as conn:
+        job = (
+            await conn.execute(
+                text("select status, attempts, last_error from jobs where ref_id = :p"),
+                {"p": project},
+            )
+        ).one()
+    assert (job.status, job.attempts) == ("failed", 1)
+    assert code in job.last_error
+    # the rule proposals stand
+    assert [(r.activity_code, r.basis) for r in await links(tenant, project)] == [
+        ("A1010", "code_match")
+    ]
+    response = await client.get(f"/projects/{project}/pmo/links", headers=bearer(tenant, "viewer"))
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    assert (body["proposing"], body["ai_unavailable"], body["ai_error"]) == (False, True, code)
+
+
+async def test_transient_failure_has_no_ai_error(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into jobs (tenant_id, kind, ref_id, status, attempts, result) "
+                "values (:t, 'pmo_propose_links', :p, 'failed', 5, '{}'::jsonb)"
+            ),
+            {"t": tenant, "p": project},
+        )
+    response = await client.get(f"/projects/{project}/pmo/links", headers=bearer(tenant, "viewer"))
+    body: dict[str, Any] = response.json()
+    assert (body["ai_unavailable"], body["ai_error"]) == (True, None)
 
 
 class SequenceBackend(FakeBackend):

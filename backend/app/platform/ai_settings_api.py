@@ -11,10 +11,10 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.claude_backend import ClaudeBackend
+from app.ai.usage import month_spend_usd
 from app.auth import CurrentUser
 from app.db import get_engine
 from app.platform.auth import require_platform_owner
@@ -31,12 +31,6 @@ router = APIRouter(prefix="/platform/ai", tags=["platform"])
 
 Owner = Annotated[CurrentUser, Depends(require_platform_owner())]
 AiStatus = Literal["ok", "no_key", "cap_reached", "off"]
-
-# This calendar month in UTC; Task 3's usage module owns spend once it lands.
-_MONTH_SPEND = text(
-    "select coalesce(sum(usd_estimate), 0) from ai_usage "
-    "where created_at >= date_trunc('month', now() at time zone 'utc') at time zone 'utc'"
-)
 
 
 class AiSettingsView(BaseModel):
@@ -99,7 +93,7 @@ async def _load(session: AsyncSession, *, for_update: bool = False) -> PlatformS
 
 
 async def _view(session: AsyncSession, row: PlatformSettings) -> AiSettingsView:
-    spend = Decimal(await session.scalar(_MONTH_SPEND) or 0)
+    spend = await month_spend_usd(session)
     key_set = row.api_key_encrypted is not None
     return AiSettingsView(
         provider=row.provider,

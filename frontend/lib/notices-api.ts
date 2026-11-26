@@ -802,13 +802,16 @@ export const DRAFT_ERROR_CODES = [
  * Every code a failed draft can carry, with its own sentence under `draft.failed` (no_source has
  * its own): drafting.py (no_source, invalid_output, document_unreadable, storage_unavailable,
  * timeout, ai_unavailable, refused), the AI gateway (ai_unavailable, document_too_large,
- * answer_cut_off) and worker/ai_jobs.py (interrupted, internal_error). Any other code gets the
+ * answer_cut_off, and no_ai_key, ai_off, spend_cap_reached when the company may not use the AI) and worker/ai_jobs.py (interrupted, internal_error). Any other code gets the
  * generic sentence.
  */
 export const DRAFT_FAILURE_CODES = [
   "no_source",
   "invalid_output",
   "ai_unavailable",
+  "no_ai_key",
+  "ai_off",
+  "spend_cap_reached",
   "storage_unavailable",
   "document_too_large",
   "document_unreadable",
@@ -849,6 +852,9 @@ export function useDraftError(): (error: unknown) => ErrorNotice {
 /** Why a letter's reading failed, with its own sentence under `letters.failed`. */
 export const LETTER_FAILURE_CODES = [
   "ai_unavailable",
+  "no_ai_key",
+  "ai_off",
+  "spend_cap_reached",
   "storage_unavailable",
   "document_too_large",
   "answer_cut_off",

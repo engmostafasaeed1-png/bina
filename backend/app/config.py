@@ -57,7 +57,8 @@ class Settings(BaseSettings):
     # Unset or malformed: saving or using a stored key fails with ``secrets_key_missing``.
     secrets_key: SecretStr | None = None
     # No default: a deployment that forgot it must not silently serve scripted fake answers.
-    ai_backend: Literal["claude", "fake"]
+    # "settings": chosen per company from platform_settings (key, model, on/off, monthly cap).
+    ai_backend: Literal["claude", "fake", "settings"]
     # No default either: the edition decides which licences a deployment accepts.
     edition: Literal["saas", "on_premise"]
     # Most model calls one link proposal job may make (BINA_PMO_AI_MATCH_MAX_CALLS): a hard cap

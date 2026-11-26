@@ -4,8 +4,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, StringConstraints
 
-from app.ai.gateway import ModelBackend
-from app.auth import CurrentUser
+from app.ai.gateway import BackendResolver, ModelBackend
+from app.auth import CurrentUser, current_user
 from app.documents.router import get_object_store
 from app.documents.storage import ObjectStore
 from app.licensing.enforce import module_guard
@@ -15,10 +15,13 @@ from app.roles import CAN_READ, require_roles
 router = APIRouter(tags=["qa"], dependencies=[Depends(module_guard("core"))])
 
 
-def get_model_backend(request: Request) -> ModelBackend:
-    """The process-wide backend created at startup; tests override this dependency."""
-    backend: ModelBackend = request.app.state.model_backend
-    return backend
+async def get_model_backend(
+    request: Request, user: Annotated[CurrentUser, Depends(current_user)]
+) -> ModelBackend:
+    """The asking user's company's backend, from the resolver created at startup; tests
+    override this dependency."""
+    backends: BackendResolver = request.app.state.backends
+    return await backends.for_tenant(user.tenant_id)
 
 
 class AskBody(BaseModel):

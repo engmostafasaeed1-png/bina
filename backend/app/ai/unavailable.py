@@ -1,0 +1,51 @@
+"""The backend a company gets when it may not use the AI: every call fails closed, with a code.
+
+The code goes straight into ``error_code`` (there is no separate reason field), so the subject
+row, the question or the links job shows why in the user's language. These codes are final:
+retrying cannot help until the platform owner changes the AI settings.
+"""
+
+from typing import Final
+
+from app.ai.types import (
+    AskRequest,
+    AskResult,
+    ExtractRequest,
+    ExtractResult,
+    MatchRequest,
+    MatchResult,
+)
+
+NO_AI_KEY: Final = "no_ai_key"
+AI_OFF: Final = "ai_off"
+SPEND_CAP_REACHED: Final = "spend_cap_reached"
+AI_NOT_AVAILABLE_CODES: Final = frozenset({NO_AI_KEY, AI_OFF, SPEND_CAP_REACHED})
+
+# English fallback sentences; the screens say each code in the user's language.
+MESSAGES: Final = {
+    NO_AI_KEY: "AI is not set up for this company.",
+    AI_OFF: "AI is switched off for this company.",
+    SPEND_CAP_REACHED: "This month's AI spend limit is reached.",
+}
+MODEL: Final = "unavailable"  # no model was called
+
+
+class UnavailableBackend:
+    """Answers every call with ``status="error"`` and ``error_code=code``; calls no model."""
+
+    def __init__(self, code: str) -> None:
+        if code not in AI_NOT_AVAILABLE_CODES:
+            raise ValueError(f"unknown unavailable code {code!r}")
+        self.code = code
+
+    async def aclose(self) -> None:
+        """Nothing to release."""
+
+    async def ask(self, req: AskRequest) -> AskResult:
+        return AskResult("error", [], MODEL, 0, 0, MESSAGES[self.code], self.code)
+
+    async def extract(self, req: ExtractRequest) -> ExtractResult:
+        return ExtractResult("error", [], 0, MODEL, 0, 0, self.code)
+
+    async def match(self, req: MatchRequest) -> MatchResult:
+        return MatchResult("error", [], MODEL, 0, 0, self.code)

@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import text
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.ai.types import MatchRequest, MatchResult
 from app.db import tenant_session
 from app.worker import queue
@@ -114,7 +115,7 @@ async def test_100mb_xer_imports_within_lease_and_flat_memory(
     path = write_xer_of_size(tmp_path / "big.xer", XER_BYTES)
     assert path.stat().st_size >= XER_BYTES
 
-    worker_ctx.backend = ForgetfulBackend()
+    worker_ctx.backends = FixedBackends(ForgetfulBackend())
     await seed_cost_elements(tenant, project)
     beats: list[float] = []
     real_heartbeat: Callable[[queue.ClaimedJob], object] = queue.heartbeat

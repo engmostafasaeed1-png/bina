@@ -8,7 +8,7 @@ no connection held, store results in a new transaction), as ``app.qa.service`` d
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from app.ai.gateway import ModelBackend
+from app.ai.gateway import BackendResolver
 from app.directory import Directory
 from app.documents.storage import ObjectStore
 from app.mail import Mailer
@@ -32,7 +32,8 @@ class WorkerContext:
     """Process-wide services shared by every handler."""
 
     store: ObjectStore
-    backend: ModelBackend
+    # the model backend of each job's company: ``await ctx.backends.for_tenant(job.tenant_id)``
+    backends: BackendResolver
     directory: Directory
     mailer: Mailer
 

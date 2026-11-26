@@ -140,12 +140,13 @@ async def skip(job: ClaimedJob, reason: str) -> None:
     _log_if_stale(job, result.rowcount, "skip")  # type: ignore[attr-defined]
 
 
-async def fail(job: ClaimedJob, error: str) -> None:
-    """Requeue with exponential backoff, or mark ``failed`` after the 5th attempt.
+async def fail(job: ClaimedJob, error: str, *, final: bool = False) -> None:
+    """Requeue with exponential backoff, or mark ``failed`` after the 5th attempt (at once with
+    ``final``: a failure no retry can fix).
 
     ``error`` is stored truncated; pass the exception class and a short message only.
     """
-    final = job.attempts >= MAX_ATTEMPTS
+    final = final or job.attempts >= MAX_ATTEMPTS
     delay = BACKOFF_BASE * 2 ** (job.attempts - 1)
     async with tenant_session(job.tenant_id) as session:
         result = await session.execute(

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.pool import QueuePool
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.db import get_engine, tenant_session
 from app.directory import FakeDirectory
 from app.documents.storage import ObjectStore
@@ -26,7 +27,7 @@ from app.worker.queue import ClaimedJob, JobKind, claim, enqueue
 def ctx() -> WorkerContext:
     return WorkerContext(
         store=ObjectStore.from_settings(),
-        backend=FakeBackend(),
+        backends=FixedBackends(FakeBackend()),
         directory=FakeDirectory({}),
         mailer=MemoryMailer(),
     )

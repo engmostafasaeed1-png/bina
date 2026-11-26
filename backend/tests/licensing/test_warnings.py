@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.db import get_engine, tenant_session
 from app.directory import DirectoryUser, FakeDirectory
 from app.documents.storage import ObjectStore
@@ -76,7 +77,7 @@ def admins(*tenants: uuid.UUID) -> FakeDirectory:
 def context(directory: FakeDirectory, mailer: Any) -> WorkerContext:
     return WorkerContext(
         store=ObjectStore.from_settings(),
-        backend=FakeBackend(),
+        backends=FixedBackends(FakeBackend()),
         directory=directory,
         mailer=mailer,
     )

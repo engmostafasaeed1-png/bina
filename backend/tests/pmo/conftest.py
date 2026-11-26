@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.config import get_settings
 from app.db import tenant_session
 from app.directory import FakeDirectory
@@ -86,7 +87,10 @@ async def client(
 @pytest.fixture
 def worker_ctx(store: ObjectStore) -> WorkerContext:
     return WorkerContext(
-        store=store, backend=FakeBackend(), directory=FakeDirectory({}), mailer=MemoryMailer()
+        store=store,
+        backends=FixedBackends(FakeBackend()),
+        directory=FakeDirectory({}),
+        mailer=MemoryMailer(),
     )
 
 
