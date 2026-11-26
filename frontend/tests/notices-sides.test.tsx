@@ -11,6 +11,7 @@ import { ChecklistGaps } from "@/components/notices/ChecklistGaps";
 import { DutyReview } from "@/components/notices/DutyReview";
 import { EventCard } from "@/components/notices/EventReview";
 import { ManualEvent } from "@/components/notices/ManualEvent";
+import { ApiError } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import { formatDual } from "@/lib/hijri";
 import {
@@ -729,6 +730,195 @@ describe("their notices in events", () => {
   });
 });
 
+// --- Final fix wave: pickers and the received date ---------------------------------------
+
+/** The two halves of an F2 pair: our 20.2.1 and theirs, same clause and title (ruling F2). */
+const ourHalf = duty({ id: "d1", owing_party: "either" });
+const theirHalf = duty({ id: "d2", owed_by: "other_side", owing_party: "either" });
+
+describe("final fix wave", () => {
+  it("duty pickers say whose each half of an F2 pair is, in English and Arabic", async () => {
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    vi.spyOn(noticesApi, "getRegister").mockResolvedValue(
+      register({ duties: [ourHalf, theirHalf] }),
+    );
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([]);
+    const trigger = event({ kind: "trigger", duty_id: null, duty_clause_ref: null });
+    const names = async (label: string) =>
+      within(await screen.findByLabelText(label))
+        .getAllByRole("option")
+        .slice(1)
+        .map((o) => o.textContent);
+
+    const view = wrap(<EventCard event={trigger} canDecide onDecided={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: en.events.confirm }));
+    await screen.findByRole("option", { name: /\(Us\)/ });
+    expect(await names(en.events.form.duty)).toEqual([
+      "20.2.1 — Notice of claim (Us)",
+      "20.2.1 — Notice of claim (Other side)",
+    ]);
+    view.unmount();
+
+    const arView = wrap(<EventCard event={trigger} canDecide onDecided={vi.fn()} />, "ar");
+    await userEvent.click(screen.getByRole("button", { name: ar.events.confirm }));
+    await screen.findByRole("option", { name: /علينا/ });
+    expect(await names(ar.events.form.duty)).toEqual([
+      "20.2.1 — Notice of claim (علينا)",
+      "20.2.1 — Notice of claim (على الطرف الآخر)",
+    ]);
+    arView.unmount();
+
+    wrap(<ManualEvent contracts={[contract]} onCreated={vi.fn()} />);
+    await screen.findByRole("option", { name: /\(Other side\)/ });
+    expect(await names(en.events.manual.duty)).toEqual([
+      "20.2.1 — Notice of claim (Us)",
+      "20.2.1 — Notice of claim (Other side)",
+    ]);
+  });
+
+  it("their notice with no date asks for the date it was received", async () => {
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([]);
+    const confirm = vi.spyOn(noticesApi, "confirmEvent").mockResolvedValue(received(null));
+    wrap(<EventCard event={event({ event_date: null })} canDecide onDecided={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: en.events.confirm }));
+    await userEvent.selectOptions(await screen.findByLabelText(en.events.form.owner), "kc-ali");
+    const date = screen.getByLabelText(en.events.form.receivedOn);
+    expect(date).toBeRequired();
+    const submit = screen.getByRole("button", { name: "Record the notice" });
+    expect(submit).toBeDisabled();
+    expect(screen.getByText(en.events.form.receivedOnRequired)).toBeVisible();
+
+    expect(date).toHaveAttribute("max");
+    await userEvent.type(date, "2026-01-09"); // a past day (the field stops at today)
+    await userEvent.click(submit);
+    expect(confirm).toHaveBeenCalledWith("e5", {
+      owner_user_id: "kc-ali",
+      start_date: null,
+      duty_id: null,
+      received_on: "2026-01-09",
+    });
+  });
+
+  it("a dated notice of theirs shows no received date field", async () => {
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([]);
+    wrap(<EventCard event={event()} canDecide onDecided={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: en.events.confirm }));
+    await screen.findByLabelText(en.events.form.owner);
+    expect(screen.queryByLabelText(en.events.form.receivedOn)).toBeNull();
+  });
+
+  it("the clock picker tells two of their periods apart and sends the one chosen", async () => {
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    const running = deadline(21, {
+      id: "k1",
+      duty_id: "d9",
+      owed_by: "other_side",
+      start_date: "2027-03-03",
+      letter_title: "Contractor letter CON-NOC-3",
+    });
+    // A proposed follow-on can receive their notice too (ruling FW-R2).
+    const proposed = deadline(21, {
+      id: "k2",
+      duty_id: "d9",
+      owed_by: "other_side",
+      status: "proposed",
+      start_date: "2027-03-03",
+      letter_title: null,
+    });
+    const ours = deadline(21, { id: "k3", duty_id: "d9", owed_by: "us" });
+    const list = vi
+      .spyOn(noticesApi, "listDeadlines")
+      .mockResolvedValue([running, proposed, ours, deadline(3, { id: "k4", status: "sent" })]);
+    const confirm = vi.spyOn(noticesApi, "confirmEvent").mockResolvedValue(received(2));
+    wrap(<EventCard event={event()} canDecide onDecided={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: en.events.confirm }));
+    const picker = await screen.findByLabelText(en.events.form.clock);
+    expect(list).toHaveBeenCalledWith("other_side");
+    const options = within(picker).getAllByRole("option").slice(1);
+    expect(options.map((o) => o.getAttribute("value"))).toEqual(["k1", "k2"]);
+    const [first, second] = options.map((o) => o.textContent ?? "");
+    const start = formatDual("2027-03-03", "en");
+    expect(first).toContain(start);
+    expect(first).toContain("Contractor letter CON-NOC-3");
+    expect(second).toContain(start);
+    expect(first).not.toEqual(second);
+
+    await userEvent.selectOptions(await screen.findByLabelText(en.events.form.owner), "kc-ali");
+    const submit = screen.getByRole("button", { name: "Record the notice" });
+    expect(submit).toBeDisabled();
+    await userEvent.selectOptions(picker, "k2");
+    expect(submit).toBeEnabled();
+    await userEvent.click(submit);
+    expect(confirm).toHaveBeenCalledWith("e5", {
+      owner_user_id: "kc-ali",
+      start_date: null,
+      duty_id: null,
+      clock_id: "k2",
+    });
+  });
+
+  it("two periods with the same start and no letter still read differently", async () => {
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    const twin = (id: string) =>
+      deadline(21, { id, duty_id: "d9", owed_by: "other_side", letter_title: null });
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([twin("k1"), twin("k2")]);
+    wrap(<EventCard event={event()} canDecide onDecided={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: en.events.confirm }));
+    const picker = await screen.findByLabelText(en.events.form.clock);
+    const [a, b] = within(picker)
+      .getAllByRole("option")
+      .slice(1)
+      .map((o) => o.textContent);
+    expect(a).not.toEqual(b);
+  });
+
+  it("a failed read of their periods shows an error with a retry, not a dead end", async () => {
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    const two = [
+      deadline(21, { id: "k1", duty_id: "d9", owed_by: "other_side" }),
+      deadline(22, { id: "k2", duty_id: "d9", owed_by: "other_side" }),
+    ];
+    const list = vi
+      .spyOn(noticesApi, "listDeadlines")
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValue(two);
+    wrap(<EventCard event={event()} canDecide onDecided={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: en.events.confirm }));
+    expect(await screen.findByText(en.events.form.clocksUnavailable)).toBeVisible();
+    await userEvent.selectOptions(await screen.findByLabelText(en.events.form.owner), "kc-ali");
+    expect(screen.getByRole("button", { name: "Record the notice" })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: en.events.form.retry }));
+    expect(await screen.findByLabelText(en.events.form.clock)).toBeVisible();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(en.events.form.clocksUnavailable)).toBeNull();
+  });
+
+  it("clock_required from the API reloads their periods so one can be chosen", async () => {
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    const two = [
+      deadline(21, { id: "k1", duty_id: "d9", owed_by: "other_side" }),
+      deadline(22, { id: "k2", duty_id: "d9", owed_by: "other_side" }),
+    ];
+    // Read before a second period was added: none, so the form sends no clock_id.
+    const list = vi
+      .spyOn(noticesApi, "listDeadlines")
+      .mockResolvedValueOnce([])
+      .mockResolvedValue(two);
+    vi.spyOn(noticesApi, "confirmEvent").mockRejectedValue(
+      new ApiError(422, "Several clocks.", "clock_required"),
+    );
+    wrap(<EventCard event={event()} canDecide onDecided={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: en.events.confirm }));
+    await userEvent.selectOptions(await screen.findByLabelText(en.events.form.owner), "kc-ali");
+    await userEvent.click(screen.getByRole("button", { name: "Record the notice" }));
+    expect(await screen.findByLabelText(en.events.form.clock)).toBeVisible();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+});
+
 // --- Wording ---------------------------------------------------------------------------------
 
 /** Every message key this plan adds (Plan 04b, Task 8). */
@@ -792,6 +982,13 @@ const NEW_KEYS = [
   "events.errors.received_in_future",
   "events.errors.received_on_required",
   "events.errors.invalid_letter",
+  "events.form.dutyOption",
+  "events.form.clockOption",
+  "events.form.clockOptionLetter",
+  "events.form.clockNoStart",
+  "events.form.clocksUnavailable",
+  "events.form.receivedOn",
+  "events.form.receivedOnRequired",
 ];
 
 function lookup(messages: unknown, path: string): unknown {

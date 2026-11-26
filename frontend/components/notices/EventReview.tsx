@@ -7,9 +7,11 @@ import { CitationList } from "@/components/documents/CitationList";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Link } from "@/i18n/navigation";
+import { ApiError } from "@/lib/api";
 import { formatDual, type DualLocale } from "@/lib/hijri";
 import {
   currentConfirmedDuties,
+  isTheirs,
   noticesApi,
   takesTheirNotice,
   useEventError,
@@ -46,6 +48,51 @@ export function useDualDate(): (isoDate: string) => string | null {
       return null;
     }
   };
+}
+
+/**
+ * A duty's label in a picker, with whose it is: the two halves of an F2 pair share their
+ * clause and title, so only the side tells them apart.
+ */
+export function useDutyLabel(): (duty: DutyView) => string {
+  const t = useTranslations("events.form");
+  const tSide = useTranslations("register.owedBy");
+  return (duty) =>
+    t("dutyOption", {
+      clause: duty.clause_ref,
+      title: duty.title,
+      side: tSide(isTheirs(duty) ? "other_side" : "us"),
+    });
+}
+
+/**
+ * Labels for the other side's periods in the clock picker: the start date and the letter each
+ * came from; labels that would still be the same are numbered, so no two read alike.
+ */
+function useClockLabels(): (clocks: DeadlineView[]) => string[] {
+  const t = useTranslations("events.form");
+  const dual = useDualDate();
+  return (clocks) => {
+    const labels = clocks.map((c) => {
+      const start = c.start_date ? (dual(c.start_date) ?? c.start_date) : t("clockNoStart");
+      return c.letter_title
+        ? t("clockOptionLetter", { clause: c.clause_ref, start, letter: c.letter_title })
+        : t("clockOption", { clause: c.clause_ref, start });
+    });
+    const seen = new Map<string, number>();
+    return labels.map((label) => {
+      const repeats = labels.filter((other) => other === label).length;
+      if (repeats === 1) return label;
+      const n = (seen.get(label) ?? 0) + 1;
+      seen.set(label, n);
+      return `${label} (${n})`;
+    });
+  };
+}
+
+/** Today's date in the browser's time zone, as an ISO date (the API checks it again). */
+function todayIso(): string {
+  return new Date().toLocaleDateString("en-CA");
 }
 
 export function Alert({ notice }: { notice: ErrorNotice }) {
@@ -195,14 +242,21 @@ export function EventReview({ event, onDecided }: ReviewProps) {
   const t = useTranslations("events");
   const toNotice = useEventError();
   const dual = useDualDate();
+  const dutyLabel = useDutyLabel();
+  const clockLabels = useClockLabels();
   const formId = useId();
   // The other side's own notice: its date is when it arrived, not the start of their period,
   // so the start is left to the reviewer and may stay empty (lateness is then not worked out).
   const theirs = event.kind === "other_side_notice";
-  const locale = useLocale();
+  // Their notice read with no date: the date it was received is asked for (received_on).
+  const needsReceivedOn = theirs && event.event_date === null;
   const [mode, setMode] = useState<"idle" | "confirm" | "dismiss">("idle");
   const [startDate, setStartDate] = useState(theirs ? "" : (event.event_date ?? ""));
-  const [watching, setWatching] = useState<DeadlineView[]>([]);
+  const [receivedOn, setReceivedOn] = useState("");
+  // Their periods that can take the notice; null until read. A failed read offers a retry.
+  const [watching, setWatching] = useState<DeadlineView[] | null>(null);
+  const [watchingFailed, setWatchingFailed] = useState(false);
+  const [watchingReads, setWatchingReads] = useState(0);
   const [clockId, setClockId] = useState("");
   const [owner, setOwner] = useState("");
   const [ownersReady, setOwnersReady] = useState(false);
@@ -230,21 +284,35 @@ export function EventReview({ event, onDecided }: ReviewProps) {
     };
   }, [mode, needsDuty, theirs, event.contract_id, toNotice]);
 
-  // Their periods running on the duty: with several, the reviewer picks the one (F10).
+  // Their periods on the duty that wait for a notice, running or proposed (ruling FW-R2):
+  // with several, the reviewer picks the one (F10).
   useEffect(() => {
     if (mode !== "confirm" || !theirs) return;
     let cancelled = false;
     noticesApi
       .listDeadlines("other_side")
-      .then((rows) => !cancelled && setWatching(rows.filter((r) => r.status === "running")))
-      .catch(() => {}); // the API still asks for the clock (clock_required) if one is needed
+      .then(
+        (rows) =>
+          !cancelled &&
+          setWatching(
+            rows.filter(
+              (r) => isTheirs(r) && (r.status === "running" || r.status === "proposed"),
+            ),
+          ),
+      )
+      .catch(() => !cancelled && setWatchingFailed(true));
     return () => {
       cancelled = true;
     };
-  }, [mode, theirs]);
+  }, [mode, theirs, watchingReads]);
+  const readWatchingAgain = () => {
+    setWatchingFailed(false);
+    setWatchingReads((n) => n + 1);
+  };
   const chosenDuty = needsDuty ? dutyId : event.duty_id;
-  const running = watching.filter((c) => c.duty_id === chosenDuty);
+  const running = (watching ?? []).filter((c) => c.duty_id === chosenDuty);
   const needsClock = theirs && running.length > 1;
+  const runningLabels = clockLabels(running);
 
   async function run(call: () => Promise<void>) {
     setBusy(true);
@@ -254,6 +322,8 @@ export function EventReview({ event, onDecided }: ReviewProps) {
       setMode("idle");
     } catch (err) {
       setError(toNotice(err));
+      // The periods changed since they were read: read them again so one can be chosen.
+      if (err instanceof ApiError && err.code === "clock_required") readWatchingAgain();
     } finally {
       setBusy(false);
     }
@@ -319,6 +389,8 @@ export function EventReview({ event, onDecided }: ReviewProps) {
     owner !== "" &&
     ownersReady &&
     (theirs || startDate !== "") &&
+    (!needsReceivedOn || receivedOn !== "") &&
+    (!theirs || watching !== null) &&
     (!needsDuty || dutyId !== "") &&
     (!needsClock || running.some((c) => c.id === clockId)) &&
     !busy;
@@ -335,6 +407,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
             start_date: startDate || null,
             duty_id: needsDuty ? dutyId : null,
             ...(needsClock && { clock_id: clockId }),
+            ...(needsReceivedOn && { received_on: receivedOn }),
           });
           const confirmed = { duty_id: clock.duty_id, duty_clause_ref: clock.clause_ref };
           onDecided({ ...event, ...confirmed, status: "confirmed" }, clock);
@@ -365,7 +438,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
                 <option value="">{t("form.chooseDuty")}</option>
                 {duties.map((d) => (
                   <option key={d.id} value={d.id}>
-                    {d.clause_ref} — {d.title}
+                    {dutyLabel(d)}
                   </option>
                 ))}
               </select>
@@ -388,12 +461,47 @@ export function EventReview({ event, onDecided }: ReviewProps) {
               className={field}
             >
               <option value="">{t("form.chooseClock")}</option>
-              {running.map((c) => (
+              {running.map((c, i) => (
                 <option key={c.id} value={c.id}>
-                  {c.clause_ref} — {(locale === "ar" ? c.due_dual_ar : c.due_dual_en) ?? c.title}
+                  {runningLabels[i]}
                 </option>
               ))}
             </select>
+          </div>
+        )}
+        {theirs && watchingFailed && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 rounded-sm border-s-4 border-s-urgent bg-surface p-2 text-sm"
+          >
+            <span>{t("form.clocksUnavailable")}</span>
+            <button type="button" className={secondary} onClick={readWatchingAgain}>
+              {t("form.retry")}
+            </button>
+          </div>
+        )}
+        {needsReceivedOn && (
+          <div className="flex flex-col gap-1">
+            <label htmlFor={`${formId}-received`} className="text-xs text-muted">
+              {t("form.receivedOn")}
+            </label>
+            <input
+              id={`${formId}-received`}
+              type="date"
+              required
+              max={todayIso()}
+              value={receivedOn}
+              onChange={(e) => setReceivedOn(e.target.value)}
+              aria-invalid={receivedOn === ""}
+              className={`${field} w-44 tabular-nums`}
+            />
+            {receivedOn === "" ? (
+              <p className="text-xs text-urgent">{t("form.receivedOnRequired")}</p>
+            ) : (
+              <p className="text-xs text-muted tabular-nums">
+                {dual(receivedOn) ?? t("dateOutOfRange")}
+              </p>
+            )}
           </div>
         )}
         <div className="flex flex-col gap-1">

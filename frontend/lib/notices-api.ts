@@ -260,8 +260,10 @@ export type ConfirmEventIn = {
   start_date: string | null;
   /** Needed when the event has no matched duty. */
   duty_id: string | null;
-  /** Their notice: the running watching clock it is for, when several run on its duty. */
+  /** Their notice: the watching clock it is for, when several on its duty wait for one. */
   clock_id?: string | null;
+  /** Their notice: the date it was received, needed when the event has no date. */
+  received_on?: string | null;
 };
 
 /** The clock a confirmed event started (the fields this UI shows). */
@@ -321,6 +323,8 @@ export type DeadlineView = ClockView & {
   urgency: Urgency | null;
   /** Reminder steps of this clock that gave up ("failed"): the row warns, see History. */
   failed_reminders?: number;
+  /** The title of the letter the clock came from (Deadlines list only; null: none). */
+  letter_title?: string | null;
 };
 
 /** A stable code for one part of a reason Bina wrote itself (backend notices/reasons.py). */

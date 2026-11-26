@@ -414,8 +414,15 @@
       "theirLegend": "Record the other side's notice",
       "theirStart": "Start of their period (optional)",
       "theirStartHint": "Leave it empty if the start is not known. Lateness is then not worked out.",
-      "clock": "Their running period",
-      "chooseClock": "Choose the period"
+      "clock": "Their period",
+      "chooseClock": "Choose the period",
+      "dutyOption": "{clause} — {title} ({side})",
+      "clockOption": "{clause} — from {start}",
+      "clockOptionLetter": "{clause} — from {start} — {letter}",
+      "clockNoStart": "start not known",
+      "clocksUnavailable": "The other side's periods could not be loaded.",
+      "receivedOn": "Date their notice was received",
+      "receivedOnRequired": "Enter the date their notice was received."
     },
     "manual": {
       "open": "Log an event by hand",
@@ -440,8 +447,8 @@
       "directory_unavailable": "The user list is unavailable, so the owner can't be checked. Try again.",
       "date_out_of_range": "This date is outside the supported calendar range.",
       "not_their_duty": "Only a notice or claim the other side owes can take their notice.",
-      "clock_required": "Several of their periods are running on this duty. Choose the one their notice is for.",
-      "invalid_clock": "Choose a running period of this duty.",
+      "clock_required": "Several of their periods on this duty are waiting for a notice. Choose the one their notice is for.",
+      "invalid_clock": "Choose one of this duty's periods that is waiting for their notice.",
       "received_in_future": "The received date cannot be in the future.",
       "received_on_required": "Enter the date the other side's notice was received.",
       "invalid_letter": "Choose a letter filed against this contract."

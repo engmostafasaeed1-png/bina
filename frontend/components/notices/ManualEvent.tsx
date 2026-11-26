@@ -14,7 +14,7 @@ import {
   type EventView,
 } from "@/lib/notices-api";
 
-import { Alert, field, primary, secondary, useDualDate } from "./EventReview";
+import { Alert, field, primary, secondary, useDualDate, useDutyLabel } from "./EventReview";
 
 type Props = {
   contracts: ContractView[];
@@ -29,6 +29,7 @@ type Props = {
 export function ManualEvent({ contracts, onCreated, onCancel }: Props) {
   const t = useTranslations("events.manual");
   const te = useTranslations("events");
+  const dutyLabel = useDutyLabel();
   const toNotice = useEventError();
   const dual = useDualDate();
   const formId = useId();
@@ -132,7 +133,7 @@ export function ManualEvent({ contracts, onCreated, onCancel }: Props) {
             <option value="">{te("form.chooseDuty")}</option>
             {duties.map((d) => (
               <option key={d.id} value={d.id}>
-                {d.clause_ref} — {d.title}
+                {dutyLabel(d)}
               </option>
             ))}
           </select>
