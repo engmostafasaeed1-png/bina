@@ -1441,14 +1441,16 @@
         "label": "Selected links",
         "selected": "{count} selected",
         "confirm": "Confirm",
+        "relink": "Link again",
         "reject": "Reject",
         "reason": "Why are these links rejected?",
-        "reasonHint": "Required, up to 500 characters. A rejected pair is never proposed again.",
+        "reasonHint": "Required, up to 500 characters. A rejected pair is never proposed again, but you can link it again from the Rejected tab.",
         "rejectSend": "Reject the selected links",
         "cancel": "Cancel",
         "saving": "Saving…",
         "confirmed": "{count, plural, one {# link confirmed.} other {# links confirmed.}}",
         "rejected": "{count, plural, one {# link rejected.} other {# links rejected.}}",
+        "relinked": "{count, plural, one {# link linked again.} other {# links linked again.}}",
         "ignored": "{count, plural, one {# link was already decided and is left as it was.} other {# links were already decided and are left as they were.}}"
       },
       "manual": {

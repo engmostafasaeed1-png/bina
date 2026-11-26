@@ -269,15 +269,41 @@ describe("PMO links", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(ar.pmo.codes.reject_reason_required);
   });
 
-  it("rejected links cannot be selected", async () => {
+  it("rejected links can be linked again, and not rejected twice", async () => {
     signedInAs("project_user");
-    mockApi({ items: [link({ status: "rejected" })], total: 1 });
+    const list = mockApi({ items: [link({ status: "rejected" })], total: 1 });
+    const confirm = vi
+      .spyOn(pmoApi, "confirmLinks")
+      .mockResolvedValue({ confirmed: 1, ignored: 0 });
     page();
     await screen.findAllByTestId("link-row");
     await rolesSettled();
     await userEvent.click(screen.getByRole("tab", { name: t.tabs.rejected }));
+    const [row] = await screen.findAllByTestId("link-row");
+    await userEvent.click(within(row).getByRole("checkbox"));
+    const bar = screen.getByTestId("bulk-bar");
+    expect(within(bar).queryByRole("button", { name: t.bulk.reject })).toBeNull();
+    expect(within(bar).queryByRole("button", { name: t.bulk.confirm })).toBeNull();
+    await userEvent.click(within(bar).getByRole("button", { name: t.bulk.relink }));
+    expect(confirm).toHaveBeenCalledWith("p1", ["l1"]);
+    expect(await screen.findByTestId("bulk-result")).toHaveTextContent("1 link linked again.");
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+  });
+
+  it("Link again is said in Arabic", async () => {
+    signedInAs("project_user");
+    mockApi({ items: [link({ status: "rejected" })], total: 1 });
+    vi.spyOn(pmoApi, "confirmLinks").mockResolvedValue({ confirmed: 1, ignored: 0 });
+    page("ar");
     await screen.findAllByTestId("link-row");
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    await rolesSettled();
+    await userEvent.click(screen.getByRole("tab", { name: ar.pmo.links.tabs.rejected }));
+    const [row] = await screen.findAllByTestId("link-row");
+    await userEvent.click(within(row).getByRole("checkbox"));
+    await userEvent.click(screen.getByRole("button", { name: ar.pmo.links.bulk.relink }));
+    expect(await screen.findByTestId("bulk-result")).toHaveTextContent(
+      "الروابط المعاد ربطها: 1.",
+    );
   });
 
   it.each<[string, string[], Entitlements | undefined]>([
@@ -302,6 +328,30 @@ describe("PMO links", () => {
     expect(screen.queryByRole("button", { name: t.bulk.confirm })).toBeNull();
     expect(screen.queryByRole("button", { name: t.propose })).toBeNull();
     expect(screen.queryByTestId("manual-link")).toBeNull();
+  });
+
+  it.each<[string, string[], Entitlements | undefined]>([
+    ["viewer", ["viewer"], undefined],
+    [
+      "unseated project user (per-module seats)",
+      ["project_user"],
+      entitlements({ seat_mode: "per_module" }, { pmo: { seated: false, needs_seat: true } }),
+    ],
+    [
+      "project user on a read-only licence",
+      ["project_user"],
+      entitlements({ read_only: true, status: "read_only" }),
+    ],
+  ])("viewer cannot link a rejected pair again (%s)", async (_name, roles, ent) => {
+    signedInAs(...roles);
+    mockApi({ items: [link({ status: "rejected" })], total: 1 });
+    page("en", ent);
+    await screen.findAllByTestId("link-row");
+    await rolesSettled();
+    await userEvent.click(screen.getByRole("tab", { name: t.tabs.rejected }));
+    await screen.findAllByTestId("link-row");
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: t.bulk.relink })).toBeNull();
   });
 
   it("proposing state", async () => {

@@ -10,17 +10,21 @@ export const MAX_REASON = 500;
 
 /**
  * What to do with the selected links: Confirm (proposed links only), and Reject, which asks why
- * first; the reason is required and is kept with every rejected link.
+ * first; the reason is required and is kept with every rejected link. Rejected links offer only
+ * Link again, which confirms them once more.
  */
 export function LinkBulkBar({
   count,
   canConfirm,
+  relink = false,
   busy,
   onConfirm,
   onReject,
 }: {
   count: number;
   canConfirm: boolean;
+  /** The selection is of rejected links: Link again, and no Reject. */
+  relink?: boolean;
   busy: boolean;
   onConfirm: () => void;
   onReject: (reason: string) => void;
@@ -39,12 +43,12 @@ export function LinkBulkBar({
     >
       <div className="flex flex-wrap items-center gap-3">
         <span className="font-medium">{t("selected", { count })}</span>
-        {canConfirm && (
+        {(canConfirm || relink) && (
           <button type="button" className={primary} disabled={busy} onClick={onConfirm}>
-            {busy ? t("saving") : t("confirm")}
+            {busy ? t("saving") : relink ? t("relink") : t("confirm")}
           </button>
         )}
-        {!rejecting && (
+        {!rejecting && !relink && (
           <button
             type="button"
             className={secondary}

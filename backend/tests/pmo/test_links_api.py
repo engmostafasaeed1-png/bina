@@ -147,7 +147,7 @@ async def test_list_shape_filters_and_propose(
     assert (await listing(client, tenant, s["project"]))["proposing"] is True
 
 
-async def test_bulk_confirm_only_proposed_of_this_project(
+async def test_bulk_confirm_proposed_and_rejected_of_this_project(
     client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID], owner_engine: AsyncEngine
 ) -> None:
     tenant = pmo_tenants[0]
@@ -161,7 +161,7 @@ async def test_bulk_confirm_only_proposed_of_this_project(
     asked = [
         mine["ids"]["activity_cost_element"],
         mine["ids"]["unifier_cost_element"],
-        rejected,  # not proposed any more
+        rejected,  # rejected: linked again
         other["ids"]["activity_cost_element"],  # another project
         uuid.uuid4(),  # no such link
     ]
@@ -171,13 +171,15 @@ async def test_bulk_confirm_only_proposed_of_this_project(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json() == {"confirmed": 2, "ignored": 3}
-    statuses = {r.id: r.status for r in await links(tenant, mine["project"])}
+    assert response.json() == {"confirmed": 3, "ignored": 2}
+    statuses = {r.id: (r.status, r.reject_reason) for r in await decisions(tenant, mine["project"])}
     assert statuses == {
-        mine["ids"]["activity_cost_element"]: "confirmed",
-        mine["ids"]["unifier_cost_element"]: "confirmed",
-        rejected: "rejected",
+        mine["ids"]["activity_cost_element"]: ("confirmed", None),
+        mine["ids"]["unifier_cost_element"]: ("confirmed", None),
+        rejected: ("confirmed", None),
     }
+    [relinked] = await audit(owner_engine, tenant, "pmo.link.relinked")
+    assert relinked.data == {"ids": [str(rejected)], "count": 1, "via": "confirm"}
     assert {r.status for r in await links(tenant, other["project"])} == {"proposed"}
     [event] = await audit(owner_engine, tenant, "pmo.links.confirmed")
     assert event.actor_id == "user-1"
@@ -186,6 +188,8 @@ async def test_bulk_confirm_only_proposed_of_this_project(
     assert sorted(event.data["ids"]) == sorted(
         str(mine["ids"][k]) for k in ("activity_cost_element", "unifier_cost_element")
     )
+    again = await post(client, tenant, mine["project"], "/confirm", {"ids": [str(rejected)]})
+    assert again.json() == {"confirmed": 0, "ignored": 1}  # confirmed already
     async with tenant_session(tenant) as session:
         views = await confirmed_links(session, mine["project"], "activity_cost_element")
     assert [(v.activity_code, v.cost_element_id) for v in views] == [("A1010", mine["element"])]
@@ -371,3 +375,88 @@ async def test_tenant_isolation(client: httpx.AsyncClient, pmo_tenants: list[uui
     assert {r.status for r in await links(tenant_a, a["project"])} == {"proposed"}
     async with tenant_session(tenant_b) as session:
         assert (await session.execute(text("select count(*) from pmo_links"))).scalar_one() == 0
+
+
+async def decisions(tenant: uuid.UUID, project: uuid.UUID) -> list[Any]:
+    async with tenant_session(tenant) as session:
+        found = await session.execute(
+            text(
+                "select id, status, reject_reason, decided_by, decided_at from pmo_links "
+                "where project_id = :p"
+            ),
+            {"p": project},
+        )
+        return list(found.all())
+
+
+async def test_an_unlinked_pair_can_be_linked_again_by_hand(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = pmo_tenants[0]
+    s = await seeded(tenant)
+    project = s["project"]
+    link = s["ids"]["activity_cost_element"]  # A1010 -> Earthworks, proposed by the rules
+    await post(client, tenant, project, "/confirm", {"ids": [str(link)]})
+    unlink = await post(client, tenant, project, "/reject", {"ids": [str(link)], "reason": "Oops"})
+    assert unlink.json() == {"rejected": 1, "ignored": 0}
+    pair = {
+        "kind": "activity_cost_element",
+        "activity_code": "A1010",
+        "cost_element_id": str(s["element"]),
+    }
+
+    again = await post(client, tenant, project, "", pair)
+
+    assert again.status_code == 200, again.text
+    item = again.json()
+    assert item["id"] == str(link)
+    assert (item["status"], item["basis"], item["confidence"]) == ("confirmed", "manual", "high")
+    [row] = [r for r in await decisions(tenant, project) if r.id == link]
+    assert (row.status, row.reject_reason, row.decided_by) == ("confirmed", None, "user-1")
+    assert row.decided_at is not None
+    [event] = await audit(owner_engine, tenant, "pmo.link.relinked")
+    assert event.target_id == str(project)
+    assert event.data == {"ids": [str(link)], "count": 1, "via": "manual"}
+    assert await audit(owner_engine, tenant, "pmo.link.created") == []
+    async with tenant_session(tenant) as session:
+        views = await confirmed_links(session, project, "activity_cost_element")
+    assert [(v.activity_code, v.cost_element_id) for v in views] == [("A1010", s["element"])]
+
+    twice = await post(client, tenant, project, "", pair)  # confirmed now: a duplicate
+    assert (twice.status_code, twice.json()["code"]) == (409, "link_exists")
+    assert twice.json()["existing_status"] == "confirmed"
+
+
+async def test_rules_never_propose_a_rejected_pair_again(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    s = await seeded(tenant)
+    project = s["project"]
+    rejected = s["ids"]["mail_unifier"]
+    await post(client, tenant, project, "/reject", {"ids": [str(rejected)], "reason": "No"})
+
+    await propose(tenant, project)
+
+    rows = await links(tenant, project)
+    assert [(r.id, r.status) for r in rows if r.kind == "mail_unifier"] == [(rejected, "rejected")]
+
+    await post(client, tenant, project, "/confirm", {"ids": [str(rejected)]})
+    await propose(tenant, project)  # linked again: still one link, now confirmed
+    rows = await links(tenant, project)
+    assert [(r.id, r.status) for r in rows if r.kind == "mail_unifier"] == [(rejected, "confirmed")]
+
+
+async def test_a_viewer_cannot_link_again(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    s = await seeded(tenant)
+    link = str(s["ids"]["mail_unifier"])
+    await post(client, tenant, s["project"], "/reject", {"ids": [link], "reason": "No"})
+
+    response = await post(client, tenant, s["project"], "/confirm", {"ids": [link]}, "viewer")
+
+    assert response.status_code == 403
+    [row] = [r for r in await links(tenant, s["project"]) if str(r.id) == link]
+    assert row.status == "rejected"

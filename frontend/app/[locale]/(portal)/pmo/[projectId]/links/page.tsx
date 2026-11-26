@@ -119,7 +119,7 @@ export default function PmoLinksPage({ params }: { params: Promise<{ projectId: 
       });
   };
 
-  const selectable = canWrite && status !== "rejected";
+  const selectable = canWrite;
   const items = page?.items ?? [];
   return (
     <section className="space-y-3">
@@ -207,12 +207,18 @@ export default function PmoLinksPage({ params }: { params: Promise<{ projectId: 
         <LinkBulkBar
           count={selected.size}
           canConfirm={status === "proposed"}
+          relink={status === "rejected"}
           busy={busy}
           onConfirm={() =>
             decide(
               pmoApi
                 .confirmLinks(projectId, ids())
-                .then((r) => t("bulk.confirmed", { count: r.confirmed }) + ignored(r.ignored)),
+                .then(
+                  (r) =>
+                    t(status === "rejected" ? "bulk.relinked" : "bulk.confirmed", {
+                      count: r.confirmed,
+                    }) + ignored(r.ignored),
+                ),
             )
           }
           onReject={(reason) =>

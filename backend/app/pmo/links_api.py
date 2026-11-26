@@ -6,9 +6,9 @@ No licence guard here: ``app.pmo.api.router`` includes this router and holds the
 
 import uuid
 from collections.abc import Iterable
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -276,9 +276,12 @@ async def create_link(
     project_id: uuid.UUID,
     body: LinkIn,
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_UPLOAD))],
+    response: Response,
 ) -> LinkItem:
-    """A link a person makes: ``manual`` and ``confirmed`` at once. 409 ``link_exists`` when the
-    pair has a link already, in any status (``existing_link_id`` names it)."""
+    """A link a person makes: ``manual`` and ``confirmed`` at once (201). A pair whose link was
+    rejected (or unlinked) is linked again: that link becomes ``confirmed`` and ``manual``, its
+    reject reason is cleared, and the answer is 200 with it. 409 ``link_exists`` when the pair
+    is proposed or confirmed already (``existing_link_id`` names it)."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
         await _check_ends(session, project_id, body)
@@ -311,6 +314,21 @@ async def create_link(
                     )
                 )
             ).scalar_one()
+            if existing.status == "rejected":
+                relinked, _ = await _decide(
+                    session,
+                    user,
+                    project_id,
+                    [existing.id],
+                    ("rejected",),
+                    {**_RELINKED, "basis": "manual", "confidence": "high"},
+                )
+                if relinked:
+                    await _audit_relinked(session, user, project_id, relinked, via="manual")
+                    await session.refresh(existing)
+                    [item] = await link_items(session, project_id, [existing])
+                    response.status_code = 200
+                    return item
             raise PmoError(
                 409,
                 "link_exists",
@@ -358,19 +376,46 @@ async def _decide(
     return done, len(asked) - len(done)
 
 
+# A rejected link made confirmed again: the reject reason goes (a check ties it to rejected).
+_RELINKED: Final[dict[str, Any]] = {"status": "confirmed", "reject_reason": None}
+
+
+async def _audit_relinked(
+    session: AsyncSession,
+    user: CurrentUser,
+    project_id: uuid.UUID,
+    ids: list[str],
+    *,
+    via: Literal["manual", "confirm"],
+) -> None:
+    await record_event(
+        session,
+        user,
+        action="pmo.link.relinked",
+        target_type="project",
+        target_id=str(project_id),
+        data={"ids": ids, "count": len(ids), "via": via},
+    )
+
+
 @links_router.post("/projects/{project_id}/pmo/links/confirm")
 async def confirm_links(
     project_id: uuid.UUID,
     body: IdsIn,
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_UPLOAD))],
 ) -> Confirmed:
-    """Confirm proposed links of the project; any other id (another status or project, or none
-    at all) is ignored and counted."""
+    """Confirm proposed links of the project, and link rejected ones again (their reject
+    reason is cleared, ``pmo.link.relinked``). Any other id (confirmed already, another
+    project, or none at all) is ignored and counted."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
-        done, ignored = await _decide(
+        done, _ = await _decide(
             session, user, project_id, body.ids, ("proposed",), {"status": "confirmed"}
         )
+        relinked, _ = await _decide(session, user, project_id, body.ids, ("rejected",), _RELINKED)
+        ignored = len(set(body.ids)) - len(done) - len(relinked)
+        if relinked:
+            await _audit_relinked(session, user, project_id, relinked, via="confirm")
         await record_event(
             session,
             user,
@@ -379,7 +424,7 @@ async def confirm_links(
             target_id=str(project_id),
             data={"ids": done, "count": len(done)},
         )
-    return Confirmed(confirmed=len(done), ignored=ignored)
+    return Confirmed(confirmed=len(done) + len(relinked), ignored=ignored)
 
 
 @links_router.post("/projects/{project_id}/pmo/links/reject")

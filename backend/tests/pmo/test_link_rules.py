@@ -444,7 +444,7 @@ async def test_runtime_role_changes_only_decisions_and_never_deletes(
     for statement in (
         "delete from pmo_links",
         "update pmo_links set kind = 'mail_unifier'",
-        "update pmo_links set basis = 'manual'",
+        "update pmo_links set activity_code = 'A9'",  # the ends never change
     ):
         with pytest.raises(DBAPIError, match="permission denied"):
             async with tenant_session(tenant) as session:
