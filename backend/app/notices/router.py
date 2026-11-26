@@ -8,7 +8,7 @@ import io
 import uuid
 from dataclasses import asdict
 from datetime import date, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -48,7 +48,8 @@ from app.notices.register import (
     refresh_unmatched,
     start_extraction,
 )
-from app.projects.models import Contract, Letter, Project
+from app.notices.sides import OwedBy, PartyLabel, role_for_contract
+from app.projects.models import Contract, ContractRole, Letter, Project
 from app.roles import CAN_DECIDE, CAN_READ, CAN_UPLOAD, require_roles
 from app.tenants.settings import LETTERHEAD_CONTENT_TYPE, get_work_settings
 
@@ -126,6 +127,9 @@ class DutyView(BaseModel):
     decided_at: datetime | None
     reject_reason: str | None
     label: str | None = None  # "Previous version" for confirmed duties of older versions
+    # Whose duty it is for the role the register was read for; the party owing it if stated.
+    owed_by: OwedBy = "us"
+    owing_party: PartyLabel | None = None
 
 
 class ChecklistGap(BaseModel):
@@ -151,6 +155,10 @@ class RegisterView(BaseModel):
     checklist_available: bool
     checklist_message: str | None
     checklists_verified: bool
+    # The role the latest version was read for (None: no register yet), and the project's
+    # role now; when they differ the duties were extracted for another side.
+    read_for_role: ContractRole | None = None
+    project_role: ContractRole = "contractor"
 
 
 class ConfirmIn(BaseModel):
@@ -208,6 +216,8 @@ def _duty_view(
         checklist_note=item.note if item else None,
         legal_note_code="uae_time_bar" if duty.legal_note == UAE_TIME_BAR_NOTE else None,
         label=label,
+        owed_by=duty.owed_by or "us",
+        owing_party=duty.owing_party,
     )
     return DutyView.model_validate(data)
 
@@ -316,6 +326,8 @@ async def get_register(
             checklist_available=checklist is not None,
             checklist_message=None if checklist is not None else NO_CHECKLIST_MESSAGE,
             checklists_verified=checklist.verified if checklist is not None else False,
+            read_for_role=None if latest is None else cast(ContractRole, latest.read_for_role),
+            project_role=await role_for_contract(session, contract_id),
         )
 
 
@@ -497,7 +509,7 @@ class EventView(BaseModel):
     contract_id: uuid.UUID
     duty_id: uuid.UUID | None
     duty_clause_ref: str | None
-    kind: Literal["trigger", "received_notice"]
+    kind: Literal["trigger", "received_notice", "other_side_notice"]
     what: str
     event_date: date | None
     event_date_display: DualDate | None  # the event date in both calendars
@@ -1001,7 +1013,7 @@ class DeadlineView(BaseModel):
     kind: Literal["notice_to_send", "claim", "reply_to_received"]
     event_id: uuid.UUID | None
     parent_clock_id: uuid.UUID | None
-    status: Literal["proposed", "running", "sent", "withdrawn"]
+    status: Literal["proposed", "running", "sent", "withdrawn", "received"]
     start_date: date
     start_reason: str
     due_date: date
@@ -1015,6 +1027,11 @@ class DeadlineView(BaseModel):
     falls_on_non_working_day: bool
     # Reminder steps that gave up (status "failed"), so a row can warn: check History.
     failed_reminders: int
+    # Whose the clock is (from its duty); when the other side's notice arrived, and how many
+    # days after the period ended it came (None: not worked out).
+    owed_by: OwedBy = "us"
+    received_on: date | None = None
+    late_by_days: int | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -1060,9 +1077,12 @@ def _deadline_data(
             "withdraw_reason",
             "created_by",
             "created_at",
+            "received_on",
         )
     }
-    data.update(clause_ref=duty.clause_ref, title=duty.title, kind=duty.kind)
+    data.update(
+        clause_ref=duty.clause_ref, title=duty.title, kind=duty.kind, owed_by=duty.owed_by or "us"
+    )
     data.update(asdict(clocks.facts(clock, on)))
     data["failed_reminders"] = failed_reminders
     return data

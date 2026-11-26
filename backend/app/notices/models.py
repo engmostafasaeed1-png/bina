@@ -39,6 +39,8 @@ class Register(Base):
     model: Mapped[str | None] = mapped_column(Text)
     error_code: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # The project's contract role when this version was read (migration 0029).
+    read_for_role: Mapped[str] = mapped_column(Text, server_default=text("'contractor'"))
 
 
 class NoticeDuty(Base):
@@ -83,6 +85,10 @@ class NoticeDuty(Base):
     decided_by: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reject_reason: Mapped[str | None] = mapped_column(Text)
+    # Whose duty it is for the register's role, and the party that owes it if the contract
+    # says (migration 0029). Rows not yet flushed read None for owed_by: treat it as "us".
+    owed_by: Mapped[str] = mapped_column(Text, server_default=text("'us'"))
+    owing_party: Mapped[str | None] = mapped_column(Text)
 
 
 class PossibleEvent(Base):
@@ -157,6 +163,14 @@ class Clock(Base):
         ForeignKeyConstraint(
             ["tenant_id", "signed_copy_document_id"], ["documents.tenant_id", "documents.id"]
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "contract_id", "received_letter_id"],
+            ["letters.tenant_id", "letters.contract_id", "letters.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "contract_id", "received_event_id"],
+            ["possible_events.tenant_id", "possible_events.contract_id", "possible_events.id"],
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -181,6 +195,11 @@ class Clock(Base):
     withdraw_reason: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # The other side's notice arrived (status "received"): when, and the letter and event it
+    # came through (migration 0029). Whose the clock is comes from its duty.
+    received_on: Mapped[date | None]
+    received_letter_id: Mapped[uuid.UUID | None]
+    received_event_id: Mapped[uuid.UUID | None]
 
 
 class ReminderStep(Base):
