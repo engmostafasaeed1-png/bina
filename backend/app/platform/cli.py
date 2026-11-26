@@ -34,6 +34,7 @@ import argparse
 import asyncio
 import getpass
 import json
+import re
 import shlex
 import sys
 import uuid
@@ -626,12 +627,23 @@ class _SafeParser(argparse.ArgumentParser):
         super().__init__(*args, **kwargs)
 
     def error(self, message: str) -> NoReturn:
-        for prefix in ("unrecognized arguments", "ignored explicit argument"):
-            if message.startswith(prefix):
-                message = f"{prefix} (not shown); passwords are never arguments, use a prompt "
-                message += "or --password-stdin"
         self.print_usage(sys.stderr)
-        self.exit(2, f"{self.prog}: error: {message}\n")
+        self.exit(2, f"{self.prog}: error: {safe_usage_error(message)}\n")
+
+
+_NEVER_ARGUMENTS = "passwords are never arguments, use a prompt or --password-stdin"
+_OPTION = re.compile(r"argument (-{1,2}[A-Za-z0-9][A-Za-z0-9-]*)")
+
+
+def safe_usage_error(message: str) -> str:
+    """argparse's message with no argument value in it: only messages that name options and
+    nothing typed are kept; anything else becomes a fixed text naming at most the option."""
+    if message.startswith("the following arguments are required: "):
+        return message  # option names only
+    option = _OPTION.match(message)
+    if option is not None:
+        return f"argument {option.group(1)}: not accepted (value not shown); {_NEVER_ARGUMENTS}"
+    return f"arguments not accepted (not shown); {_NEVER_ARGUMENTS}"
 
 
 def parser() -> argparse.ArgumentParser:

@@ -888,6 +888,32 @@ async def test_wipe_with_keycloak_down_still_records_the_wipe(
     [
         ["owner", "create", "--email", "e@x.test", "--password", "S3cret-typed-value"],
         ["owner", "create", "--email", "e@x.test", "--password=S3cret-typed-value"],
+        ["owner", "create", "--email", "e@x.test", "--password-stdin=S3cret-typed-value"],
+        ["demo-users", "--password-stdin=S3cret-typed-value"],
+        ["company", "wipe", "--name", "N", "--confirm", "N", "--force=S3cret-typed-value"],
+        [
+            "company",
+            "user",
+            "add",
+            "--company",
+            "N",
+            "--email",
+            "e@x.test",
+            "--role=S3cret-typed-value",
+            "--password-stdin",
+        ],
+        [
+            "company",
+            "create",
+            "--name",
+            "N",
+            "--admin-email",
+            "e@x.test",
+            "--seats=S3cret-typed-value",
+            "--password-stdin",
+        ],
+        ["company", "list", "S3cret-typed-value"],
+        ["S3cret-typed-value"],
         [
             "company",
             "create",
@@ -941,3 +967,37 @@ async def test_tenant_users_pages_past_one_hundred(keycloak: FakeKeycloak) -> No
     finally:
         await provisioner.aclose()
     assert set(keycloak.deleted) == mine and len(keycloak.users) == 1
+
+
+@pytest.mark.usefixtures("platform_slots")
+async def test_keycloak_cleanup_refuses_a_tenant_that_still_has_a_row(
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    keycloak: FakeKeycloak,
+    companies: list[str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    await _run(
+        ["owner", "create", "--email", "owner@cli.test", "--password-stdin"], keycloak, store
+    )
+    await _run(
+        ["demo-users", "--out", str(tmp_path / "u.json"), "--password-stdin"], keycloak, store
+    )
+    live = await _tenant(owner_engine, await _create(keycloak, store, companies))
+    async with owner_engine.connect() as conn:
+        platform, demo = (
+            await conn.execute(
+                text(
+                    "select platform_tenant_id, demo_tenant_id from platform_settings where id = 1"
+                )
+            )
+        ).one()
+    users_before = dict(keycloak.users)
+    capsys.readouterr()
+    for tenant_id in (live, platform, demo):
+        argv = ["company", "keycloak-cleanup", "--tenant", str(tenant_id)]
+        assert await _run(argv, keycloak, store) == 1
+        assert "still exists; use company wipe" in capsys.readouterr().err
+        assert keycloak.of_tenant(tenant_id)
+    assert keycloak.users == users_before and not keycloak.deleted
