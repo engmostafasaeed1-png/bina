@@ -1,6 +1,8 @@
 """Prompt text for notice register extraction and letter reading."""
 
-from app.notices.checklists import Checklist
+from app.notices.checklists import Checklist, item_owed_by
+from app.notices.sides import ROLE_PHRASE
+from app.projects.models import ContractRole
 
 # The record keys, in the order the model is asked to write them.
 REGISTER_KEY_ORDER = (
@@ -14,6 +16,7 @@ REGISTER_KEY_ORDER = (
     "awareness_rule",
     "from_party",
     "to_party",
+    "owing_party",
     "consequence",
     "source_role",
     "follow_on",
@@ -22,11 +25,13 @@ REGISTER_KEY_ORDER = (
 )
 REGISTER_KEYS = frozenset(REGISTER_KEY_ORDER)
 
+# ``{our_side}`` is the project's side (``ROLE_PHRASE``); the rest is the same for every
+# role, and each record says which party owes its duty.
 REGISTER_INSTRUCTIONS = """\
-You are a construction contracts analyst working for a main contractor. Read the signed \
+You are a construction contracts analyst working for {our_side}. Read the signed \
 contract provided (its Particular Conditions, General Conditions and appendices) and list every \
 notice duty in it: every notice, claim or reply that must be given or received within a period \
-or by a time. A missed notice duty costs the contractor money, so find all of them.
+or by a time. A missed notice duty costs your side money or a defence, so find all of them.
 
 Rules:
 - The Particular Conditions amend the General Conditions clause by clause. Where the \
@@ -35,6 +40,9 @@ amended and cite the Particular Conditions page. Do not report a clause the Part
 Conditions delete.
 - Write one record per duty. A clause with several duties (for example a notice, then a \
 detailed claim, then monthly updates) gives one record per duty.
+- List the duties of both sides: those your side owes and those the other side owes (the \
+Contractor's, the Employer's, the Engineer's and a dispute board's). owing_party says which \
+party owes each one.
 - Cite the clause wording for every record: quote the words that create the duty and its \
 period. A duty you cannot cite must not be written.
 - Use only the documents. Never invent clause text, numbers or periods, and do not fill a gap \
@@ -64,6 +72,9 @@ awareness_rule: whose awareness starts the period, in the contract's terms (e.g.
 or should have become aware); leave empty if none
 from_party: who gives the notice, claim or reply
 to_party: who receives it
+owing_party: contractor | employer | engineer | either | board (the party the contract says \
+must give the notice, claim or reply: either when the clause binds whichever party claims, \
+board for a dispute board such as a DAB or DAAB)
 consequence: what happens if it is late (e.g. time bar: no extension and no payment); leave \
 empty if the contract says nothing
 source_role: particular_conditions | general_conditions | appendix | other (the document the \
@@ -74,14 +85,14 @@ checklist_key: the key of the matching checklist item, or empty if none matches
 standard_only: yes | no
 @@end
 
-Kinds:
-- notice_to_send: a notice the contractor must give (notice of claim, of delay, of an event, \
+Kinds, each from the view of the owing party:
+- notice_to_send: a notice the owing party must give (notice of claim, of delay, of an event, \
 of dissatisfaction, of intention to suspend or terminate).
-- claim: a claim submission or its particulars (detailed claim, interim updates, final \
-claim, statements).
-- reply_to_received: a period to reply to a notice or submission: the contractor's reply to \
-one it receives, or the other side's period to reply to the contractor (from_party and \
-to_party say which).
+- claim: a claim submission or its particulars that the owing party must give (detailed \
+claim, interim updates, final claim, statements).
+- reply_to_received: a period for the owing party to reply to, or act on, a notice or \
+submission it receives (for example the Engineer's response to a claim, or a reply to the \
+other side's notice); from_party and to_party say who replies to whom.
 
 Write nothing outside the records.
 """
@@ -91,30 +102,42 @@ def _document_lines(documents: list[tuple[str, str]]) -> str:
     return "\n".join(f"{n}. {title} ({role})" for n, (title, role) in enumerate(documents, start=1))
 
 
-def _checklist_lines(checklist: Checklist) -> str:
+_SIDE_WORDS = {"us": "your side", "other_side": "the other side"}
+
+
+def _checklist_lines(checklist: Checklist, role: ContractRole) -> str:
     lines = []
     for item in checklist.items:
         period = item.typical_period or "no fixed period"
+        side = _SIDE_WORDS[item_owed_by(item, role)]
         lines.append(
-            f"- {item.key}: clause {item.clause_ref}, {item.title} ({item.kind}, {period})"
+            f"- {item.key}: clause {item.clause_ref}, {item.title} ({item.kind}, {period}, "
+            f"owed by {item.owed_by_party}: {side})"
         )
     return "\n".join(lines)
 
 
 def register_instructions(
-    documents: list[tuple[str, str]], checklist: Checklist | None, gc_missing: bool
+    documents: list[tuple[str, str]],
+    checklist: Checklist | None,
+    gc_missing: bool,
+    role: ContractRole = "contractor",
 ) -> str:
-    """The full system prompt: rules, the documents with their roles, and the checklist.
+    """The full system prompt for a project of ``role``: rules, the documents, the checklist.
 
     ``documents`` are (title, role) pairs in the order the documents are sent.
     """
-    parts = [REGISTER_INSTRUCTIONS, "Documents, in the order provided:", _document_lines(documents)]
+    rules = REGISTER_INSTRUCTIONS.replace("{our_side}", ROLE_PHRASE[role])
+    parts = [rules, "Documents, in the order provided:", _document_lines(documents)]
     if gc_missing:
         parts.append("The General Conditions are not among the documents.")
     if checklist is None:
         parts.append("There is no checklist for this contract form; leave checklist_key empty.")
     else:
-        parts += ["Checklist (what to look for, not a source):", _checklist_lines(checklist)]
+        parts += [
+            "Checklist (what to look for, not a source):",
+            _checklist_lines(checklist, role),
+        ]
     return "\n\n".join(parts) + "\n"
 
 

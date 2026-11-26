@@ -28,7 +28,7 @@ from app.documents.storage import ObjectStore
 from app.licensing.enforce import module_guard
 from app.notices import clocks, drafting, letters, reasons
 from app.notices.calendar import MonthCalendar, Period, PeriodUnit, format_dual
-from app.notices.checklists import Checklist, checklist_for_form
+from app.notices.checklists import Checklist, checklist_for_form, checklist_owed_by
 from app.notices.models import (
     Clock,
     LetterDraft,
@@ -140,6 +140,8 @@ class ChecklistGap(BaseModel):
     typical_period: str | None
     note: str | None
     message: str
+    # Whose the item's duty would be, for the role the register was read for.
+    owed_by: OwedBy = "us"
 
 
 class RegisterView(BaseModel):
@@ -165,6 +167,8 @@ class ConfirmIn(BaseModel):
     period_value: int | None = None
     period_unit: PeriodUnit | None = None
     month_calendar: MonthCalendar | None = None
+    # A person's correction of whose the duty is (audited); None keeps the extracted value.
+    owed_by: OwedBy | None = None
 
 
 class RejectIn(BaseModel):
@@ -299,6 +303,7 @@ async def get_register(
                 _duty_view(d, version, checklist, label=PREVIOUS_LABEL) for d, version in older
             ]
             if status == "ready" and checklist is not None:
+                owed = checklist_owed_by(contract.form, cast(ContractRole, latest.read_for_role))
                 gaps = [
                     ChecklistGap(
                         key=item.key,
@@ -308,6 +313,7 @@ async def get_register(
                         typical_period=item.typical_period,
                         note=item.note,
                         message=NOT_FOUND_IN_DOCUMENTS,
+                        owed_by=owed[item.key],
                     )
                     for key in latest.unmatched_checklist
                     if (item := checklist.item(key)) is not None
@@ -396,21 +402,18 @@ async def confirm_duty(
         duty.status = "confirmed"
         duty.decided_by = user.user_id
         duty.decided_at = func.now()
-        await record_event(
-            session,
-            user,
-            "duty.confirmed",
-            "duty",
-            str(duty.id),
-            data={
-                "register_id": str(register.id),
-                "clause_ref": duty.clause_ref,
-                "period_value": value,
-                "period_unit": unit,
-                "month_calendar": calendar,
-                "corrected": corrected,
-            },
-        )
+        data: dict[str, Any] = {
+            "register_id": str(register.id),
+            "clause_ref": duty.clause_ref,
+            "period_value": value,
+            "period_unit": unit,
+            "month_calendar": calendar,
+            "corrected": corrected,
+        }
+        if body.owed_by is not None:
+            data["owed_by"] = {"from": duty.owed_by or "us", "to": body.owed_by}
+            duty.owed_by = body.owed_by
+        await record_event(session, user, "duty.confirmed", "duty", str(duty.id), data=data)
         await session.flush()
         await session.refresh(duty)
         checklist = checklist_for_form(
