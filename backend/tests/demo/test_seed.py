@@ -250,6 +250,20 @@ async def test_seed_twice_refuses_reset_is_idempotent(
         == 2
     )
     await _assert_populated(owner_engine, store, first.tenant_id)
+    # The reset's wipe is in the platform log, with its counts (Task 5 review, done in Task 6).
+    async with owner_engine.begin() as conn:
+        logged = (
+            await conn.execute(
+                text(
+                    "delete from platform_events where subject = :s and action = 'demo.wiped' "
+                    "returning actor, data"
+                ),
+                {"s": str(first.tenant_id)},
+            )
+        ).all()
+    assert [row.actor for row in logged] == ["demo-reset"]
+    assert logged[0].data["rows"] == sum(again.wiped.tables.values()) > 0
+    assert logged[0].data["objects"] == again.wiped.objects
 
 
 @pytest.mark.usefixtures("demo_slot")

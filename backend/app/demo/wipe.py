@@ -18,12 +18,14 @@ whatever it then writes refers to deleted rows and most likely fails; run ``rese
 left anything.
 
 Objects go after the commit, under ``{tenant_id}/`` (documents, PMO files) and
-``tenants/{tenant_id}/`` (the letterhead). It never touches Keycloak.
+``tenants/{tenant_id}/`` (the letterhead). It never touches Keycloak, and it does not write the
+platform log: its callers record the wipe there with ``WipeReport.summary()``.
 """
 
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -39,6 +41,14 @@ IN_FLIGHT = ("queued", "running")
 class WipeReport:
     tables: dict[str, int] = field(default_factory=dict)  # rows deleted per table
     objects: int = 0
+
+    def summary(self) -> dict[str, Any]:
+        """The counts for the platform log: rows in all, rows per table (non-zero only), files."""
+        return {
+            "rows": sum(self.tables.values()),
+            "tables": {name: n for name, n in sorted(self.tables.items()) if n},
+            "objects": self.objects,
+        }
 
 
 class WipeRefused(Exception):

@@ -1,0 +1,587 @@
+"""``python -m app.platform``: the owner's CLI for companies, users, the owner and the demo users.
+
+Commands::
+
+    company create --name N --admin-email E [--country SA|AE|EG] [--seats 5] [--password-stdin]
+    company user add --company N --email E --role R [--seat] [--password-stdin]
+    company list
+    company wipe --name N --confirm N [--force]
+    owner create --email E [--password-stdin]
+    demo-users [--out laptop/.state/demo-users.json] [--password-stdin]
+
+It runs in a one-off CLI container with the table owner's database URL
+(``BINA_DATABASE_OWNER_URL``), the ``manara-provisioning`` Keycloak client
+(``BINA_PROVISIONING_CLIENT_SECRET``) and the development licence key file
+(``BINA_DEV_LICENCE_KEY_FILE``). The api and worker never get any of them (rulings F14, F20).
+
+Passwords are never arguments (``docker compose run`` argv shows in the process list and in shell
+history, ruling F28): they are asked for twice at a prompt, or read from stdin with
+``--password-stdin`` (one line; ``demo-users`` takes one line for all three users or one line
+each, admin, planner, viewer). They are never printed. A company user's password is temporary
+(changed at first sign-in); the owner's and the demo users' are not.
+
+Every change is recorded in ``platform_events`` (subject: the tenant id). Exit 0 when done,
+1 when refused or failed (the reason on stderr), 2 for bad usage.
+"""
+
+import argparse
+import asyncio
+import getpass
+import json
+import sys
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Any, TextIO
+
+import httpx
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+from app.auth import CurrentUser
+from app.config import OwnerUrlMissing, Settings, get_settings
+from app.db import get_engine, tenant_session
+from app.demo.seed import DEMO_COMPANY, DEMO_COUNTRY, DemoUsers
+from app.demo.wipe import WipeRefused, wipe_tenant
+from app.directory import DirectoryUser
+from app.documents.storage import ObjectStore
+from app.licensing import seats
+from app.licensing.cli import OPERATOR_ID
+from app.licensing.envelope import LicenceFileError
+from app.platform.dev_licence import DevLicenceError, install_dev_licence
+from app.platform.events import record_platform_event_now
+from app.platform.provisioning import KeycloakProvisioner, ProvisioningError
+
+ACTOR = "platform-cli"  # the platform log's actor for this CLI
+COUNTRIES = ("SA", "AE", "EG")
+COMPANY_ROLES = ("admin", "contracts_manager", "project_user", "viewer")
+ADMIN_ROLES = frozenset({"admin", "contracts_manager"})
+OWNER_ROLE = "platform_owner"
+PLATFORM_COMPANY = "Platform"
+PLATFORM_COUNTRY = "SA"
+LICENCE_MODULES = ("notices_claims", "pmo")
+LICENCE_DAYS = 365
+DEFAULT_SEATS = 5
+DEMO_USERS_FILE = Path("laptop/.state/demo-users.json")
+MIN_PASSWORD = 8
+
+
+class PlatformCliError(Exception):
+    """The command is refused or cannot finish; the message is safe to show (no secret)."""
+
+
+@dataclass
+class Platform:
+    """What every command works with."""
+
+    owner: AsyncEngine
+    store: ObjectStore
+    keycloak: KeycloakProvisioner
+    settings: Settings
+
+
+# --- passwords ---------------------------------------------------------------------------
+
+
+def _checked(password: str) -> str:
+    if len(password) < MIN_PASSWORD:
+        raise PlatformCliError(f"A password needs at least {MIN_PASSWORD} characters.")
+    return password
+
+
+def read_password(label: str, *, from_stdin: bool, stdin: TextIO) -> str:
+    """One password: a line of ``stdin``, or asked for twice at a prompt (never echoed)."""
+    if from_stdin:
+        return _checked(stdin.readline().rstrip("\r\n"))
+    first = getpass.getpass(f"Password for {label}: ")
+    if getpass.getpass(f"Password for {label} (again): ") != first:
+        raise PlatformCliError("The two passwords do not match.")
+    return _checked(first)
+
+
+# --- tenants -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Special:
+    platform: uuid.UUID | None
+    demo: uuid.UUID | None
+
+
+async def _special(owner: AsyncEngine) -> _Special:
+    async with owner.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "select platform_tenant_id, demo_tenant_id from platform_settings where id = 1"
+                )
+            )
+        ).one()
+    return _Special(row.platform_tenant_id, row.demo_tenant_id)
+
+
+async def _company(owner: AsyncEngine, name: str) -> uuid.UUID:
+    """The id of the one company named exactly ``name``."""
+    async with owner.connect() as conn:
+        found = [
+            i
+            for (i,) in await conn.execute(
+                text("select id from tenants where name = :n"), {"n": name}
+            )
+        ]
+    if not found:
+        raise PlatformCliError(f"No company is named {name!r}.")
+    if len(found) > 1:
+        raise PlatformCliError(f"{len(found)} companies are named {name!r}; rename one first.")
+    return uuid.UUID(str(found[0]))
+
+
+async def _remove_company(
+    p: Platform, tenant_id: uuid.UUID, *, force: bool
+) -> tuple[dict[str, Any], int]:
+    """Wipe the tenant's rows and files, delete its Keycloak users, then its tenant row.
+    Returns the wipe's counts and the number of Keycloak users deleted. Safe to re-run."""
+    report = await wipe_tenant(p.owner, p.store, tenant_id, force=force)
+    users = await p.keycloak.delete_tenant_users(tenant_id)
+    async with p.owner.begin() as conn:
+        await conn.execute(text("delete from tenants where id = :t"), {"t": tenant_id})
+    return report.summary(), users
+
+
+class _OneUser:
+    """The directory ``seats.assign`` checks against, holding the one user just made."""
+
+    def __init__(self, user: DirectoryUser) -> None:
+        self._user = user
+
+    async def users(self, tenant_id: uuid.UUID) -> list[DirectoryUser]:
+        return [self._user]
+
+
+async def _give_seat(tenant_id: uuid.UUID, user: DirectoryUser) -> None:
+    operator = CurrentUser(
+        user_id=OPERATOR_ID, tenant_id=tenant_id, email="", roles=frozenset({"admin"})
+    )
+    try:
+        async with tenant_session(tenant_id) as session:
+            await seats.assign(session, operator, _OneUser(user), user.user_id, "pooled")
+    except seats.SeatError as exc:
+        raise PlatformCliError(f"The user could not get a seat ({exc.code}).") from None
+
+
+# --- commands ----------------------------------------------------------------------------
+
+
+async def create_company(
+    p: Platform, name: str, country: str, admin_email: str, password: str, seat_count: int
+) -> uuid.UUID:
+    """A tenant with a pooled dev licence for both modules, and its first admin (admin and
+    contracts_manager, a temporary password, a seat). Undone again if any step fails."""
+    name = name.strip()
+    if not name:
+        raise PlatformCliError("The company needs a name.")
+    if seat_count < 1:
+        raise PlatformCliError("A company needs at least one seat.")
+    async with p.owner.begin() as conn:
+        taken = await conn.scalar(
+            text("select exists (select 1 from tenants where lower(name) = lower(:n))"), {"n": name}
+        )
+        if taken:
+            raise PlatformCliError(f"A company named {name!r} exists already.")
+        tenant_id = uuid.UUID(
+            str(
+                await conn.scalar(
+                    text("insert into tenants (name, country) values (:n, :c) returning id"),
+                    {"n": name, "c": country},
+                )
+            )
+        )
+    try:
+        user_id = await p.keycloak.create_user(
+            email=admin_email,
+            password=password,
+            temporary=True,
+            tenant_id=tenant_id,
+            roles=ADMIN_ROLES,
+        )
+        accepted = await install_dev_licence(
+            tenant_id, name, seat_count, LICENCE_MODULES, LICENCE_DAYS, settings=p.settings
+        )
+        await _give_seat(tenant_id, DirectoryUser(user_id, admin_email, admin_email, ADMIN_ROLES))
+        await record_platform_event_now(
+            p.owner,
+            ACTOR,
+            "company.created",
+            str(tenant_id),
+            {
+                "name": name,
+                "country": country,
+                "seats": seat_count,
+                "modules": list(LICENCE_MODULES),
+                "licence_id": accepted.payload.licence_id,
+                "licence_ends_on": accepted.payload.ends_on.isoformat(),
+                "admin_user_id": user_id,
+            },
+        )
+    except BaseException:
+        await _remove_company(p, tenant_id, force=True)  # nothing half-made is left behind
+        raise
+    print(f"Company {name}: tenant {tenant_id}")
+    print(f"  admin {admin_email} ({user_id}), temporary password, seat given")
+    print(f"  development licence {accepted.payload.licence_id} to {accepted.payload.ends_on}")
+    return tenant_id
+
+
+async def add_user(
+    p: Platform, company: str, email: str, role: str, password: str, seat: bool
+) -> str:
+    """A user of ``company`` with ``role`` and a temporary password, and a seat if asked."""
+    tenant_id = await _company(p.owner, company)
+    if tenant_id == (await _special(p.owner)).platform:
+        raise PlatformCliError("The Platform tenant takes no company users; use owner create.")
+    user_id = await p.keycloak.create_user(
+        email=email, password=password, temporary=True, tenant_id=tenant_id, roles=[role]
+    )
+    try:
+        if seat:
+            await _give_seat(tenant_id, DirectoryUser(user_id, email, email, frozenset({role})))
+        await record_platform_event_now(
+            p.owner,
+            ACTOR,
+            "company.user_added",
+            str(tenant_id),
+            {"user_id": user_id, "role": role, "seat": seat},
+        )
+    except BaseException:
+        await p.keycloak.delete_user(user_id)
+        raise
+    print(
+        f"User {email} ({user_id}) added to {company} as {role}" + (" with a seat" if seat else "")
+    )
+    return user_id
+
+
+@dataclass(frozen=True)
+class CompanyRow:
+    name: str
+    tenant_id: uuid.UUID
+    users: int
+    projects: int
+    licence_ends_on: date | None
+    label: str  # "platform", "demo" or ""
+
+
+async def list_companies(p: Platform) -> list[CompanyRow]:
+    special = await _special(p.owner)
+    async with p.owner.connect() as conn:
+        tenants = (await conn.execute(text("select id, name from tenants order by name, id"))).all()
+    rows = []
+    for tenant in tenants:
+        async with p.owner.begin() as conn:  # tenant tables force row-level security
+            await conn.execute(
+                text("select set_config('app.tenant_id', :t, true)"), {"t": str(tenant.id)}
+            )
+            counts = (
+                await conn.execute(
+                    text(
+                        "select (select count(*) from projects where tenant_id = :t) as projects, "
+                        "(select max(ends_on) from licences where tenant_id = :t) as ends_on"
+                    ),
+                    {"t": tenant.id},
+                )
+            ).one()
+        label = {special.platform: "platform", special.demo: "demo"}.get(tenant.id, "")
+        rows.append(
+            CompanyRow(
+                name=tenant.name,
+                tenant_id=tenant.id,
+                users=len(await p.keycloak.tenant_users(tenant.id)),
+                projects=int(counts.projects),
+                licence_ends_on=counts.ends_on,
+                label=label,
+            )
+        )
+    for row in rows:
+        ends = f"licence to {row.licence_ends_on}" if row.licence_ends_on else "no licence"
+        tag = f" [{row.label}]" if row.label else ""
+        print(
+            f"{row.name}{tag}  {row.tenant_id}  {row.users} users  {row.projects} projects  {ends}"
+        )
+    return rows
+
+
+async def wipe_company(p: Platform, name: str, confirm: str, force: bool) -> None:
+    """Delete a company: its rows and files, its Keycloak users and its tenant row."""
+    if confirm != name:
+        raise PlatformCliError("--confirm must repeat the company name exactly; nothing was wiped.")
+    tenant_id = await _company(p.owner, name)
+    special = await _special(p.owner)
+    if tenant_id == special.platform:
+        raise PlatformCliError("The Platform tenant holds the owner's account; it is never wiped.")
+    if tenant_id == special.demo:
+        raise PlatformCliError("That is the demo company; use python -m app.demo reset instead.")
+    summary, users = await _remove_company(p, tenant_id, force=force)
+    await record_platform_event_now(
+        p.owner,
+        ACTOR,
+        "company.wiped",
+        str(tenant_id),
+        {"name": name, "forced": force, "keycloak_users": users, **summary},
+    )
+    print(
+        f"Company {name} ({tenant_id}) wiped: {summary['rows']} rows, {summary['objects']} files, "
+        f"{users} Keycloak users"
+    )
+
+
+async def _platform_tenant(owner: AsyncEngine) -> uuid.UUID:
+    """The Platform tenant, made (and stored in ``platform_settings``) when there is none."""
+    async with owner.begin() as conn:
+        stored = await conn.scalar(
+            text("select platform_tenant_id from platform_settings where id = 1 for update")
+        )
+        if stored is not None:
+            return uuid.UUID(str(stored))
+        tenant_id = await conn.scalar(
+            text("insert into tenants (name, country) values (:n, :c) returning id"),
+            {"n": PLATFORM_COMPANY, "c": PLATFORM_COUNTRY},
+        )
+        await conn.execute(
+            text(
+                "update platform_settings set platform_tenant_id = :t, updated_by = :u, "
+                "updated_at = now() where id = 1"
+            ),
+            {"t": tenant_id, "u": ACTOR},
+        )
+    return uuid.UUID(str(tenant_id))
+
+
+async def create_owner(p: Platform, email: str, password: str) -> str:
+    """The owner's account: in the Platform tenant, holding only ``platform_owner`` (no company
+    role, no seat, no licence), with a password that is not temporary. An owner that exists
+    already is left as it is."""
+    tenant_id = await _platform_tenant(p.owner)
+    existing = await p.keycloak.find_by_email(email)
+    if existing is not None:
+        if existing.tenant_ids != (str(tenant_id),):
+            raise PlatformCliError(f"{email} is a user of another company; use another email.")
+        print(f"Owner {email} ({existing.user_id}) exists already; nothing was changed.")
+        return existing.user_id
+    user_id = await p.keycloak.create_user(
+        email=email, password=password, temporary=False, tenant_id=tenant_id, roles=[OWNER_ROLE]
+    )
+    await record_platform_event_now(
+        p.owner, ACTOR, "owner.created", str(tenant_id), {"user_id": user_id}
+    )
+    print(f"Owner {email} ({user_id}) created in the Platform tenant {tenant_id}")
+    return user_id
+
+
+async def _demo_tenant(owner: AsyncEngine) -> uuid.UUID:
+    """The demo company's tenant, made with the demo name (and stored) when there is none."""
+    async with owner.begin() as conn:
+        stored = await conn.scalar(
+            text("select demo_tenant_id from platform_settings where id = 1 for update")
+        )
+        if stored is not None:
+            return uuid.UUID(str(stored))
+        tenant_id = await conn.scalar(
+            text("insert into tenants (name, country) values (:n, :c) returning id"),
+            {"n": DEMO_COMPANY, "c": DEMO_COUNTRY},
+        )
+        await conn.execute(
+            text(
+                "update platform_settings set demo_tenant_id = :t, updated_by = :u, "
+                "updated_at = now() where id = 1"
+            ),
+            {"t": tenant_id, "u": ACTOR},
+        )
+    return uuid.UUID(str(tenant_id))
+
+
+# The demo users as the seed expects them (their emails, names and roles: spec 12.1).
+DEMO_ACCOUNTS: tuple[tuple[str, DirectoryUser], ...] = tuple(
+    zip(
+        ("admin", "planner", "viewer"),
+        DemoUsers(admin="admin", planner="planner", viewer="viewer").directory_users(),
+        strict=True,
+    )
+)
+
+
+async def create_demo_users(p: Platform, passwords: Sequence[str], out: Path) -> DemoUsers:
+    """The three demo users in the demo tenant (made when there is none), and the users file
+    the demo seed reads (``--users-json``). Users that exist already in the demo tenant are
+    kept as they are, password included."""
+    tenant_id = await _demo_tenant(p.owner)
+    ids: dict[str, str] = {}
+    made = []
+    for (key, account), password in zip(DEMO_ACCOUNTS, passwords, strict=True):
+        existing = await p.keycloak.find_by_email(account.email)
+        if existing is not None:
+            if existing.tenant_ids != (str(tenant_id),):
+                raise PlatformCliError(
+                    f"{account.email} is a user of another company; remove it from Keycloak first."
+                )
+            ids[key] = existing.user_id
+            continue
+        first, _, last = account.name.partition(" ")
+        ids[key] = await p.keycloak.create_user(
+            email=account.email,
+            password=password,
+            temporary=False,
+            tenant_id=tenant_id,
+            roles=account.roles,
+            first_name=first,
+            last_name=last,
+        )
+        made.append(ids[key])
+    users = DemoUsers(ids["admin"], ids["planner"], ids["viewer"], tenant_id)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        json.dumps(
+            {
+                "tenant_id": str(tenant_id),
+                "admin": users.admin,
+                "planner": users.planner,
+                "viewer": users.viewer,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    if made:
+        await record_platform_event_now(
+            p.owner, ACTOR, "demo.users_created", str(tenant_id), {"user_ids": made}
+        )
+    print(f"Demo users in {DEMO_COMPANY} ({tenant_id}): {len(made)} made, {3 - len(made)} kept")
+    print(f"  users file {out}")
+    return users
+
+
+# --- command line ------------------------------------------------------------------------
+
+
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(
+        prog="python -m app.platform", description="Companies, users, the owner and the demo users"
+    )
+    commands = root.add_subparsers(dest="command", required=True)
+
+    company = commands.add_parser("company", help="companies and their users")
+    company_cmds = company.add_subparsers(dest="company_command", required=True)
+    create = company_cmds.add_parser("create", help="create a company and its first admin")
+    create.add_argument("--name", required=True)
+    create.add_argument("--admin-email", required=True)
+    create.add_argument("--country", choices=COUNTRIES, default="SA")
+    create.add_argument("--seats", type=int, default=DEFAULT_SEATS)
+    create.add_argument("--password-stdin", action="store_true")
+    user = company_cmds.add_parser("user", help="a company's users")
+    user_cmds = user.add_subparsers(dest="user_command", required=True)
+    add = user_cmds.add_parser("add", help="add a user to a company")
+    add.add_argument("--company", required=True)
+    add.add_argument("--email", required=True)
+    add.add_argument("--role", required=True, choices=COMPANY_ROLES)
+    add.add_argument("--seat", action="store_true", help="give the user a seat")
+    add.add_argument("--password-stdin", action="store_true")
+    company_cmds.add_parser("list", help="list companies")
+    wipe = company_cmds.add_parser("wipe", help="delete a company, its data and its users")
+    wipe.add_argument("--name", required=True)
+    wipe.add_argument("--confirm", required=True, help="the company name again, exactly")
+    wipe.add_argument("--force", action="store_true", help="wipe even with jobs queued or running")
+
+    owner = commands.add_parser("owner", help="the platform owner's account")
+    owner_cmds = owner.add_subparsers(dest="owner_command", required=True)
+    owner_create = owner_cmds.add_parser("create", help="create the owner's account")
+    owner_create.add_argument("--email", required=True)
+    owner_create.add_argument("--password-stdin", action="store_true")
+
+    demo = commands.add_parser("demo-users", help="create the demo users and the users file")
+    demo.add_argument("--out", type=Path, default=DEMO_USERS_FILE)
+    demo.add_argument("--password-stdin", action="store_true")
+    return root
+
+
+def _demo_passwords(from_stdin: bool, stdin: TextIO) -> list[str]:
+    if not from_stdin:
+        return [
+            read_password(account.email, from_stdin=False, stdin=stdin)
+            for _, account in DEMO_ACCOUNTS
+        ]
+    lines = [line.rstrip("\r\n") for line in stdin.read().splitlines() if line.strip()]
+    if len(lines) not in (1, 3):
+        raise PlatformCliError("Give one password line for all three demo users, or three lines.")
+    return [_checked(pw) for pw in (lines * 3 if len(lines) == 1 else lines)]
+
+
+async def _dispatch(p: Platform, args: argparse.Namespace, stdin: TextIO) -> None:
+    if args.command == "company":
+        if args.company_command == "create":
+            password = read_password(args.admin_email, from_stdin=args.password_stdin, stdin=stdin)
+            await create_company(p, args.name, args.country, args.admin_email, password, args.seats)
+        elif args.company_command == "user":
+            password = read_password(args.email, from_stdin=args.password_stdin, stdin=stdin)
+            await add_user(p, args.company, args.email, args.role, password, args.seat)
+        elif args.company_command == "list":
+            await list_companies(p)
+        else:
+            await wipe_company(p, args.name, args.confirm, args.force)
+    elif args.command == "owner":
+        password = read_password(args.email, from_stdin=args.password_stdin, stdin=stdin)
+        await create_owner(p, args.email, password)
+    else:
+        await create_demo_users(p, _demo_passwords(args.password_stdin, stdin), args.out)
+
+
+async def run(
+    argv: Sequence[str],
+    *,
+    settings: Settings | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+    store: ObjectStore | None = None,
+    stdin: TextIO | None = None,
+) -> int:
+    """Run one command; return the exit code. ``transport`` and ``store`` are for tests."""
+    try:
+        args = parser().parse_args(list(argv))
+    except SystemExit as exc:
+        return int(exc.code or 0)
+    settings = settings or get_settings()
+    try:
+        owner = create_async_engine(settings.require_owner_url())
+    except OwnerUrlMissing as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    own_store = store is None
+    object_store = store or ObjectStore.from_settings()
+    keycloak = KeycloakProvisioner.from_settings(settings, transport=transport)
+    platform = Platform(owner=owner, store=object_store, keycloak=keycloak, settings=settings)
+    try:
+        await _dispatch(platform, args, stdin or sys.stdin)
+    except WipeRefused as exc:
+        print(f"error: {exc}; wipe with --force to cancel them", file=sys.stderr)
+        return 1
+    except LicenceFileError as exc:
+        print(f"error: the development licence was refused ({exc.code})", file=sys.stderr)
+        return 1
+    except (PlatformCliError, ProvisioningError, DevLicenceError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except SQLAlchemyError as exc:
+        print(f"error: database error ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    finally:
+        await keycloak.aclose()
+        if own_store:
+            await object_store.aclose()
+        await owner.dispose()
+        await get_engine().dispose()
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    return asyncio.run(run(sys.argv[1:] if argv is None else argv))

@@ -79,6 +79,7 @@ from app.notices import clocks, letters
 from app.notices import register as notice_register
 from app.notices.models import NoticeDuty, PossibleEvent, Register
 from app.platform.dev_licence import install_dev_licence
+from app.platform.events import record_platform_event_now
 from app.pmo import api as pmo_api
 from app.pmo.links import proposal_state
 from app.pmo.links_api import IdsIn, confirm_links
@@ -113,6 +114,7 @@ CONTRACT_TITLES: Mapping[ProjectKey, str] = {
     "developer": "Main contract — Wadi Al-Noor Resort",
 }
 ALREADY_SEEDED = "The demo company is already seeded, use reset."
+RESET_ACTOR = "demo-reset"  # the platform log's actor for the reset's wipe
 
 Drain = Callable[[], Awaitable[None]]
 
@@ -679,11 +681,19 @@ async def reset(
     force: bool = False,
     **options: Any,
 ) -> SeedReport:
-    """Wipe the demo company's rows and files (keeping its tenant id) and seed it again."""
+    """Wipe the demo company's rows and files (keeping its tenant id) and seed it again. The wipe
+    is recorded in the platform log as ``demo.wiped``, with its counts."""
     tenant_id = await _check_users(owner_engine, users)  # before anything is wiped
     wiped = None
     if tenant_id is not None:
         wiped = await wipe_tenant(owner_engine, store, tenant_id, force=force)
+        await record_platform_event_now(
+            owner_engine,
+            RESET_ACTOR,
+            "demo.wiped",
+            str(tenant_id),
+            {"name": DEMO_COMPANY, "forced": force, **wiped.summary()},
+        )
     report = await seed(owner_engine, store, directory, users, **options)
     report.wiped = wiped
     return report
