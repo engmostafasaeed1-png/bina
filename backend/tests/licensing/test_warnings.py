@@ -40,6 +40,24 @@ def fresh_throttle(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
 
 
+@pytest.fixture(autouse=True)
+def only_own_tenants(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A warning run here checks only the test's own tenants (``lic_tenants``), none at all in a
+    test without them. The database is shared with local development: a run over every tenant
+    on a made-up day in 2027 would move each tenant's ``licence_clock`` forward (FW-R4)."""
+    every_tenant = warnings._licence_tenants
+
+    async def own() -> list[uuid.UUID]:
+        mine = (
+            set(request.getfixturevalue("lic_tenants"))
+            if "lic_tenants" in request.fixturenames
+            else set()
+        )
+        return [t for t in await every_tenant() if t in mine]
+
+    monkeypatch.setattr(warnings, "_licence_tenants", own)
+
+
 def set_today(monkeypatch: pytest.MonkeyPatch, day: date) -> None:
     monkeypatch.setattr(state, "now", lambda: at(day))
 
@@ -544,3 +562,50 @@ async def test_pending_renewal_with_a_gap_keeps_the_warnings_going(
     set_today(monkeypatch, D7)
     assert await run(ctx, D7) == 1
     assert [m.subject for m in mailer.sent] == ["Bina licence ends in 7 days"]
+
+
+async def test_a_warning_run_leaves_other_tenants_licence_clocks_alone(
+    lic_tenants: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch, owner_engine: AsyncEngine
+) -> None:
+    outsider = uuid.uuid4()  # a tenant of the shared database that is not this test's
+    try:
+        await licence_ending_2026(outsider, monkeypatch)
+        await licence_ending_2026(lic_tenants[0], monkeypatch)
+        async with owner_engine.connect() as conn:
+            before = (
+                await conn.execute(
+                    text("select latest_seen from licence_clock where tenant_id = :t"),
+                    {"t": outsider},
+                )
+            ).scalar_one_or_none()
+        set_today(monkeypatch, GRACE_END)
+
+        await run(context(admins(lic_tenants[0], outsider), MemoryMailer()), GRACE_END)
+
+        async with owner_engine.connect() as conn:
+            after = (
+                await conn.execute(
+                    text("select latest_seen from licence_clock where tenant_id = :t"),
+                    {"t": outsider},
+                )
+            ).scalar_one_or_none()
+            notices_sent = (
+                await conn.execute(
+                    text("select count(*) from licence_notices where tenant_id = :t"),
+                    {"t": outsider},
+                )
+            ).scalar_one()
+        assert after == before
+        assert notices_sent == 0
+    finally:
+        async with owner_engine.begin() as conn:
+            for table in (
+                "licence_notices",
+                "licence_seats",
+                "licences",
+                "licence_clock",
+                "audit_events",
+            ):
+                await conn.execute(
+                    text(f"delete from {table} where tenant_id = :t"), {"t": outsider}
+                )

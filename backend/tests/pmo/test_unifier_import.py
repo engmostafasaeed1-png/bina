@@ -23,7 +23,7 @@ from app.worker import queue
 from app.worker.handlers import WorkerContext
 from app.worker.queue import ClaimedJob
 from evals.pmo.synth import SynthRecord, unifier_export, unifier_records
-from tests.pmo.conftest import bearer, drain_jobs, seed_project, token, upload
+from tests.pmo.conftest import bearer, drain_jobs, own_tenants, seed_project, token, upload
 from tests.pmo.test_mail_import import rows, shown
 
 CM = "contracts_manager"
@@ -454,7 +454,10 @@ async def test_failure_rolls_the_load_back_and_the_retry_counts_like_a_clean_run
     assert len(await record_rows(owner_engine, project, "Variation")) == 0  # nothing committed
 
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update jobs set run_after = now()"))
+        await conn.execute(
+            text("update jobs set run_after = now() where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
     await drain_jobs(worker_ctx)
 
     done = await shown(client, tenant, import_id)
@@ -483,8 +486,10 @@ async def direct_context(
     )
     import_id = uuid.UUID(response.json()["import_id"])
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update pmo_imports set status = 'parsing'"))
-        await conn.execute(text("delete from jobs"))
+        await conn.execute(
+            text("update pmo_imports set status = 'parsing' where id = :i"), {"i": import_id}
+        )
+        await conn.execute(text("delete from jobs where tenant_id = :t"), {"t": tenant})
 
     async def beat(job: ClaimedJob) -> bool:
         return alive
@@ -580,14 +585,20 @@ async def test_a_stale_run_rolls_back_at_its_commit(
 
     # another run finished the import (or failed it) while this one loaded
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update pmo_imports set status = 'failed'"))
+        await conn.execute(
+            text("update pmo_imports set status = 'failed' where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
     with pytest.raises(ImportAbandoned):
         await load_directly(ictx, path, end_import=True)
     assert await record_rows(owner_engine, project) == {}
 
     # the lease went to another worker
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update pmo_imports set status = 'parsing'"))
+        await conn.execute(
+            text("update pmo_imports set status = 'parsing' where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
 
     async def stale(job: ClaimedJob) -> bool:
         return False

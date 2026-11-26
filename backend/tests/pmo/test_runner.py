@@ -24,7 +24,15 @@ from app.pmo.runner import (
 from app.worker import queue
 from app.worker.handlers import HANDLERS, ON_SKIP, WorkerContext
 from app.worker.queue import ClaimedJob, claim, heartbeat
-from tests.pmo.conftest import bearer, drain_jobs, seed_project, token, upload, xer_bytes
+from tests.pmo.conftest import (
+    bearer,
+    drain_jobs,
+    own_tenants,
+    seed_project,
+    token,
+    upload,
+    xer_bytes,
+)
 
 CM = "contracts_manager"
 RESULT_REF = uuid.UUID(int=77)
@@ -135,7 +143,11 @@ async def test_runner_done_stores_report(
     assert body["files"][0]["active"] is True
     assert importer.seen["primary"].startswith(b"ERMHDR")  # the file was downloaded for it
     assert importer.paths and not any(p.exists() for p in importer.paths)  # temp dir removed
-    [job] = await rows(owner_engine, "select status, attempts from jobs")
+    [job] = await rows(
+        owner_engine,
+        "select status, attempts from jobs where tenant_id = any(:own)",
+        own=own_tenants(),
+    )
     assert (job.status, job.attempts) == ("done", 1)
     listing = await client.get(
         f"/projects/{body['project_id']}/pmo/imports", headers=bearer(tenant, "viewer")
@@ -212,7 +224,11 @@ async def test_import_refused_fails_at_once_without_retry(
     assert body["finished_at"] is not None
     assert body["report"]["error_detail"] == {"codes": ["P1", "P2"]}
     assert [f["active"] for f in body["files"]] == [False]
-    [job] = await rows(owner_engine, "select status, attempts from jobs")
+    [job] = await rows(
+        owner_engine,
+        "select status, attempts from jobs where tenant_id = any(:own)",
+        own=own_tenants(),
+    )
     assert (job.status, job.attempts) == ("done", 1)  # completed, never retried
 
 
@@ -231,19 +247,30 @@ async def test_unexpected_error_retried_then_internal_error_and_files_inactive(
 
     for attempt in range(1, 5):
         await drain_jobs(worker_ctx)
-        [job] = await rows(owner_engine, "select status, attempts, last_error from jobs")
+        [job] = await rows(
+            owner_engine,
+            "select status, attempts, last_error from jobs where tenant_id = any(:own)",
+            own=own_tenants(),
+        )
         assert (job.status, job.attempts) == ("queued", attempt)  # backing off, to be retried
         assert "RuntimeError" in job.last_error
         body = await show(client, tenant, import_id)
         assert (body["status"], body["error_code"]) == ("parsing", None)
         assert [f["active"] for f in body["files"]] == [True]
         async with owner_engine.begin() as conn:
-            await conn.execute(text("update jobs set run_after = now()"))
+            await conn.execute(
+                text("update jobs set run_after = now() where tenant_id = any(:own)"),
+                {"own": own_tenants()},
+            )
 
     await drain_jobs(worker_ctx)  # the fifth and last attempt
 
     assert importer.calls == 5
-    [job] = await rows(owner_engine, "select status, attempts from jobs")
+    [job] = await rows(
+        owner_engine,
+        "select status, attempts from jobs where tenant_id = any(:own)",
+        own=own_tenants(),
+    )
     assert (job.status, job.attempts) == ("failed", 5)
     body = await show(client, tenant, import_id)
     assert (body["status"], body["error_code"]) == ("failed", "internal_error")
@@ -277,14 +304,23 @@ async def test_dead_job_shows_interrupted(
     tenant = pmo_tenants[0]
     _, import_id = await queue_import(client, tenant, tmp_path)
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update pmo_imports set status = 'parsing'"))
+        await conn.execute(
+            text("update pmo_imports set status = 'parsing' where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
     alive = await show(client, tenant, import_id)
 
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update jobs set status = 'running'"))
+        await conn.execute(
+            text("update jobs set status = 'running' where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
     running = await show(client, tenant, import_id)
     async with owner_engine.begin() as conn:  # the worker died on its last attempt
-        await conn.execute(text("update jobs set status = 'failed'"))
+        await conn.execute(
+            text("update jobs set status = 'failed' where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
     dead = await show(client, tenant, import_id)
     listing = await client.get(
         f"/projects/{dead['project_id']}/pmo/imports", headers=bearer(tenant, "viewer")
@@ -309,17 +345,29 @@ async def test_heartbeat_extends_lease_and_detects_stale_run(
     job = await claim(["pmo_import"])
     assert job is not None
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update jobs set lease_until = now() + interval '1 minute'"))
+        await conn.execute(
+            text(
+                "update jobs set lease_until = now() + interval '1 minute' "
+                "where tenant_id = any(:own)"
+            ),
+            {"own": own_tenants()},
+        )
 
     current = await heartbeat(job)
 
     [row] = await rows(
-        owner_engine, "select lease_until > now() + interval '14 minutes' as extended from jobs"
+        owner_engine,
+        "select lease_until > now() + interval '14 minutes' as extended from jobs "
+        "where tenant_id = any(:own)",
+        own=own_tenants(),
     )
     assert current is True
     assert row.extended is True
     async with owner_engine.begin() as conn:  # the lease ran out and another worker reclaimed it
-        await conn.execute(text("update jobs set attempts = attempts + 1"))
+        await conn.execute(
+            text("update jobs set attempts = attempts + 1 where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
     assert await heartbeat(job) is False
 
 
@@ -337,13 +385,22 @@ async def test_heartbeat_is_committed_outside_the_callers_transaction(
     job = await claim(["pmo_import"])
     assert job is not None
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update jobs set lease_until = now() + interval '1 minute'"))
+        await conn.execute(
+            text(
+                "update jobs set lease_until = now() + interval '1 minute' "
+                "where tenant_id = any(:own)"
+            ),
+            {"own": own_tenants()},
+        )
 
     async with tenant_session(tenant) as load:  # the open load transaction
         await load.execute(text("select 1"))
         assert await heartbeat(job) is True
         [seen] = await rows(
-            owner_engine, "select lease_until > now() + interval '14 minutes' as ok from jobs"
+            owner_engine,
+            "select lease_until > now() + interval '14 minutes' as ok from jobs "
+            "where tenant_id = any(:own)",
+            own=own_tenants(),
         )
         assert seen.ok is True  # visible to others while the load transaction is still open
 
@@ -409,7 +466,10 @@ async def test_stale_run_stops_without_touching_the_import(
     class Slow:
         async def run(self, ictx: ImportContext) -> ImportOutcome:
             async with owner_engine.begin() as conn:  # another worker reclaims the job
-                await conn.execute(text("update jobs set attempts = attempts + 1"))
+                await conn.execute(
+                    text("update jobs set attempts = attempts + 1 where tenant_id = any(:own)"),
+                    {"own": own_tenants()},
+                )
             await ictx.heartbeat(force=True)
             raise AssertionError("a stale run must stop at its heartbeat")
 
@@ -451,7 +511,10 @@ async def test_licence_skip_leaves_a_finished_import_alone(
     tenant = pmo_tenants[0]
     _, import_id = await queue_import(client, tenant, tmp_path)
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update pmo_imports set status = 'done'"))
+        await conn.execute(
+            text("update pmo_imports set status = 'done' where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
     job = await claim(["pmo_import"])
     assert job is not None
 
@@ -473,7 +536,10 @@ async def test_final_failure_marks_only_a_running_import(
     class FinishedElsewhere:
         async def run(self, ictx: ImportContext) -> ImportOutcome:
             async with owner_engine.begin() as conn:  # another run finished the import meanwhile
-                await conn.execute(text("update pmo_imports set status = 'done'"))
+                await conn.execute(
+                    text("update pmo_imports set status = 'done' where tenant_id = any(:own)"),
+                    {"own": own_tenants()},
+                )
             raise RuntimeError("late failure")
 
     monkeypatch.setitem(IMPORTERS, "p6_xer", FinishedElsewhere())
@@ -519,7 +585,10 @@ async def test_stale_run_refusal_does_not_fail_the_newer_runs_import(
     class RefusesWhenStale:
         async def run(self, ictx: ImportContext) -> ImportOutcome:
             async with owner_engine.begin() as conn:  # another worker reclaims the job
-                await conn.execute(text("update jobs set attempts = attempts + 1"))
+                await conn.execute(
+                    text("update jobs set attempts = attempts + 1 where tenant_id = any(:own)"),
+                    {"own": own_tenants()},
+                )
             raise ImportRefused("no_data_date")
 
     monkeypatch.setitem(IMPORTERS, "p6_xer", RefusesWhenStale())

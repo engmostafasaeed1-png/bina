@@ -26,7 +26,7 @@ from evals.pmo.synth import (
     aconex_zip,
     pdf_bytes,
 )
-from tests.pmo.conftest import bearer, drain_jobs, seed_project, token, upload
+from tests.pmo.conftest import bearer, drain_jobs, own_tenants, seed_project, token, upload
 
 CM = "contracts_manager"
 ALICE = "alice"
@@ -856,7 +856,10 @@ async def test_zip_batches_commit_and_a_retry_finishes_the_rest(
 
     monkeypatch.setattr("app.pmo.mail.ingest_pdf", real_ingest)
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update jobs set run_after = now()"))
+        await conn.execute(
+            text("update jobs set run_after = now() where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
     await drain_jobs(worker_ctx)
 
     done = await shown(client, tenant, import_id)
@@ -968,7 +971,10 @@ async def test_retry_after_a_partial_commit_counts_the_same_as_a_clean_run(
 
     monkeypatch.setattr("app.pmo.mail.ingest_pdf", real_ingest)
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update jobs set run_after = now()"))
+        await conn.execute(
+            text("update jobs set run_after = now() where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
     await drain_jobs(worker_ctx)
 
     done = await shown(client, tenant, import_id)
@@ -1009,7 +1015,10 @@ async def test_final_attempt_failure_keeps_the_report_of_what_was_committed(
         if (await shown(client, tenant, import_id))["status"] == "failed":
             break
         async with owner_engine.begin() as conn:
-            await conn.execute(text("update jobs set run_after = now()"))
+            await conn.execute(
+                text("update jobs set run_after = now() where tenant_id = any(:own)"),
+                {"own": own_tenants()},
+            )
 
     failed = await shown(client, tenant, import_id)
     assert (failed["status"], failed["error_code"]) == ("failed", "internal_error")

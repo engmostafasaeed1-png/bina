@@ -21,6 +21,7 @@ from app.documents.storage import ObjectStore
 from app.mail import MemoryMailer
 from app.main import create_app
 from app.projects.models import Project
+from app.worker import main as worker_main
 from app.worker.handlers import WorkerContext
 from app.worker.main import run_worker
 from tests.documents.conftest import make_user, oidc_patched, store, tenants
@@ -29,23 +30,43 @@ from tests.jwt_helpers import make_token
 __all__ = ["make_user", "oidc_patched", "store", "tenants"]
 
 
-async def _clear_jobs(owner_engine: AsyncEngine) -> None:
+# The tenants of the running test: ``drain_jobs`` waits for their jobs only.
+_OWN_TENANTS: list[uuid.UUID] = []
+
+
+async def _clear_jobs(owner_engine: AsyncEngine, tenant_ids: list[uuid.UUID]) -> None:
     async with owner_engine.begin() as conn:
-        await conn.execute(text("delete from jobs"))
+        await conn.execute(
+            text("delete from jobs where tenant_id = any(:ids)"), {"ids": tenant_ids}
+        )
+
+
+def own_tenants() -> list[uuid.UUID]:
+    """The running test's tenants (``pmo_tenants``), to scope owner-engine statements."""
+    return list(_OWN_TENANTS)
+
+
+async def _nothing(ctx: WorkerContext) -> int:
+    return 0
 
 
 @pytest_asyncio.fixture
 async def pmo_tenants(
-    tenants: list[uuid.UUID], owner_engine: AsyncEngine
+    tenants: list[uuid.UUID], owner_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[list[uuid.UUID]]:
-    """Two fresh tenant ids and an empty job queue; PMO rows, jobs and projects go afterwards.
+    """Two fresh tenant ids; their PMO rows, jobs and projects go afterwards.
 
-    The queue is global (a worker claims any tenant's job), so every test starts with it empty.
-    Projects cascade to the PMO tables.
+    The database is shared with local development, so a test touches only its own tenants'
+    rows (FW-R4): it never empties the job queue, and the worker it runs sends no reminders or
+    licence warnings (those go over every tenant in the database). Projects cascade to the PMO
+    tables.
     """
-    await _clear_jobs(owner_engine)
+    monkeypatch.setattr(worker_main, "send_due_reminders", _nothing)
+    monkeypatch.setattr(worker_main, "send_licence_warnings", _nothing)
+    _OWN_TENANTS[:] = tenants
     yield tenants
-    await _clear_jobs(owner_engine)
+    _OWN_TENANTS.clear()
+    await _clear_jobs(owner_engine, tenants)
     async with owner_engine.begin() as conn:
         await conn.execute(
             text("delete from projects where tenant_id = any(:ids)"), {"ids": tenants}
@@ -146,17 +167,19 @@ async def _claimable(engine: AsyncEngine) -> int:
             (
                 await conn.execute(
                     text(
-                        "select count(*) from jobs "
-                        "where (status = 'queued' and run_after <= now()) "
-                        "or (status = 'running' and lease_until < now())"
-                    )
+                        "select count(*) from jobs where tenant_id = any(:ids) "
+                        "and ((status = 'queued' and run_after <= now()) "
+                        "or (status = 'running' and lease_until < now()))"
+                    ),
+                    {"ids": list(_OWN_TENANTS)},
                 )
             ).scalar_one()
         )
 
 
 async def drain_jobs(ctx: WorkerContext) -> int:
-    """Run the worker once per claimable job until none is left; return how many loops ran."""
+    """Run the worker until no job of the test's tenants is claimable; return how many loops
+    ran. A job another tenant left due is run too if the worker claims it first."""
     engine = create_async_engine(get_settings().database_owner_url)
     loops = 0
     try:

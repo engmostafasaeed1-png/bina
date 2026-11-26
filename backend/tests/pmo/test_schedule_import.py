@@ -27,7 +27,7 @@ from evals.pmo.synth import (
     write_p6_xml,
     write_xer,
 )
-from tests.pmo.conftest import bearer, drain_jobs, seed_project, token, upload
+from tests.pmo.conftest import bearer, drain_jobs, own_tenants, seed_project, token, upload
 
 CM = "contracts_manager"
 CHILD_TABLES = (
@@ -689,7 +689,10 @@ async def test_a_crash_after_the_load_commits_leaves_the_import_done(
 
     monkeypatch.setattr(runner, "_store_outcome", original)
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update jobs set run_after = now()"))
+        await conn.execute(
+            text("update jobs set run_after = now() where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
     await drain_jobs(worker_ctx)  # the retried job finds the import ended
 
     shown = (

@@ -27,6 +27,7 @@ from tests.licensing.conftest import accept, lic_tenants
 from tests.pmo.conftest import (
     bearer,
     drain_jobs,
+    own_tenants,
     seed_pmo_settings,
     seed_project,
     token,
@@ -747,8 +748,14 @@ async def test_dead_job_import_is_failed_and_its_file_can_be_uploaded_again(
     path = write(tmp_path, "update.xer", xer_bytes())
     first = await upload(client, token(tenant, CM), project, "p6_xer", path)
     async with owner_engine.begin() as conn:  # the worker died on its last attempt
-        await conn.execute(text("update pmo_imports set status = 'parsing'"))
-        await conn.execute(text("update jobs set status = 'failed'"))
+        await conn.execute(
+            text("update pmo_imports set status = 'parsing' where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
+        await conn.execute(
+            text("update jobs set status = 'failed' where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
 
     again = await upload(client, token(tenant, CM), project, "p6_xer", path)
 

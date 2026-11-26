@@ -18,7 +18,15 @@ from app.pmo import cost
 from app.pmo.sources.profiles import get_profile, load_profiles
 from app.worker.handlers import WorkerContext
 from evals.pmo.synth import ErpRow, erp_export, erp_rows
-from tests.pmo.conftest import bearer, drain_jobs, seed_pmo_settings, seed_project, token, upload
+from tests.pmo.conftest import (
+    bearer,
+    drain_jobs,
+    own_tenants,
+    seed_pmo_settings,
+    seed_project,
+    token,
+    upload,
+)
 from tests.pmo.test_mail_import import rows, shown
 
 CM = "contracts_manager"
@@ -714,7 +722,10 @@ async def test_failure_mid_import_leaves_nothing_and_retry_gives_same_counts(
     assert await totals(tenant, project) == expected_totals("sap_cji3_actuals", every[:12])
 
     async with owner_engine.begin() as conn:
-        await conn.execute(text("update jobs set run_after = now()"))
+        await conn.execute(
+            text("update jobs set run_after = now() where tenant_id = any(:own)"),
+            {"own": own_tenants()},
+        )
     await drain_jobs(worker_ctx)
 
     done = await shown(client, tenant, import_id)
