@@ -22,7 +22,14 @@ from app.documents.storage import ObjectStore
 from app.mail import MemoryMailer
 from app.main import create_app
 from app.notices import clocks
-from app.notices.letters import LetterDuty, LetterInput, letter_duty, map_result, read_letter
+from app.notices.letters import (
+    LetterDuty,
+    LetterInput,
+    letter_duty,
+    map_result,
+    read_letter,
+    reading_role,
+)
 from app.notices.models import NoticeDuty
 from app.notices.prompts import (
     LETTER_KEY_ORDER,
@@ -46,6 +53,7 @@ from tests.notices.conftest import (
     seed_contract,
     seed_letter,
 )
+from tests.notices.test_register_sides import _two_records, run_job, start
 
 ROLES: tuple[ContractRole, ...] = ("contractor", "employer", "employer_agent")
 
@@ -402,6 +410,11 @@ async def employer_contract(
         ],
     )
     await set_theirs(owner_engine, theirs)
+    async with owner_engine.begin() as conn:  # the register was read for the employer
+        await conn.execute(
+            text("update registers set read_for_role = 'employer' where contract_id = :c"),
+            {"c": seeded.contract_id},
+        )
     return seeded, ours, theirs, reply
 
 
@@ -541,3 +554,92 @@ async def test_manual_their_notice(
 def test_manual_event_body_is_not_their_notice_by_default() -> None:
     body = ManualEventIn(duty_id=uuid.uuid4(), what="x", event_date=date(2026, 11, 5))
     assert body.as_their_notice is False
+
+
+async def read(store: ObjectStore, seeded: SeededContract, letter_id: uuid.UUID) -> FakeBackend:
+    backend = FakeBackend(extract_script={"letter_events": result()})
+    await read_letter(
+        ClaimedJob(uuid.uuid4(), seeded.tenant_id, "read_letter", letter_id, 1),
+        WorkerContext(
+            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+        ),
+    )
+    return backend
+
+
+@pytest.mark.usefixtures("register_tenants")
+async def test_letters_read_for_the_registers_role_after_a_role_change(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    """Ruling T4-R2: the prompt's side and the duty labels both follow the current register
+    version's read_for_role, not a later project role."""
+    seeded = await seed_contract(owner_engine, store, register_tenants[0])
+    register_id = await start(seeded)  # read as contractor
+    await run_job(owner_engine, store, seeded, register_id, *_two_records(seeded))
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update notice_duties set status = 'confirmed', decided_by = 'cm', "
+                "decided_at = now() where register_id = :r"
+            ),
+            {"r": register_id},
+        )
+    await set_role(owner_engine, seeded, "employer")
+    letter_id, _ = await seed_letter(owner_engine, store, seeded)
+
+    [request] = (await read(store, seeded, letter_id)).extract_requests
+
+    prompt = request.instructions
+    assert prompt.startswith(
+        f"You are a construction contracts analyst working for {ROLE_PHRASE['contractor']}."
+    )
+    assert ROLE_PHRASE["employer"] not in prompt
+    # The Contractor's 1.9 is ours and the Engineer's 20.2.2 theirs, as the duties were read.
+    lines = [line for line in prompt.splitlines() if line.startswith("- clause_ref:")]
+    assert [(line.split(" | ")[0], line.split(" | ")[-1]) for line in lines] == [
+        ("- clause_ref: 1.9", "owed by: ours"),
+        ("- clause_ref: 20.2.2", "owed by: theirs"),
+    ]
+
+
+@pytest.mark.usefixtures("register_tenants")
+async def test_reading_role_without_a_register_is_the_projects(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    seeded = await seed_contract(owner_engine, store, register_tenants[0])
+    await set_role(owner_engine, seeded, "employer_agent")
+    async with tenant_session(seeded.tenant_id) as session:
+        assert await reading_role(session, seeded.contract_id) == "employer_agent"
+
+
+@pytest.mark.usefixtures("oidc_patched", "register_tenants")
+async def test_their_notice_only_on_their_notice_or_claim(
+    api: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """Their notice relates to a notice or claim they owe, as letter matching does: a theirs
+    reply_to_received duty cannot take it (it still takes a trigger)."""
+    tenant = register_tenants[0]
+    seeded = await seed_contract(owner_engine, store, tenant)
+    await set_role(owner_engine, seeded, "employer")
+    claim, reply = await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.4", "claim", "confirmed"), ("3.7.3", "reply_to_received", "confirmed")],
+    )
+    await set_theirs(owner_engine, claim)
+    await set_theirs(owner_engine, reply)
+    headers = {"Authorization": f"Bearer {make_token(tenant, ['project_user'])}"}
+    url = f"/contracts/{seeded.contract_id}/events"
+    body = {"what": "Their letter.", "event_date": "2026-11-05"}
+
+    async def add(duty_id: uuid.UUID, **extra: Any) -> httpx.Response:
+        return await api.post(url, headers=headers, json={**body, "duty_id": str(duty_id), **extra})
+
+    r = await add(reply, as_their_notice=True)
+    assert (r.status_code, r.json()["code"]) == (422, "not_their_duty")
+    assert (await add(reply)).json()["kind"] == "trigger"
+    r = await add(claim, as_their_notice=True)
+    assert (r.status_code, r.json()["kind"]) == (201, "other_side_notice")

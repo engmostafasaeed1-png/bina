@@ -421,7 +421,7 @@
       "unknown_owner": "Choose an owner from your company's users.",
       "directory_unavailable": "The user list is unavailable, so the owner can't be checked. Try again.",
       "date_out_of_range": "This date is outside the supported calendar range.",
-      "not_their_duty": "Only a duty the other side owes can take their notice."
+      "not_their_duty": "Only a notice or claim the other side owes can take their notice."
     },
     "nonWorkingDay": "The due date falls on a non-working day. Check what the clause says.",
     "openLetter": "Open the letter"

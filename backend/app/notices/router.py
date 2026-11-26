@@ -468,7 +468,7 @@ REGISTER_NOT_CONFIRMED_MESSAGE = (
 )
 BLANK_TITLE_MESSAGE = "Give the letter a title, or leave the title out."
 INVALID_DUTY_MESSAGE = "Choose a confirmed duty of this contract's current notice register."
-NOT_THEIR_DUTY_MESSAGE = "Only a duty the other side owes can take their notice."
+NOT_THEIR_DUTY_MESSAGE = "Only a notice or claim the other side owes can take their notice."
 _INTAKE_STATUS: dict[IntakeCode, int] = {
     "not_pdf": 422,
     "too_large": 413,
