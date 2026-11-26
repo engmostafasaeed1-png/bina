@@ -243,8 +243,8 @@ DRAFT_KEYS = frozenset(DRAFT_KEY_ORDER)
 _LANGUAGE_NAMES = {"ar": "Arabic", "en": "English"}
 
 DRAFT_INSTRUCTIONS = """\
-You are a construction contracts manager working for the main contractor. Draft the \
-contractor's notice letter for the notice duty and the event described below. A person will \
+You are a construction contracts manager working for {role_phrase}. Draft your side's \
+notice letter for the notice duty and the event described below. A person will \
 check and edit the draft and send it outside this system; it is never sent by you.
 
 {sources}
@@ -254,7 +254,7 @@ Rules:
 given, and quote clause words exactly as the contract writes them (in its own language, in \
 quotation marks). Do not state any other clause, fact, date or amount.
 - {citing}
-- Do not quantify money or time beyond what the sources state. Reserve the contractor's \
+- Do not quantify money or time beyond what the sources state. Reserve your side's \
 rights in general terms instead.
 - Write a clear, formal letter: say what happened and when, which clause the notice is given \
 under, and that this letter is that notice.
@@ -274,6 +274,21 @@ is the body)
 
 Write nothing outside the record.
 """
+
+# Extra rules for a letter written for the employer's side (the developer, or the Engineer
+# acting for it). They name what the contractor's letters need not say.
+_EMPLOYER_RULE = (
+    "The letter goes to the Contractor, unless the duty's to_party says another party. "
+    "When the letter answers the other side's notice or claim, state the dates and the "
+    "clause only; never say their notice or claim is time-barred or invalid. If it says "
+    "their notice was given after the period, say only when it was given and how many days "
+    "after the period in the clause, citing that clause, with no verdict on its effect."
+)
+_ENGINEER_ADDRESSEE = (
+    "You write as the Engineer: address the Contractor, or the Employer when the duty's "
+    "to_party says so."
+)
+_DEVELOPER_ADDRESSEE = "You write for the Employer: address the Contractor."
 
 _LETTER_SOURCES = (
     "The documents provided are excerpts: first the contract clause pages that create the "
@@ -308,8 +323,10 @@ def draft_instructions(
     documents: list[tuple[str, str]],
     *,
     manual: bool = False,
+    role: ContractRole = "contractor",
 ) -> str:
-    """The full system prompt for drafting a notice letter in ``language`` ("ar" or "en").
+    """The full system prompt for drafting a notice letter in ``language`` ("ar" or "en")
+    for a project of ``role`` (the side the letter is written for).
 
     ``duty``, ``event`` and ``clock`` are labelled facts (a ``None`` value is left out);
     ``documents`` are (title, role) pairs in the order the excerpts are sent. ``manual`` means
@@ -324,7 +341,15 @@ def draft_instructions(
         sources=_MANUAL_SOURCES if manual else _LETTER_SOURCES,
         citing=_MANUAL_CITING if manual else _LETTER_CITING,
         reference=_MANUAL_REFERENCE if manual else _LETTER_REFERENCE,
+        role_phrase=ROLE_PHRASE[role],
     )
+    if role != "contractor":
+        addressee = _ENGINEER_ADDRESSEE if role == "employer_agent" else _DEVELOPER_ADDRESSEE
+        rules = rules.replace(
+            "\n\nWrite the draft as one record",
+            f"\n- {_EMPLOYER_RULE}\n- {addressee}\n\nWrite the draft as one record",
+            1,
+        )
     event_heading = (
         "Event (entered by hand; the only event facts you may use):"
         if manual

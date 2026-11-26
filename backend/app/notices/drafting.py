@@ -38,12 +38,12 @@ from app.db import tenant_session
 from app.documents.models import Document
 from app.documents.storage import ObjectStore
 from app.notices.calendar import format_dual
-from app.notices.clocks import today
+from app.notices.clocks import is_theirs, today
 from app.notices.docx_render import render_docx, xml_safe
-from app.notices.letters import period_text
+from app.notices.letters import period_text, reading_role
 from app.notices.models import Clock, LetterDraft, NoticeDuty, PossibleEvent
 from app.notices.prompts import DRAFT_KEYS, draft_instructions
-from app.projects.models import Contract
+from app.projects.models import Contract, ContractRole
 from app.tenants.settings import current as current_settings
 from app.tenants.settings import get_work_settings
 from app.worker.ai_jobs import (
@@ -119,6 +119,20 @@ async def _locked_clock(session: AsyncSession, clock_id: uuid.UUID) -> Clock:
     return clock
 
 
+async def _refuse_if_theirs(session: AsyncSession, clock: Clock) -> None:
+    """A clock for a duty the other side owes is only watched: no letter is drafted for it."""
+    duty = (
+        await session.execute(select(NoticeDuty).where(NoticeDuty.id == clock.duty_id))
+    ).scalar_one()
+    if is_theirs(duty):
+        raise DraftError(
+            409,
+            "not_our_notice",
+            "The other side owes this notice. Your side does not send it, so there is no "
+            "letter to draft.",
+        )
+
+
 async def _next_version(session: AsyncSession, clock_id: uuid.UUID, language: str) -> int:
     latest = (
         await session.execute(
@@ -142,6 +156,7 @@ async def request_draft(
     transaction; the job becomes visible on commit.
     """
     clock = await _locked_clock(session, clock_id)  # serialises versions of this clock
+    await _refuse_if_theirs(session, clock)
     if clock.status not in DRAFTABLE:
         raise DraftError(
             409, "invalid_state", f"A letter can't be drafted for a {clock.status} clock."
@@ -248,6 +263,7 @@ async def edit_draft(
     if clock_id is None:
         raise DraftError(404, "not_found", "Draft not found.")
     clock = await _locked_clock(session, clock_id)  # serialises versions of this clock
+    await _refuse_if_theirs(session, clock)
     if clock.status not in DRAFTABLE:
         raise DraftError(
             409, "invalid_state", f"A letter can't be edited for a {clock.status} clock."
@@ -322,6 +338,7 @@ class _Source:
 @dataclass
 class _Loaded:
     language: str
+    role: ContractRole  # the register's read_for_role (``reading_role``): our side
     manual: bool  # the event was entered by hand: no letter pages, its facts are the source
     duty: dict[str, str | None]
     event: dict[str, str | None]
@@ -463,6 +480,7 @@ async def _load(job: ClaimedJob) -> _Loaded | None:
             event_facts["source"] = await _entered_by(session, job.tenant_id, event, lang)
         return _Loaded(
             language=lang,
+            role=await reading_role(session, clock.contract_id),
             manual=manual,
             duty={
                 "clause_ref": duty.clause_ref,
@@ -535,6 +553,7 @@ async def _call_model(
             loaded.clock,
             [(_excerpt_title(e), roles[e.source.role]) for e in excerpts],
             manual=loaded.manual,
+            role=loaded.role,
         ),
         max_records=1,
         keys=DRAFT_KEYS,
@@ -729,6 +748,7 @@ async def download(
     plain layout is used instead.
     """
     draft, clock = await draft_with_clock(session, draft_id)
+    await _refuse_if_theirs(session, clock)
     status, _ = await effective_status(session, draft)
     if status != "ready":
         raise DraftError(409, "invalid_state", "This draft is not ready to download.")
