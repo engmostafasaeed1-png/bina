@@ -213,3 +213,7 @@ These override §7 where they differ.
    - The seed calls service functions in-process, with a `CurrentUser` for `demo-admin`. It does not go through HTTP.
    - `BINA_EDITION=saas` on the laptop, since it holds several tenants.
    - There is one spend cap for the whole platform, and `ai_usage` records the task per call.
+
+## 13. Owner decision on licences (2026-11-27)
+
+Proofs of concept use **development licences for now**. The laptop runs a dev build that trusts the dev key, and companies show the "Development licence — not for production" banner. `manara.ps1 company create` issues a dev licence for the new tenant with the existing licensing CLI and installs it. The real release key pair comes before the first paying customer. That is still an owner hand-off, and it is out of scope here.
