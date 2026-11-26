@@ -15,7 +15,7 @@ from app.documents.storage import ObjectStore
 from app.notices import clocks, reasons, reminders
 from app.notices.calendar import Period, WorkCalendar, compute_due
 from app.notices.clocks import ClockError
-from app.notices.models import Clock
+from app.notices.models import Clock, NoticeDuty
 from app.notices.reasons import ReasonCode
 from app.notices.reminders import ClaimedStep
 from tests.notices.conftest import (
@@ -334,21 +334,110 @@ async def test_received_proposes_their_follow_on_not_ours(
     assert await step_count(owner_engine, follow_on.id) == 0
 
 
-async def test_follow_on_not_proposed_twice(
+async def test_each_received_claim_gets_its_own_follow_on(
     register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
 ) -> None:
-    """Ruling F9: a follow-on duty that already has an open clock from the same start date is
-    skipped, so one receipt never makes two clocks of the same period."""
+    """Ruling T5-R3: two of their notices received on the same day are two claims, and each
+    gets its own watching 20.2.4."""
     tenant = register_tenants[0]
     project = await employer(owner_engine, store, tenant)
     first = await watching(owner_engine, project)
     second = await watching(owner_engine, project)
 
     _, made = await received(tenant, first.id, date(2027, 4, 5))
-    _, again = await received(tenant, second.id, date(2027, 4, 5))
+    _, also = await received(tenant, second.id, date(2027, 4, 5))
 
-    assert [c.duty_id for c in made] == [project.their_claim]
+    [one], [two] = made, also
+    assert (one.duty_id, one.parent_clock_id) == (project.their_claim, first.id)
+    assert (two.duty_id, two.parent_clock_id) == (project.their_claim, second.id)
+    assert one.start_date == two.start_date == date(2027, 4, 5)
+
+
+async def test_two_same_day_sends_each_get_their_own_follow_on(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    """Ruling T5-R3, contractor side: two Notices of Claim sent on the same day each get a
+    20.2.4 follow-on, and each runs with its own reminders once confirmed."""
+    tenant = register_tenants[0]
+    seeded = await seed_contract(owner_engine, store, tenant)
+    notice, claim = await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.1", "notice_to_send", "confirmed"), ("20.2.4", "claim", "confirmed")],
+    )
+    await chain_duties(owner_engine, notice, claim)
+    parents = [
+        await confirm(tenant, await add_event(owner_engine, seeded, notice, day))
+        for day in (date(2027, 4, 1), date(2027, 4, 2))
+    ]
+
+    follow_ons = []
+    for parent in parents:
+        async with tenant_session(tenant) as session:
+            follow_ons += await clocks.mark_sent(
+                session,
+                make_user(tenant),
+                parent.id,
+                date(2027, 4, 9),
+                seeded.documents["general_conditions"],
+            )
+
+    assert [(f.duty_id, f.parent_clock_id) for f in follow_ons] == [
+        (claim, parents[0].id),
+        (claim, parents[1].id),
+    ]
+    for follow_on in follow_ons:
+        async with tenant_session(tenant) as session:
+            await clocks.confirm_proposed(
+                session, make_user(tenant), follow_on.id, directory=owners(tenant)
+            )
+        assert await step_count(owner_engine, follow_on.id) == 5
+
+
+async def test_follow_on_not_proposed_twice(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    """Rulings F9, T5-R3: no second follow-on for the same parent clock, nor for a period the
+    same letter already started."""
+    tenant = register_tenants[0]
+    project = await employer(owner_engine, store, tenant)
+    clock = await watching(owner_engine, project)
+    _, [made] = await received(tenant, clock.id, date(2027, 4, 5))
+
+    # Run again for the same parent: nothing new.
+    async with tenant_session(tenant) as session:
+        parent = await session.get(Clock, clock.id)
+        duty = await session.get(NoticeDuty, project.theirs)
+        assert parent is not None and duty is not None
+        again = await clocks.propose_follow_ons(
+            session,
+            make_user(tenant),
+            parent,
+            duty,
+            date(2027, 4, 5),
+            WorkCalendar(),
+            reason="again",
+        )
     assert again == []
+    assert made.parent_clock_id == clock.id
+
+    # The same letter already started their 20.2.4: receiving their 20.2.1 through it
+    # proposes no second 20.2.4.
+    letter_id, doc_id = await seed_letter(owner_engine, store, project.seeded)
+    claim_event = await add_event(
+        owner_engine,
+        project.seeded,
+        project.their_claim,
+        date(2027, 4, 6),
+        letter_id=letter_id,
+        letter_doc=doc_id,
+    )
+    await confirm(tenant, claim_event)
+    other = await watching(owner_engine, project)
+
+    _, through_letter = await received(tenant, other.id, date(2027, 4, 6), letter_id)
+
+    assert through_letter == []
 
 
 async def test_sending_ours_does_not_propose_their_follow_on(

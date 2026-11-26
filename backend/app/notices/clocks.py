@@ -872,20 +872,25 @@ async def mark_sent(
     return follow_ons
 
 
-async def _open_duplicate(
-    session: AsyncSession, duty_id: uuid.UUID, start: date, letter_id: uuid.UUID | None
+async def _started_from_letter(
+    session: AsyncSession, duty_id: uuid.UUID, letter_id: uuid.UUID | None
 ) -> bool:
-    """Whether ``duty_id`` already has a running or proposed clock from ``start``, or one
-    started from an event of ``letter_id`` (ruling F9)."""
-    same = Clock.start_date == start
-    if letter_id is not None:
-        same = same | Clock.event_id.in_(
-            select(PossibleEvent.id).where(PossibleEvent.letter_id == letter_id)
-        )
+    """Whether ``duty_id`` already has a running or proposed clock started from an event of
+    ``letter_id``: the same letter already gave that period (rulings F9, T5-R3). Two notices
+    on the same day are two claims, each with its own follow-on, so the start date is no test.
+    """
+    if letter_id is None:
+        return False
     found = (
         await session.execute(
             select(Clock.id)
-            .where(Clock.duty_id == duty_id, Clock.status.in_(("running", "proposed")), same)
+            .where(
+                Clock.duty_id == duty_id,
+                Clock.status.in_(("running", "proposed")),
+                Clock.event_id.in_(
+                    select(PossibleEvent.id).where(PossibleEvent.letter_id == letter_id)
+                ),
+            )
             .limit(1)
         )
     ).scalar_one_or_none()
@@ -905,8 +910,9 @@ async def propose_follow_ons(
 ) -> list[Clock]:
     """Propose a clock from ``from_date`` for each follow-on duty ``duty`` names: a confirmed
     duty of the current register owed by the same side as ``duty`` (ruling T5-R1), with no
-    clock proposed from ``parent`` yet and no open clock of the same period already (ruling
-    F9). A person confirms each before it runs. Returns the clocks proposed.
+    clock proposed from ``parent`` yet and none already started from an event of
+    ``letter_id`` (rulings F9, T5-R3). A person confirms each before it runs. Returns the
+    clocks proposed. Without a letter (``mark_sent``) this is exactly the old behaviour.
 
     The follow-on counts from the day our notice was sent, or their notice received: the
     same simplification for both.
@@ -925,7 +931,7 @@ async def propose_follow_ons(
             or follow.id in proposed
             or normalise_ref(follow.clause_ref) not in wanted
             or (follow.owed_by or "us") != side
-            or await _open_duplicate(session, follow.id, from_date, letter_id)
+            or await _started_from_letter(session, follow.id, letter_id)
         ):
             continue
         due = due_for(from_date, follow, work)
