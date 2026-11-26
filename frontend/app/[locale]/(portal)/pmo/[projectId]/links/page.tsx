@@ -211,14 +211,12 @@ export default function PmoLinksPage({ params }: { params: Promise<{ projectId: 
           busy={busy}
           onConfirm={() =>
             decide(
-              pmoApi
-                .confirmLinks(projectId, ids())
-                .then(
-                  (r) =>
-                    t(status === "rejected" ? "bulk.relinked" : "bulk.confirmed", {
-                      count: r.confirmed,
-                    }) + ignored(r.ignored),
-                ),
+              pmoApi.confirmLinks(projectId, ids()).then(
+                (r) =>
+                  t(status === "rejected" ? "bulk.relinked" : "bulk.confirmed", {
+                    count: r.confirmed,
+                  }) + ignored(r.ignored),
+              ),
             )
           }
           onReject={(reason) =>

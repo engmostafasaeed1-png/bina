@@ -29,6 +29,7 @@ from app.pmo.sources.tabular import (
     TabularFile,
     normalize_header,
     open_tabular,
+    tabular_kind,
 )
 
 if TYPE_CHECKING:
@@ -511,7 +512,7 @@ def open_import_table(
     long cells count in ``report``: pass a throwaway one for a second pass over the file."""
     return open_tabular(
         path,
-        "xlsx" if path.suffix.lower() == ".xlsx" else "csv",
+        tabular_kind(path),
         known_headers=profile.known_headers(),
         sheet_name=ictx.options.get("sheet_name") or None,
         encoding=str(ictx.options.get("encoding") or "auto").strip().lower(),

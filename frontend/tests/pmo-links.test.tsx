@@ -301,9 +301,7 @@ describe("PMO links", () => {
     const [row] = await screen.findAllByTestId("link-row");
     await userEvent.click(within(row).getByRole("checkbox"));
     await userEvent.click(screen.getByRole("button", { name: ar.pmo.links.bulk.relink }));
-    expect(await screen.findByTestId("bulk-result")).toHaveTextContent(
-      "الروابط المعاد ربطها: 1.",
-    );
+    expect(await screen.findByTestId("bulk-result")).toHaveTextContent("الروابط المعاد ربطها: 1.");
   });
 
   it.each<[string, string[], Entitlements | undefined]>([

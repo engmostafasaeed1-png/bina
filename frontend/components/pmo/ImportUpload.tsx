@@ -153,7 +153,8 @@ export function ImportUpload({
       return { is_baseline: baseline, data_date: dataDate, p6_project_code: p6Code.trim() };
     }
     const date_order = dateOrder || undefined;
-    if (source === "unifier") return { bp_type: bpType.trim(), bp_category: bpCategory, date_order };
+    if (source === "unifier")
+      return { bp_type: bpType.trim(), bp_category: bpCategory, date_order };
     if (source === "aconex") return { date_order };
     if (source === "erp" && profile && needs) {
       return {

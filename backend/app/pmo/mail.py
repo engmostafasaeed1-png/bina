@@ -347,7 +347,9 @@ async def load_mail(
 
     seen: set[str] = set()
     batch: dict[str, dict[str, Any]] = {}
-    for number, raw in rows:
+    for count, (number, raw) in enumerate(rows, start=1):
+        if count % BATCH == 0:  # rows read, so a file of skipped rows heartbeats too
+            await ictx.heartbeat()
         fields = _prepare(profile, saved, maps, raw, number, own, ictx)
         if fields is None:
             continue
@@ -360,7 +362,6 @@ async def load_mail(
         if len(batch) >= BATCH:
             await _flush(session, ictx, batch)
             batch = {}
-            await ictx.heartbeat()
     if batch:
         await _flush(session, ictx, batch)
     await recompute_threads(session, ictx.project_id)

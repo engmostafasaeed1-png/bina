@@ -662,7 +662,9 @@ async def load_cost(
     else:
         await _begin_set(session, load)
     batch: list[dict[str, Any]] = []
-    for number, raw in rows:
+    for count, (number, raw) in enumerate(rows, start=1):
+        if count % BATCH == 0:  # rows read, so a file of other projects' rows heartbeats too
+            await ictx.heartbeat()
         line = _prepare(load, raw, number, ref)
         if line is None:
             continue
@@ -670,7 +672,6 @@ async def load_cost(
         if len(batch) >= BATCH:
             await write_batch(session, load, batch)
             batch = []
-            await ictx.heartbeat()
     if batch:
         await write_batch(session, load, batch)
     if mode == "key":

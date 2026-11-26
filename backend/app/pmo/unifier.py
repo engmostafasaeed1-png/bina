@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Iterator, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Final
 
 from sqlalchemy import insert, select, text, update
@@ -84,12 +84,17 @@ def _split(value: str | None) -> list[str]:
 
 def _amount(value: Decimal | None) -> Decimal | None:
     """The amount at the four decimals the column keeps, so a re-import compares equal; raises
-    ``ValueError`` for one the column cannot hold."""
+    ``ValueError`` for one the column cannot hold. Rounded first, so a value that rounds up
+    past the limit is caught too."""
     if value is None:
         return None
-    if abs(value) >= AMOUNT_LIMIT:
+    try:
+        rounded = value.quantize(AMOUNT_STEP, rounding=ROUND_HALF_UP)
+    except InvalidOperation:  # more digits than the decimal context holds
+        raise ValueError("amount too large") from None
+    if abs(rounded) >= AMOUNT_LIMIT:
         raise ValueError("amount too large")
-    return value.quantize(AMOUNT_STEP, rounding=ROUND_HALF_UP)
+    return rounded
 
 
 def _prepare(
@@ -217,7 +222,9 @@ async def load_records(
     maps = merged_value_maps(profile, saved)
     seen: set[str] = set()
     batch: dict[str, dict[str, Any]] = {}
-    for number, raw in rows:
+    for count, (number, raw) in enumerate(rows, start=1):
+        if count % BATCH == 0:  # rows read, so a file of skipped rows heartbeats too
+            await ictx.heartbeat()
         fields = _prepare(profile, saved, maps, raw, number, category, ictx)
         if fields is None:
             continue
@@ -230,7 +237,6 @@ async def load_records(
         if len(batch) >= BATCH:
             await _flush(session, ictx, bp_type, batch)
             batch = {}
-            await ictx.heartbeat()
     if batch:
         await _flush(session, ictx, bp_type, batch)
     await commit_point(session, ictx, done=end_import)

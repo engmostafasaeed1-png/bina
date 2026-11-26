@@ -283,7 +283,7 @@ def detect_utf16(head: bytes) -> str | None:
 def _resolve_encoding(path: Path, encoding: str) -> tuple[str, list[str]]:
     if encoding != "auto":
         try:
-            codecs.lookup(encoding)
+            "".encode(encoding)  # unknown codecs and non-text ones (rot13) both raise
         except LookupError:
             raise ImportRefused("not_tabular") from None
         return encoding, []
@@ -506,6 +506,16 @@ def _open_xlsx(
         yield _build(_guard(raw(), _READ_ERRORS), known_headers, [])
     finally:
         workbook.close()
+
+
+def tabular_kind(path: Path) -> Literal["csv", "xlsx"]:
+    """``xlsx`` for a zip that holds ``xl/workbook.xml``, else ``csv``: the content decides, as
+    the upload's sniff does, whatever the file is called."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return "xlsx" if "xl/workbook.xml" in archive.NameToInfo else "csv"
+    except (zipfile.BadZipFile, OSError):
+        return "csv"
 
 
 @contextmanager

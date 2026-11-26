@@ -23,7 +23,14 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+)
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -107,6 +114,20 @@ class ImportUploadRoute(SizeLimitedRoute):
 upload_router = APIRouter(tags=["pmo"], route_class=ImportUploadRoute)
 
 
+def text_encoding(name: str | None) -> str | None:
+    """``auto`` or the name of a text codec, lower case; ``ValueError`` otherwise. ``rot13``,
+    ``hex`` and the like are codecs but not text encodings: a file cannot be opened with them."""
+    if name is None:
+        return None
+    value = name.strip().lower()
+    if value != "auto":
+        try:
+            "".encode(value)
+        except LookupError:
+            raise ValueError("not a text encoding") from None
+    return value
+
+
 class ImportOptions(BaseModel):
     """What a user can say about an import beyond the file; every field is optional.
 
@@ -123,7 +144,7 @@ class ImportOptions(BaseModel):
     data_date: date | None = None
     is_baseline: bool | None = None
     p6_project_code: str | None = None
-    encoding: str | None = None
+    encoding: Annotated[str | None, AfterValidator(text_encoding)] = None
     bp_type: Annotated[str | None, StringConstraints(max_length=100)] = None
     bp_category: Literal["change_order", "variation", "rfi", "other"] | None = None
     sheet_name: str | None = None
