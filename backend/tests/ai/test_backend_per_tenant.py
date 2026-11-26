@@ -9,6 +9,7 @@ test, never with zero. No test calls the Anthropic API.
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, get_args
@@ -44,6 +45,8 @@ from app.ai.usage import UsageRecordingBackend, month_spend_usd
 from app.auth import CurrentUser
 from app.config import Settings, get_settings
 from app.db import get_engine
+from app.demo.pack import build_demo_truth
+from app.demo.scripted import ScriptedDemoBackend
 from app.notices import drafting, letters, register
 from app.platform.secrets import encrypt
 from app.pmo import links as links_module
@@ -53,7 +56,7 @@ from app.worker.handlers import WorkerContext
 from app.worker.queue import ClaimedJob, JobKind
 
 _COLUMNS = ("model", "api_key_encrypted", "api_key_last4", "enabled", "monthly_cap_usd")
-_DEMO = ("demo_tenant_id",)
+_DEMO = ("demo_tenant_id", "demo_seed_day", "demo_seed")
 KEY = "sk-ant-api03-test-key-not-real-ABCD"
 
 
@@ -211,12 +214,34 @@ async def test_demo_tenant_gets_demo_backend(
         assert isinstance(await backends.for_tenant(customer), UnavailableBackend)
     finally:
         await backends.aclose()
-    # until the scripted demo backend lands, the default factory builds a FakeBackend
-    default = SettingsBackends()
+
+
+@pytest.mark.usefixtures("platform_row", "secrets_key")
+async def test_backend_for_demo_is_scripted(
+    owner_engine: AsyncEngine, test_tenants: list[uuid.UUID]
+) -> None:
+    """By default the demo company gets the scripted demo backend, its truth rebuilt from the
+    seed's day and number, even with a key set; it never answers "Fake"."""
+    demo = test_tenants[0]
+    seed_day = date(2026, 11, 26)
+    await _set(
+        owner_engine,
+        demo_tenant_id=demo,
+        demo_seed_day=seed_day,
+        demo_seed=7,
+        api_key_encrypted=encrypt(KEY),
+        api_key_last4="ABCD",
+        enabled=True,
+    )
+    backends = SettingsBackends()
     try:
-        assert isinstance(await default.for_tenant(demo), FakeBackend)
+        backend = await backends.for_tenant(demo)
+        assert isinstance(backend, ScriptedDemoBackend)
+        assert backend.truth == build_demo_truth(seed_day, 7)
+        answer = await backend.ask(AskRequest("Any delay?", [], ""))
+        assert "Fake" not in answer.parts[0].text
     finally:
-        await default.aclose()
+        await backends.aclose()
 
 
 @pytest.mark.usefixtures("platform_row", "secrets_key")

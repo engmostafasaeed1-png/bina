@@ -7,7 +7,8 @@
 - ``settings``: chosen per company from ``platform_settings`` on every request
   (``SettingsBackends.for_tenant``, the plan's ``backend_for(tenant_id)``):
 
-  - the demo company gets the demo backend (``demo_backend_factory``);
+  - the demo company gets the demo backend (``demo_backend_factory``, by default the scripted
+    demo backend of ``app.demo.scripted``);
   - any other company gets Claude with the stored key and model, wrapped in
     ``UsageRecordingBackend`` (cap checked before every call, usage recorded after), when a key
     is set, AI is on and this month's spend is below the cap;
@@ -83,9 +84,11 @@ class FixedBackends:
             await close()
 
 
-def _fake_demo(seed_day: date | None, seed: int | None) -> ModelBackend:
-    """Stands in for the scripted demo backend until it exists."""
-    return FakeBackend()
+def _scripted_demo(seed_day: date | None, seed: int | None) -> ModelBackend:
+    """The scripted demo backend (``app.demo.scripted``), its answers rebuilt from the seed."""
+    from app.demo.scripted import demo_backend  # imported late: it imports the notices modules
+
+    return demo_backend(seed_day, seed)
 
 
 class SettingsBackends:
@@ -95,7 +98,7 @@ class SettingsBackends:
     old client; ``aclose`` closes the rest at shutdown.
     """
 
-    def __init__(self, demo_backend_factory: DemoBackendFactory = _fake_demo) -> None:
+    def __init__(self, demo_backend_factory: DemoBackendFactory = _scripted_demo) -> None:
         self._demo_backend_factory = demo_backend_factory
         self._clients: dict[tuple[str, str], ClaudeBackend] = {}
 
@@ -145,5 +148,5 @@ def make_backends(
 ) -> BackendResolver:
     """The process's resolver for ``settings.ai_backend``."""
     if settings.ai_backend == "settings":
-        return SettingsBackends(demo_backend_factory or _fake_demo)
+        return SettingsBackends(demo_backend_factory or _scripted_demo)
     return FixedBackends(get_backend(settings))
