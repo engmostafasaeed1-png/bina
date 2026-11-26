@@ -44,7 +44,8 @@
     "own_organisation_not_set",
     "no_erp_project_filter",
     "empty_snapshot",
-    "period_ignored"
+    "period_ignored",
+    "date_order_assumed"
   ],
   "link_warnings": ["ai_budget_reached"],
   "ev_reasons": ["no_schedule", "no_links", "no_budget", "no_baseline", "no_counted_elements"],

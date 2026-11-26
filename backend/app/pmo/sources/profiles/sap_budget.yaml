@@ -7,6 +7,7 @@ source_report: "Project budget per WBS element (CJE3 / project plan report, expo
 line_identity: {mode: snapshot, parts: []}
 decimal: ","
 date_formats: ["%d.%m.%Y", "%Y-%m-%d"]
+date_order: dmy  # day first or month first when every date of a column fits both
 fields:
   erp_project: {header: ["Project Definition", "Project"]}
   cost_element: {header: ["WBS Element", "Object"], required: true}

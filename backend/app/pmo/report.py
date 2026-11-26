@@ -10,6 +10,7 @@ from app.pmo.reasons import ReasonCode
 
 MAX_SKIPPED_ROWS = 1000
 MAX_UNMAPPED = 500
+MAX_WARNING_DETAILS = 50  # columns (or other details) listed per warning
 
 FlagCode = Literal["no_project_amount", "currency_mismatch"]
 
@@ -28,6 +29,7 @@ class ReportBuilder:
         self._unmapped_rows: set[int] = set()
         self._unmapped_anonymous = 0
         self._warnings: list[str] = []
+        self._warning_details: dict[str, list[str]] = {}
         self._flags: dict[str, int] = {}
         self._extra: dict[str, int] = {}
 
@@ -58,10 +60,15 @@ class ReportBuilder:
         if pair in self._unmapped or len(self._unmapped) < MAX_UNMAPPED:
             self._unmapped[pair] = self._unmapped.get(pair, 0) + 1
 
-    def warn(self, code: str) -> None:
-        """Add a warning; each code shows once."""
+    def warn(self, code: str, detail: str | None = None) -> None:
+        """Add a warning; each code shows once. A ``detail`` (such as the column it is about)
+        is listed under ``warning_details``, each detail once."""
         if code not in self._warnings:
             self._warnings.append(code)
+        if detail is not None:
+            details = self._warning_details.setdefault(code, [])
+            if detail not in details and len(details) < MAX_WARNING_DETAILS:
+                details.append(detail)
 
     def flag(self, code: FlagCode, n: int = 1) -> None:
         self._flags[code] = self._flags.get(code, 0) + n
@@ -86,6 +93,7 @@ class ReportBuilder:
                 for (field, value), count in self._unmapped.items()
             ],
             "warnings": list(self._warnings),
+            "warning_details": {code: list(d) for code, d in self._warning_details.items()},
             "flags": dict(self._flags),
             "extra": dict(self._extra),
         }

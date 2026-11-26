@@ -121,9 +121,19 @@ export function ImportReport({
           {report.warnings.length > 0 && (
             <Section title={t("warnings")}>
               <ul className="list-disc space-y-1 ps-5 text-sm">
-                {report.warnings.map((w) => (
-                  <li key={w}>{say.code(w)}</li>
-                ))}
+                {report.warnings.map((w) => {
+                  const columns = report.warning_details?.[w] ?? [];
+                  return (
+                    <li key={w} data-testid={`warning-${w}`}>
+                      {say.code(w)}
+                      {columns.length > 0 && (
+                        <span dir="auto" className="block text-xs text-muted">
+                          {t("warningColumns", { columns: say.list(columns) })}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </Section>
           )}

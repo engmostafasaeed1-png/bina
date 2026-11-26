@@ -8,11 +8,13 @@ import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
 import {
   BP_CATEGORIES,
+  DATE_ORDERS,
   erpSettingsComplete,
   isErpProfile,
   pmoApi,
   profileNeeds,
   SOURCE_KINDS,
+  type DateOrder,
   type ImportOptions,
   type PmoSettings,
   type ProfileView,
@@ -123,6 +125,7 @@ export function ImportUpload({
   const [asOf, setAsOf] = useState("");
   const [periodStart, setPeriodStart] = useState("");
   const [periodEnd, setPeriodEnd] = useState("");
+  const [dateOrder, setDateOrder] = useState<DateOrder | "">("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Uploaded | null>(null);
   // A new form per source, so a file picked for one source is never sent as another.
@@ -149,9 +152,12 @@ export function ImportUpload({
     if (isP6) {
       return { is_baseline: baseline, data_date: dataDate, p6_project_code: p6Code.trim() };
     }
-    if (source === "unifier") return { bp_type: bpType.trim(), bp_category: bpCategory };
+    const date_order = dateOrder || undefined;
+    if (source === "unifier") return { bp_type: bpType.trim(), bp_category: bpCategory, date_order };
+    if (source === "aconex") return { date_order };
     if (source === "erp" && profile && needs) {
       return {
+        date_order,
         profile_key: profile.key,
         record_kind: needs.recordKinds ? recordKind : undefined,
         as_of_date: needs.asOfDate ? asOf : undefined,
@@ -348,6 +354,24 @@ export function ImportUpload({
             <FileInput text={t("upload.erpFile")} accept={ACCEPT.erp} onChange={setFile} />
           )}
         </>
+      )}
+
+      {!isP6 && !erpBlocked && (source !== "erp" || profile) && (
+        <label className={label}>
+          {t("upload.dateOrder")}
+          <select
+            value={dateOrder}
+            onChange={(e) => setDateOrder(e.target.value as DateOrder | "")}
+            className={field}
+          >
+            <option value="">{t("upload.dateOrderUsual")}</option>
+            {DATE_ORDERS.map((o) => (
+              <option key={o} value={o}>
+                {t(`upload.dateOrders.${o}`)}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
 
       {!erpBlocked && (

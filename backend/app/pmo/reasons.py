@@ -59,6 +59,7 @@ WarningCode = Literal[
     "no_erp_project_filter",
     "empty_snapshot",
     "period_ignored",
+    "date_order_assumed",
 ]
 
 # Warnings of the link proposal job, shown on the Links screen (``proposal_state``).
@@ -139,6 +140,11 @@ MESSAGES: Final[dict[str, str]] = {
     ),
     "empty_snapshot": "No row of the file was imported, so the earlier snapshot stays current.",
     "period_ignored": "The lines have ids, so the period you entered was ignored.",
+    "date_order_assumed": (
+        "Every date in a column could be read day first or month first, so the usual date "
+        "order of this export type was used. Check the dates, or import again with the date "
+        "order you need."
+    ),
     # link proposal warnings: the job finished, but check this
     "ai_budget_reached": (
         "AI suggestions stopped at the limit for this run. Ask for proposals again to continue."

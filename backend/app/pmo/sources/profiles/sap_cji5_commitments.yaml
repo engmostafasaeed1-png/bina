@@ -7,6 +7,7 @@ source_report: "CJI5 Display Commitment Line Items (ALV, export to XLSX)"
 line_identity: {mode: snapshot, parts: []}
 decimal: ","
 date_formats: ["%d.%m.%Y", "%Y-%m-%d"]
+date_order: dmy  # day first or month first when every date of a column fits both
 fields:
   purchasing_document: {header: ["Purchasing Document", "Purch. Doc.", "Purchase Order"], required: true}
   item_number: {header: ["Item", "Item Number", "Purchasing Document Item"], required: true}

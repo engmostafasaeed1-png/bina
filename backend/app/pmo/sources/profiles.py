@@ -32,6 +32,8 @@ Record = Literal[
 Status = Literal["draft", "verified"]
 FieldType = Literal["text", "amount", "date", "enum"]
 IdentityMode = Literal["key", "period", "key_or_period", "snapshot"]
+# Which of day first and month first a date column is read in when every value fits both.
+DateOrder = Literal["dmy", "mdy", "ymd"]
 
 LINES: Final = (
     "line_id",
@@ -199,6 +201,7 @@ class Profile(BaseModel):
     line_identity: LineIdentity | None = None
     decimal: Literal[".", ","] = "."
     date_formats: list[str] = Field(default_factory=list)
+    date_order: DateOrder
     fields: dict[str, FieldSpec]
     value_maps: dict[str, dict[str, str]] = Field(default_factory=dict)
 

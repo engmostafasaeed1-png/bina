@@ -7,6 +7,7 @@ source_report: "CJI3 Display Actual Cost Line Items (ALV, export to XLSX)"
 line_identity: {mode: key, parts: [document_number, posting_row, fiscal_year]}
 decimal: ","
 date_formats: ["%d.%m.%Y", "%Y-%m-%d"]
+date_order: dmy  # day first or month first when every date of a column fits both
 fields:
   document_number: {header: ["Document Number", "DocumentNo", "Ref. document number"], required: true}
   posting_row: {header: ["Posting Row", "Posting row", "Item", "Line Item"], required: true}

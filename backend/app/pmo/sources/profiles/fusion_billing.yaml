@@ -7,6 +7,7 @@ source_report: "Oracle Fusion Project Billing: invoice lines (OTBI / BI Publishe
 line_identity: {mode: key, parts: [line_id]}
 decimal: "."
 date_formats: ["%Y-%m-%d", "%d-%b-%Y", "%m/%d/%Y", "%d/%m/%Y"]
+date_order: mdy  # day first or month first when every date of a column fits both
 fields:
   line_id: {header: ["Invoice Line ID", "Invoice Line Id"], required: true}
   erp_project: {header: ["Project Number", "Project"]}

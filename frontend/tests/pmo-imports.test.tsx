@@ -391,6 +391,25 @@ describe("imports screen", () => {
     });
   });
 
+  it("a table upload can say whether dates are day first or month first", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    const send = vi.spyOn(pmoApi, "uploadImport").mockResolvedValue({ import_id: "imp-9" });
+    const user = userEvent.setup();
+    renderImports();
+    const source = await screen.findByLabelText(en.pmo.upload.source);
+    expect(screen.queryByLabelText(en.pmo.upload.dateOrder)).not.toBeInTheDocument(); // P6
+    await user.selectOptions(source, "aconex");
+    const order = screen.getByLabelText(en.pmo.upload.dateOrder);
+    expect(order).toHaveValue("");
+    expect(screen.getByRole("option", { name: en.pmo.upload.dateOrderUsual })).toBeInTheDocument();
+    await user.selectOptions(order, "dmy");
+    const file = new File(["a,b"], "register.csv");
+    await user.upload(screen.getByLabelText(en.pmo.upload.register), file);
+    await user.click(screen.getByRole("button", { name: en.pmo.upload.submit }));
+    expect(send).toHaveBeenCalledWith("p1", "aconex", file, null, { date_order: "dmy" });
+  });
+
   it("uploadImport posts the form with the source kind, files and only the given options", async () => {
     const fetchMock = vi.fn(
       async () => new Response(JSON.stringify({ import_id: "i" }), { status: 202 }),
@@ -635,6 +654,43 @@ describe("import report", () => {
     wrap(<ImportReport report={report()} errorCode={null} />, "ar");
     expect(screen.getByTestId("skipped-bad_date")).toHaveTextContent(ar.pmo.codes.bad_date);
     expect(screen.getByTestId("skipped-bad_date")).toHaveTextContent("الصفوف 14، 15، 31");
+  });
+
+  it("a warning names the columns it is about", () => {
+    const { unmount } = wrap(
+      <ImportReport
+        report={report({
+          warnings: ["date_order_assumed"],
+          warning_details: { date_order_assumed: ["Posting Date", "Due Date"] },
+        })}
+        errorCode={null}
+      />,
+    );
+    const warning = screen.getByTestId("warning-date_order_assumed");
+    expect(warning).toHaveTextContent(en.pmo.codes.date_order_assumed);
+    expect(warning).toHaveTextContent("Columns: Posting Date, Due Date");
+    unmount();
+
+    wrap(
+      <ImportReport
+        report={report({
+          warnings: ["date_order_assumed"],
+          warning_details: { date_order_assumed: ["Posting Date"] },
+        })}
+        errorCode={null}
+      />,
+      "ar",
+    );
+    expect(screen.getByTestId("warning-date_order_assumed")).toHaveTextContent(
+      "الأعمدة: Posting Date",
+    );
+  });
+
+  it("a report from before warning details still lists its warnings", () => {
+    wrap(<ImportReport report={report()} errorCode={null} />);
+    expect(screen.getByTestId("warning-decoded_cp1256")).toHaveTextContent(
+      en.pmo.codes.decoded_cp1256,
+    );
   });
 
   it("a failed import says why, with the P6 projects to choose from", () => {

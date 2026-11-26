@@ -6,6 +6,7 @@ status: draft
 source_report: "Aconex mail register export (CSV or XLSX)"
 decimal: "."
 date_formats: ["%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%d-%b-%Y"]
+date_order: dmy  # day first or month first when every date of a column fits both
 fields:
   mail_number: {header: ["Mail No", "Mail Number", "Reference Number"], required: true}
   mail_type: {header: ["Mail Type", "Type"]}

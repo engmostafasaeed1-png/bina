@@ -7,6 +7,7 @@ source_report: "SAP Business One query export: project budget per phase"
 line_identity: {mode: snapshot, parts: []}
 decimal: "."
 date_formats: ["%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%d/%m/%y"]
+date_order: dmy  # day first or month first when every date of a column fits both
 fields:
   project_code: {header: ["Project", "Project Code", "PrjCode"], required: true}
   phase: {header: ["Phase", "Project Phase", "Stage"]}

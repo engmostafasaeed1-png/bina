@@ -78,6 +78,8 @@ export type ImportReport = {
   skipped_rows: { row: number | null; code: string; detail: string | null }[];
   unmapped: { field: string; value: string; count: number }[];
   warnings: string[];
+  /** Details per warning, such as the columns it is about (reports since the final fix wave). */
+  warning_details?: Record<string, string[]>;
   flags: Record<string, number>;
   extra: Record<string, number>;
   /** Set when the import was refused, for example the P6 project codes to choose from. */
@@ -212,7 +214,13 @@ export type ImportOptions = {
   p6_project_code?: string;
   bp_type?: string;
   bp_category?: string;
+  /** Day first or month first for dates that fit both (CSV and XLSX sources). */
+  date_order?: DateOrder;
 };
+
+/** How dates that fit both readings (03/04/2026) are read; blank: as the export type usually writes them. */
+export const DATE_ORDERS = ["dmy", "mdy"] as const;
+export type DateOrder = (typeof DATE_ORDERS)[number];
 
 /** One P6 update (backend `schedule.UpdateView`); dates are P6's naive timestamps. */
 export type ScheduleUpdate = {

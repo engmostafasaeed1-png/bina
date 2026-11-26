@@ -45,6 +45,7 @@ from app.pmo.settings import ensure_project, settings_router
 from app.pmo.sources.mapping import missing_required
 from app.pmo.sources.profiles import (
     ENUM_VALUES,
+    DateOrder,
     FieldType,
     IdentityMode,
     Profile,
@@ -126,6 +127,7 @@ class ImportOptions(BaseModel):
     bp_type: Annotated[str | None, StringConstraints(max_length=100)] = None
     bp_category: Literal["change_order", "variation", "rfi", "other"] | None = None
     sheet_name: str | None = None
+    date_order: DateOrder | None = None  # overrides the profile's for dates that fit both
 
 
 def parse_options(raw: dict[str, str | None]) -> ImportOptions:
@@ -221,6 +223,7 @@ async def create_import(
     bp_type: Annotated[str | None, Form()] = None,
     bp_category: Annotated[str | None, Form()] = None,
     sheet_name: Annotated[str | None, Form()] = None,
+    date_order: Annotated[str | None, Form()] = None,
 ) -> ImportCreated:
     """Store the file(s) and queue the import. The answer is 202 with the id to poll."""
     if source_kind not in SOURCE_KINDS:
@@ -240,6 +243,7 @@ async def create_import(
             "bp_type": bp_type,
             "bp_category": bp_category,
             "sheet_name": sheet_name,
+            "date_order": date_order,
         }
     )
     planned = await uploads.plan_files(kind, file, attachments)

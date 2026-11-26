@@ -60,7 +60,7 @@ from app.pmo.models import (
     SnapshotKind,
 )
 from app.pmo.reasons import ImportErrorCode
-from app.pmo.report import FlagCode
+from app.pmo.report import FlagCode, ReportBuilder
 from app.pmo.runner import IMPORTERS, ImportContext, ImportOutcome, ImportRefused, commit_point
 from app.pmo.schedule import lock_pmo_project
 from app.pmo.sources.mapping import (
@@ -69,10 +69,12 @@ from app.pmo.sources.mapping import (
     cell_text,
     map_row,
     merged_value_maps,
+    open_import_table,
     resolve_mapping,
+    settle_date_formats,
 )
 from app.pmo.sources.profiles import LINE_RECORDS, SNAPSHOT_RECORDS, Profile, get_profile
-from app.pmo.sources.tabular import CellValue, Row, open_tabular
+from app.pmo.sources.tabular import CellValue, Row
 from app.tenants import settings as tenant_settings
 
 BATCH: Final = 2000  # rows per insert and per heartbeat
@@ -218,7 +220,15 @@ def _prepare(
 ) -> dict[str, Any] | None:
     """One export row as a line to store, or ``None`` after the report counted the skip."""
     report = load.ictx.report
-    values = map_row(load.profile, load.saved.mapping, load.value_maps, raw, report, number)
+    values = map_row(
+        load.profile,
+        load.saved.mapping,
+        load.value_maps,
+        raw,
+        report,
+        number,
+        load.saved.date_formats,
+    )
     if values is None:
         return None
     if ref is not None:
@@ -703,21 +713,15 @@ class ErpImporter:
             raise ImportRefused(problem if problem != "invalid_option" else "internal_error")
         assert profile is not None
         path = ictx.files["primary"]
-        kind: Literal["csv", "xlsx"] = "xlsx" if path.suffix.lower() == ".xlsx" else "csv"
-        with open_tabular(
-            path,
-            kind,
-            known_headers=profile.known_headers(),
-            sheet_name=options.get("sheet_name") or None,
-            encoding=str(options.get("encoding") or "auto").strip().lower(),
-            report=ictx.report,
-        ) as tab:
+        with open_import_table(ictx, path, profile, ictx.report) as tab:
             for warning in tab.warnings:
                 ictx.report.warn(warning)
             async with tenant_session(ictx.tenant_id) as session:
                 resolved = await resolve_mapping(session, ictx, profile, tab)
             if isinstance(resolved, MappingProposal):
                 return ImportOutcome("needs_mapping", mapping_proposal=asdict(resolved))
+            with open_import_table(ictx, path, profile, ReportBuilder()) as again:
+                await settle_date_formats(ictx, profile, resolved, again.rows)
             async with tenant_session(ictx.tenant_id) as session:
                 await load_cost(session, ictx, tab.rows, profile, resolved)
         return ImportOutcome("done")

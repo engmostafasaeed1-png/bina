@@ -25,7 +25,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Final, Literal
+from typing import Any, Final
 
 from sqlalchemy import insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import tenant_session
 from app.pmo.mail import normalize_number
 from app.pmo.models import UnifierRecord
+from app.pmo.report import ReportBuilder
 from app.pmo.runner import (
     IMPORTERS,
     ImportContext,
@@ -46,10 +47,12 @@ from app.pmo.sources.mapping import (
     SavedMapping,
     map_row,
     merged_value_maps,
+    open_import_table,
     resolve_mapping,
+    settle_date_formats,
 )
 from app.pmo.sources.profiles import Profile, get_profile
-from app.pmo.sources.tabular import CellValue, Row, open_tabular
+from app.pmo.sources.tabular import CellValue, Row
 
 DEFAULT_PROFILE: Final = "unifier_bp"
 BATCH: Final = 2000  # rows per query and per heartbeat
@@ -100,7 +103,7 @@ def _prepare(
 ) -> dict[str, Any] | None:
     """One export row as the stored fields, or ``None`` after the report counted the skip."""
     report = ictx.report
-    values = map_row(profile, saved.mapping, maps, raw, report, number)
+    values = map_row(profile, saved.mapping, maps, raw, report, number, saved.date_formats)
     if values is None:
         return None
     try:
@@ -245,21 +248,15 @@ class UnifierImporter:
         if not 1 <= len(bp_type) <= MAX_BP_TYPE or category not in CATEGORIES:
             raise ImportRefused("internal_error")  # the upload refuses these; never stored
         register = ictx.files["primary"]
-        kind: Literal["csv", "xlsx"] = "xlsx" if register.suffix.lower() == ".xlsx" else "csv"
-        with open_tabular(
-            register,
-            kind,
-            known_headers=profile.known_headers(),
-            sheet_name=ictx.options.get("sheet_name") or None,
-            encoding=str(ictx.options.get("encoding") or "auto").strip().lower(),
-            report=ictx.report,
-        ) as tab:
+        with open_import_table(ictx, register, profile, ictx.report) as tab:
             for warning in tab.warnings:
                 ictx.report.warn(warning)
             async with tenant_session(ictx.tenant_id) as session:
                 resolved = await resolve_mapping(session, ictx, profile, tab)
             if isinstance(resolved, MappingProposal):
                 return ImportOutcome("needs_mapping", mapping_proposal=asdict(resolved))
+            with open_import_table(ictx, register, profile, ReportBuilder()) as again:
+                await settle_date_formats(ictx, profile, resolved, again.rows)
             async with tenant_session(ictx.tenant_id) as session:
                 await load_records(
                     session, ictx, tab.rows, profile, resolved, bp_type=bp_type, category=category

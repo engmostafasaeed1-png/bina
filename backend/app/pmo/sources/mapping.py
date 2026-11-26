@@ -9,10 +9,12 @@ and the next file with the same headers needs no question.
 """
 
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 from sqlalchemy import select
@@ -20,13 +22,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.pmo.models import PmoMapping
 from app.pmo.report import ReportBuilder
-from app.pmo.sources.profiles import CREDIT_DOC_TYPES, RECORD_FIELDS, Profile
-from app.pmo.sources.tabular import CellValue, TabularFile, normalize_header
+from app.pmo.sources.profiles import CREDIT_DOC_TYPES, RECORD_FIELDS, DateOrder, Profile
+from app.pmo.sources.tabular import (
+    CellValue,
+    Row,
+    TabularFile,
+    normalize_header,
+    open_tabular,
+)
 
 if TYPE_CHECKING:
     from app.pmo.runner import ImportContext
 
 SAMPLE_ROWS: Final = 5
+HEARTBEAT_ROWS: Final = 2000  # rows read between two heartbeats of a pass over a file
+_SEEN_LIMIT: Final = 100_000  # distinct date texts remembered while settling the formats
 
 _ARABIC_DIGITS: Final = {ord("٠") + i: str(i) for i in range(10)} | {
     ord("۰") + i: str(i) for i in range(10)
@@ -109,21 +119,171 @@ def parse_date(raw: CellValue, formats: list[str]) -> date | None:
     text = _digits(raw).strip()
     if not text:
         return None
-    candidates = [text]
-    head = re.split(r"[ T]", text, maxsplit=1)[0]
-    if head != text:
-        candidates.append(head)
-    for candidate in candidates:
+    for candidate in _date_candidates(text):
         for fmt in formats:
             try:
                 return datetime.strptime(candidate, fmt).date()
             except ValueError:
                 continue
+    if (serial := _text_serial(text)) is not None:
+        return serial
+    raise ValueError("date is not in a known format")
+
+
+def _date_candidates(text: str) -> list[str]:
+    """The text and, when a time of day follows a space or ``T``, the date before it."""
+    candidates = [text]
+    head = re.split(r"[ T]", text, maxsplit=1)[0]
+    if head != text:
+        candidates.append(head)
+    return candidates
+
+
+def _text_serial(text: str) -> date | None:
     if re.fullmatch(r"\d{1,7}(\.\d+)?", text):  # an Excel serial exported as text
         serial = Decimal(text)
         if serial >= MIN_TEXT_SERIAL:  # a bare year such as 2027 is not a date
             return _from_serial(serial)
-    raise ValueError("date is not in a known format")
+    return None
+
+
+def _reads(candidates: list[str], fmt: str) -> bool:
+    for candidate in candidates:
+        try:
+            datetime.strptime(candidate, fmt)
+        except ValueError:
+            continue
+        return True
+    return False
+
+
+def date_order(fmt: str) -> DateOrder | None:
+    """The order of day, month and year in a ``strptime`` format (``%b``/``%B`` are a month),
+    or ``None`` when it lacks one of them."""
+    letters = "".join(_ORDER_LETTER[c] for c in re.findall(r"%([dmbBYy])", fmt))
+    return _ORDERS.get(letters)
+
+
+_ORDER_LETTER: Final = {"d": "d", "m": "m", "b": "m", "B": "m", "Y": "y", "y": "y"}
+_ORDERS: Final[dict[str, DateOrder]] = {"dmy": "dmy", "mdy": "mdy", "ymd": "ymd"}
+_SWAPPABLE: Final[tuple[DateOrder, DateOrder]] = ("dmy", "mdy")  # they read 03/04 differently
+
+
+class DateColumns:
+    """Settles one date format per date column of a file before any row is loaded (FW-R1).
+
+    Read cell by cell, ``03/04/2026`` would be month first and ``13/04/2026`` day first in the
+    same column. So each date column gets one choice for the whole file:
+
+    - exactly one of the profile's formats reads every text value: that one;
+    - several do (every day is 12 or less): the one in ``order`` (the upload's ``date_order``,
+      else the profile's). When that settled day first against month first and the order was
+      not given at upload, the report warns ``date_order_assumed`` with the column;
+    - none does: cells are read one by one as before, but with the formats of only one of day
+      first and month first (the one that reads more values, a tie going to ``order``), so the
+      two never mix. A value no remaining format reads is skipped as ``bad_date``.
+
+    Date cells and Excel serials need no format and are not counted.
+    """
+
+    def __init__(
+        self,
+        profile: Profile,
+        mapping: Mapping[str, str | None],
+        order: DateOrder,
+        *,
+        order_given: bool = False,
+    ) -> None:
+        self._formats = list(profile.date_formats)
+        self._order: DateOrder = order
+        self._order_given = order_given
+        # Used when the upload's order cannot settle it (``ymd`` between 03/04 readings).
+        self._fallback = next(
+            (o for o in (order, profile.date_order) if o in _SWAPPABLE), self._first_swappable()
+        )
+        self._columns = {
+            name: header
+            for name in profile.mappable()
+            if profile.field_type(name) == "date" and (header := mapping.get(name)) is not None
+        }
+        self._texts = dict.fromkeys(self._columns, 0)
+        self._read = {name: [0] * len(self._formats) for name in self._columns}
+        self._seen: dict[str, tuple[bool, ...] | None] = {}
+
+    @property
+    def empty(self) -> bool:
+        """No date column is mapped, or the profile has no text formats to choose from."""
+        return not self._columns or not self._formats
+
+    def _hits(self, text: str) -> tuple[bool, ...] | None:
+        """Which formats read ``text``; ``None`` for an Excel serial that none reads."""
+        if text in self._seen:
+            return self._seen[text]
+        candidates = _date_candidates(text)
+        hits: tuple[bool, ...] | None = tuple(_reads(candidates, f) for f in self._formats)
+        if hits is not None and not any(hits) and _text_serial(text) is not None:
+            hits = None
+        if len(self._seen) < _SEEN_LIMIT:
+            self._seen[text] = hits
+        return hits
+
+    def see(self, row: Mapping[str, CellValue]) -> None:
+        """Count which formats read this row's date texts."""
+        for name, header in self._columns.items():
+            raw = row.get(header)
+            if not isinstance(raw, str):
+                continue
+            text = _digits(raw).strip()
+            if not text or (hits := self._hits(text)) is None:
+                continue
+            self._texts[name] += 1
+            counts = self._read[name]
+            for index, hit in enumerate(hits):
+                if hit:
+                    counts[index] += 1
+
+    def settle(self, report: ReportBuilder) -> dict[str, list[str]]:
+        """The formats each date column is read with; a field left out uses the profile's."""
+        chosen: dict[str, list[str]] = {}
+        for name, header in self._columns.items():
+            total = self._texts[name]
+            if total == 0:
+                continue
+            read = list(zip(self._formats, self._read[name], strict=True))
+            full = [fmt for fmt, n in read if n == total]
+            if full:
+                chosen[name] = [
+                    next(
+                        (
+                            f
+                            for o in (self._order, self._fallback)
+                            for f in full
+                            if date_order(f) == o
+                        ),
+                        full[0],
+                    )
+                ]
+                if set(_SWAPPABLE) <= {date_order(f) for f in full}:
+                    self._assumed(report, header)
+                continue
+            best = {
+                o: max((n for f, n in read if date_order(f) == o), default=0) for o in _SWAPPABLE
+            }
+            if best["dmy"] != best["mdy"]:
+                keep: DateOrder = "dmy" if best["dmy"] > best["mdy"] else "mdy"
+            else:
+                keep = self._fallback
+                if best["dmy"]:
+                    self._assumed(report, header)
+            chosen[name] = [f for f in self._formats if date_order(f) in (keep, "ymd", None)]
+        return chosen
+
+    def _assumed(self, report: ReportBuilder, header: str) -> None:
+        if not self._order_given:
+            report.warn("date_order_assumed", header)
+
+    def _first_swappable(self) -> DateOrder:
+        return next((o for f in self._formats if (o := date_order(f)) in _SWAPPABLE), "dmy")
 
 
 @dataclass
@@ -134,6 +294,8 @@ class SavedMapping:
     profile_key: str
     mapping: dict[str, str | None]
     value_maps: dict[str, dict[str, str]]
+    # Set per file by ``settle_date_formats``: the formats each date field is read with.
+    date_formats: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -231,6 +393,7 @@ def map_row(
     row: Mapping[str, CellValue],
     report: ReportBuilder,
     row_number: int,
+    date_formats: Mapping[str, list[str]] | None = None,
 ) -> dict[str, Any] | None:
     """One file row as canonical fields, or ``None`` after ``report.skip`` (a required value is
     missing, a date or amount cannot be read, a key line has no identity, or a document type is
@@ -244,7 +407,7 @@ def map_row(
             if kind == "amount":
                 value: Any = parse_amount(raw, profile.decimal)
             elif kind == "date":
-                value = parse_date(raw, profile.date_formats)
+                value = parse_date(raw, (date_formats or {}).get(name, profile.date_formats))
             else:
                 value = cell_text(raw) or None
         except ValueError:
@@ -320,3 +483,37 @@ async def resolve_mapping(
         if all(h is None or normalize_header(h) in present for h in saved.mapping.values()):
             return SavedMapping(profile.key, proposal.mapping, saved.value_maps)
     return proposal
+
+
+async def settle_date_formats(
+    ictx: "ImportContext", profile: Profile, saved: SavedMapping, rows: Iterator[Row]
+) -> None:
+    """Read the file's rows once, before loading them, and set ``saved.date_formats``: one date
+    format per date column (``DateColumns``). The upload option ``date_order`` overrides the
+    profile's. Pass rows from a second open of the file; the load reads its own."""
+    given: DateOrder | None = ictx.options.get("date_order") or None
+    columns = DateColumns(
+        profile, saved.mapping, given or profile.date_order, order_given=given is not None
+    )
+    if columns.empty:
+        return
+    for count, (_, raw) in enumerate(rows, start=1):
+        columns.see(raw)
+        if count % HEARTBEAT_ROWS == 0:
+            await ictx.heartbeat()
+    saved.date_formats = columns.settle(ictx.report)
+
+
+def open_import_table(
+    ictx: "ImportContext", path: Path, profile: Profile, report: ReportBuilder
+) -> AbstractContextManager[TabularFile]:
+    """Open an import's CSV or XLSX file with the upload's sheet and encoding options. Skipped
+    long cells count in ``report``: pass a throwaway one for a second pass over the file."""
+    return open_tabular(
+        path,
+        "xlsx" if path.suffix.lower() == ".xlsx" else "csv",
+        known_headers=profile.known_headers(),
+        sheet_name=ictx.options.get("sheet_name") or None,
+        encoding=str(ictx.options.get("encoding") or "auto").strip().lower(),
+        report=report,
+    )

@@ -70,6 +70,7 @@ def test_code_sets_are_the_ones_the_plan_names() -> None:
         "no_erp_project_filter",
         "empty_snapshot",
         "period_ignored",
+        "date_order_assumed",
     }
 
 
@@ -80,6 +81,7 @@ def test_empty_report_shape() -> None:
         "skipped_rows": [],
         "unmapped": [],
         "warnings": [],
+        "warning_details": {},
         "flags": {},
         "extra": {},
     }
@@ -118,6 +120,7 @@ def test_counts_reasons_warnings_flags_and_extra() -> None:
         {"row": None, "code": "other_project", "detail": "P-2"},
     ]
     assert out["warnings"] == ["decoded_cp1256", "no_erp_project_filter"]
+    assert out["warning_details"] == {}
     assert out["flags"] == {"currency_mismatch": 2, "no_project_amount": 1}
     assert out["extra"] == {"attachments_already_linked": 5}
 
@@ -187,3 +190,15 @@ def test_frontend_code_list_matches_reasons() -> None:
         f"Update {FRONTEND_CODES.name} to:\n{json.dumps(expected, indent=2)}\n"
         "and add EN and AR text for each new code under pmo.codes (flags: pmo.flags)."
     )
+
+
+def test_a_warning_lists_each_detail_once() -> None:
+    report = ReportBuilder()
+    report.warn("date_order_assumed", "Posting Date")
+    report.warn("date_order_assumed", "Posting Date")
+    report.warn("date_order_assumed", "Due Date")
+
+    out = report.to_json()
+
+    assert out["warnings"] == ["date_order_assumed"]
+    assert out["warning_details"] == {"date_order_assumed": ["Posting Date", "Due Date"]}

@@ -51,6 +51,7 @@ def base() -> dict[str, Any]:
         "line_identity": {"mode": "snapshot", "parts": []},
         "decimal": ".",
         "date_formats": ["%Y-%m-%d"],
+        "date_order": "ymd",
         "fields": {
             "cost_element": {"header": ["Cost Element"], "required": True},
             "amount_project": {"header": ["Amount"], "type": "amount"},
@@ -69,6 +70,25 @@ def test_every_builtin_profile_loads_and_is_draft() -> None:
         assert profile.record in RECORD_FIELDS
     assert get_profile("sap_cji3_actuals") is profiles["sap_cji3_actuals"]  # loaded once
     assert get_profile("nope") is None
+
+
+def test_every_builtin_profile_declares_its_date_order() -> None:
+    orders = {key: p.date_order for key, p in load_profiles().items()}
+    month_first = {"fusion_actuals", "fusion_billing", "fusion_budgets", "fusion_commitments"}
+    month_first.add("unifier_bp")
+    assert {k for k, o in orders.items() if o == "mdy"} == month_first
+    assert {k for k, o in orders.items() if o != "mdy"} == BUILT_IN - month_first
+    assert set(orders.values()) == {"dmy", "mdy"}
+
+
+def test_a_profile_without_a_date_order_is_refused() -> None:
+    raw = base()
+    del raw["date_order"]
+    with pytest.raises(ValidationError):
+        Profile.model_validate(raw)
+    raw["date_order"] = "dym"
+    with pytest.raises(ValidationError):
+        Profile.model_validate(raw)
 
 
 def test_builtin_contents_follow_the_brief() -> None:

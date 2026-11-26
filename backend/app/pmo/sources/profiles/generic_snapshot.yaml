@@ -8,6 +8,7 @@ source_report: "Any budget or commitment snapshot (CSV or XLSX)"
 line_identity: {mode: snapshot, parts: []}
 decimal: "."
 date_formats: ["%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%m/%d/%Y"]
+date_order: dmy  # day first or month first when every date of a column fits both
 fields:
   erp_project: {header: ["Project", "Project Number", "Project Code"]}
   cost_element: {header: ["Cost Element", "WBS Element", "Cost Code", "WBS"], required: true}

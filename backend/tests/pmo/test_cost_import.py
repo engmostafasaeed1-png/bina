@@ -1070,3 +1070,123 @@ async def test_an_export_with_no_stored_row_never_becomes_the_current_snapshot(
         owner_engine, "select as_of from cost_snapshots where project_id = :p", p=project
     )
     assert [s.as_of.isoformat() for s in snapshots] == ["2025-03-01"]
+
+
+async def posting_dates(owner_engine: AsyncEngine, project: uuid.UUID) -> dict[str, str]:
+    found = await rows(
+        owner_engine,
+        "select erp_line_id, posting_date from cost_lines where project_id = :p",
+        p=project,
+    )
+    return {r.erp_line_id: r.posting_date.isoformat() for r in found}
+
+
+def lines_file(tmp_path: Path, dates: list[str]) -> Path:
+    path = tmp_path / "lines.csv"
+    body = "".join(f"L{i},A,{d},10\n" for i, d in enumerate(dates, start=1))
+    path.write_text("Line ID,Cost Element,Posting Date,Amount\n" + body, encoding="utf-8")
+    return path
+
+
+async def test_a_day_above_12_reads_the_whole_date_column_day_first(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await project_for(tenant, erp_system="oracle_fusion", ref=None)
+    path = tmp_path / "actuals.csv"
+    path.write_text(
+        "Expenditure Item ID,Task Number,Expenditure Item Date,Burdened Cost in Project Currency\n"
+        "E1,A,03/04/2026,10\nE2,A,13/04/2026,20\n",
+        encoding="utf-8",
+    )
+
+    body = await run_erp_import(client, worker_ctx, tenant, project, path, "fusion_actuals")
+
+    assert counts(body)["imported"] == 2, body
+    assert "date_order_assumed" not in body["report"]["warnings"]
+    assert await posting_dates(owner_engine, project) == {
+        "E1": "2026-04-03",
+        "E2": "2026-04-13",
+    }
+
+
+async def test_an_all_ambiguous_date_column_uses_the_profile_order_and_warns(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await project_for(tenant, ref=None)
+
+    body = await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        lines_file(tmp_path, ["03/04/2026", "05/06/2026"]),
+        "generic_lines",
+        record_kind="actual_cost",
+    )
+
+    assert counts(body)["imported"] == 2, body
+    assert "date_order_assumed" in body["report"]["warnings"]
+    assert body["report"]["warning_details"]["date_order_assumed"] == ["Posting Date"]
+    assert await posting_dates(owner_engine, project) == {  # generic_lines: day first
+        "L1": "2026-04-03",
+        "L2": "2026-06-05",
+    }
+
+
+async def test_the_date_order_option_overrides_the_profile(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await project_for(tenant, ref=None)
+
+    body = await run_erp_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        lines_file(tmp_path, ["03/04/2026", "05/06/2026"]),
+        "generic_lines",
+        record_kind="actual_cost",
+        date_order="mdy",
+    )
+
+    assert counts(body)["imported"] == 2, body
+    assert "date_order_assumed" not in body["report"]["warnings"]
+    assert await posting_dates(owner_engine, project) == {
+        "L1": "2026-03-04",
+        "L2": "2026-05-06",
+    }
+
+
+async def test_an_unknown_date_order_option_is_refused(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID], tmp_path: Path
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await project_for(tenant, ref=None)
+    response = await upload(
+        client,
+        token(tenant, CM),
+        project,
+        "erp",
+        lines_file(tmp_path, ["03/04/2026"]),
+        profile_key="generic_lines",
+        record_kind="actual_cost",
+        date_order="dym",
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_option"

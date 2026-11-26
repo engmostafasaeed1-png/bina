@@ -913,6 +913,12 @@
       "periodStart": "Period from",
       "periodEnd": "Period to",
       "periodOptional": "Enter a period only if the rows have no line ids.",
+      "dateOrder": "Dates such as 03/04/2026",
+      "dateOrderUsual": "As this export usually writes them",
+      "dateOrders": {
+        "dmy": "Day first (3 April)",
+        "mdy": "Month first (4 March)"
+      },
       "settingsFirst": "Set project currency and ERP first",
       "submit": "Import",
       "sending": "Uploading…",
@@ -980,7 +986,8 @@
       "flags": "Lines left out of totals",
       "extra": "Other counts",
       "error": "Why the import failed",
-      "p6Codes": "P6 projects in the file: {codes}"
+      "p6Codes": "P6 projects in the file: {codes}",
+      "warningColumns": "Columns: {columns}"
     },
     "flags": {
       "no_project_amount": "No amount in the project currency",
@@ -1136,6 +1143,7 @@
       "no_erp_project_filter": "No ERP project reference is set, so every project in the file was read.",
       "empty_snapshot": "No row of the file was imported, so the earlier snapshot stays current.",
       "period_ignored": "The lines have ids, so the period you entered was ignored.",
+      "date_order_assumed": "Every date in a column could be read day first or month first, so the usual date order of this export type was used. Check the dates, or import again with the date order you need.",
       "ai_budget_reached": "AI suggestions stopped at the limit for this run. Ask for proposals again to continue.",
       "no_schedule": "No P6 update imported yet.",
       "no_links": "No P6 activities are linked to cost elements yet.",
