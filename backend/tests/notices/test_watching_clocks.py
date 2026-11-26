@@ -95,6 +95,11 @@ async def employer(owner_engine: AsyncEngine, store: ObjectStore, tenant: uuid.U
         ],
     )
     await set_theirs(owner_engine, project.theirs, project.their_claim)
+    async with owner_engine.begin() as conn:  # our halves of the F2 pairs, by id
+        await conn.execute(
+            text("update notice_duties set owing_party = 'either' where id = any(:ids)"),
+            {"ids": [project.ours, project.our_claim]},
+        )
     await chain_duties(owner_engine, project.ours, project.our_claim)
     await chain_duties(owner_engine, project.theirs, project.their_claim)
     return project
@@ -459,6 +464,55 @@ async def test_sending_ours_does_not_propose_their_follow_on(
         )
 
     assert [f.duty_id for f in follow_ons] == [project.our_claim]
+
+
+async def test_sending_ours_proposes_the_engineers_period_as_watching(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    """Ruling FW-R1: on a contractor project, our 20.2.4 sent proposes the Engineer's 3.7.2.
+    It is not the twin of an F2 pair, so its other side does not hold it back; confirmed, it
+    runs as a watching clock, with no reminders."""
+    tenant = register_tenants[0]
+    seeded = await seed_contract(owner_engine, store, tenant)
+    claim, determination = await add_register(
+        owner_engine,
+        seeded,
+        [("20.2.4", "claim", "confirmed"), ("3.7.2", "reply_to_received", "confirmed")],
+    )
+    async with owner_engine.begin() as conn:  # these rows only, by id
+        await conn.execute(
+            text("update notice_duties set owing_party = 'contractor' where id = :id"),
+            {"id": claim},
+        )
+        await conn.execute(
+            text(
+                "update notice_duties set owed_by = 'other_side', owing_party = 'engineer' "
+                "where id = :id"
+            ),
+            {"id": determination},
+        )
+    await chain_duties(owner_engine, claim, determination)
+    ours = await confirm(tenant, await add_event(owner_engine, seeded, claim, date(2027, 4, 1)))
+
+    async with tenant_session(tenant) as session:
+        follow_ons = await clocks.mark_sent(
+            session,
+            make_user(tenant),
+            ours.id,
+            date(2027, 4, 9),
+            seeded.documents["general_conditions"],
+        )
+
+    [follow_on] = follow_ons
+    assert (follow_on.duty_id, follow_on.status) == (determination, "proposed")
+    assert (follow_on.parent_clock_id, follow_on.start_date) == (ours.id, date(2027, 4, 9))
+    assert await step_count(owner_engine, follow_on.id) == 0
+    async with tenant_session(tenant) as session:
+        running = await clocks.confirm_proposed(
+            session, make_user(tenant), follow_on.id, directory=owners(tenant)
+        )
+    assert running.status == "running"
+    assert await step_count(owner_engine, follow_on.id) == 0
 
 
 async def test_our_actions_refused_on_watching_clock(

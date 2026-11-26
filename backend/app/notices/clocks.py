@@ -909,10 +909,14 @@ async def propose_follow_ons(
     letter_id: uuid.UUID | None = None,
 ) -> list[Clock]:
     """Propose a clock from ``from_date`` for each follow-on duty ``duty`` names: a confirmed
-    duty of the current register owed by the same side as ``duty`` (ruling T5-R1), with no
-    clock proposed from ``parent`` yet and none already started from an event of
-    ``letter_id`` (rulings F9, T5-R3). A person confirms each before it runs. Returns the
-    clocks proposed. Without a letter (``mark_sent``) this is exactly the old behaviour.
+    duty of the current register, with no clock proposed from ``parent`` yet and none already
+    started from an event of ``letter_id`` (rulings F9, T5-R3). A person confirms each before
+    it runs. Returns the clocks proposed.
+
+    Each side's duty is its own row, so a follow-on is proposed whatever its side (ruling
+    FW-R1): the Engineer's 3.7.2 after our 20.2.4 is a watching clock, with no reminders. Only
+    the opposite-side twin of an F2 pair is skipped, a follow-on of "either" party owed by the
+    other side than ``duty``: our 20.2.1 sent never proposes their 20.2.4.
 
     The follow-on counts from the day our notice was sent, or their notice received: the
     same simplification for both.
@@ -930,7 +934,7 @@ async def propose_follow_ons(
             follow.id == duty.id
             or follow.id in proposed
             or normalise_ref(follow.clause_ref) not in wanted
-            or (follow.owed_by or "us") != side
+            or (follow.owing_party == "either" and (follow.owed_by or "us") != side)
             or await _started_from_letter(session, follow.id, letter_id)
         ):
             continue
