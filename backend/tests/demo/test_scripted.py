@@ -5,6 +5,7 @@ from datetime import date
 
 import pytest
 
+from app.ai.pricing import estimate_usd
 from app.ai.types import (
     AskRequest,
     ExtractRequest,
@@ -13,7 +14,16 @@ from app.ai.types import (
     SourceDocument,
 )
 from app.demo.pack import CONTRACTOR, DEVELOPER, EMPTY_TRUTH, LINK_PAIRS, build_demo_truth
-from app.demo.scripted import DEFAULT_ANSWER, ScriptedDemoBackend, demo_backend
+from app.demo.scripted import (
+    COST,
+    DEFAULT_ANSWER,
+    DELAY,
+    MODEL,
+    NOTICE,
+    ScriptedDemoBackend,
+    demo_backend,
+    topic_of,
+)
 from app.notices import letters, register
 from app.notices.drafting import TASK as DRAFT_TASK
 from app.notices.prompts import draft_instructions
@@ -157,11 +167,45 @@ async def test_scripted_ask_answers_by_keyword_with_a_citation() -> None:
     delay = await backend.ask(AskRequest("Is the project delayed?", [doc], ""))
     assert delay.status == "answered"
     assert "critical path" in delay.parts[0].text
+    assert TRUTH.slipped_chain[0][1] in delay.parts[0].text
     assert delay.parts[0].citations[0].document_id == doc.document_id
     other = await backend.ask(AskRequest("Who is the architect?", [doc], ""))
     assert other.parts[0].text == DEFAULT_ANSWER
     arabic = await backend.ask(AskRequest("ما هي التكلفة؟", [doc], ""))
     assert "Fusion" in arabic.parts[0].text
+
+
+async def test_delay_answer_names_the_truths_critical_path() -> None:
+    """The delay answer (EN and AR) names the slipped chain and the branch the critical path
+    moved to, from the truth, so it says what the Schedule pages show."""
+    backend = ScriptedDemoBackend(TRUTH)
+    assert TRUTH.slipped_chain[0] == ("A034", "Villa internal walls")
+    for question in ("Is the project delayed?", "هل يوجد تأخير في المشروع؟"):
+        text = (await backend.ask(AskRequest(question, [], ""))).parts[0].text
+        for code, name in (*TRUTH.slipped_chain, *TRUTH.critical_branch):
+            assert f"{code} {name}" in text, (question, code)
+        assert "quay wall" not in text.lower()
+    empty = await ScriptedDemoBackend(EMPTY_TRUTH).ask(AskRequest("Any delay?", [], ""))
+    assert "no demo schedule" in empty.parts[0].text
+
+
+@pytest.mark.parametrize(
+    ("question", "topic"),
+    [
+        ("What's the latest cost?", COST),  # "latest" is not "late"
+        ("Is the work late?", DELAY),
+        ("How do the documents relate?", None),
+        ("Has the quay wall slipped?", DELAY),
+        ("When is the claim deadline?", NOTICE),
+        ("ما هي مهلة الإشعار؟", NOTICE),
+    ],
+)
+def test_topics_match_whole_words(question: str, topic: str | None) -> None:
+    assert topic_of(question) == topic
+
+
+def test_the_demo_model_is_free() -> None:
+    assert estimate_usd(MODEL, 1_000_000, 1_000_000) == 0
 
 
 async def test_scripted_never_says_fake() -> None:

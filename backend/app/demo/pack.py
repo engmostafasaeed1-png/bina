@@ -23,7 +23,7 @@ library); rebuild them from the notices eval cases with
 
     uv run python -m evals.notices.build_pdfs --demo --out app/demo/data
 
-Letter PDFs are made here with ``pdf_bytes``, which needs no dependency.
+Letter PDFs are made here with ``wrapped_pdf_bytes``, which needs no dependency.
 """
 
 import random
@@ -47,9 +47,9 @@ from app.demo.synth import (
     erp_export,
     erp_rows,
     p6_update_series,
-    pdf_bytes,
     unifier_export,
     unifier_records,
+    wrapped_pdf_bytes,
     write_xer,
 )
 
@@ -178,6 +178,10 @@ class DemoTruth:
     duties: Mapping[ProjectKey, tuple[DemoDuty, ...]]
     letter_events: Mapping[str, tuple[DemoEvent, ...]]  # mail number -> events
     link_pairs: tuple[tuple[str, str], ...]  # (activity code, cost element code)
+    # The schedule's story, as (activity code, name): the critical chain the planted delay
+    # slips, and the near-critical branch the critical path moves to (``p6_update_series``).
+    slipped_chain: tuple[tuple[str, str], ...] = ()
+    critical_branch: tuple[tuple[str, str], ...] = ()
 
 
 _AWARE = "the Contractor became aware, or should have become aware, of the event"
@@ -383,10 +387,14 @@ def build_demo_truth(today: date, seed: int = DEMO_SEED) -> DemoTruth:
             DemoEvent(kind, clause, side, what, on, aware if kind == "other_side_notice" else None)
             for kind, clause, side, what in letter.events
         )
+    chain, branch = chain_codes(ACTIVITIES)
+    names = _activity_names()
     return DemoTruth(
         duties={CONTRACTOR: CONTRACTOR_DUTIES, DEVELOPER: DEVELOPER_DUTIES},
         letter_events=events,
         link_pairs=LINK_PAIRS,
+        slipped_chain=tuple((code, names[code]) for code in chain),
+        critical_branch=tuple((code, names[code]) for code in branch),
     )
 
 
@@ -488,8 +496,19 @@ def series_start(today: date) -> date:
     return last - timedelta(days=28 * UPDATES)
 
 
+def _activity_names() -> dict[str, str]:
+    """The demo's activity names by code (the completion milestone keeps its own)."""
+    codes = (f"A{i + 1:03d}" for i in range(len(ACTIVITY_NAMES)))
+    return dict(zip(codes, ACTIVITY_NAMES, strict=True))
+
+
 def _schedule(today: date, seed: int) -> list[SynthUpdate]:
-    delays = (PlantedDelay(2, chain_codes(ACTIVITIES)[0][0], 4),)
+    # The planted slip: the first activity of the critical chain takes 4 days longer from the
+    # third update on. The series' own switch (update 4: the branch's middle activity takes 5
+    # days longer) and a later slip of the branch's last activity (update 5, 3 days) then make
+    # the branch the longer path, so the critical path moves to it, as in the PMO eval set.
+    main, branch = chain_codes(ACTIVITIES)
+    delays = (PlantedDelay(2, main[0], 4), PlantedDelay(4, branch[2], 3))
     series = p6_update_series(
         n_updates=UPDATES,
         n_activities=ACTIVITIES,
@@ -497,9 +516,7 @@ def _schedule(today: date, seed: int) -> list[SynthUpdate]:
         seed=seed,
         start=series_start(today),
     )
-    names = dict(
-        zip((f"A{i + 1:03d}" for i in range(len(ACTIVITY_NAMES))), ACTIVITY_NAMES, strict=True)
-    )
+    names = _activity_names()
     root = ("C2-MW", "Package C2 Marine Works and Villas")
     out = []
     for update in series:
@@ -697,14 +714,23 @@ def _fusion(today: date, seed: int) -> dict[str, bytes]:
     return out
 
 
-def _letter_pdf(planned: _PlannedLetter, on: date) -> bytes:
+def letter_paragraphs(planned: _PlannedLetter, on: date) -> list[str]:
+    """The letter's text, paragraph by paragraph (``wrapped_pdf_bytes`` keeps it on the page)."""
     to = OWN_ORGANISATION if planned.project == CONTRACTOR else "The Engineer"
-    text = f"{planned.mail_number} {planned.subject}. From: {planned.sender}. To: {to}. "
-    text += f"Date: {on:%d %B %Y}."
+    paragraphs = [
+        f"Ref: {planned.mail_number}. Date: {on:%d %B %Y}.",
+        f"From: {planned.sender}. To: {to}.",
+        f"Subject: {planned.subject}.",
+    ]
+    paragraphs += [f"{what}." for _, _, _, what in planned.events]
     if planned.aware_days_before is not None:
         aware = on - timedelta(days=planned.aware_days_before)
-        text += f" The Contractor became aware of the event on {aware:%d %B %Y}."
-    return pdf_bytes(text)
+        paragraphs.append(f"The Contractor became aware of the event on {aware:%d %B %Y}.")
+    return paragraphs
+
+
+def _letter_pdf(planned: _PlannedLetter, on: date) -> bytes:
+    return wrapped_pdf_bytes(letter_paragraphs(planned, on))
 
 
 def _file(path: Path, write: Callable[[Path], object]) -> DemoFile:

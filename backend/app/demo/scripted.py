@@ -53,31 +53,86 @@ _ARABIC = re.compile(r"[؀-ۿ]")
 
 DEFAULT_ANSWER = "Demo answer: ask about delays, notices or cost."
 DEFAULT_ANSWER_AR = "إجابة توضيحية: اسأل عن التأخير أو الإشعارات أو التكلفة."
-# (keywords, English answer, Arabic answer): the first topic whose keyword the question holds.
-ANSWERS: tuple[tuple[tuple[str, ...], str, str], ...] = (
+
+# The words a question names a topic by: whole English words (so "late" is not "latest"), or
+# Arabic stems found anywhere (Arabic attaches the article and other prefixes to the word).
+DELAY = "delay"
+NOTICE = "notice"
+COST = "cost"
+TOPIC_WORDS: tuple[tuple[str, frozenset[str], tuple[str, ...]], ...] = (
     (
-        ("delay", "late", "slip", "critical", "تأخير", "تأخر", "الحرج"),
-        "Demo answer: the latest P6 update shows the quay wall chain running late, and the "
-        "critical path has moved to the villa branch. A delay event may need a Notice of Claim "
-        "under the cited clause.",
-        "إجابة توضيحية: يُظهر آخر تحديث للبرنامج الزمني تأخر أعمال جدار الرصيف، وانتقال المسار "
-        "الحرج إلى أعمال الفلل. قد يستلزم حدث التأخير إشعار مطالبة بموجب البند المشار إليه.",
+        DELAY,
+        frozenset(
+            {"delay", "delays", "delayed", "late", "slip", "slips", "slipped", "slipping",
+             "behind", "critical", "schedule", "programme"}
+        ),
+        ("تأخير", "تأخر", "الحرج", "البرنامج الزمني"),
     ),
     (
-        ("notice", "claim", "deadline", "إشعار", "مطالبة", "مهلة"),
+        NOTICE,
+        frozenset({"notice", "notices", "claim", "claims", "deadline", "deadlines", "time-bar"}),
+        ("إشعار", "مطالبة", "مهلة", "مهل"),
+    ),
+    (
+        COST,
+        frozenset({"cost", "costs", "budget", "budgets", "spend", "spent", "payment", "payments"}),
+        ("تكلفة", "تكاليف", "ميزانية", "دفع"),
+    ),
+)  # fmt: skip
+_LATIN_WORD = re.compile(r"[a-z]+(?:-[a-z]+)*")
+
+STATIC_ANSWERS: dict[str, tuple[str, str]] = {
+    NOTICE: (
         "Demo answer: the cited clause sets the period for a Notice of Claim, counted from when "
         "the party became aware of the event. Open Deadlines for the running clocks.",
         "إجابة توضيحية: يحدد البند المشار إليه مهلة إشعار المطالبة، وتُحسب من تاريخ العلم "
         "بالحدث. افتح صفحة المهل لرؤية المهل الجارية.",
     ),
-    (
-        ("cost", "budget", "spend", "payment", "تكلفة", "تكاليف", "ميزانية", "دفع"),
+    COST: (
         "Demo answer: the Fusion exports give the budget, commitments and actual cost per task; "
         "the cited clause sets how interim payments are certified.",
         "إجابة توضيحية: تعرض بيانات Fusion الميزانية والالتزامات والتكلفة الفعلية لكل بند؛ "
         "ويحدد البند المشار إليه طريقة اعتماد الدفعات المرحلية.",
     ),
-)
+}
+
+
+def topic_of(question: str) -> str | None:
+    """The first topic the question names, or None."""
+    lowered = question.lower()
+    words = set(_LATIN_WORD.findall(lowered))
+    for topic, english, arabic in TOPIC_WORDS:
+        if words & english or any(stem in lowered for stem in arabic):
+            return topic
+    return None
+
+
+def _names(activities: tuple[tuple[str, str], ...]) -> str:
+    """ "A034 Villa internal walls, A035 Villa screeds and A036 Villa joinery"."""
+    named = [f"{code} {name}" for code, name in activities]
+    return named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
+
+
+def delay_answer(truth: DemoTruth, arabic: bool) -> str:
+    """The delay answer, naming the schedule's own chains (from the truth, so it says what the
+    Schedule pages show)."""
+    if not truth.slipped_chain or not truth.critical_branch:
+        if arabic:
+            return "إجابة توضيحية: لا توجد بيانات برنامج زمني تجريبية بعد."
+        return "Demo answer: there is no demo schedule yet."
+    chain, branch = _names(truth.slipped_chain), _names(truth.critical_branch)
+    first = f"{truth.slipped_chain[0][0]} {truth.slipped_chain[0][1]}"
+    if arabic:
+        return (
+            f"إجابة توضيحية: تأخر النشاط {first} في المسار الحرج ({chain})، وانتقل المسار الحرج "
+            f"إلى مسار ({branch}). قد يستلزم حدث التأخير إشعار مطالبة بموجب البند المشار إليه."
+        )
+    return (
+        f"Demo answer: the P6 updates show {first} slipping on the critical chain ({chain}), and "
+        f"the critical path has moved to the branch {branch}. A delay event may need a Notice "
+        "of Claim under the cited clause."
+    )
+
 
 DRAFT_EN = {
     "subject": "Notice under the contract (demo draft)",
@@ -116,12 +171,13 @@ class ScriptedDemoBackend:
 
     async def ask(self, req: AskRequest) -> AskResult:
         arabic = bool(_ARABIC.search(req.question))
-        lowered = req.question.lower()
-        text = DEFAULT_ANSWER_AR if arabic else DEFAULT_ANSWER
-        for keywords, english, in_arabic in ANSWERS:
-            if any(k in lowered for k in keywords):
-                text = in_arabic if arabic else english
-                break
+        topic = topic_of(req.question)
+        if topic == DELAY:
+            text = delay_answer(self.truth, arabic)
+        elif topic is not None:
+            text = STATIC_ANSWERS[topic][1 if arabic else 0]
+        else:
+            text = DEFAULT_ANSWER_AR if arabic else DEFAULT_ANSWER
         citations = (
             [_cite(req.documents[0], "Demo citation: page 1 of the document.")]
             if req.documents

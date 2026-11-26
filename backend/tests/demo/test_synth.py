@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+from pypdf import PdfReader
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 import app.demo.synth as demo_synth
@@ -230,3 +231,46 @@ async def test_evals_still_pass_with_moved_generators(
     monkeypatch.setenv(pmo_run.OPT_IN_ENV, "1")  # the run confirms the test database
     assert await pmo_run.main(["--backend", "fake"]) == 0
     assert await notices_main(["--backend", "fake"]) == 0
+
+
+def test_truth_tells_the_schedules_own_story(pack: DemoPack) -> None:
+    """The truth's chains are the schedule's: the planted slip is on the first activity of the
+    slipped chain, which is critical before the switch, and the branch is critical at the end."""
+    names = {a.code: a.name for a in pack.schedule[-1].activities}
+    for code, name in (*pack.truth.slipped_chain, *pack.truth.critical_branch):
+        assert names[code] == name
+    first, last = pack.schedule[0], pack.schedule[-1]
+    slipped = pack.truth.slipped_chain[0][0]
+    assert first.schedule[slipped].critical
+    assert last.schedule[slipped].original_hours > first.schedule[slipped].original_hours
+    open_branch = [
+        code for code, _ in pack.truth.critical_branch if last.schedule[code].status != "complete"
+    ]
+    assert open_branch and all(last.schedule[code].critical for code in open_branch)
+
+
+def _page_text(data: bytes) -> str:
+    reader = PdfReader(io.BytesIO(data))
+    return " ".join(" ".join((page.extract_text() or "").split()) for page in reader.pages)
+
+
+def test_letter_text_is_all_on_the_page(pack: DemoPack) -> None:
+    """Every sentence of a letter is on its page, the awareness date of a Notice of Claim
+    included (one unwrapped line would run off the right edge)."""
+    for letter in pack.letters:
+        # pypdf reads Helvetica's quotesingle as a right single quotation mark
+        text = _page_text(letter.pdf).replace("’", "'")
+        events = pack.truth.letter_events[letter.mail_number]
+        assert f"Ref: {letter.mail_number}. Date: {letter.letter_date:%d %B %Y}." in text
+        for event in events:
+            assert f"{event.what}." in text
+            if event.aware_on is not None:
+                sentence = f"The Contractor became aware of the event on {event.aware_on:%d %B %Y}."
+                assert sentence in text, letter.mail_number
+    long = demo_synth.wrapped_pdf_bytes(["word " * 400])
+    assert len(PdfReader(io.BytesIO(long)).pages) == 1
+    longer = demo_synth.wrapped_pdf_bytes(["word " * 1200])
+    assert len(PdfReader(io.BytesIO(longer)).pages) == 2
+    for raw in (long, longer):
+        lines = [seg for seg in raw.split(b"(")[1:]]
+        assert all(len(seg.split(b")")[0]) <= demo_synth.WRAP_CHARACTERS for seg in lines)

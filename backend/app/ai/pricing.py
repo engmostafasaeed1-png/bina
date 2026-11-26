@@ -25,7 +25,8 @@ _HIGHEST: Final = (
     max(p[0] for p in (*PRICES.values(), HAIKU_LONG_PRICES)),
     max(p[1] for p in (*PRICES.values(), HAIKU_LONG_PRICES)),
 )
-_FREE_MODELS: Final = frozenset({"fake", "scripted", "unavailable"})
+# "scripted-demo" is the demo company's backend (app.demo.scripted): it calls no model.
+_FREE_MODELS: Final = frozenset({"fake", "scripted", "scripted-demo", "unavailable"})
 
 
 def _prices(model: str, in_tokens: int) -> tuple[Decimal, Decimal]:

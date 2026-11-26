@@ -14,6 +14,7 @@ export is written in its profile's column names and number format).
 import csv
 import io
 import random
+import textwrap
 import zipfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -1123,21 +1124,58 @@ def aconex_register(
     return path
 
 
-def _plain_pdf(text: str, pages: int) -> bytes:
+def _pdf_string(text: str) -> str:
+    """``text`` as a PDF string body: Latin-1 (others become "?"), with ``\\ ( )`` escaped."""
     safe = text.encode("latin-1", "replace").decode("latin-1")
-    safe = safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    return safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _plain_pdf(text: str, pages: int) -> bytes:
+    safe = _pdf_string(text)
+    return _pdf_of_pages(
+        [f"BT /F1 12 Tf 72 720 Td ({safe} - page {i + 1}) Tj ET" for i in range(pages)]
+    )
+
+
+# Helvetica 11 pt: about 80 characters fit in the 468 pt between 72 pt margins.
+WRAP_CHARACTERS = 80
+LINES_PER_PAGE = 46  # 15 pt leading from 720 pt down to the bottom margin
+
+
+def wrapped_pdf_bytes(paragraphs: Sequence[str]) -> bytes:
+    """A small PDF of ``paragraphs``, each wrapped at ``WRAP_CHARACTERS`` and separated by a
+    blank line, on as many pages as they need, so every word is on the page (``pdf_bytes``
+    writes one line and suits only short texts)."""
+    lines: list[str] = []
+    for paragraph in paragraphs:
+        if lines:
+            lines.append("")
+        lines += textwrap.wrap(" ".join(paragraph.split()), WRAP_CHARACTERS) or [""]
+    pages = [lines[i : i + LINES_PER_PAGE] for i in range(0, len(lines), LINES_PER_PAGE)]
+    return _pdf_of_pages(
+        [
+            "BT /F1 11 Tf 15 TL 72 720 Td "
+            + " T* ".join(f"({_pdf_string(line)}) Tj" for line in page)
+            + " ET"
+            for page in pages or [[""]]
+        ]
+    )
+
+
+def _pdf_of_pages(streams: Sequence[str]) -> bytes:
+    """A PDF with one page per content stream, in Helvetica (``F1``)."""
+    pages = len(streams)
     kids = " ".join(f"{3 + 2 * i} 0 R" for i in range(pages))
     objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         f"<< /Type /Pages /Kids [{kids}] /Count {pages} >>",
     ]
     font = "<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>"
-    for i in range(pages):
+    for i, stream in enumerate(streams):
         objects.append(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
             f"/Contents {4 + 2 * i} 0 R /Resources {font} >>"
         )
-        stream = f"BT /F1 12 Tf 72 720 Td ({safe} - page {i + 1}) Tj ET"
         objects.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
     out = bytearray(b"%PDF-1.4\n")
     offsets = []
