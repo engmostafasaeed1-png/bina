@@ -184,6 +184,7 @@ async def test_reading_creates_proposed_events_with_citations(
     assert LETTER_KEYS == {
         "kind",
         "duty_clause_ref",
+        "side",  # Plan 04b ruling F3
         "what",
         "event_date",
         "event_date_text",

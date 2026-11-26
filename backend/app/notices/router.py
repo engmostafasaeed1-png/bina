@@ -468,6 +468,7 @@ REGISTER_NOT_CONFIRMED_MESSAGE = (
 )
 BLANK_TITLE_MESSAGE = "Give the letter a title, or leave the title out."
 INVALID_DUTY_MESSAGE = "Choose a confirmed duty of this contract's current notice register."
+NOT_THEIR_DUTY_MESSAGE = "Only a duty the other side owes can take their notice."
 _INTAKE_STATUS: dict[IntakeCode, int] = {
     "not_pdf": 422,
     "too_large": 413,
@@ -546,6 +547,8 @@ class ManualEventIn(BaseModel):
     duty_id: uuid.UUID
     what: str = Field(max_length=2000)
     event_date: date
+    # The event is the other side's own notice or claim under their duty (other_side_notice).
+    as_their_notice: bool = False
 
     @field_validator("what")
     @classmethod
@@ -853,13 +856,24 @@ async def add_event(
     async with tenant_session(user.tenant_id) as session:
         try:
             event = await letters.add_manual_event(
-                session, user, contract_id, body.duty_id, body.what, body.event_date
+                session,
+                user,
+                contract_id,
+                body.duty_id,
+                body.what,
+                body.event_date,
+                as_their_notice=body.as_their_notice,
             )
         except letters.ContractNotFoundError:
             raise HTTPException(status_code=404, detail="Contract not found.") from None
         except letters.InvalidDutyError:
             return JSONResponse(
                 status_code=422, content={"detail": INVALID_DUTY_MESSAGE, "code": "invalid_duty"}
+            )
+        except letters.NotTheirDutyError:
+            return JSONResponse(
+                status_code=422,
+                content={"detail": NOT_THEIR_DUTY_MESSAGE, "code": "not_their_duty"},
             )
         [view] = await _event_views(session, [event])
         return view

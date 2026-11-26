@@ -1,7 +1,7 @@
 """Prompt text for notice register extraction and letter reading."""
 
 from app.notices.checklists import Checklist, item_owed_by
-from app.notices.sides import ROLE_PHRASE
+from app.notices.sides import ROLE_PHRASE, OwedBy
 from app.projects.models import ContractRole
 
 # The record keys, in the order the model is asked to write them.
@@ -146,6 +146,7 @@ def register_instructions(
 LETTER_KEY_ORDER = (
     "kind",
     "duty_clause_ref",
+    "side",
     "what",
     "event_date",
     "event_date_text",
@@ -153,22 +154,31 @@ LETTER_KEY_ORDER = (
 )
 LETTER_KEYS = frozenset(LETTER_KEY_ORDER)
 
+# ``{our_side}`` is the project's side (``ROLE_PHRASE``); the rest is the same for every
+# role, and each listed duty says whose it is (``SIDE_WORDS``).
 LETTER_INSTRUCTIONS = """\
-You are a construction contracts analyst working for a main contractor. Read the project \
-letter provided and find, against the contract's confirmed notice duties listed below:
-- trigger: an event the letter reports or shows that may start one of the contractor's \
-notice or claim periods (for example an instruction, a delay, a change, late information or \
-access, a suspension);
-- received_notice: a notice, claim or submission the letter itself gives to the contractor \
-that the contractor may need to reply to within a period.
+You are a construction contracts analyst working for {our_side}. Read the project \
+letter provided and find, against the contract's confirmed notice duties listed below (owed \
+by: ours for a duty your side owes, theirs for one the other side owes):
+- trigger: an event the letter reports or shows that may start one of your side's notice or \
+claim periods, or one of the other side's (for example an instruction, a delay, a change, \
+late information or access, a suspension);
+- received_notice: a notice, claim or submission the letter itself gives to your side that \
+your side may need to reply to within a period;
+- other_side_notice: the letter itself is the other side giving a notice or claim of their \
+own under one of their duties (theirs), for example their notice of claim.
 
 Rules:
-- Write one record per event. A letter can hold several events, or none.
+- Write one record per event. A letter can hold several events, or none. The other side's \
+notice or claim is an other_side_notice under their duty and, when one of your side's duties \
+is to reply to it, also a received_notice under that duty.
 - Cite the letter for every record: quote the words that show the event and, if it is in the \
 letter, its date. An event you cannot cite must not be written.
 - Use only the letter. Never invent events, dates or clause numbers.
 - duty_clause_ref: the clause_ref of the listed duty the event relates to, exactly as listed; \
 leave it empty if no listed duty fits.
+- side: for a trigger, ours when the period it may start is one your side owes and theirs \
+when the other side owes it; leave it empty when you cannot tell, and for the other kinds.
 - event_date: the date the event happened (or the notice was given) as YYYY-MM-DD, only when \
 the letter gives that date in the Gregorian calendar. Do not convert a Hijri date: leave \
 event_date empty and copy the Hijri date into event_date_text.
@@ -182,8 +192,9 @@ party names as written.
 Write each event as a record in exactly this format, one key per line:
 
 @@record
-kind: trigger | received_notice
+kind: trigger | received_notice | other_side_notice
 duty_clause_ref: the clause_ref of the matching duty, or empty
+side: ours | theirs | empty (trigger only)
 what: what happened, in one sentence
 event_date: YYYY-MM-DD, or empty
 event_date_text: the date as written in the letter, or empty
@@ -193,24 +204,33 @@ confidence: low | medium | high
 Write nothing outside the records.
 """
 
+# How the letter prompt names whose a duty is; also the ``side`` values it asks for.
+SIDE_WORDS: dict[OwedBy, str] = {"us": "ours", "other_side": "theirs"}
 
-def _duty_lines(duties: list[tuple[str, str, str, str | None, str | None]]) -> str:
+# A confirmed duty as the letter prompt lists it: (clause_ref, title, kind, trigger, period
+# text, owed_by).
+LetterDutyLine = tuple[str, str, str, str | None, str | None, OwedBy]
+
+
+def _duty_lines(duties: list[LetterDutyLine]) -> str:
     lines = []
-    for clause_ref, title, kind, trigger, period in duties:
+    for clause_ref, title, kind, trigger, period, owed_by in duties:
         lines.append(
             f"- clause_ref: {clause_ref} | title: {title} | kind: {kind} | "
-            f"trigger: {trigger or 'not stated'} | period: {period or 'no fixed period'}"
+            f"trigger: {trigger or 'not stated'} | period: {period or 'no fixed period'} | "
+            f"owed by: {SIDE_WORDS[owed_by]}"
         )
     return "\n".join(lines)
 
 
-def letter_instructions(duties: list[tuple[str, str, str, str | None, str | None]]) -> str:
-    """The full system prompt for reading a letter.
+def letter_instructions(duties: list[LetterDutyLine], role: ContractRole = "contractor") -> str:
+    """The full system prompt for reading a letter for a project of ``role``.
 
     ``duties`` are the contract's confirmed duties as (clause_ref, title, kind, trigger,
-    period text) tuples.
+    period text, owed_by) tuples.
     """
-    parts = [LETTER_INSTRUCTIONS, "Confirmed notice duties of the contract:", _duty_lines(duties)]
+    rules = LETTER_INSTRUCTIONS.replace("{our_side}", ROLE_PHRASE[role])
+    parts = [rules, "Confirmed notice duties of the contract:", _duty_lines(duties)]
     return "\n\n".join(parts) + "\n"
 
 

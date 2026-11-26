@@ -657,6 +657,7 @@ export const EVENT_ERROR_CODES = [
   "unknown_owner",
   "directory_unavailable",
   "date_out_of_range",
+  "not_their_duty",
 ] as const;
 const LETTER_CODES: readonly string[] = LETTER_ERROR_CODES;
 const EVENT_CODES: readonly string[] = EVENT_ERROR_CODES;
