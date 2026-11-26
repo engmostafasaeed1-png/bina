@@ -7,6 +7,7 @@ module-scoped fixture seeds in its own event loop and wipes the company afterwar
 
 import asyncio
 import uuid
+from collections import Counter
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -236,7 +237,7 @@ async def test_portfolio_admin_only(
     assert body["deadlines"] == {"overdue": 0, "d7": 0, "d14": 0, "d30": 0}
     assert body["watching"] == {"running": 0, "received": 0, "late": 0}
     assert body["correspondence"] == {"awaiting_reply": 0, "overdue": 0}
-    assert body["change_records"] == {"open": 0, "approved": 0, "value": []}
+    assert body["change_records"] == {"by_status": [], "approved": 0, "value": []}
     assert body["data_health"] == []
     assert body["links"] == {"proposed": 0, "confirmed": 0}
 
@@ -295,10 +296,14 @@ async def test_project_overview_blocks_from_seeded_data(
         "currency": cost["currency"],
         "totals": cost["totals"],
         "left_out": cost["left_out"],
+        "as_of": cost["as_of"],
     }
+    assert any(cost["as_of"].values())
     assert float(cost["totals"]["budget"]) > 0
 
     # 4 and 5. Deadlines and watching: the Deadlines list, kept to this project's contracts.
+    # (The seed's notices of theirs came in the last 28 days, so the list shows all of them;
+    # test_late_notice_received_long_ago_still_counts covers an older one.)
     deadlines = (await client.get("/deadlines", headers=admin)).json()
 
     async def of_project(project_id: uuid.UUID) -> list[dict[str, Any]]:
@@ -343,14 +348,23 @@ async def test_project_overview_blocks_from_seeded_data(
 
     # 7. Change records: the Change records screen's statuses and approved amounts.
     records = await _all_pages(client, f"/projects/{contractor}/pmo/change-records", headers=admin)
-    status = [(r["status_raw"] or "").strip().lower() for r in records]
-    approved = [r for r, s in zip(records, status, strict=True) if s == "approved"]
-    closed = {"approved", "rejected", "closed", "cancelled", "canceled", "void", "withdrawn"}
+    per_status = Counter(r["status_raw"] for r in records)
+    assert {s["status"]: s["count"] for s in body["change_records"]["by_status"]} == per_status
+    assert [s["count"] for s in body["change_records"]["by_status"]] == sorted(
+        per_status.values(), reverse=True
+    )
+    for item in body["change_records"]["by_status"]:  # each count is the screen's filter total
+        page = await client.get(
+            f"/projects/{contractor}/pmo/change-records",
+            params={"status": item["status"], "limit": 1},
+            headers=admin,
+        )
+        assert page.json()["total"] == item["count"], item
+    approved = [r for r in records if (r["status_raw"] or "").lower() == "approved"]
     value: dict[str | None, float] = {}
     for r in approved:
         if r["approved_amount"] is not None:
             value[r["currency"]] = value.get(r["currency"], 0.0) + float(r["approved_amount"])
-    assert body["change_records"]["open"] == sum(s not in closed for s in status)
     assert body["change_records"]["approved"] == len(approved) > 0
     assert {
         v["currency"]: float(v["amount"]) for v in body["change_records"]["value"]
@@ -446,3 +460,106 @@ async def test_tenant_isolation(client: httpx.AsyncClient, own_tenants: list[uui
     other = await client.get(f"/projects/{theirs}/overview", headers=_bearer(second, "admin"))
     assert other.status_code == 404
     assert other.json()["code"] == "project_not_found"
+
+
+async def test_late_notice_received_long_ago_still_counts(
+    demo_company: uuid.UUID, client: httpx.AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    """A late notice of theirs received 40 days ago has left the Deadlines list (its last 28
+    days) but still counts on the dashboard and the card (ruling T7-R1)."""
+    tenant = demo_company
+    admin = _bearer(tenant, "admin", sub=USERS.admin)
+    developer = (await _project_ids(owner_engine, tenant))["employer"]
+    before = (await client.get(f"/projects/{developer}/overview", headers=admin)).json()
+    assert before["watching"]["late"] >= 1
+    shift = {"t": tenant}
+    moved = (
+        "update clocks set start_date = start_date - 40, due_date = due_date - 40, "
+        "received_on = received_on - 40 where tenant_id = :t and status = 'received' "
+        "and received_on > due_date returning id"
+    )
+    async with owner_engine.begin() as conn:
+        ids = list((await conn.execute(text(moved), shift)).scalars())
+    assert ids
+    try:
+        listed = {d["id"] for d in (await client.get("/deadlines", headers=admin)).json()}
+        assert not listed & {str(i) for i in ids}
+        after = (await client.get(f"/projects/{developer}/overview", headers=admin)).json()
+        assert after["watching"] == before["watching"]
+        cards = (await client.get("/overview/portfolio", headers=admin)).json()
+        (card,) = [c for c in cards if c["project_id"] == str(developer)]
+        assert card["theirs_late"] == before["watching"]["late"]
+    finally:
+        async with owner_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "update clocks set start_date = start_date + 40, due_date = due_date + 40, "
+                    "received_on = received_on + 40 where id = any(:ids)"
+                ),
+                {"ids": ids},
+            )
+
+
+async def test_change_records_by_status_and_approved(
+    client: httpx.AsyncClient, own_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = own_tenants[0]
+    project_id = await _project(tenant)
+    records = [
+        ("Approved with Comments", "100", "SAR"),
+        ("Closed - Approved", "50", "SAR"),
+        ("APPROVED", "25", "USD"),
+        ("Terminated", "999", "SAR"),
+        ("Not Approved", "7", "SAR"),
+        ("Pending", None, None),
+        ("Pending", None, None),
+    ]
+    async with owner_engine.begin() as conn:
+        import_id = (
+            await conn.execute(
+                text(
+                    "insert into pmo_imports (tenant_id, project_id, source_kind, status, "
+                    "created_by) values (:t, :p, 'unifier', 'done', 'u') returning id"
+                ),
+                {"t": tenant, "p": project_id},
+            )
+        ).scalar_one()
+        for n, (status, amount, currency) in enumerate(records):
+            await conn.execute(
+                text(
+                    "insert into unifier_records (tenant_id, project_id, bp_type, category, "
+                    "record_number, status_raw, approved_amount, currency, first_import_id, "
+                    "last_import_id) values (:t, :p, 'Change Order', 'change_order', :n, :s, "
+                    "cast(:a as numeric), :c, :i, :i)"
+                ),
+                {
+                    "t": tenant,
+                    "p": project_id,
+                    "n": f"CO-{n}",
+                    "s": status,
+                    "a": amount,
+                    "c": currency,
+                    "i": import_id,
+                },
+            )
+
+    body = (
+        await client.get(f"/projects/{project_id}/overview", headers=_bearer(tenant, "admin"))
+    ).json()
+    change = body["change_records"]
+    assert "open" not in change
+    assert change["by_status"] == [
+        {"status": "Pending", "count": 2},
+        *(
+            {"status": s, "count": 1}
+            for s in sorted(
+                ["Approved with Comments", "Closed - Approved", "APPROVED", "Terminated",
+                 "Not Approved"]
+            )
+        ),
+    ]  # fmt: skip
+    assert change["approved"] == 3
+    assert {v["currency"]: float(v["amount"]) for v in change["value"]} == {
+        "SAR": 150.0,
+        "USD": 25.0,
+    }

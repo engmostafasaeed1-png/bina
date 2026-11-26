@@ -5,11 +5,15 @@ figure is the one the screen behind it shows:
 
 - the finish trend from the schedule updates (``list_updates``, as the Schedule screen's trend);
 - earned value as ``earned_value`` returns it (the Cost screen's tile);
-- the cost totals row, currency and left-out counts (``project_totals``, ``left_out_counts``);
-- our deadlines and the other side's periods from the Deadlines list (``deadline_clocks``,
-  ``facts``, ``late_by_days``), kept to the project's contracts;
-- incoming mail awaiting our reply by the Mail screen's ``has_reply``;
-- change records by their status as the export wrote it;
+- the cost totals row, currency, left-out counts and snapshot dates (``project_totals``,
+  ``left_out_counts``, ``snapshot_dates``);
+- our deadlines and the other side's running periods from the Deadlines list
+  (``deadline_clocks``, ``facts``), kept to the project's contracts; the other side's notices
+  received, every one of them (not only the list's last 28 days, ruling T7-R1), with
+  ``late_by_days``;
+- incoming mail awaiting our reply by the Mail screen's ``HAS_REPLY``;
+- change records counted by their status as the export wrote it, and approved ones by a
+  normalised status (ruling T7-R2);
 - the last finished import per source, and the links proposed and confirmed.
 
 Admin only: ``require_roles()`` with no roles lets only ``admin`` through (ruling F37). The
@@ -19,6 +23,7 @@ readable, and otherwise marks each block of a module that is not as
 ``{"unavailable": "not_licensed"}``. Readable means what a GET through ``module_guard`` allows.
 """
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -37,11 +42,12 @@ from app.licensing import state
 from app.licensing.catalogue import READABLE_WHEN_DROPPED, ModuleKey
 from app.licensing.enforce import LicenceDenied
 from app.notices import clocks
+from app.notices.models import Clock, NoticeDuty
 from app.pmo import cost
 from app.pmo.cost_api import CostTotals
 from app.pmo.earned_value import EvResult, earned_value
-from app.pmo.mail_api import _HAS_REPLY
-from app.pmo.models import MailItem, PmoLink, PmoProject, UnifierRecord
+from app.pmo.mail_api import HAS_REPLY
+from app.pmo.models import MailItem, PmoLink, PmoProject, SnapshotKind, UnifierRecord
 from app.pmo.schedule import UpdateView, list_updates
 from app.pmo.settings import ensure_project
 from app.projects.models import Contract, Project
@@ -52,11 +58,11 @@ router = APIRouter(tags=["overview"])
 
 ADMIN_ONLY: Final = require_roles()  # admin passes every role check, and nobody else here
 OVERVIEW_MODULES: Final[tuple[ModuleKey, ...]] = ("pmo", "notices_claims")
-# Statuses of a change record that is no longer open (compared trimmed and in lower case).
-APPROVED_STATUS: Final = "approved"
-CLOSED_STATUSES: Final = frozenset(
-    {APPROVED_STATUS, "rejected", "closed", "cancelled", "canceled", "void", "withdrawn"}
-)
+# A change record is approved when its normalised status (``normalised_status``) starts with
+# "approved" ("Approved with Comments") or is "closed approved" ("Closed - Approved").
+APPROVED_PREFIX: Final = "approved"
+APPROVED_EXACT: Final = frozenset({"closed approved"})
+_NOT_WORD: Final = re.compile(r"[\W_]+")
 DEADLINE_DAYS: Final = {"d7": 7, "d14": 14, "d30": 30}
 
 
@@ -93,6 +99,7 @@ class CostBlock(BaseModel):
     currency: str | None
     totals: CostTotals
     left_out: dict[str, int]
+    as_of: dict[SnapshotKind, date | None]  # the date of the current snapshot of each kind
 
 
 class DeadlineCounts(BaseModel):
@@ -106,8 +113,8 @@ class DeadlineCounts(BaseModel):
 
 
 class WatchingCounts(BaseModel):
-    """The other side's periods: running, notices received (those the Deadlines list shows,
-    the last 28 days), and of those how many came after their period ended."""
+    """The other side's periods running, their notices received (all of them, however long
+    ago), and of those how many came after their period ended."""
 
     running: int = 0
     received: int = 0
@@ -127,11 +134,16 @@ class CurrencyAmount(BaseModel):
     amount: Decimal
 
 
-class ChangeRecordCounts(BaseModel):
-    """Records still open (any status but approved, rejected, closed, cancelled, void or
-    withdrawn) and approved, with the approved amount per currency where records carry one."""
+class StatusCount(BaseModel):
+    status: str | None  # as the export wrote it (the Change records screen's status filter)
+    count: int
 
-    open: int
+
+class ChangeRecordCounts(BaseModel):
+    """The records per status as exported, most first; how many are approved (by
+    ``is_approved``), and their approved amount per currency where records carry one."""
+
+    by_status: list[StatusCount]
     approved: int
     value: list[CurrencyAmount]
 
@@ -226,11 +238,18 @@ async def _clock_counts(session: AsyncSession, on: date) -> dict[uuid.UUID, _Clo
                     setattr(counts.deadlines, name, getattr(counts.deadlines, name) + 1)
         elif clock.status == "running":
             counts.watching.running += 1
-        elif clock.status == "received":
-            counts.watching.received += 1
-            late_by = clocks.late_by_days(clock)
-            if late_by is not None and late_by > 0:
-                counts.watching.late += 1
+    # Every notice of theirs received, not the Deadlines list's last 28 days (ruling T7-R1).
+    received = await session.execute(
+        select(Clock)
+        .join(NoticeDuty, NoticeDuty.id == Clock.duty_id)
+        .where(Clock.status == "received", NoticeDuty.owed_by == "other_side")
+    )
+    for clock in received.scalars():
+        counts = found.setdefault(project_of[clock.contract_id], _ClockCounts())
+        counts.watching.received += 1
+        late_by = clocks.late_by_days(clock)
+        if late_by is not None and late_by > 0:
+            counts.watching.late += 1
     return found
 
 
@@ -250,15 +269,19 @@ async def _link_counts(session: AsyncSession, project_id: uuid.UUID) -> LinkCoun
 
 
 async def _cost(session: AsyncSession, project_id: uuid.UUID) -> CostBlock:
-    currency = (
+    settings = (
         await session.execute(
-            select(PmoProject.currency).where(PmoProject.project_id == project_id)
+            select(PmoProject.currency, PmoProject.erp_system).where(
+                PmoProject.project_id == project_id
+            )
         )
-    ).scalar_one_or_none()
+    ).one_or_none()
+    currency, erp_system = settings if settings is not None else (None, None)
     return CostBlock(
         currency=currency,
         totals=CostTotals(**await cost.project_totals(session, project_id)),
         left_out=await cost.left_out_counts(session, project_id),
+        as_of=await cost.snapshot_dates(session, project_id, erp_system),
     )
 
 
@@ -271,11 +294,21 @@ async def _correspondence(
                 MailItem.project_id == project_id,
                 MailItem.direction == "incoming",
                 MailItem.response_required_by.is_not(None),
-                ~_HAS_REPLY,
+                ~HAS_REPLY,
             )
         )
     ).one()
     return CorrespondenceCounts(awaiting_reply=int(waiting), overdue=int(overdue))
+
+
+def normalised_status(status_raw: str | None) -> str:
+    """Lower case, with each run of punctuation and white space made one space, trimmed."""
+    return _NOT_WORD.sub(" ", (status_raw or "").lower()).strip()
+
+
+def is_approved(status_raw: str | None) -> bool:
+    status = normalised_status(status_raw)
+    return status.startswith(APPROVED_PREFIX) or status in APPROVED_EXACT
 
 
 async def _change_records(session: AsyncSession, project_id: uuid.UUID) -> ChangeRecordCounts:
@@ -284,18 +317,20 @@ async def _change_records(session: AsyncSession, project_id: uuid.UUID) -> Chang
             UnifierRecord.status_raw, UnifierRecord.approved_amount, UnifierRecord.currency
         ).where(UnifierRecord.project_id == project_id)
     )
-    open_count = approved = 0
+    by_status: dict[str | None, int] = {}
+    approved = 0
     value: dict[str | None, Decimal] = {}
     for status_raw, approved_amount, currency in rows:
-        status = (status_raw or "").strip().lower()
-        if status == APPROVED_STATUS:
+        by_status[status_raw] = by_status.get(status_raw, 0) + 1
+        if is_approved(status_raw):
             approved += 1
             if approved_amount is not None:
                 value[currency] = value.get(currency, Decimal(0)) + approved_amount
-        elif status not in CLOSED_STATUSES:
-            open_count += 1
     return ChangeRecordCounts(
-        open=open_count,
+        by_status=[
+            StatusCount(status=status, count=count)
+            for status, count in sorted(by_status.items(), key=lambda i: (-i[1], i[0] or ""))
+        ],
         approved=approved,
         value=[
             CurrencyAmount(currency=c, amount=a)
