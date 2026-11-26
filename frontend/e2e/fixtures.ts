@@ -132,6 +132,14 @@ export type NoticesScript = {
   what: string;
   event_date: string;
   trigger_20_2_1: string;
+  /** The developer's set: the Contractor's Notice of Claim (SBC-0231) and its two events. */
+  employer: {
+    letter_title: string;
+    their_what: string;
+    our_what: string;
+    /** From the awareness date the letter states to the letter's date (14 + 9 days). */
+    aware_before_letter_days: number;
+  };
 };
 
 export function noticesScript(): NoticesScript {
@@ -164,11 +172,22 @@ type RegisterView = { register: { status: string } | null; duties: Duty[] };
 
 export type SeededContract = { projectId: string; contractId: string; title: string };
 
+/** The contract PDFs `notices_harness.py pdfs` writes: the contractor's, or the developer's. */
+const CONTRACT_FILES = {
+  contractor: { pc: "pc.pdf", gc: "gc.pdf" },
+  employer: { pc: "pc_employer.pdf", gc: "gc_employer.pdf" },
+} as const;
+
 /**
  * As `api`'s user (a contracts manager): a new project and its main contract (FIDIC 2017 Red,
- * English, Saudi law) with the synthetic Particular and General Conditions attached.
+ * English, Saudi law) with the synthetic Particular and General Conditions attached: the
+ * contractor's set, or with `set: "employer"` the developer's (the project's role is set apart).
  */
-export async function seedNoticesContract(api: Api): Promise<SeededContract> {
+export async function seedNoticesContract(
+  api: Api,
+  set: keyof typeof CONTRACT_FILES = "contractor",
+): Promise<SeededContract> {
+  const files = CONTRACT_FILES[set];
   const tag = randomUUID().slice(0, 8);
   const project = await api.post<{ id: string }>("/projects", {
     name: `Riyadh Clinic Extension ${tag}`,
@@ -182,8 +201,8 @@ export async function seedNoticesContract(api: Api): Promise<SeededContract> {
     governing_law: "SA",
   });
   const documents = [
-    ["pc.pdf", `Particular Conditions ${tag}`, "particular_conditions"],
-    ["gc.pdf", `General Conditions ${tag}`, "general_conditions"],
+    [files.pc, `Particular Conditions ${tag}`, "particular_conditions"],
+    [files.gc, `General Conditions ${tag}`, "general_conditions"],
   ] as const;
   for (const [file, docTitle, role] of documents) {
     const doc = await api.upload<{ id: string }>("/documents", {
