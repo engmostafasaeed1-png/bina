@@ -1,6 +1,6 @@
 # Manara on the owner's laptop: customer demo, proof of concept and AI settings — design
 
-Date: 2026-11-27 · Status: DRAFT, for owner approval · Builds on Plans 03, 04 and 04b (branch `demo-poc`, cut from `plan-04b`)
+Date: 2026-11-27 · Status: APPROVED by owner 2026-11-27 · Builds on Plans 03, 04 and 04b (branch `demo-poc`, cut from `plan-04b`)
 
 ## 1. Why
 
