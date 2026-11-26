@@ -63,6 +63,8 @@ OWNER_NO_EMAIL_REASON = "owner has no email address"
 NO_RECIPIENTS_REASON = "no recipients"
 NOT_RUNNING_REASON = "clock no longer running"
 START_CHANGED_REASON = clocks.START_CHANGED_REASON
+# A watching clock (the other side's duty) gets no steps; one found anyway is never sent (F7).
+WATCHING_REASON = "watching clock"
 DIRECTORY_DOWN = "user directory unavailable"
 SEND_FAILED_REASON = "email send failed"  # followed by the error class: "(SMTPException)"
 WORKER_ERROR_REASON = "worker error"  # likewise
@@ -144,6 +146,11 @@ async def _not_current(session: AsyncSession, step: ReminderStep, clock: Clock) 
     """Why ``step`` must not be sent any more, or ``None`` if it still should be."""
     if clock.status != "running":
         return NOT_RUNNING_REASON
+    owed_by = (
+        await session.execute(select(NoticeDuty.owed_by).where(NoticeDuty.id == clock.duty_id))
+    ).scalar_one()
+    if owed_by == "other_side" or clock.due_date is None:
+        return WATCHING_REASON
     current = (
         await session.execute(
             select(func.max(ReminderStep.generation)).where(ReminderStep.clock_id == clock.id)
@@ -260,8 +267,8 @@ async def _send(
         if locked is None:
             return False
         reason = await _not_current(session, locked, clock)
-        if reason is not None:
-            _cancel(locked, reason)
+        if reason is not None or clock.due_date is None:
+            _cancel(locked, reason or WATCHING_REASON)
             return False
         duty = (
             await session.execute(select(NoticeDuty).where(NoticeDuty.id == clock.duty_id))

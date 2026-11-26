@@ -181,13 +181,15 @@ class Clock(Base):
     duty_id: Mapped[uuid.UUID]
     event_id: Mapped[uuid.UUID | None]
     parent_clock_id: Mapped[uuid.UUID | None]
-    start_date: Mapped[date]
+    # The start, the due date and its calculation are None together: only a clock that
+    # received the other side's notice before any start was known lacks them (migration 0029).
+    start_date: Mapped[date | None]
     start_reason: Mapped[str] = mapped_column(Text)
-    due_date: Mapped[date]
+    due_date: Mapped[date | None]
     # The calculation that produced due_date, kept as shown when it was computed.
-    explanation_en: Mapped[str] = mapped_column(Text)
-    explanation_ar: Mapped[str] = mapped_column(Text)
-    falls_on_non_working_day: Mapped[bool]
+    explanation_en: Mapped[str | None] = mapped_column(Text)
+    explanation_ar: Mapped[str | None] = mapped_column(Text)
+    falls_on_non_working_day: Mapped[bool | None]
     owner_user_id: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text)
     sent_on: Mapped[date | None]

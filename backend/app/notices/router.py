@@ -971,6 +971,11 @@ class ConfirmEventIn(BaseModel):
     owner_user_id: str = Field(max_length=200)  # a Keycloak user id
     start_date: date | None = None  # needed when the event has no date
     duty_id: uuid.UUID | None = None  # needed when the event has no duty
+    # The other side's own notice (other_side_notice): the running watching clock it is for,
+    # needed when several run on its duty (ruling F10); the day it arrived, needed when the
+    # event has no date.
+    clock_id: uuid.UUID | None = None
+    received_on: date | None = None
 
     @field_validator("owner_user_id")
     @classmethod
@@ -985,6 +990,11 @@ class StartIn(DismissIn):
 class SentIn(BaseModel):
     sent_on: date
     signed_copy_document_id: uuid.UUID
+
+
+class ReceivedIn(BaseModel):
+    received_on: date
+    letter_id: uuid.UUID | None = None  # the letter it came in, filed against the contract
 
 
 class ConfirmClockIn(BaseModel):
@@ -1031,17 +1041,19 @@ class DeadlineView(BaseModel):
     event_id: uuid.UUID | None
     parent_clock_id: uuid.UUID | None
     status: Literal["proposed", "running", "sent", "withdrawn", "received"]
-    start_date: date
+    # None only for a clock that received the other side's notice before any start was known;
+    # a received clock has no countdown (days_left and urgency None).
+    start_date: date | None
     start_reason: str
-    due_date: date
+    due_date: date | None
     owner_user_id: str
-    days_left: int
-    urgency: Literal["overdue", "le7", "le14", "later"]
-    due_dual_en: str
-    due_dual_ar: str
-    explanation_en: str
-    explanation_ar: str
-    falls_on_non_working_day: bool
+    days_left: int | None
+    urgency: Literal["overdue", "le7", "le14", "later"] | None
+    due_dual_en: str | None
+    due_dual_ar: str | None
+    explanation_en: str | None
+    explanation_ar: str | None
+    falls_on_non_working_day: bool | None
     # Reminder steps that gave up (status "failed"), so a row can warn: check History.
     failed_reminders: int
     # Whose the clock is (from its duty); when the other side's notice arrived, and how many
@@ -1073,6 +1085,10 @@ class SentView(BaseModel):
     follow_ons: list[ClockView]
 
 
+class ReceivedView(SentView):
+    """A watching clock that received their notice, and the follow-ons proposed from it."""
+
+
 def _deadline_data(
     clock: Clock, duty: NoticeDuty, on: date, failed_reminders: int
 ) -> dict[str, Any]:
@@ -1102,6 +1118,7 @@ def _deadline_data(
     )
     data.update(asdict(clocks.facts(clock, on)))
     data["failed_reminders"] = failed_reminders
+    data["late_by_days"] = clocks.late_by_days(clock)
     return data
 
 
@@ -1144,6 +1161,8 @@ async def confirm_event(
                 owner_user_id=body.owner_user_id,
                 directory=directory,
                 duty_id=body.duty_id,
+                clock_id=body.clock_id,
+                received_on=body.received_on,
             )
             return await _clock_view(session, clock.id)
     except clocks.ClockError as exc:
@@ -1176,6 +1195,26 @@ async def mark_clock_sent(
                 session, user, clock_id, body.sent_on, body.signed_copy_document_id
             )
             return SentView(
+                clock=await _clock_view(session, clock_id),
+                follow_ons=[await _clock_view(session, f.id) for f in follow_ons],
+            )
+    except clocks.ClockError as exc:
+        return _clock_error(exc)
+
+
+@router.post("/clocks/{clock_id}/received", response_model=ReceivedView)
+async def record_received(
+    clock_id: uuid.UUID,
+    body: ReceivedIn,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+) -> ReceivedView | JSONResponse:
+    """Record the day the other side's notice of a watching clock arrived (audited)."""
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            _, follow_ons = await clocks.record_received(
+                session, user, clock_id, body.received_on, body.letter_id
+            )
+            return ReceivedView(
                 clock=await _clock_view(session, clock_id),
                 follow_ons=[await _clock_view(session, f.id) for f in follow_ons],
             )
@@ -1236,8 +1275,10 @@ async def get_clock(
 @router.get("/deadlines")
 async def list_deadlines(
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    side: OwedBy | None = None,
 ) -> list[DeadlineView]:
-    """Running and proposed clocks of the tenant, soonest due first."""
+    """Running and proposed clocks of the tenant, soonest due first, then the other side's
+    notices received in the last 28 days; ``side`` keeps ours (``us``) or theirs only."""
     async with tenant_session(user.tenant_id) as session:
         tz, _ = await get_work_settings(session, user.tenant_id)
         on = clocks.today(tz)
@@ -1251,7 +1292,7 @@ async def list_deadlines(
         }
         return [
             DeadlineView.model_validate(_deadline_data(clock, duty, on, failed.get(clock.id, 0)))
-            for clock, duty in await clocks.open_clocks(session)
+            for clock, duty in await clocks.deadline_clocks(session, on, side)
         ]
 
 
