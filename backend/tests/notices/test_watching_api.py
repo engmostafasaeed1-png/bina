@@ -251,3 +251,38 @@ async def test_deadlines_side_filter(
     assert await ids("?side=other_side") == [startless["id"], recent]
     r = await client.get("/deadlines?side=them", headers=auth(tenant, "viewer"))
     assert r.status_code == 422
+
+
+async def test_deadlines_name_the_letter_of_each_clock(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """Ruling FW-6: each clock carries the title of the letter it came from (its event's, or
+    the letter that brought the notice its parent received), so the clock picker can tell two
+    clocks of one duty apart."""
+    tenant = register_tenants[0]
+    project = await employer(owner_engine, store, tenant)
+    letter_id, doc_id = await seed_letter(owner_engine, store, project.seeded)
+    from_letter = await add_event(
+        owner_engine, project.seeded, project.theirs, START, letter_id=letter_id, letter_doc=doc_id
+    )
+    r = await confirm(client, tenant, from_letter)
+    assert r.status_code == 201, r.text
+    lettered = r.json()["id"]
+    manual = await watching_id(client, owner_engine, project, date(2027, 3, 2))
+    r = await client.post(
+        f"/clocks/{lettered}/received",
+        headers=auth(tenant, "contracts_manager"),
+        json={"received_on": "2027-04-05", "letter_id": str(letter_id)},
+    )
+    assert r.status_code == 200, r.text
+    [follow_on] = r.json()["follow_ons"]
+
+    r = await client.get("/deadlines?side=other_side", headers=auth(tenant, "viewer"))
+    assert r.status_code == 200, r.text
+    titles = {row["id"]: row["letter_title"] for row in r.json()}
+    assert titles[manual] is None
+    assert titles[follow_on["id"]] == "Letter 7"
+    assert titles[lettered] == "Letter 7"

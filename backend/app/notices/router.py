@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, computed_field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.audit import record_event
 from app.auth import CurrentUser
@@ -1061,6 +1062,9 @@ class DeadlineView(BaseModel):
     owed_by: OwedBy = "us"
     received_on: date | None = None
     late_by_days: int | None = None
+    # The title of the letter the clock came from: its event's letter, else the letter that
+    # brought the notice its parent received. Set on the Deadlines list (None elsewhere).
+    letter_title: str | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -1272,6 +1276,41 @@ async def get_clock(
         return await _clock_view(session, clock_id, history=True)
 
 
+async def _letter_titles(session: AsyncSession, rows: list[Clock]) -> dict[uuid.UUID, str]:
+    """The title of the letter each clock came from (see ``DeadlineView.letter_title``)."""
+    by_event = {c.event_id for c in rows if c.event_id is not None}
+    by_parent = {c.parent_clock_id for c in rows if c.parent_clock_id is not None}
+    titles: dict[uuid.UUID, str] = {}
+    if by_parent:
+        parent = aliased(Clock)
+        for parent_id, title in await session.execute(
+            select(parent.id, Document.title)
+            .join(Letter, Letter.id == parent.received_letter_id)
+            .join(
+                Document,
+                (Document.tenant_id == Letter.tenant_id) & (Document.id == Letter.document_id),
+            )
+            .where(parent.id.in_(by_parent))
+        ):
+            for clock in rows:
+                if clock.parent_clock_id == parent_id:
+                    titles[clock.id] = title
+    if by_event:
+        for event_id, title in await session.execute(
+            select(PossibleEvent.id, Document.title)
+            .join(Letter, Letter.id == PossibleEvent.letter_id)
+            .join(
+                Document,
+                (Document.tenant_id == Letter.tenant_id) & (Document.id == Letter.document_id),
+            )
+            .where(PossibleEvent.id.in_(by_event))
+        ):
+            for clock in rows:
+                if clock.event_id == event_id:
+                    titles[clock.id] = title
+    return titles
+
+
 @router.get("/deadlines")
 async def list_deadlines(
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
@@ -1290,9 +1329,16 @@ async def list_deadlines(
                 .group_by(ReminderStep.clock_id)
             )
         }
+        listed = await clocks.deadline_clocks(session, on, side)
+        titles = await _letter_titles(session, [clock for clock, _ in listed])
         return [
-            DeadlineView.model_validate(_deadline_data(clock, duty, on, failed.get(clock.id, 0)))
-            for clock, duty in await clocks.deadline_clocks(session, on, side)
+            DeadlineView.model_validate(
+                {
+                    **_deadline_data(clock, duty, on, failed.get(clock.id, 0)),
+                    "letter_title": titles.get(clock.id),
+                }
+            )
+            for clock, duty in listed
         ]
 
 
