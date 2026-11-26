@@ -167,6 +167,12 @@ async def test_draft_refused_for_watching_clock(
     store: ObjectStore,
 ) -> None:
     tenant = register_tenants[0]
+    # Another tenant's queued draft job (as another test may leave) must not count here.
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("insert into jobs (tenant_id, kind, ref_id) values (:t, 'draft_letter', :r)"),
+            {"t": register_tenants[1], "r": uuid.uuid4()},
+        )
     project = await employer(owner_engine, store, tenant)
     event_id = await add_event(owner_engine, project.seeded, project.theirs, START)
     r = await client.post(
@@ -181,7 +187,10 @@ async def test_draft_refused_for_watching_clock(
     assert (r.status_code, r.json()) == (200, [])  # no draft row was made
     async with owner_engine.connect() as conn:
         jobs = (
-            await conn.execute(text("select count(*) from jobs where kind = 'draft_letter'"))
+            await conn.execute(
+                text("select count(*) from jobs where kind = 'draft_letter' and tenant_id = :t"),
+                {"t": tenant},
+            )
         ).scalar_one()
     assert jobs == 0
 
