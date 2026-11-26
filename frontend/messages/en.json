@@ -194,7 +194,8 @@
       "parties": "From → to",
       "status": "Status",
       "source": "Source",
-      "actions": "Decision"
+      "actions": "Decision",
+      "owedBy": "Owed by"
     },
     "kinds": {
       "notice_to_send": "Notice to send",
@@ -249,12 +250,14 @@
         "calendar_days": "Calendar days",
         "working_days": "Working days",
         "months": "Months"
-      }
+      },
+      "owedBy": "Owed by"
     },
     "gaps": {
       "title": "Checklist items not found",
       "notFound": "Not found in the uploaded documents.",
-      "typical": "Typical period: {period}"
+      "typical": "Typical period: {period}",
+      "owedBy": "Owed by: {side}"
     },
     "documents": {
       "title": "Contract documents",
@@ -281,7 +284,15 @@
       "uae_time_bar": "UAE law may soften this time bar; check with counsel."
     },
     "notFound": "This contract was not found.",
-    "inUse": "Version {latest} is still under review, so version {current} stays in use for letters, events and deadlines until every duty of version {latest} is confirmed or rejected."
+    "inUse": "Version {latest} is still under review, so version {current} stays in use for letters, events and deadlines until every duty of version {latest} is confirmed or rejected.",
+    "owedBy": {
+      "us": "Us",
+      "other_side": "Other side",
+      "notStated": "Not stated, treated as ours"
+    },
+    "readFor": "Read for: {role}",
+    "staleRole": "This register was read for {old}. The project is now set as {new}. Read the contract again to update it.",
+    "staleRoleRead": "Read the contract again"
   },
   "letters": {
     "title": "Letters",
@@ -352,7 +363,8 @@
   "events": {
     "kinds": {
       "trigger": "Triggering event",
-      "received_notice": "Received notice"
+      "received_notice": "Received notice",
+      "other_side_notice": "Their notice"
     },
     "replyNeeded": "Reply needed",
     "date": "Date: {date}",
@@ -398,7 +410,12 @@
       "ownerRequired": "Choose who owns this deadline.",
       "usersUnavailable": "The user list is unavailable. Try again.",
       "noUsers": "No users were found in your company.",
-      "retry": "Try again"
+      "retry": "Try again",
+      "theirLegend": "Record the other side's notice",
+      "theirStart": "Start of their period (optional)",
+      "theirStartHint": "Leave it empty if the start is not known. Lateness is then not worked out.",
+      "clock": "Their running period",
+      "chooseClock": "Choose the period"
     },
     "manual": {
       "open": "Log an event by hand",
@@ -409,7 +426,8 @@
       "date": "Event date (Gregorian)",
       "submit": "Add event",
       "added": "Event added. Confirm it to start the clock.",
-      "noDuties": "Confirm this contract's notice register first."
+      "noDuties": "Confirm this contract's notice register first.",
+      "asTheirNotice": "This letter is their notice"
     },
     "errors": {
       "already_decided": "This event has already been decided.",
@@ -421,17 +439,23 @@
       "unknown_owner": "Choose an owner from your company's users.",
       "directory_unavailable": "The user list is unavailable, so the owner can't be checked. Try again.",
       "date_out_of_range": "This date is outside the supported calendar range.",
-      "not_their_duty": "Only a notice or claim the other side owes can take their notice."
+      "not_their_duty": "Only a notice or claim the other side owes can take their notice.",
+      "clock_required": "Several of their periods are running on this duty. Choose the one their notice is for.",
+      "invalid_clock": "Choose a running period of this duty.",
+      "received_in_future": "The received date cannot be in the future.",
+      "received_on_required": "Enter the date the other side's notice was received.",
+      "invalid_letter": "Choose a letter filed against this contract."
     },
     "nonWorkingDay": "The due date falls on a non-working day. Check what the clause says.",
-    "openLetter": "Open the letter"
+    "openLetter": "Open the letter",
+    "theirSubmit": "Record the notice",
+    "noticeRecorded": "Their notice was recorded."
   },
   "deadlines": {
     "title": "Deadlines",
     "intro": "Notice clocks, soonest due first. Dates are shown in both calendars.",
     "loading": "Loading deadlines…",
     "empty": "No running deadlines. A clock starts when a contracts manager confirms an event.",
-    "running": "Running",
     "needsConfirmation": "Needs confirmation",
     "needsConfirmationHint": "Follow-on clocks proposed when a notice was marked sent. None of them runs until a contracts manager confirms it.",
     "urgency": {
@@ -456,7 +480,15 @@
     "cancel": "Cancel",
     "saving": "Saving…",
     "confirmed": "Clock started. Due {date}.",
-    "reminderFailed": "{count, plural, one {A reminder could not be sent — check History} other {# reminders could not be sent — check History}}"
+    "reminderFailed": "{count, plural, one {A reminder could not be sent — check History} other {# reminders could not be sent — check History}}",
+    "ours": "Our deadlines",
+    "theirs": "Watching the other side",
+    "theirsHint": "Periods the other side must keep under the contract. Manara sends no reminders for them.",
+    "theirsReceived": "Their notice received",
+    "theirPeriodEnded": "{count, plural, one {Their period ended # day ago. No notice recorded.} other {Their period ended # days ago. No notice recorded.}}",
+    "periodEnded": "Period ended",
+    "noStart": "No start date yet",
+    "receivedOn": "Their notice received {date}"
   },
   "clock": {
     "loading": "Loading the deadline…",
@@ -467,7 +499,8 @@
       "proposed": "Proposed: needs confirmation",
       "running": "Running",
       "sent": "Sent",
-      "withdrawn": "Withdrawn"
+      "withdrawn": "Withdrawn",
+      "received": "Their notice received"
     },
     "kinds": {
       "notice_to_send": "Notice to send",
@@ -499,7 +532,9 @@
       "owner": "Owner",
       "sentOn": "Sent on {date}",
       "signedCopy": "Open the signed copy",
-      "withdrawnBecause": "Withdrawn because:"
+      "withdrawnBecause": "Withdrawn because:",
+      "receivedOn": "Received on {date}",
+      "noStart": "Not known yet"
     },
     "periods": {
       "calendar_days": "{count, plural, one {# calendar day} other {# calendar days}}",
@@ -555,7 +590,8 @@
         "follow_on_proposed": "Follow-on clock proposed",
         "withdrawn": "Withdrawn",
         "reopened": "Reopened",
-        "signed_copy_uploaded": "Signed copy uploaded"
+        "signed_copy_uploaded": "Signed copy uploaded",
+        "received": "Their notice recorded"
       },
       "outcomes": {
         "ok": "Done",
@@ -565,7 +601,8 @@
       "timesIn": "Times are in the company's time zone, {zone}. Reminders go out at 08:00.",
       "startChange": "Start date {old} → {new}",
       "sentOn": "Sent on {date}",
-      "cancelledSteps": "{count, plural, one {# unsent reminder cancelled} other {# unsent reminders cancelled}}"
+      "cancelledSteps": "{count, plural, one {# unsent reminder cancelled} other {# unsent reminders cancelled}}",
+      "receivedOn": "Received on {date}"
     },
     "actions": {
       "markSent": "Mark sent",
@@ -585,7 +622,8 @@
       "reasonRequired": "A reason is required.",
       "startRequired": "Enter the new start date.",
       "reopened": "The clock is open again.",
-      "withdrawn": "The clock is withdrawn."
+      "withdrawn": "The clock is withdrawn.",
+      "recordReceived": "Record their notice"
     },
     "markSent": {
       "legend": "Mark the notice as sent",
@@ -608,7 +646,9 @@
       "invalid_document": "Attach the signed copy as a document of this project.",
       "not_found": "This deadline was not found.",
       "clock_not_running": "A signed copy can only be added while the clock is running. Reload the page.",
-      "duplicate_elsewhere": "This file is already uploaded outside this project. Upload the signed copy of this notice."
+      "duplicate_elsewhere": "This file is already uploaded outside this project. Upload the signed copy of this notice.",
+      "not_our_notice": "The other side owes this notice. Your side does not send it, so there is nothing to sign or mark sent.",
+      "not_their_notice": "Your side owes this notice. There is no notice of the other side's to record on it."
     },
     "reasons": {
       "separator": "; ",
@@ -632,7 +672,29 @@
       "will_retry": "Will retry",
       "gave_up": "{count, plural, one {Gave up after # attempt} other {Gave up after # attempts}}",
       "interrupted_last_attempt": "Interrupted on the last attempt",
-      "may_not_have_been_sent": "It may or may not have been sent"
+      "may_not_have_been_sent": "It may or may not have been sent",
+      "watching": "Watching clock",
+      "no_start": "No start date known",
+      "received_follow_on": "Their notice under {clause} received"
+    },
+    "watching": "The other side owes this notice. Manara watches their period: it sends no reminders, and there is nothing of yours to draft, sign or mark sent.",
+    "received": {
+      "legend": "Record the other side's notice",
+      "receivedOn": "Date received",
+      "required": "Enter the date their notice was received.",
+      "future": "The received date cannot be in the future.",
+      "letter": "Letter it came in (optional)",
+      "noLetter": "No letter",
+      "submit": "Record the notice",
+      "recorded": "Their notice was recorded as received on {date}.",
+      "followOns": "{count, plural, one {# follow-on clock was proposed. Confirm it under Needs confirmation.} other {# follow-on clocks were proposed. Confirm them under Needs confirmation.}}"
+    },
+    "lateness": {
+      "after": "{count, plural, one {Received # day after the period ended.} other {Received # days after the period ended.}}",
+      "before": "{count, plural, one {Received # day before the period ended.} other {Received # days before the period ended.}}",
+      "lastDay": "Received on the last day.",
+      "unknown": "No start date: lateness cannot be worked out.",
+      "check": "Check this with your contracts team."
     }
   },
   "draft": {
@@ -694,8 +756,10 @@
       "invalid_addressee": "Enter who the letter goes to.",
       "invalid_subject": "Enter a subject.",
       "invalid_body": "Enter the letter text.",
-      "not_found": "This draft was not found."
-    }
+      "not_found": "This draft was not found.",
+      "not_our_notice": "The other side owes this notice, so there is no letter of yours to draft."
+    },
+    "watching": "The other side owes this notice, so there is no letter of yours to draft."
   },
   "licence": {
     "banner": {

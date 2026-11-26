@@ -7,6 +7,7 @@ import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import {
   currentConfirmedDuties,
   noticesApi,
+  takesTheirNotice,
   useEventError,
   type ContractView,
   type DutyView,
@@ -37,6 +38,7 @@ export function ManualEvent({ contracts, onCreated, onCancel }: Props) {
   const [dutyId, setDutyId] = useState("");
   const [what, setWhat] = useState("");
   const [date, setDate] = useState("");
+  const [theirNotice, setTheirNotice] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorNotice | null>(null);
 
@@ -54,6 +56,10 @@ export function ManualEvent({ contracts, onCreated, onCancel }: Props) {
 
   const dateDual = date ? dual(date) : null;
   const ready = dutyId !== "" && what.trim() !== "" && date !== "" && dateDual !== null && !busy;
+  // Only a notice or claim the other side owes can take their notice (not_their_duty).
+  const chosen = duties?.find((d) => d.id === dutyId);
+  const canBeTheirs = !!chosen && takesTheirNotice(chosen);
+  const asTheirs = canBeTheirs && theirNotice;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -66,11 +72,13 @@ export function ManualEvent({ contracts, onCreated, onCancel }: Props) {
           duty_id: dutyId,
           what: what.trim(),
           event_date: date,
+          ...(asTheirs && { as_their_notice: true }),
         }),
       );
       setDutyId("");
       setWhat("");
       setDate("");
+      setTheirNotice(false);
     } catch (err) {
       setError(toNotice(err));
     } finally {
@@ -130,6 +138,16 @@ export function ManualEvent({ contracts, onCreated, onCancel }: Props) {
           </select>
         )}
       </div>
+      {canBeTheirs && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={theirNotice}
+            onChange={(e) => setTheirNotice(e.target.checked)}
+          />
+          {t("asTheirNotice")}
+        </label>
+      )}
       <label htmlFor={`${formId}-what`} className="flex flex-col gap-1 text-xs text-muted">
         {t("what")}
         <textarea

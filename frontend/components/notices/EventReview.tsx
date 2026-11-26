@@ -11,12 +11,15 @@ import { formatDual, type DualLocale } from "@/lib/hijri";
 import {
   currentConfirmedDuties,
   noticesApi,
+  takesTheirNotice,
   useEventError,
   type ClockView,
+  type DeadlineView,
   type DutyView,
   type EventView,
 } from "@/lib/notices-api";
 
+import { LatenessNote } from "./DeadlineList";
 import { OwnerPicker } from "./OwnerPicker";
 
 export const field =
@@ -143,14 +146,26 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
       ) : (
         event.source === "ai" && <p className="text-xs text-muted">{t("noSource")}</p>
       )}
-      {clock && (
+      {clock?.status === "received" && (
+        <div
+          role="status"
+          data-testid="notice-recorded"
+          className="space-y-1 rounded-sm border-s-4 border-s-done bg-concrete px-2 py-1 text-sm"
+        >
+          <p className="font-medium">{t("noticeRecorded")}</p>
+          <LatenessNote lateBy={clock.late_by_days} />
+        </div>
+      )}
+      {clock && clock.status !== "received" && (
         <div
           role="status"
           data-testid="clock-started"
           className="space-y-1 rounded-sm border-s-4 border-s-done bg-concrete px-2 py-1 text-sm"
         >
           <p className="font-medium">
-            {t("clockStarted", { date: locale === "ar" ? clock.due_dual_ar : clock.due_dual_en })}
+            {t("clockStarted", {
+              date: (locale === "ar" ? clock.due_dual_ar : clock.due_dual_en) ?? "",
+            })}
           </p>
           <p className="text-muted">
             {locale === "ar" ? clock.explanation_ar : clock.explanation_en}
@@ -181,8 +196,14 @@ export function EventReview({ event, onDecided }: ReviewProps) {
   const toNotice = useEventError();
   const dual = useDualDate();
   const formId = useId();
+  // The other side's own notice: its date is when it arrived, not the start of their period,
+  // so the start is left to the reviewer and may stay empty (lateness is then not worked out).
+  const theirs = event.kind === "other_side_notice";
+  const locale = useLocale();
   const [mode, setMode] = useState<"idle" | "confirm" | "dismiss">("idle");
-  const [startDate, setStartDate] = useState(event.event_date ?? "");
+  const [startDate, setStartDate] = useState(theirs ? "" : (event.event_date ?? ""));
+  const [watching, setWatching] = useState<DeadlineView[]>([]);
+  const [clockId, setClockId] = useState("");
   const [owner, setOwner] = useState("");
   const [ownersReady, setOwnersReady] = useState(false);
   const [dutyId, setDutyId] = useState("");
@@ -197,12 +218,33 @@ export function EventReview({ event, onDecided }: ReviewProps) {
     let cancelled = false;
     noticesApi
       .getRegister(event.contract_id)
-      .then((view) => !cancelled && setDuties(currentConfirmedDuties(view)))
+      .then((view) => {
+        if (cancelled) return;
+        const current = currentConfirmedDuties(view);
+        // Their notice goes only on a notice or claim the other side owes (not_their_duty).
+        setDuties(theirs ? current.filter(takesTheirNotice) : current);
+      })
       .catch((err) => !cancelled && setError(toNotice(err)));
     return () => {
       cancelled = true;
     };
-  }, [mode, needsDuty, event.contract_id, toNotice]);
+  }, [mode, needsDuty, theirs, event.contract_id, toNotice]);
+
+  // Their periods running on the duty: with several, the reviewer picks the one (F10).
+  useEffect(() => {
+    if (mode !== "confirm" || !theirs) return;
+    let cancelled = false;
+    noticesApi
+      .listDeadlines("other_side")
+      .then((rows) => !cancelled && setWatching(rows.filter((r) => r.status === "running")))
+      .catch(() => {}); // the API still asks for the clock (clock_required) if one is needed
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, theirs]);
+  const chosenDuty = needsDuty ? dutyId : event.duty_id;
+  const running = watching.filter((c) => c.duty_id === chosenDuty);
+  const needsClock = theirs && running.length > 1;
 
   async function run(call: () => Promise<void>) {
     setBusy(true);
@@ -274,7 +316,12 @@ export function EventReview({ event, onDecided }: ReviewProps) {
 
   const startDual = startDate ? dual(startDate) : null;
   const ready =
-    owner !== "" && ownersReady && startDate !== "" && (!needsDuty || dutyId !== "") && !busy;
+    owner !== "" &&
+    ownersReady &&
+    (theirs || startDate !== "") &&
+    (!needsDuty || dutyId !== "") &&
+    (!needsClock || running.some((c) => c.id === clockId)) &&
+    !busy;
 
   return (
     <form
@@ -285,8 +332,9 @@ export function EventReview({ event, onDecided }: ReviewProps) {
         void run(async () => {
           const clock = await noticesApi.confirmEvent(event.id, {
             owner_user_id: owner,
-            start_date: startDate,
+            start_date: startDate || null,
             duty_id: needsDuty ? dutyId : null,
+            ...(needsClock && { clock_id: clockId }),
           });
           const confirmed = { duty_id: clock.duty_id, duty_clause_ref: clock.clause_ref };
           onDecided({ ...event, ...confirmed, status: "confirmed" }, clock);
@@ -294,7 +342,9 @@ export function EventReview({ event, onDecided }: ReviewProps) {
       }}
     >
       <fieldset className="flex flex-col gap-3">
-        <legend className="mb-1 text-sm font-medium">{t("form.legend")}</legend>
+        <legend className="mb-1 text-sm font-medium">
+          {t(theirs ? "form.theirLegend" : "form.legend")}
+        </legend>
         {needsDuty && (
           <div className="flex flex-col gap-1">
             <label htmlFor={`${formId}-duty`} className="text-xs text-muted">
@@ -325,21 +375,46 @@ export function EventReview({ event, onDecided }: ReviewProps) {
             )}
           </div>
         )}
+        {needsClock && (
+          <div className="flex flex-col gap-1">
+            <label htmlFor={`${formId}-clock`} className="text-xs text-muted">
+              {t("form.clock")}
+            </label>
+            <select
+              id={`${formId}-clock`}
+              value={clockId}
+              onChange={(e) => setClockId(e.target.value)}
+              aria-invalid={clockId === ""}
+              className={field}
+            >
+              <option value="">{t("form.chooseClock")}</option>
+              {running.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.clause_ref} — {(locale === "ar" ? c.due_dual_ar : c.due_dual_en) ?? c.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="flex flex-col gap-1">
           <label htmlFor={`${formId}-start`} className="text-xs text-muted">
-            {t("form.startDate")}
+            {t(theirs ? "form.theirStart" : "form.startDate")}
           </label>
           <input
             id={`${formId}-start`}
             type="date"
-            required
+            required={!theirs}
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
-            aria-invalid={startDate === ""}
+            aria-invalid={!theirs && startDate === ""}
             className={`${field} w-44 tabular-nums`}
           />
           {startDate === "" ? (
-            <p className="text-xs text-urgent">{t("form.startRequired")}</p>
+            theirs ? (
+              <p className="text-xs text-muted">{t("form.theirStartHint")}</p>
+            ) : (
+              <p className="text-xs text-urgent">{t("form.startRequired")}</p>
+            )
           ) : (
             <p data-testid="start-dual" className="text-xs text-muted tabular-nums">
               {startDual ?? t("dateOutOfRange")}
@@ -365,7 +440,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
       {error && <Alert notice={error} />}
       <div className="flex gap-2">
         <button type="submit" className={primary} disabled={!ready}>
-          {busy ? t("saving") : t("confirmSubmit")}
+          {busy ? t("saving") : t(theirs ? "theirSubmit" : "confirmSubmit")}
         </button>
         <button type="button" className={secondary} onClick={() => setMode("idle")}>
           {t("cancel")}

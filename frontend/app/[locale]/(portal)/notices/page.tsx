@@ -9,9 +9,18 @@ import { useNoticesAccess } from "@/components/licence/useAccess";
 import { DeadlineList } from "@/components/notices/DeadlineList";
 import { Alert } from "@/components/notices/EventReview";
 import { FollowOnProposals } from "@/components/notices/FollowOnProposals";
-import { noticesApi, useClockError, useOwnerNames, type DeadlineView } from "@/lib/notices-api";
+import {
+  isTheirs,
+  noticesApi,
+  useClockError,
+  useOwnerNames,
+  type DeadlineView,
+} from "@/lib/notices-api";
 
-/** Deadlines (the home screen): running clocks, and proposed follow-ons to confirm. */
+/**
+ * Deadlines (the home screen): our running clocks, the other side's periods we watch (with
+ * their notices received lately), and proposed follow-ons to confirm.
+ */
 export default function DeadlinesPage() {
   const t = useTranslations("deadlines");
   const toNotice = useClockError();
@@ -37,7 +46,11 @@ export default function DeadlinesPage() {
   }, [load]);
 
   const proposed = deadlines?.filter((d) => d.status === "proposed") ?? [];
-  const running = deadlines?.filter((d) => d.status !== "proposed") ?? [];
+  const placed = deadlines?.filter((d) => d.status !== "proposed") ?? [];
+  const ours = placed.filter((d) => !isTheirs(d));
+  // The other side's periods: running ones first, then their notices received lately.
+  const watching = placed.filter((d) => isTheirs(d) && d.status !== "received");
+  const received = placed.filter((d) => isTheirs(d) && d.status === "received");
 
   return (
     <section className="space-y-6">
@@ -61,21 +74,52 @@ export default function DeadlinesPage() {
             ownerNames={ownerNames}
             onConfirmed={(clock) => {
               setNote(
-                t("confirmed", { date: locale === "ar" ? clock.due_dual_ar : clock.due_dual_en }),
+                t("confirmed", {
+                  date: (locale === "ar" ? clock.due_dual_ar : clock.due_dual_en) ?? "",
+                }),
               );
               void load();
             }}
           />
-          <section aria-labelledby="running-deadlines" className="space-y-3">
-            <h2 id="running-deadlines" className="font-display text-lg font-medium">
-              {t("running")}
+          <section aria-labelledby="our-deadlines" className="space-y-3">
+            <h2 id="our-deadlines" className="font-display text-lg font-medium">
+              {t("ours")}
             </h2>
-            {running.length === 0 ? (
+            {ours.length === 0 ? (
               <p className="text-muted">{t("empty")}</p>
             ) : (
-              <DeadlineList clocks={running} ownerNames={ownerNames} />
+              <DeadlineList clocks={ours} ownerNames={ownerNames} />
             )}
           </section>
+          {/* Hidden when there is nothing to watch, e.g. a contractor's deadlines only. */}
+          {watching.length + received.length > 0 && (
+            <section
+              aria-labelledby="watching-deadlines"
+              className="space-y-3"
+              data-testid="watching"
+            >
+              <header className="space-y-1">
+                <h2 id="watching-deadlines" className="font-display text-lg font-medium">
+                  {t("theirs")}
+                </h2>
+                <p className="text-sm text-muted">{t("theirsHint")}</p>
+              </header>
+              {watching.length > 0 && (
+                <DeadlineList clocks={watching} ownerNames={ownerNames} testId="watching-list" />
+              )}
+              {received.length > 0 && (
+                <>
+                  <h3 className="font-medium">{t("theirsReceived")}</h3>
+                  <DeadlineList
+                    clocks={received}
+                    ownerNames={ownerNames}
+                    keepOrder
+                    testId="received-list"
+                  />
+                </>
+              )}
+            </section>
+          )}
         </>
       )}
     </section>

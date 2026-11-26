@@ -809,8 +809,8 @@ describe("a started clock", () => {
     await userEvent.selectOptions(await screen.findByLabelText(en.events.form.owner), "kc-ali");
     await userEvent.click(screen.getByRole("button", { name: en.events.confirmSubmit }));
     const started = await within(item).findByTestId("clock-started");
-    expect(started).toHaveTextContent(clock().due_dual_en);
-    expect(started).toHaveTextContent(clock().explanation_en);
+    expect(started).toHaveTextContent(clock().due_dual_en as string);
+    expect(started).toHaveTextContent(clock().explanation_en as string);
     expect(within(item).queryByTestId("non-working-day")).toBeNull();
     expect(item).toHaveTextContent(en.events.statuses.confirmed);
   });
@@ -826,9 +826,9 @@ describe("a started clock", () => {
       "ar",
     );
     const started = screen.getByTestId("clock-started");
-    expect(started).toHaveTextContent(clock().due_dual_ar);
-    expect(started).toHaveTextContent(clock().explanation_ar);
-    expect(started).not.toHaveTextContent(clock().explanation_en);
+    expect(started).toHaveTextContent(clock().due_dual_ar as string);
+    expect(started).toHaveTextContent(clock().explanation_ar as string);
+    expect(started).not.toHaveTextContent(clock().explanation_en as string);
     expect(screen.getByTestId("non-working-day")).toHaveTextContent(ar.events.nonWorkingDay);
   });
 });

@@ -277,7 +277,7 @@ describe("register page", () => {
     await screen.findByText("Notice of claim");
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
     expect(headers).toEqual(
-      ["clause", "title", "kind", "period", "parties", "status", "source"].map(
+      ["clause", "title", "kind", "period", "parties", "owedBy", "status", "source"].map(
         (c) => en.register.columns[c as keyof typeof en.register.columns],
       ),
     );

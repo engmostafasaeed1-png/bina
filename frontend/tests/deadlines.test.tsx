@@ -368,7 +368,7 @@ describe("deadlines home", () => {
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     // The card moves on reload; the confirmation is still said on the page.
     expect(await screen.findByTestId("confirmed-note")).toHaveTextContent(
-      formatDual(follow.due_date, "en"),
+      formatDual(follow.due_date as string, "en"),
     );
   });
 

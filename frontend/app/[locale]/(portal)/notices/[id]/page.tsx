@@ -15,6 +15,7 @@ import { FollowOnProposals } from "@/components/notices/FollowOnProposals";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
 import {
+  isTheirs,
   noticesApi,
   rememberProject,
   useClockError,
@@ -31,6 +32,7 @@ const STATUS_CLASS: Record<ClockDetail["status"], string> = {
   running: "border-steel text-steel",
   sent: "border-done text-done",
   withdrawn: "border-line text-muted",
+  received: "border-steel text-text",
 };
 
 /** One clock: its duty, event, calculation, evidence, letter draft and history. */
@@ -38,6 +40,7 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
   const { id } = use(params);
   const t = useTranslations("clock");
   const tm = useTranslations("clock.markSent");
+  const tr = useTranslations("clock.received");
   const locale = useLocale();
   const dual = useDualDate();
   const toNotice = useClockError();
@@ -103,11 +106,14 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
     };
   }, [contractId, dutyId, eventId, toNotice]);
 
+  // Marked sent, or (a watching clock) their notice recorded: both may propose follow-ons.
   const onSent = (result: SentView) => {
     setSent(result);
     setClock(result.clock);
     void load(); // the history too
   };
+  const onReceived = onSent;
+  const theirs = isTheirs(clock);
 
   return (
     <section className="space-y-6">
@@ -130,13 +136,18 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
               >
                 {t(`statuses.${clock.status}`)}
               </span>
-              {(clock.status === "running" || clock.status === "proposed") && (
-                <UrgencyBadge urgency={clock.urgency} />
+              {(clock.status === "running" || clock.status === "proposed") && clock.urgency && (
+                <UrgencyBadge urgency={clock.urgency} theirs={theirs} />
               )}
               <span className="tabular-nums">
                 {locale === "ar" ? clock.due_dual_ar : clock.due_dual_en}
               </span>
             </p>
+            {theirs && (
+              <p data-testid="watching-note" className="text-sm text-muted">
+                {t("watching")}
+              </p>
+            )}
           </header>
 
           {contractError && <Alert notice={contractError} />}
@@ -146,8 +157,10 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
               canMarkSent={markSent}
               clock={clock}
               contractReady={contract !== null}
+              projectId={contract?.project_id ?? null}
               onChanged={() => void load()}
               onSent={onSent}
+              onReceived={onReceived}
             />
           ) : (
             <p className="text-sm text-muted">{t("readOnly")}</p>
@@ -157,8 +170,15 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
             <div className="space-y-3">
               <p role="status" className="text-sm font-medium text-done">
                 {sent.clock.sent_on &&
-                  tm("sent", { date: dual(sent.clock.sent_on) ?? sent.clock.sent_on })}{" "}
-                {sent.follow_ons.length > 0 && tm("followOns", { count: sent.follow_ons.length })}
+                  tm("sent", { date: dual(sent.clock.sent_on) ?? sent.clock.sent_on })}
+                {sent.clock.received_on &&
+                  tr("recorded", {
+                    date: dual(sent.clock.received_on) ?? sent.clock.received_on,
+                  })}{" "}
+                {sent.follow_ons.length > 0 &&
+                  (sent.clock.received_on
+                    ? tr("followOns", { count: sent.follow_ons.length })
+                    : tm("followOns", { count: sent.follow_ons.length }))}
               </p>
               <FollowOnProposals
                 clocks={sent.follow_ons}

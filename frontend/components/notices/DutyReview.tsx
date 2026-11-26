@@ -6,6 +6,7 @@ import { useId, useState } from "react";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import {
+  isTheirs,
   MONTH_CALENDARS,
   noticesApi,
   PERIOD_UNITS,
@@ -13,10 +14,13 @@ import {
   useNoticeError,
   type DutyView,
   type MonthCalendar,
+  type OwedBy,
   type PeriodUnit,
 } from "@/lib/notices-api";
 
 type Props = { duty: DutyView; onDecided: (duty: DutyView) => void };
+
+const OWED_BY: readonly OwedBy[] = ["us", "other_side"];
 
 const field =
   "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-steel";
@@ -39,6 +43,9 @@ export function DutyReview({ duty, onDecided }: Props) {
   const [unit, setUnit] = useState<PeriodUnit | null>(duty.period_unit);
   // The calendar of a months period is always chosen by the person confirming it.
   const [calendar, setCalendar] = useState<MonthCalendar | null>(null);
+  // Whose the duty is: sent only when the person corrects it (audited by the API).
+  const extractedOwedBy: OwedBy = isTheirs(duty) ? "other_side" : "us";
+  const [owedBy, setOwedBy] = useState<OwedBy>(extractedOwedBy);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorNotice | null>(null);
@@ -135,6 +142,7 @@ export function DutyReview({ duty, onDecided }: Props) {
               period_value: number,
               period_unit: unit,
               month_calendar: unit === "months" ? calendar : null,
+              ...(owedBy !== extractedOwedBy && { owed_by: owedBy }),
             }),
           );
         }
@@ -206,6 +214,20 @@ export function DutyReview({ duty, onDecided }: Props) {
             )}
           </fieldset>
         )}
+        <label className="flex flex-col text-xs text-muted">
+          {t("form.owedBy")}
+          <select
+            value={owedBy}
+            onChange={(e) => setOwedBy(e.target.value as OwedBy)}
+            className={field}
+          >
+            {OWED_BY.map((o) => (
+              <option key={o} value={o}>
+                {t(`owedBy.${o}`)}
+              </option>
+            ))}
+          </select>
+        </label>
       </fieldset>
       {alert}
       <div className="flex gap-2">

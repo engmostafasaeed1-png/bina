@@ -50,7 +50,9 @@ function ProposedStart({ clock }: { clock: DeadlineView }) {
   return (
     <p className="mt-1 text-xs text-muted">
       <span className="tabular-nums">
-        {t("starts", { date: dual(clock.start_date) ?? t("dateOutOfRange") })}
+        {clock.start_date
+          ? t("starts", { date: dual(clock.start_date) ?? t("dateOutOfRange") })
+          : t("noStart")}
       </span>
       {" · "}
       <bdi>
@@ -83,7 +85,9 @@ export function ConfirmFollowOn({
   if (started) {
     return (
       <p role="status" className="mt-2 text-sm font-medium text-done">
-        {t("confirmed", { date: locale === "ar" ? started.due_dual_ar : started.due_dual_en })}
+        {t("confirmed", {
+          date: (locale === "ar" ? started.due_dual_ar : started.due_dual_en) ?? "",
+        })}
       </p>
     );
   }
