@@ -170,7 +170,8 @@ async def test_fake_run_on_synthetic_set_passes(capsys: pytest.CaptureFixture[st
     assert await main(["--backend", "fake", "--min-recall", "1.0"]) == 0
     out = capsys.readouterr().out
     assert "Plumbing check" in out
-    assert "duty recall: 13/13 = 100%" in out
+    # 13 contractor duties plus 11 employer ones (test_notices_eval_sides).
+    assert "duty recall: 24/24 = 100%" in out
     if not resolve_font(None).is_file():
         assert "skipped: Arabic font not found" in out
 
@@ -182,7 +183,7 @@ async def test_fake_run_with_arabic_letter(
     assert await main(["--backend", "fake", "--min-recall", "1.0", "--font", str(font)]) == 0
     out = capsys.readouterr().out
     assert "ar-suspension-hijri" in out
-    assert "event recall: 5/5 = 100%" in out
+    assert "event recall: 9/9 = 100%" in out  # 5 contractor + 4 employer
     assert "skipped" not in out
 
 

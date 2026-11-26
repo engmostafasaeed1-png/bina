@@ -22,7 +22,8 @@ skipped or empty) unless `--allow-empty` is given.
   with the same `MODEL_TIMEOUT_SECONDS`. So the prompt, checklist, document order (role, then
   title), keys and record mapping are the product's, and records without a citation to a sent
   document, or with unusable values, are dropped as the register drops them. A found duty matches an expected one on (normalised `clause_ref`,
-  `kind`); `"Sub-Clause 20.2.1"` equals `"20.2.1"`. **A matched duty with a different period
+  `kind`, `owed_by`); `"Sub-Clause 20.2.1"` equals `"20.2.1"`. **The right duty on the wrong
+  side (`us` or `other_side`) is a miss.** **A matched duty with a different period
   (value, unit, or Hijri/Gregorian months) is a miss**, counted against both recall and
   precision and listed as "wrong period". Several duties of one kind under one clause (20.2.6
   updates and final claim) are paired one to one, exact periods first.
@@ -30,8 +31,8 @@ skipped or empty) unless `--allow-empty` is given.
   `letters.map_result` (duties listed by clause_ref, as the product lists them), against the
   contract case's expected duties as if a person had confirmed that register, so a register miss
   does not hide a letter result.
-  An event matches on the duty it links to (normalised clause ref), its `kind`, and the exact
-  event date. A Hijri date is converted the way the product converts it. Extra events (not
+  An event matches on the duty it links to (normalised clause ref), its `kind`, the side
+  of that duty (`owed_by`) and the exact event date. A Hijri date is converted the way the product converts it. Extra events (not
   expected, or linked to no duty) are counted.
 - **Due-date correctness**: each `due_checks` entry of an expected duty is computed from its
   `start` with the period Bina found for that duty; each expected event with `due` is computed
@@ -55,6 +56,7 @@ Contract case (one per file):
     verified_by: A. Reviewer, 2026-12-01
     id: clinic-main-contract
     form: fidic_2017_red          # a form in app.notices.checklists.FORM_FAMILY, or other
+    contract_role: contractor     # contractor (default) | employer | employer_agent: whose side we are
     governing_language: en        # en | ar
     documents:                    # path (relative to this file) or build (text to render)
       - {path: clinic-pc.pdf, role: particular_conditions}
@@ -65,6 +67,7 @@ Contract case (one per file):
         period_value: 14          # null with period_unit null when there is no fixed period
         period_unit: calendar_days  # calendar_days | working_days | months
         month_calendar: null      # gregorian | hijri, for months only
+        owed_by: us               # us (default) | other_side: whose duty it is for contract_role
         due_checks: [{start: 2026-09-01, due: 2026-09-15}]   # optional
         # title, trigger, cited: optional notes (title and trigger go into the letter prompt)
 
@@ -77,7 +80,8 @@ Letter cases (a list per file):
         letter: {path: letters/eng-0412.pdf}   # or build: text, plus language: ar
         expected_events:                       # [] for a letter with nothing
           - duty_clause_ref: "20.2.1"
-            kind: trigger                      # trigger | received_notice
+            kind: trigger                      # trigger | received_notice | other_side_notice
+            owed_by: us                        # us (default) | other_side: the side of the duty it links to
             event_date: 2026-09-01             # Gregorian, even when the letter writes Hijri
             due: 2026-09-15                    # optional
             # event_date_text: optional; the fake backend sends it as the letter's date text
@@ -96,6 +100,24 @@ change 20.2.1 from 28 to 14 days, delete 1.9, change the 20.2.6 updates to one H
 add a working-days notice (4.25); the 20.2.1 notice is followed by the 20.2.4 detailed claim (84
 days). 13 expected duties. Six letters: three triggering events, two received notices, one
 with nothing; one letter is in Arabic and dates its event `بتاريخ ١٤٤٨/٥/١٢هـ`.
+
+### Both sides
+
+A contract case read for `contract_role: employer` (or `employer_agent`) lists the duties of both
+sides: `owed_by: us` for the Employer's and the Engineer's periods, `other_side` for the
+Contractor's, which we only watch. A notice or claim both Parties can give (20.2.1, 3.7.5) is
+expected twice, once on each side, because the register splits an "either party" duty in two on
+an employer project. A contractor case lists the Engineer's and Employer's periods as
+`other_side` (20.2.2 in the synthetic contract); everything the Contractor owes stays `us`. The
+fake oracle writes the party label that gives each expected side (or "either" for a pair), so
+the plumbing run checks the side mapping as well as the periods. Letter cases are read from the
+side of the contract case they name, and an event is matched with the side of the duty it links to.
+
+`cases/synthetic_contract_fidic2017_employer.yaml` has its own contract text (the contractor
+case's clauses plus 14.6 and 14.7, minus the ones the employer case does not need) and
+11 expected duties; `cases/letters_employer.yaml` has two Contractor Notices of Claim (one nine
+days after the 14-day period ended, one in time), each expecting an `other_side_notice` on 20.2.1
+and a `received_notice` on 20.2.2. The eval scores the events and dates; lateness is the product's.
 
 ## Answer keys for real documents
 

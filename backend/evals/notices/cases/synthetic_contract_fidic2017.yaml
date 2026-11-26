@@ -117,6 +117,8 @@ expected_duties:
     period_value: 14
     period_unit: calendar_days
     trigger: the Engineer receives a Notice of Claim
+    # The Engineer's period, not the Contractor's: the other side's on a contractor project (F17).
+    owed_by: other_side
   - clause_ref: "20.2.4"
     title: Fully detailed Claim
     kind: claim

@@ -9,8 +9,11 @@ as "unverified — skipped" and never scored (nor is a letter case against it). 
 letters are read through the product's own request builders and record mapping
 (``app.notices.register`` and ``app.notices.letters``: ``build_request``, ``map_result``,
 with the same model timeout); letters are read against the contract case's expected duties as
-if a person had confirmed them. Exit 1 when duty recall is below ``--min-recall``; 2 on a case
-or configuration error, or when no duty was scored (unless ``--allow-empty``).
+if a person had confirmed them. A contract case may say which side we are (``contract_role``,
+default ``contractor``); its expected duties say whose they are (``owed_by``: ``us`` by default,
+or ``other_side``) and its letters are read from the same side. Exit 1 when duty recall is
+below ``--min-recall``; 2 on a case or configuration error, or when no duty was scored
+(unless ``--allow-empty``).
 """
 
 import argparse
@@ -34,6 +37,8 @@ from app.notices import letters, register
 from app.notices.calendar import Period
 from app.notices.checklists import FORM_FAMILY, DutyKind
 from app.notices.models import NoticeDuty
+from app.notices.sides import OwedBy, PartyLabel
+from app.projects.models import ContractRole
 from evals.notices.build_pdfs import ArabicUnavailableError, render_pdf, resolve_font
 from evals.notices.scoring import (
     Duty,
@@ -51,14 +56,23 @@ UNVERIFIED = "unverified — skipped"
 
 ROLES = register.ROLE_ORDER
 FORMS = (*FORM_FAMILY, "other")
+ROLE_VALUES: tuple[str, ...] = get_args(ContractRole)
+OWED_BY_VALUES: tuple[str, ...] = get_args(OwedBy)
 _CONTRACT_FIELDS = {"verified_by", "id", "documents", "form", "governing_language"}
-_CONTRACT_FIELDS_ALL = _CONTRACT_FIELDS | {"expected_duties"}
+_CONTRACT_FIELDS_ALL = _CONTRACT_FIELDS | {"expected_duties", "contract_role"}
 _DOC_FIELDS = {"path", "build", "role", "title", "language"}
 _DUTY_FIELDS = {"clause_ref", "kind", "period_value", "period_unit"}
-_DUTY_FIELDS_ALL = _DUTY_FIELDS | {"month_calendar", "title", "trigger", "cited", "due_checks"}
+_DUTY_FIELDS_ALL = _DUTY_FIELDS | {
+    "month_calendar",
+    "title",
+    "trigger",
+    "cited",
+    "due_checks",
+    "owed_by",
+}
 _LETTER_FIELDS = {"id", "contract_case", "letter", "expected_events"}
 _EVENT_FIELDS = {"duty_clause_ref", "kind", "event_date"}
-_EVENT_FIELDS_ALL = _EVENT_FIELDS | {"event_date_text", "due"}
+_EVENT_FIELDS_ALL = _EVENT_FIELDS | {"event_date_text", "due", "owed_by"}
 
 
 class CaseError(Exception):
@@ -93,6 +107,7 @@ class ContractCase:
     form: str
     governing_language: str
     duties: list[ExpectedDuty]
+    contract_role: ContractRole = "contractor"
 
 
 @dataclass
@@ -170,12 +185,19 @@ def _doc(where: str, item: object, base: Path, default_title: str, *, role: bool
     return DocSpec(title, doc_role, language, pages=pages)
 
 
+def _owed_by(where: str, value: object) -> str:
+    if value not in OWED_BY_VALUES:
+        raise CaseError(f"{where}: field 'owed_by' must be one of {', '.join(OWED_BY_VALUES)}")
+    return str(value)
+
+
 def _expected_duty(where: str, item: object) -> ExpectedDuty:
     raw = _fields(where, item, _DUTY_FIELDS, _DUTY_FIELDS_ALL)
     clause_ref = _text(where, str(raw["clause_ref"]), "clause_ref")
     kind = raw["kind"]
     if kind not in get_args(DutyKind):
         raise CaseError(f"{where}: field 'kind' must be one of {', '.join(get_args(DutyKind))}")
+    owed_by = _owed_by(where, raw.get("owed_by", "us"))
     value, unit, calendar = raw["period_value"], raw["period_unit"], raw.get("month_calendar")
     if value is None and unit is None and calendar is None:
         pass  # a duty with no fixed period ("as soon as practicable")
@@ -195,7 +217,7 @@ def _expected_duty(where: str, item: object) -> ExpectedDuty:
         raise CaseError(f"{where}: due_checks need a period")
     trigger = raw.get("trigger")
     return ExpectedDuty(
-        duty=Duty(clause_ref, kind, value, unit, calendar if unit == "months" else None),
+        duty=Duty(clause_ref, kind, value, unit, calendar if unit == "months" else None, owed_by),
         title=str(raw.get("title") or ""),
         trigger=str(trigger) if trigger else None,
         due_checks=due_checks,
@@ -204,7 +226,9 @@ def _expected_duty(where: str, item: object) -> ExpectedDuty:
 
 def _contract_case(path: Path, raw: dict[str, Any]) -> ContractCase:
     where = str(path)
-    raw = _fields(where, raw, _CONTRACT_FIELDS_ALL - {"verified_by"}, _CONTRACT_FIELDS_ALL)
+    raw = _fields(
+        where, raw, _CONTRACT_FIELDS_ALL - {"verified_by", "contract_role"}, _CONTRACT_FIELDS_ALL
+    )
     cid = _text(where, raw["id"], "id")
     where = f"{path.name} case {cid}"
     if raw["form"] not in FORMS:
@@ -218,6 +242,9 @@ def _contract_case(path: Path, raw: dict[str, Any]) -> ContractCase:
         _doc(f"{where} document #{n}", d, path.parent, f"{cid} document {n}", role=True)
         for n, d in enumerate(docs, 1)
     ]
+    contract_role = raw.get("contract_role", "contractor")
+    if contract_role not in ROLE_VALUES:
+        raise CaseError(f"{where}: field 'contract_role' must be one of {', '.join(ROLE_VALUES)}")
     duties = raw["expected_duties"]
     if not isinstance(duties, list):
         raise CaseError(f"{where}: field 'expected_duties' must be a list")
@@ -228,6 +255,7 @@ def _contract_case(path: Path, raw: dict[str, Any]) -> ContractCase:
         form=raw["form"],
         governing_language=raw["governing_language"],
         duties=[_expected_duty(f"{where} duty #{n}", d) for n, d in enumerate(duties, 1)],
+        contract_role=contract_role,
     )
 
 
@@ -252,6 +280,7 @@ def _letter_case(path: Path, item: object, n: int) -> LetterCase:
                     _text(ew, str(e["duty_clause_ref"]), "duty_clause_ref"),
                     e["kind"],
                     _date(ew, e["event_date"], "event_date"),
+                    _owed_by(ew, e.get("owed_by", "us")),
                 ),
                 event_date_text=_text(ew, text, "event_date_text") if text else None,
                 due=_date(ew, e["due"], "due") if e.get("due") is not None else None,
@@ -346,7 +375,7 @@ class RegisterRead:
 
 
 def register_input(
-    documents: list[tuple[SourceDocument, str]], form: str
+    documents: list[tuple[SourceDocument, str]], form: str, role: ContractRole = "contractor"
 ) -> tuple[register.RegisterInput, list[SourceDocument]]:
     """The register's input for (document, role) pairs, and the documents in reading order."""
     by_id = {doc.document_id: doc for doc, _ in documents}
@@ -354,14 +383,17 @@ def register_input(
         register.RegisterSource(doc.document_id, doc.title, role) for doc, role in documents
     )
     gc_missing = not any(s.role == "general_conditions" for s in sources)
-    loaded = register.RegisterInput(uuid.uuid4(), form, "", sources, gc_missing)
+    loaded = register.RegisterInput(uuid.uuid4(), form, "", sources, gc_missing, role)
     return loaded, [by_id[s.document_id] for s in sources]
 
 
 async def read_register(
-    backend: ModelBackend, documents: list[tuple[SourceDocument, str]], form: str
+    backend: ModelBackend,
+    documents: list[tuple[SourceDocument, str]],
+    form: str,
+    role: ContractRole = "contractor",
 ) -> RegisterRead:
-    loaded, ordered = register_input(documents, form)
+    loaded, ordered = register_input(documents, form, role)
     result = await asyncio.wait_for(
         backend.extract(register.build_request(loaded, ordered)),
         timeout=register.MODEL_TIMEOUT_SECONDS,
@@ -373,7 +405,9 @@ async def read_register(
 
 
 def as_duty(d: NoticeDuty) -> Duty:
-    return Duty(d.clause_ref, d.kind, d.period_value, d.period_unit, d.month_calendar)
+    # A mapped duty always has its side; a row not yet flushed reads None, which is ours.
+    owed_by = "other_side" if d.owed_by == "other_side" else "us"
+    return Duty(d.clause_ref, d.kind, d.period_value, d.period_unit, d.month_calendar, owed_by)
 
 
 def _confirmed(case: ContractCase) -> list[tuple[letters.LetterDuty, Duty]]:
@@ -390,6 +424,7 @@ def _confirmed(case: ContractCase) -> list[tuple[letters.LetterDuty, Duty]]:
             period_value=d.period_value,
             period_unit=d.period_unit,
             month_calendar=d.month_calendar,
+            owed_by=d.owed_by,
         )
         out.append((letters.letter_duty(stand_in), d))
     return out
@@ -399,10 +434,11 @@ async def read_letter(
     backend: ModelBackend,
     document: SourceDocument,
     confirmed: list[tuple[letters.LetterDuty, Duty]],
+    role: ContractRole = "contractor",
 ) -> list[tuple[Event, Duty | None]]:
     """Each event the letter reading proposes, with the confirmed duty it links to."""
     loaded = letters.LetterInput(
-        uuid.uuid4(), document.document_id, document.title, "", [c for c, _ in confirmed]
+        uuid.uuid4(), document.document_id, document.title, "", [c for c, _ in confirmed], role
     )
     result = await asyncio.wait_for(
         backend.extract(letters.build_request(loaded, document.pdf_bytes)),
@@ -416,11 +452,22 @@ async def read_letter(
     for event in mapped.events:
         linked = by_id.get(event.duty_id) if event.duty_id else None
         ref = linked[0].clause_ref if linked else None
-        found.append((Event(ref, event.kind, event.event_date), linked[1] if linked else None))
+        side = linked[0].owed_by if linked else "us"
+        found.append(
+            (Event(ref, event.kind, event.event_date, side), linked[1] if linked else None)
+        )
     return found
 
 
 # --- The oracle (fake backend scripted from the cases) -------------------------------
+
+
+# The party label the oracle writes for a duty of each side, by the project's role.
+_OWING_PARTY: dict[str, dict[str, PartyLabel]] = {
+    "contractor": {"us": "contractor", "other_side": "employer"},
+    "employer": {"us": "employer", "other_side": "contractor"},
+    "employer_agent": {"us": "employer", "other_side": "contractor"},
+}
 
 
 def _citation(doc: SourceDocument) -> Citation:
@@ -431,11 +478,40 @@ def _done(records: list[ExtractedRecord]) -> ExtractResult:
     return ExtractResult("done", records, 0, "fake-oracle", 0, 0)
 
 
+def _same_duty_other_side(d: Duty, other: Duty) -> bool:
+    return (
+        d.key()[:2] == other.key()[:2]
+        and d.period() == other.period()
+        and d.owed_by != other.owed_by
+    )
+
+
 def oracle_register(case: ContractCase, documents: list[SourceDocument]) -> FakeBackend:
-    """A fake backend that writes exactly the case's expected duties, citing page 1."""
+    """A fake backend that writes exactly the case's expected duties, citing page 1.
+
+    A notice or claim expected for both sides on an employer project is one record owed by
+    "either party", which the register splits into the two duties (ruling F2).
+    """
     records = []
+    splits = case.contract_role in register.SPLIT_EITHER_ROLES
+    skip: set[int] = set()
     for expected in case.duties:
+        if id(expected) in skip:
+            continue
         d = expected.duty
+        party: PartyLabel = _OWING_PARTY[case.contract_role][d.owed_by]
+        if splits and d.kind in register.SPLIT_EITHER_KINDS:
+            partner = next(
+                (
+                    e
+                    for e in case.duties
+                    if id(e) not in skip and e is not expected and _same_duty_other_side(d, e.duty)
+                ),
+                None,
+            )
+            if partner is not None:
+                skip.add(id(partner))
+                party = "either"
         fields = {
             "clause_ref": d.clause_ref,
             "title": expected.title,
@@ -443,6 +519,7 @@ def oracle_register(case: ContractCase, documents: list[SourceDocument]) -> Fake
             "period_value": "" if d.period_value is None else str(d.period_value),
             "period_unit": d.period_unit or "",
             "month_calendar": d.month_calendar or "",
+            "owing_party": party,
             "standard_only": "no",
         }
         records.append(ExtractedRecord(fields=fields, citations=[_citation(documents[0])]))
@@ -458,6 +535,7 @@ def oracle_letter(case: LetterCase, document: SourceDocument) -> FakeBackend:
         fields = {
             "kind": e.kind,
             "duty_clause_ref": e.duty_clause_ref or "",
+            "side": "theirs" if e.owed_by == "other_side" else "ours",
             "what": "oracle",
             "event_date": "" if hijri or e.event_date is None else e.event_date.isoformat(),
             "event_date_text": hijri or "",
@@ -521,11 +599,11 @@ def _contract_details(score: DutyScore) -> list[str]:
     lines = []
     for want, got in score.wrong_period:
         lines.append(
-            f"    wrong period {want.clause_ref} {want.kind}: expected {want.period_text()}, "
+            f"    wrong period {want.label()}: expected {want.period_text()}, "
             f"found {got.period_text()}"
         )
-    lines += [f"    missed {d.clause_ref} {d.kind} ({d.period_text()})" for d in score.missed]
-    lines += [f"    extra  {d.clause_ref} {d.kind} ({d.period_text()})" for d in score.extra]
+    lines += [f"    missed {d.label()} ({d.period_text()})" for d in score.missed]
+    lines += [f"    extra  {d.label()} ({d.period_text()})" for d in score.extra]
     return lines
 
 
@@ -541,10 +619,10 @@ async def _run_contract(
     sources = [(SourceDocument(uuid.uuid4(), doc.title, data), doc.role) for doc, data in pdfs]
     expected = [e.duty for e in case.duties]
     if backend is None:
-        ordered = register_input(sources, case.form)[1]
+        ordered = register_input(sources, case.form, case.contract_role)[1]
         backend = oracle_register(case, ordered)
     try:
-        read = await read_register(backend, sources, case.form)
+        read = await read_register(backend, sources, case.form, case.contract_role)
         found = [as_duty(d) for d in read.duties]
         note = f"  ({read.uncited} uncited, {read.invalid} invalid dropped)"
     except Exception as exc:  # a backend failure fails the case; the run continues
@@ -560,7 +638,7 @@ async def _run_contract(
     paired = {id(w): f for w, f in score.pairs + score.wrong_period}
     for e in case.duties:
         for start, due in e.due_checks:
-            label = f"{case.id} {e.duty.clause_ref} {e.duty.kind} from {start}"
+            label = f"{case.id} {e.duty.label()} from {start}"
             totals.check_due(label, start, paired.get(id(e.duty)), due)
     return True
 
@@ -580,7 +658,10 @@ async def _run_letter(
     document = SourceDocument(uuid.uuid4(), case.letter.title, data)
     try:
         found = await read_letter(
-            backend or oracle_letter(case, document), document, _confirmed(contract)
+            backend or oracle_letter(case, document),
+            document,
+            _confirmed(contract),
+            contract.contract_role,
         )
         note = ""
     except Exception as exc:  # a backend failure fails the case; the run continues
@@ -603,7 +684,7 @@ async def _run_letter(
     for want in case.events:
         if id(want.event) not in hit:
             w = want.event
-            print(f"    missed {w.duty_clause_ref} {w.kind} on {w.event_date}")
+            print(f"    missed {w.duty_clause_ref} {w.kind} [{w.owed_by}] on {w.event_date}")
 
 
 async def main(argv: list[str] | None = None, backend: ModelBackend | None = None) -> int:
