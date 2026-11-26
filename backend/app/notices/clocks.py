@@ -351,9 +351,11 @@ async def confirm_event(
     side owes, the clock is a watching one (no reminder steps).
 
     The other side's own notice (``other_side_notice``) starts nothing: it is recorded as
-    received, on ``received_on`` or else the event's date, by the running watching clock of its
-    duty (``clock_id`` picks one when several run; ruling F10). With none running, a new
-    ``received`` clock is made from ``start_date`` when given, else with no start (ruling F11).
+    received, on ``received_on`` or else the event's date, by the running or proposed watching
+    clock of its duty (``clock_id`` picks one when there are several; rulings F10, FW-R2). A
+    ``start_date`` entered wins over that clock's start: its due date and lateness follow, and
+    the change is audited. With no such clock, a new ``received`` clock is made from
+    ``start_date`` when given, else with no start (ruling F11).
     """
     owner = await _known_owner(directory, user, owner_user_id)
     event = (
@@ -458,9 +460,10 @@ def _check_received_on(received_on: date | None, tz: ZoneInfo) -> date:
 async def _receiving_clock(
     session: AsyncSession, duty: NoticeDuty, clock_id: uuid.UUID | None
 ) -> Clock | None:
-    """The running watching clock of ``duty`` that receives their notice (locked): the one
-    ``clock_id`` names, else the only one; None when none runs."""
-    query = select(Clock).where(Clock.duty_id == duty.id, Clock.status == "running")
+    """The watching clock of ``duty`` that receives their notice (locked): a running or
+    proposed one (ruling FW-R2), the one ``clock_id`` names, else the only one; None when
+    there is none."""
+    query = select(Clock).where(Clock.duty_id == duty.id, Clock.status.in_(("running", "proposed")))
     if clock_id is not None:
         query = query.where(Clock.id == clock_id)
     found = list(
@@ -470,13 +473,16 @@ async def _receiving_clock(
     )
     if clock_id is not None and not found:
         raise ClockError(
-            422, "invalid_clock", "Choose a running clock of this duty to receive their notice."
+            422,
+            "invalid_clock",
+            "Choose a running or proposed clock of this duty to receive their notice.",
         )
     if len(found) > 1:
         raise ClockError(
             422,
             "clock_required",
-            "Several clocks of this duty are running. Choose the one their notice is for.",
+            "Several clocks of this duty are waiting for a notice. Choose the one their notice "
+            "is for.",
         )
     return found[0] if found else None
 
@@ -500,6 +506,8 @@ async def _confirm_their_notice(
     event.decided_by = user.user_id
     event.decided_at = func.now()
     started = clock is None
+    if clock is not None and start_date is not None and start_date != clock.start_date:
+        await _enter_start(session, user, clock, duty, start_date, work)
     if clock is None:
         due = None if start_date is None else due_for(start_date, duty, work)
         clock = Clock(
@@ -555,6 +563,38 @@ async def _confirm_their_notice(
     await _record_receipt(session, user, clock, duty, on, event.letter_id, event.id, work)
     await session.refresh(clock)
     return clock
+
+
+async def _enter_start(
+    session: AsyncSession,
+    user: CurrentUser,
+    clock: Clock,
+    duty: NoticeDuty,
+    start_date: date,
+    work: WorkCalendar,
+) -> None:
+    """Give the watching ``clock`` the start the person entered (ruling FW-R2), auditing the
+    old and new start and due date. A watching clock has no reminder steps to replan."""
+    due = due_for(start_date, duty, work)
+    old_start, old_due = clock.start_date, clock.due_date
+    clock.start_date, clock.start_reason = start_date, ENTERED_REASON
+    for column, value in _stored_due(due).items():
+        setattr(clock, column, value)
+    await session.flush()
+    await record_event(
+        session,
+        user,
+        "clock.start_edited",
+        "clock",
+        str(clock.id),
+        data={
+            "old_start_date": None if old_start is None else old_start.isoformat(),
+            "start_date": start_date.isoformat(),
+            "old_due_date": None if old_due is None else old_due.isoformat(),
+            "due_date": due.due.isoformat(),
+            "reason": ENTERED_REASON,
+        },
+    )
 
 
 def late_by_days(clock: Clock) -> int | None:

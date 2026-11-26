@@ -34,6 +34,7 @@ pytestmark = pytest.mark.usefixtures("register_tenants")
 RIYADH = ZoneInfo("Asia/Riyadh")
 NOW = datetime(2027, 4, 10, 9, tzinfo=RIYADH)
 START = date(2027, 3, 1)  # + 28 calendar days = 29 Mar 2027
+RECEIVED = "notice.clock.received"
 
 
 @pytest.fixture(autouse=True)
@@ -584,6 +585,72 @@ async def test_several_watching_clocks_need_clock_id(
             await conn.execute(text("select status from clocks where id = :c"), {"c": first.id})
         ).scalar_one()
     assert status == "running"
+
+
+async def test_their_claim_arrives_onto_the_proposed_follow_on(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    """Ruling FW-R2: their 20.2.1 received proposes their 20.2.4 watching clock; their detailed
+    claim then arrives onto that proposed clock, which becomes received. No second clock."""
+    tenant = register_tenants[0]
+    project = await employer(owner_engine, store, tenant)
+    clock = await watching(owner_engine, project)
+    _, [proposed] = await received(tenant, clock.id, date(2027, 3, 20))
+    assert proposed.status == "proposed"
+    event_id = await their_notice(
+        owner_engine, project.seeded, project.their_claim, date(2027, 4, 5)
+    )
+
+    got = await confirm(tenant, event_id)
+
+    assert (got.id, got.status) == (proposed.id, "received")
+    assert (got.received_on, got.received_event_id) == (date(2027, 4, 5), event_id)
+    async with owner_engine.connect() as conn:
+        rows = list(
+            await conn.execute(
+                text("select id, status from clocks where duty_id = :d"),
+                {"d": project.their_claim},
+            )
+        )
+    assert [(r.id, r.status) for r in rows] == [(proposed.id, "received")]
+    [receipt] = [a for a in await audit_of(owner_engine, got.id) if a.action == RECEIVED]
+    assert receipt.data["previous_status"] == "proposed"
+
+
+async def test_entered_start_wins_over_the_running_clocks_start(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    """Ruling FW-R2: a start the person enters on confirm replaces the receiving clock's start;
+    the due date and lateness follow, and the audit keeps the old and new start."""
+    tenant = register_tenants[0]
+    project = await employer(owner_engine, store, tenant)
+    clock = await watching(owner_engine, project)  # from 1 Mar, due 29 Mar
+    event_id = await their_notice(owner_engine, project.seeded, project.theirs, date(2027, 4, 5))
+
+    got = await confirm(tenant, event_id, date(2027, 3, 5))
+
+    assert (got.id, got.status) == (clock.id, "received")
+    assert (got.start_date, got.due_date) == (date(2027, 3, 5), date(2027, 4, 2))
+    assert clocks.late_by_days(got) == 3  # was 7 from the old start
+    audit = await audit_of(owner_engine, clock.id)
+    [edited] = [a for a in audit if a.action == "clock.start_edited"]
+    assert (edited.data["old_start_date"], edited.data["start_date"]) == (
+        "2027-03-01",
+        "2027-03-05",
+    )
+    assert (edited.data["old_due_date"], edited.data["due_date"]) == ("2027-03-29", "2027-04-02")
+    [receipt] = [a for a in audit if a.action == RECEIVED]
+    assert receipt.data["late_by_days"] == 3
+    assert await step_count(owner_engine, clock.id) == 0
+
+    # The same start as the clock's changes nothing and adds no edit.
+    again = await watching(owner_engine, project, date(2027, 3, 2))
+    other = await their_notice(owner_engine, project.seeded, project.theirs, date(2027, 4, 5))
+    got = await confirm(tenant, other, date(2027, 3, 2), clock_id=again.id)
+    assert got.start_date == date(2027, 3, 2)
+    assert not [
+        a for a in await audit_of(owner_engine, again.id) if a.action == "clock.start_edited"
+    ]
 
 
 async def test_their_notice_in_future_is_refused(
