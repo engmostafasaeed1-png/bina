@@ -52,7 +52,7 @@ items:
     clause_ref: "Suspension of work"
     title: Suspension of the work by the agency
     kind: notice_to_send
-    owed_by_party: employer
+    owed_by_party: contractor
     typical_period: null
     follow_on: [sp_extension_request, sp_additional_cost_claim]
     note: >-

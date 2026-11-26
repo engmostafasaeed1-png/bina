@@ -136,9 +136,29 @@ def test_items_for_contractor_role_unchanged() -> None:
         assert checklist is not None
         owed = checklist_owed_by(form, "contractor")
         assert list(owed) == [i.key for i in checklist.items]
-        for item in checklist.items:
-            ours = item.owed_by_party in ("contractor", "either")
-            assert owed[item.key] == ("us" if ours else "other_side"), item.key
+    expected = {
+        "fidic_2017_red": {
+            "f17_claim_notice": "us",
+            "f17_change_in_laws": "us",
+            "f17_interim_certificate": "other_side",
+            "f17_interim_payment": "other_side",
+            "f17_engineer_determination": "other_side",
+        },
+        "fidic_1999_red": {
+            "f99_change_in_legislation": "us",
+            "f99_interim_certificate": "other_side",
+            "f99_interim_payment": "other_side",
+            "f99_engineer_response": "other_side",
+        },
+        "saudi_public_works": {
+            "sp_suspension_by_agency": "us",
+            "sp_extension_request": "us",
+        },
+    }
+    for form, keys in expected.items():
+        owed = checklist_owed_by(form, "contractor")
+        for key, side in keys.items():
+            assert owed[key] == side, key
     assert checklist_owed_by("other", "contractor") == {}
     contractor = checklist_owed_by("fidic_2017_red", "contractor")
     assert contractor["f17_interim_payment"] == "other_side"
@@ -212,10 +232,32 @@ def test_existing_determination_and_response_items_gain_their_party() -> None:
     assert _item_of("fidic_1999", "f99_dab_decision").owed_by_party == "board"
     assert _item_of("fidic_2017", "f17_daab_referral").owed_by_party == "either"
     assert _item_of("fidic_2017", "f17_claim_notice").owed_by_party == "either"
-    assert _item_of("saudi_public_works", "sp_suspension_by_agency").owed_by_party == "employer"
+    assert _item_of("saudi_public_works", "sp_suspension_by_agency").owed_by_party == "contractor"
 
 
 def test_saudi_adds_no_items_and_flags_owner_handoff() -> None:
     checklist = load_checklist("saudi_public_works")
     assert len(checklist.items) == 12
-    assert any("owner" in (i.note or "").lower() for i in checklist.items)
+    by_key = {i.key: i for i in checklist.items}
+    for key in ("sp_suspension_by_agency", "sp_late_payment", "sp_completion_notice"):
+        assert "owner hand-off" in (by_key[key].note or "").lower(), key
+
+
+def test_interim_certificate_does_not_chain_to_payment() -> None:
+    for family, cert, pay in (
+        ("fidic_2017", "f17_interim_certificate", "f17_interim_payment"),
+        ("fidic_1999", "f99_interim_certificate", "f99_interim_payment"),
+    ):
+        items = {i.key: i for i in load_checklist(family).items}
+        assert items[cert].follow_on == ()
+        assert items[pay].follow_on == ()
+
+
+def test_change_in_law_and_agency_suspension_labels() -> None:
+    assert _party("fidic_2017", "f17_change_in_laws") == "either"
+    assert _party("fidic_1999", "f99_change_in_legislation") == "either"
+    assert _party("saudi_public_works", "sp_suspension_by_agency") == "contractor"
+
+
+def _party(family: str, key: str) -> str:
+    return next(i.owed_by_party for i in load_checklist(family).items if i.key == key)

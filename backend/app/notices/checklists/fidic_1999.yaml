@@ -107,17 +107,19 @@ items:
     clause_ref: "13.7"
     title: Adjustments for changes in legislation
     kind: notice_to_send
-    owed_by_party: contractor
+    owed_by_party: either
     typical_period: null
     follow_on: [f99_claim_notice]
-    note: Delay or cost from a change in the laws of the country is claimed through 20.1.
+    note: >-
+      Delay or cost from a change in the laws of the country is claimed through 20.1. Labelled
+      either because the adjustment can lower the price. Label needs QS confirmation.
   - key: f99_interim_certificate
     clause_ref: "14.6"
     title: Engineer issues the Interim Payment Certificate
     kind: reply_to_received
     owed_by_party: engineer
     typical_period: "28 calendar_days"
-    follow_on: [f99_interim_payment]
+    follow_on: []
     note: >-
       Employer-side duty. The Engineer's period to certify the amount due after receiving the
       Contractor's Statement. Modelled as a reply to the Statement.
