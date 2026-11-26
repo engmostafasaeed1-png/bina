@@ -293,6 +293,30 @@ def test_board_duty_is_always_the_other_side() -> None:
         assert (duty.owed_by, duty.owing_party) == ("other_side", "board")
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "DAAB",
+        "DAB",
+        "daab",
+        "Dispute Board",
+        "dispute board",
+        "Dispute Adjudication Board",
+        "Dispute Avoidance/Adjudication Board",
+        "the DAAB",
+    ],
+)
+def test_dispute_board_names_map_to_board(answer: str) -> None:
+    """Final review FW-7: a dispute board named as the model reads it is the board, never us."""
+    seeded = _seeded()
+    for role in ROLES:
+        rec = record(seeded, clause_ref="21.4.3", kind="reply_to_received", owing_party=answer)
+        mapped = map_result(seeded.tenant_id, uuid.uuid4(), _loaded(seeded, role), _result(rec))
+        [duty] = mapped.duties
+        assert (duty.owed_by, duty.owing_party) == ("other_side", "board"), (answer, role)
+        assert mapped.unstated_party == 0
+
+
 @pytest.mark.parametrize("role", ["employer", "employer_agent"])
 def test_either_notice_and_claim_are_two_duties_on_the_employer_side(
     role: ContractRole,

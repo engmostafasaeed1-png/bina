@@ -249,12 +249,25 @@ def _choice(value: str | None, allowed: tuple[str, ...]) -> str | None:
     return cleaned
 
 
+# Names a model may give a dispute board instead of the label "board" (final review FW-7).
+_BOARD_NAMES = re.compile(
+    r"^(the\s+)?(daab|dab|dispute\s+(avoidance\s*/\s*|avoidance\s+and\s+)?"
+    r"(adjudication\s+)?board)$"
+)
+
+
 def _party(value: str | None) -> PartyLabel | None:
-    """The owing party; a missing or unknown one is None (the duty is then ours, not invalid)."""
+    """The owing party; a missing or unknown one is None (the duty is then ours, not invalid).
+    A dispute board named as such (DAAB, DAB, "dispute board") is the board, never ours."""
     cleaned = _blank(value)
-    if cleaned is None or cleaned.lower() not in get_args(PartyLabel):
+    if cleaned is None:
         return None
-    return cast(PartyLabel, cleaned.lower())
+    lowered = " ".join(cleaned.lower().split())
+    if _BOARD_NAMES.match(lowered):
+        return "board"
+    if lowered not in get_args(PartyLabel):
+        return None
+    return cast(PartyLabel, lowered)
 
 
 def _refs(value: str | None) -> list[str]:
