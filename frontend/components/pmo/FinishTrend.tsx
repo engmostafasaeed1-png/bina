@@ -31,8 +31,15 @@ function twoLines(value: string, locale: "en" | "ar"): [string, string] {
  * The finish date of each update as a line, oldest update first, with the baseline's finish
  * as a dashed line. Every point carries its date in both calendars, and a table below gives
  * the same values to screen readers. In Arabic the updates run from right to left.
+ * `hideTitle` keeps the caption for screen readers only (a dashboard tile carries its own).
  */
-export function FinishTrend({ points }: { points: readonly TrendPoint[] }) {
+export function FinishTrend({
+  points,
+  hideTitle = false,
+}: {
+  points: readonly TrendPoint[];
+  hideTitle?: boolean;
+}) {
   const t = useTranslations("pmo.schedule.trend");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const titleId = useId();
@@ -69,7 +76,9 @@ export function FinishTrend({ points }: { points: readonly TrendPoint[] }) {
 
   return (
     <figure className="space-y-2" dir={rtl ? "rtl" : "ltr"} data-testid="finish-trend">
-      <figcaption className="font-display text-lg font-medium">{t("title")}</figcaption>
+      <figcaption className={hideTitle ? "sr-only" : "font-display text-lg font-medium"}>
+        {t("title")}
+      </figcaption>
       {baseline ? (
         // The legend sits outside the chart, so it never runs under a point's label.
         <p data-testid="baseline-legend" className="flex items-center gap-2 text-sm text-muted">

@@ -29,6 +29,87 @@
     "title": "Coming soon",
     "body": "This area is not available yet. Contracts is the first module."
   },
+  "overview": {
+    "title": "Overview",
+    "intro": "Every project at a glance. Manara counts each figure from the same data as the screen behind it: open a tile for the detail.",
+    "asOf": "As of {date}",
+    "loading": "Loading the overview…",
+    "empty": "No projects yet.",
+    "notLicensed": "Not in your licence",
+    "noValue": "None yet",
+    "view": "View {screen}",
+    "portfolio": {
+      "title": "Projects",
+      "forecastFinish": "Forecast finish",
+      "noFinish": "No schedule update yet",
+      "spi": "SPI",
+      "cpi": "CPI",
+      "due14": "Our notices due within 14 days",
+      "theirsLate": "Their notices received after the period ended",
+      "linksToReview": "Links waiting for review"
+    },
+    "dashboard": "Dashboard of {name}",
+    "tiles": {
+      "finish": {
+        "title": "Finish date trend",
+        "screen": "Schedule",
+        "empty": "No schedule updates yet."
+      },
+      "earnedValue": {
+        "title": "Earned value",
+        "screen": "Cost"
+      },
+      "cost": {
+        "title": "Cost against budget",
+        "screen": "Cost"
+      },
+      "deadlines": {
+        "title": "Our deadlines",
+        "screen": "Deadlines",
+        "overdue": "Overdue",
+        "d7": "Due within 7 days",
+        "d14": "Due within 14 days",
+        "d30": "Due within 30 days",
+        "cumulative": "Our running deadlines. Each window includes the shorter ones."
+      },
+      "watching": {
+        "title": "Watching the other side",
+        "screen": "Deadlines",
+        "running": "Their periods running",
+        "received": "Their notices received",
+        "late": "Received after the period ended",
+        "allReceived": "Counts every notice of theirs received, however long ago."
+      },
+      "correspondence": {
+        "title": "Correspondence",
+        "screen": "Correspondence",
+        "awaiting": "Awaiting our reply",
+        "overdue": "Past the reply-by date"
+      },
+      "changeRecords": {
+        "title": "Change records",
+        "screen": "Change records",
+        "byStatus": "Records by status, as exported",
+        "approved": "Approved",
+        "approvedValue": "Approved value",
+        "noApprovedValue": "No approved amount in the records.",
+        "noStatus": "No status",
+        "empty": "No change records yet."
+      },
+      "dataHealth": {
+        "title": "Data health",
+        "screen": "Imports",
+        "source": "Source",
+        "lastImport": "Last import",
+        "skipped": "Rows skipped",
+        "empty": "No import has finished yet.",
+        "links": "Links",
+        "proposed": "Proposed",
+        "confirmed": "Confirmed",
+        "viewLinks": "View links"
+      }
+    }
+  },
   "documents": {
     "title": "Contracts",
     "upload": "Upload document",

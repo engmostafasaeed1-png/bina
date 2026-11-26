@@ -13,13 +13,14 @@ export type NavItem = {
 const ITEMS: readonly {
   key: string;
   href: string;
-  enabled: boolean;
+  /** "admin": open for admins, "Soon" for everyone else (the page shows them the placeholder). */
+  enabled: boolean | "admin";
   also?: readonly string[];
   /** The licence module that owns the item; no module means Core (always shown). */
   module?: ModuleKey;
   adminOnly?: boolean;
 }[] = [
-  { key: "overview", href: "/overview", enabled: false },
+  { key: "overview", href: "/overview", enabled: "admin" },
   { key: "tenders", href: "/tenders", enabled: false, module: "tender_analysis" },
   {
     key: "contracts",
@@ -33,14 +34,18 @@ const ITEMS: readonly {
   { key: "admin", href: "/admin/licence", enabled: true, adminOnly: true },
 ];
 
-/** Slugs (under /[locale]/) that render the "Coming soon" empty state. */
-export const COMING_SOON_SLUGS: string[] = ITEMS.filter((i) => !i.enabled && i.href !== "/").map(
-  (i) => i.href.slice(1),
-);
+/**
+ * Slugs (under /[locale]/) that `[section]` renders as the "Coming soon" empty state. An item
+ * open for admins only has its own page, which shows everyone else the same placeholder.
+ */
+export const COMING_SOON_SLUGS: string[] = ITEMS.filter(
+  (i) => i.enabled === false && i.href !== "/",
+).map((i) => i.href.slice(1));
 
 /**
  * The items this user may see: a module item only while the module is readable, the admin item
- * only for admins. Until the entitlements load, only Core items show.
+ * only for admins. An admin-open item is enabled for admins and "Soon" for everyone else. Until
+ * the entitlements load, only Core items show.
  */
 export function buildNavItems(
   t: (key: string) => string,
@@ -53,7 +58,7 @@ export function buildNavItems(
   }).map(({ key, href, enabled }) => ({
     key,
     href,
-    enabled,
+    enabled: enabled === "admin" ? ent?.is_admin === true : enabled,
     label: t(key),
     active: key === activeKey,
   }));

@@ -981,14 +981,14 @@ describe("strings and navigation", () => {
     );
     expect(notices).toMatchObject({ enabled: true, href: "/notices" });
     expect(COMING_SOON_SLUGS).not.toContain("notices");
-    // The disabled Overview item no longer points at the home screen.
+    // The Overview item (Soon for non-admins) no longer points at the home screen.
     expect(
       buildNavItems((k) => k, undefined, FULL_LICENCE).find((i) => i.key === "overview"),
     ).toMatchObject({
       enabled: false,
       href: "/overview",
     });
-    expect(COMING_SOON_SLUGS).toContain("overview");
+    expect(COMING_SOON_SLUGS).not.toContain("overview"); // its own page (admins only)
     expect(activeKeyForPath("/")).toBe("notices");
     expect(activeKeyForPath("/notices")).toBe("notices");
     expect(activeKeyForPath("/notices/k1")).toBe("notices");
