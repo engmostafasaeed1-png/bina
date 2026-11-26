@@ -38,6 +38,7 @@ from app.demo.wipe import WipeRefused, wipe_tenant
 from app.directory import FakeDirectory
 from app.documents.models import Document
 from app.documents.storage import ObjectStore
+from app.licensing import keys
 from app.mail import MemoryMailer
 from app.notices.clocks import late_by_days
 from app.notices.models import Clock
@@ -50,7 +51,13 @@ pytestmark = pytest.mark.usefixtures("app_engine_reset")
 KEY_FILE = Path(__file__).resolve().parents[1] / "fixtures" / "licence-dev-keys" / "dev-private.pem"
 USERS = DemoUsers(admin="demo-admin-sub", planner="demo-planner-sub", viewer="demo-viewer-sub")
 TODAY = date.today()
-_DEMO_COLUMNS = ("demo_tenant_id", "demo_seed_day", "demo_seed", "updated_by")
+_DEMO_COLUMNS = (
+    "demo_tenant_id",
+    "demo_seed_day",
+    "demo_seed",
+    "platform_tenant_id",
+    "updated_by",
+)
 
 
 def _settings() -> Settings:
@@ -365,3 +372,118 @@ def test_cli_reports_refusals_without_a_traceback(
     monkeypatch.setattr(cli, "run", seeded)
     assert cli.main(["seed", "--users-json", str(users)]) == 1
     assert "already seeded, use reset" in capsys.readouterr().err
+
+
+# --- the users file's tenant (fix round 1): only a new id or an empty demo tenant is adopted ---
+
+
+async def _tenant(owner: AsyncEngine, name: str, *, project: bool = False) -> uuid.UUID:
+    tenant_id = uuid.uuid4()
+    async with owner.begin() as conn:
+        await conn.execute(
+            text("insert into tenants (id, name, country) values (:t, :n, 'SA')"),
+            {"t": tenant_id, "n": name},
+        )
+        if project:
+            await conn.execute(
+                text(
+                    "insert into projects (tenant_id, name, code, created_by) "
+                    "values (:t, 'Real work', 'R-1', 'test')"
+                ),
+                {"t": tenant_id},
+            )
+    return tenant_id
+
+
+async def _drop(owner: AsyncEngine, tenant_id: uuid.UUID) -> None:
+    async with owner.begin() as conn:
+        await conn.execute(text("delete from projects where tenant_id = :t"), {"t": tenant_id})
+        await conn.execute(text("delete from tenants where id = :t"), {"t": tenant_id})
+
+
+async def _nothing_written(owner: AsyncEngine, tenant_id: uuid.UUID) -> None:
+    assert await demo_tenant_id(owner) is None
+    for table in ("licences", "licence_seats", "audit_events"):
+        assert (
+            await _scalar(owner, f"select count(*) from {table} where tenant_id = :t", t=tenant_id)
+            == 0
+        ), table
+
+
+@pytest.mark.parametrize("case", ["customer", "platform", "demo_with_projects"])
+@pytest.mark.usefixtures("demo_slot")
+async def test_seed_refuses_to_adopt_a_tenant_that_is_not_an_empty_demo_company(
+    owner_engine: AsyncEngine, store: ObjectStore, case: str
+) -> None:
+    name = "Customer Co" if case == "customer" else DEMO_COMPANY
+    tenant_id = await _tenant(owner_engine, name, project=case == "demo_with_projects")
+    if case == "platform":
+        async with owner_engine.begin() as conn:
+            await conn.execute(
+                text("update platform_settings set platform_tenant_id = :t where id = 1"),
+                {"t": tenant_id},
+            )
+    users = DemoUsers("a", "p", "v", tenant_id=tenant_id)
+    expected = {
+        "customer": "not the demo company",
+        "platform": "Platform tenant",
+        "demo_with_projects": "already has projects",
+    }[case]
+    try:
+        with pytest.raises(SeedError, match=expected):
+            await seed(owner_engine, store, _DemoDirectory(), users, settings=_settings())
+        await _nothing_written(owner_engine, tenant_id)
+        assert (
+            await _scalar(owner_engine, "select name from tenants where id = :t", t=tenant_id)
+            == name
+        )
+    finally:
+        await _drop(owner_engine, tenant_id)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.usefixtures("demo_slot")
+async def test_users_file_tenant_adopted_when_new_or_an_empty_demo_company(
+    owner_engine: AsyncEngine, existing: bool
+) -> None:
+    tenant_id = await _tenant(owner_engine, DEMO_COMPANY) if existing else uuid.uuid4()
+    users = DemoUsers("a", "p", "v", tenant_id=tenant_id)
+
+    claimed = await seed_module._claim_tenant(owner_engine, users, TODAY, 7)
+
+    assert claimed == tenant_id
+    assert await demo_tenant_id(owner_engine) == tenant_id
+    assert (
+        await _scalar(owner_engine, "select name from tenants where id = :t", t=tenant_id)
+        == DEMO_COMPANY
+    )
+
+
+@pytest.mark.usefixtures("demo_slot")
+async def test_reset_checks_the_users_file_before_wiping(
+    owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant_id = await _tenant(owner_engine, DEMO_COMPANY, project=True)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update platform_settings set demo_tenant_id = :t where id = 1"), {"t": tenant_id}
+        )
+    others = DemoUsers("a", "p", "v", tenant_id=uuid.uuid4())
+    with pytest.raises(SeedError, match="another tenant"):
+        await reset(owner_engine, store, _DemoDirectory(), others, settings=_settings())
+    assert (
+        await _scalar(
+            owner_engine, "select count(*) from projects where tenant_id = :t", t=tenant_id
+        )
+        == 1
+    )
+
+
+@pytest.mark.usefixtures("demo_slot")
+async def test_seed_refused_by_a_release_build_before_anything_is_written(
+    owner_engine: AsyncEngine, store: ObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(keys, "is_dev_build", lambda: False)
+    with pytest.raises(SeedError, match="dev build"):
+        await seed(owner_engine, store, _DemoDirectory(), USERS, settings=_settings())
+    assert await demo_tenant_id(owner_engine) is None

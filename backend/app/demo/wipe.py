@@ -13,7 +13,9 @@ in one transaction with every deferrable constraint deferred. It keeps:
 Jobs still queued or running refuse the wipe unless ``force``: a worker could otherwise write
 rows of the wiped company back. The tenant's jobs are locked for the transaction (the worker
 claims with ``skip locked``), so none starts while the wipe runs; with ``force`` they are deleted
-with the rest, and a job already running then fails on its missing rows.
+with the rest. A job already running is not stopped: its worker finishes the step it is in, and
+whatever it then writes refers to deleted rows and most likely fails; run ``reset`` again if it
+left anything.
 
 Objects go after the commit, under ``{tenant_id}/`` (documents, PMO files) and
 ``tenants/{tenant_id}/`` (the letterhead). It never touches Keycloak.
@@ -118,6 +120,11 @@ async def wipe_tenant(
     counts: dict[str, int] = {}
     async with owner_engine.begin() as conn:
         await conn.execute(text("set constraints all deferred"))
+        # Tenant tables force row-level security, which binds a non-superuser owner too: scope
+        # the transaction to the tenant, so the deletes match its rows under either kind of role.
+        await conn.execute(
+            text("select set_config('app.tenant_id', :t, true)"), {"t": str(tenant_id)}
+        )
         statuses = await conn.execute(
             text("select status from jobs where tenant_id = :t for update"), params
         )

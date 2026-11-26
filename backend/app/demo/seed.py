@@ -51,7 +51,7 @@ from typing import Any, cast
 
 from fastapi import UploadFile
 from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from starlette.datastructures import Headers
 
 from app.auth import CurrentUser
@@ -74,7 +74,7 @@ from app.demo.wipe import WipeReport, wipe_tenant
 from app.directory import Directory, DirectoryUser
 from app.documents.intake import discard_object, ingest_pdf
 from app.documents.storage import ObjectStore
-from app.licensing import seats
+from app.licensing import keys, seats
 from app.notices import clocks, letters
 from app.notices import register as notice_register
 from app.notices.models import NoticeDuty, PossibleEvent, Register
@@ -267,8 +267,11 @@ async def _claim_tenant(
             )
             if has_projects:
                 raise AlreadySeededError
+        elif users.tenant_id is not None:
+            await _check_adoptable(conn, users.tenant_id)
+            tenant_id = users.tenant_id
         else:
-            tenant_id = users.tenant_id or uuid.uuid4()
+            tenant_id = uuid.uuid4()
         await conn.execute(
             text(
                 "insert into tenants (id, name, country) values (:i, :n, :c) "
@@ -284,6 +287,48 @@ async def _claim_tenant(
             {"t": tenant_id, "d": today, "s": seed_number, "u": "demo-seed"},
         )
     return tenant_id
+
+
+async def _check_adoptable(conn: AsyncConnection, tenant_id: uuid.UUID) -> None:
+    """Refuse to make the users file's tenant the demo company unless it is a new id, or an
+    empty tenant made for the demo: a customer's company or the Platform tenant would get the
+    scripted AI and be wiped by the next reset."""
+    row = (
+        await conn.execute(
+            text(
+                "select t.name, "
+                "exists (select 1 from projects p where p.tenant_id = t.id) as has_projects, "
+                "t.id = (select platform_tenant_id from platform_settings where id = 1) "
+                "as is_platform from tenants t where t.id = :t"
+            ),
+            {"t": tenant_id},
+        )
+    ).one_or_none()
+    if row is None:
+        return
+    if row.is_platform:
+        raise SeedError("The users file names the Platform tenant; it cannot be the demo company.")
+    if row.name != DEMO_COMPANY:
+        raise SeedError(
+            "The users file names an existing company that is not the demo company; "
+            "make the demo users again."
+        )
+    if row.has_projects:
+        raise SeedError(
+            "The users file names a demo company that already has projects but is not the "
+            "stored demo company; wipe it first or make the demo users again."
+        )
+
+
+async def _check_users(owner_engine: AsyncEngine, users: DemoUsers) -> uuid.UUID | None:
+    """The stored demo tenant, after checking the users file's tenant agrees with it."""
+    stored = await demo_tenant_id(owner_engine)
+    if stored is not None and users.tenant_id is not None and users.tenant_id != stored:
+        raise SeedError(
+            "The users file names another tenant than the demo company's; "
+            "make the demo users again."
+        )
+    return stored
 
 
 # --- the steps ---------------------------------------------------------------------------
@@ -595,6 +640,8 @@ async def seed(
     """Seed the demo company (see the module docstring). ``drain`` makes the in-process drain
     for the tenant, once its id is known (tests); without it the worker container runs the jobs.
     Raises ``AlreadySeededError`` when the demo company has projects, ``SeedError`` otherwise."""
+    if not keys.is_dev_build():  # before anything is written: no demo company in a release
+        raise SeedError("The demo company can only be seeded by a dev build.")
     day = today or date.today()
     pack = build_demo_pack(day, seed_number)
     tenant_id = await _claim_tenant(owner_engine, users, day, seed_number)
@@ -633,7 +680,7 @@ async def reset(
     **options: Any,
 ) -> SeedReport:
     """Wipe the demo company's rows and files (keeping its tenant id) and seed it again."""
-    tenant_id = await demo_tenant_id(owner_engine)
+    tenant_id = await _check_users(owner_engine, users)  # before anything is wiped
     wiped = None
     if tenant_id is not None:
         wiped = await wipe_tenant(owner_engine, store, tenant_id, force=force)
