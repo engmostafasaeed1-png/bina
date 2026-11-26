@@ -24,7 +24,7 @@ from app.audit import record_event
 from app.auth import CurrentUser
 from app.db import tenant_session
 from app.documents.models import Document
-from app.notices.calendar import MonthCalendar, PeriodUnit
+from app.notices.calendar import MonthCalendar, Period, PeriodUnit
 from app.notices.checklists import Checklist, DutyKind, checklist_for_form
 from app.notices.models import NoticeDuty, Register
 from app.notices.prompts import REGISTER_KEYS, register_instructions
@@ -379,6 +379,116 @@ async def refresh_unmatched(session: AsyncSession, register: Register, form: str
     )
     covered = {key for key in keys.scalars() if key}
     register.unmatched_checklist = unmatched_keys(checklist_for_form(form), covered)
+
+
+# --- deciding duties ---------------------------------------------------------------------
+
+INVALID_PERIOD_MESSAGE = (
+    "A confirmed duty needs a period: a whole number of calendar days, working days or months, "
+    "and a period in months needs its calendar (Gregorian or Hijri)."
+)
+PERIOD_FIELDS = ("period_value", "period_unit", "month_calendar")
+
+
+class DutyNotFoundError(Exception):
+    """No such duty in the caller's tenant (other tenants' rows look the same)."""
+
+
+class DutyDecisionError(Exception):
+    """The duty cannot be decided as asked: ``already_decided`` or ``stale_version`` (409), or
+    ``invalid_period`` (422). The message is safe to show."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(code)
+        self.status, self.code, self.message = status, code, message
+
+
+async def decidable_duty(session: AsyncSession, duty_id: uuid.UUID) -> tuple[NoticeDuty, Register]:
+    """The duty and its register, both locked; ``DutyDecisionError`` when it cannot be decided
+    any more.
+
+    Locking the register (always after the duty) makes decisions on one register run one after
+    another, so the unmatched-checklist recompute on reject sees every committed decision.
+    """
+    duty = (
+        await session.execute(select(NoticeDuty).where(NoticeDuty.id == duty_id).with_for_update())
+    ).scalar_one_or_none()
+    if duty is None:
+        raise DutyNotFoundError
+    if duty.status != "proposed":
+        raise DutyDecisionError(409, "already_decided", "This duty has already been decided.")
+    register = (
+        await session.execute(
+            select(Register).where(Register.id == duty.register_id).with_for_update()
+        )
+    ).scalar_one()
+    latest = (
+        await session.execute(
+            select(func.max(Register.version)).where(Register.contract_id == duty.contract_id)
+        )
+    ).scalar_one()
+    if register.version != latest:
+        raise DutyDecisionError(
+            409, "stale_version", "A newer register version exists; decide the duty there."
+        )
+    return duty, register
+
+
+async def confirm_duty(
+    session: AsyncSession,
+    user: CurrentUser,
+    duty_id: uuid.UUID,
+    *,
+    period: dict[str, Any] | None = None,
+    owed_by: OwedBy | None = None,
+) -> tuple[NoticeDuty, Register]:
+    """Confirm a proposed duty in the caller's tenant transaction (audited ``duty.confirmed``).
+
+    ``period`` holds the period fields the person corrected (``period_value``, ``period_unit``,
+    ``month_calendar``; a field left out keeps the extracted value, and a month calendar is kept
+    only for a period in months). ``owed_by`` corrects whose the duty is. Raises
+    ``DutyNotFoundError`` or ``DutyDecisionError``.
+    """
+    given = dict(period or {})
+    unknown = set(given) - set(PERIOD_FIELDS)
+    if unknown:
+        raise ValueError(f"not period fields: {', '.join(sorted(unknown))}")
+    duty, register = await decidable_duty(session, duty_id)
+    value = given["period_value"] if "period_value" in given else duty.period_value
+    unit = given["period_unit"] if "period_unit" in given else duty.period_unit
+    calendar: str | None
+    if "month_calendar" in given:
+        calendar = given["month_calendar"]
+    else:
+        calendar = duty.month_calendar if unit == "months" else None
+    try:
+        Period(value, unit, calendar)  # type: ignore[arg-type]
+    except ValueError:
+        raise DutyDecisionError(422, "invalid_period", INVALID_PERIOD_MESSAGE) from None
+    corrected = (value, unit, calendar) != (
+        duty.period_value,
+        duty.period_unit,
+        duty.month_calendar,
+    )
+    duty.period_value, duty.period_unit, duty.month_calendar = value, unit, calendar
+    duty.status = "confirmed"
+    duty.decided_by = user.user_id
+    duty.decided_at = func.now()
+    data: dict[str, Any] = {
+        "register_id": str(register.id),
+        "clause_ref": duty.clause_ref,
+        "period_value": value,
+        "period_unit": unit,
+        "month_calendar": calendar,
+        "corrected": corrected,
+    }
+    if owed_by is not None:
+        data["owed_by"] = {"from": duty.owed_by or "us", "to": owed_by}
+        duty.owed_by = owed_by
+    await record_event(session, user, "duty.confirmed", "duty", str(duty.id), data=data)
+    await session.flush()
+    await session.refresh(duty)
+    return duty, register
 
 
 async def _load(job: ClaimedJob) -> RegisterInput | None:

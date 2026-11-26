@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     ai_backend: Literal["claude", "fake", "settings"]
     # No default either: the edition decides which licences a deployment accepts.
     edition: Literal["saas", "on_premise"]
+    # The development licence signing key file (dev builds only): mounted read-only into the
+    # one-off CLI containers that issue laptop licences, never into the api or worker.
+    dev_licence_key_file: str = ""
     # Most model calls one link proposal job may make (BINA_PMO_AI_MATCH_MAX_CALLS): a hard cap
     # on live-model cost per import, whatever the size of the project.
     pmo_ai_match_max_calls: int = Field(default=40, ge=0)

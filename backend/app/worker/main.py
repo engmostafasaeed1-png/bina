@@ -21,7 +21,9 @@ from app.worker.queue import ClaimedJob, claim, complete, fail, skip
 logger = logging.getLogger(__name__)
 
 
-async def _run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
+async def run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
+    """Run one claimed job: skipped when its module is not licensed, else its handler, then
+    complete it or record the failure (retried with backoff, or final)."""
     reason = await licence_jobs.job_skip_reason(job.tenant_id, job.kind)
     if reason is not None:
         # The module is not licensed (or the licence is read-only): the model is never called.
@@ -73,7 +75,7 @@ async def run_worker(
             job = await claim(list(HANDLERS))
             if job is not None:
                 idle = False
-                await _run_job(job, ctx)
+                await run_job(job, ctx)
         except Exception as exc:
             idle = True
             logger.warning(

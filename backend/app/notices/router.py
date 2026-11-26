@@ -28,7 +28,7 @@ from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
 from app.licensing.enforce import module_guard
 from app.notices import clocks, drafting, letters, reasons
-from app.notices.calendar import MonthCalendar, Period, PeriodUnit, format_dual
+from app.notices.calendar import MonthCalendar, PeriodUnit, format_dual
 from app.notices.checklists import Checklist, checklist_for_form, checklist_owed_by
 from app.notices.models import (
     Clock,
@@ -40,15 +40,20 @@ from app.notices.models import (
 )
 from app.notices.reasons import ReasonCode
 from app.notices.register import (
+    PERIOD_FIELDS,
     UAE_TIME_BAR_NOTE,
     ContractNotFoundError,
+    DutyDecisionError,
+    DutyNotFoundError,
     NoDocumentsError,
     RegisterInProgressError,
+    decidable_duty,
     effective_status,
     natural_key,
     refresh_unmatched,
     start_extraction,
 )
+from app.notices.register import confirm_duty as confirm_duty_of_register
 from app.notices.sides import OwedBy, PartyLabel, role_for_contract
 from app.projects.models import Contract, ContractRole, Letter, Project
 from app.roles import CAN_DECIDE, CAN_READ, CAN_UPLOAD, require_roles
@@ -62,10 +67,6 @@ NOT_FOUND_IN_DOCUMENTS = "Not found in the uploaded documents."
 NO_CHECKLIST_MESSAGE = "No built-in checklist for this contract form."
 STANDARD_LABEL = "Standard clause — General Conditions not uploaded."
 PREVIOUS_LABEL = "Previous version"
-INVALID_PERIOD_MESSAGE = (
-    "A confirmed duty needs a period: a whole number of calendar days, working days or months, "
-    "and a period in months needs its calendar (Gregorian or Hijri)."
-)
 
 
 def _conflict(code: str, message: str) -> JSONResponse:
@@ -341,31 +342,18 @@ async def get_register(
 async def _decidable_duty(
     session: AsyncSession, duty_id: uuid.UUID
 ) -> tuple[NoticeDuty, Register] | JSONResponse:
-    """The duty and its register, both locked, or a 409 when it cannot be decided any more.
+    """The duty and its register, both locked (``register.decidable_duty``), or a 409 when it
+    cannot be decided any more."""
+    try:
+        return await decidable_duty(session, duty_id)
+    except DutyNotFoundError:
+        raise HTTPException(status_code=404, detail="Duty not found.") from None
+    except DutyDecisionError as exc:
+        return _decision_error(exc)
 
-    Locking the register (always after the duty) makes decisions on one register run one after
-    another, so the unmatched-checklist recompute on reject sees every committed decision.
-    """
-    duty = (
-        await session.execute(select(NoticeDuty).where(NoticeDuty.id == duty_id).with_for_update())
-    ).scalar_one_or_none()
-    if duty is None:
-        raise HTTPException(status_code=404, detail="Duty not found.")
-    if duty.status != "proposed":
-        return _conflict("already_decided", "This duty has already been decided.")
-    register = (
-        await session.execute(
-            select(Register).where(Register.id == duty.register_id).with_for_update()
-        )
-    ).scalar_one()
-    latest = (
-        await session.execute(
-            select(func.max(Register.version)).where(Register.contract_id == duty.contract_id)
-        )
-    ).scalar_one()
-    if register.version != latest:
-        return _conflict("stale_version", "A newer register version exists; decide the duty there.")
-    return duty, register
+
+def _decision_error(exc: DutyDecisionError) -> JSONResponse:
+    return JSONResponse(status_code=exc.status, content={"detail": exc.message, "code": exc.code})
 
 
 @router.post("/duties/{duty_id}/confirm", response_model=DutyView)
@@ -374,49 +362,16 @@ async def confirm_duty(
     body: ConfirmIn,
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
 ) -> DutyView | JSONResponse:
+    period = {name: getattr(body, name) for name in PERIOD_FIELDS if name in body.model_fields_set}
     async with tenant_session(user.tenant_id) as session:
-        found = await _decidable_duty(session, duty_id)
-        if isinstance(found, JSONResponse):
-            return found
-        duty, register = found
-        given = body.model_fields_set
-        value = body.period_value if "period_value" in given else duty.period_value
-        unit = body.period_unit if "period_unit" in given else duty.period_unit
-        calendar: str | None
-        if "month_calendar" in given:
-            calendar = body.month_calendar
-        else:
-            calendar = duty.month_calendar if unit == "months" else None
         try:
-            Period(value, unit, calendar)  # type: ignore[arg-type]
-        except ValueError:
-            return JSONResponse(
-                status_code=422,
-                content={"detail": INVALID_PERIOD_MESSAGE, "code": "invalid_period"},
+            duty, register = await confirm_duty_of_register(
+                session, user, duty_id, period=period, owed_by=body.owed_by
             )
-        corrected = (value, unit, calendar) != (
-            duty.period_value,
-            duty.period_unit,
-            duty.month_calendar,
-        )
-        duty.period_value, duty.period_unit, duty.month_calendar = value, unit, calendar
-        duty.status = "confirmed"
-        duty.decided_by = user.user_id
-        duty.decided_at = func.now()
-        data: dict[str, Any] = {
-            "register_id": str(register.id),
-            "clause_ref": duty.clause_ref,
-            "period_value": value,
-            "period_unit": unit,
-            "month_calendar": calendar,
-            "corrected": corrected,
-        }
-        if body.owed_by is not None:
-            data["owed_by"] = {"from": duty.owed_by or "us", "to": body.owed_by}
-            duty.owed_by = body.owed_by
-        await record_event(session, user, "duty.confirmed", "duty", str(duty.id), data=data)
-        await session.flush()
-        await session.refresh(duty)
+        except DutyNotFoundError:
+            raise HTTPException(status_code=404, detail="Duty not found.") from None
+        except DutyDecisionError as exc:
+            return _decision_error(exc)
         checklist = checklist_for_form(
             (
                 await session.execute(select(Contract.form).where(Contract.id == duty.contract_id))

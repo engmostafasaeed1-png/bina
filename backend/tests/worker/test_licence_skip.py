@@ -280,7 +280,7 @@ async def test_job_skip_reason_by_state(tenants: list[uuid.UUID]) -> None:
 
 
 def test_every_job_kind_has_a_skip_handler_and_a_module() -> None:
-    # A kind missing from either map raises KeyError in _run_job and is retried forever.
+    # A kind missing from either map raises KeyError in run_job and is retried forever.
     assert set(ON_SKIP) == set(HANDLERS) == set(JOB_MODULES) == set(get_args(JobKind))
 
 

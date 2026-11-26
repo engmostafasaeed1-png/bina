@@ -1,0 +1,656 @@
+"""The demo company, seeded through the product's own functions (spec section 12, rulings F12,
+F13, F26).
+
+``seed`` fills the company "Demo — Wadi Al-Noor Contracting" from the demo pack
+(``app.demo.pack.build_demo_pack``), every step as ``demo-admin`` through the same service
+functions the API uses, in-process (no HTTP):
+
+1. the tenant: created when ``platform_settings.demo_tenant_id`` is empty (with the id the users
+   file names, if any), else the stored one; ``demo_seed_day`` and ``demo_seed`` are stored at
+   once, so the worker's scripted demo backend answers from this pack (ruling F6);
+2. a development licence (pooled, 5 seats, notices and PMO) and seats for the admin and the
+   planner (the viewer needs none), checked against the ``Directory``;
+3. the two projects with their contract roles; the contractor's PMO settings (currency, own
+   organisation, Oracle Fusion and its ERP project) before any ERP import;
+4. each project's contract with its Particular and General Conditions, the register reading
+   started and waited for, every proposed duty with a period confirmed (one without, such as
+   "as soon as practicable", cannot be confirmed as read and stays for review);
+5. the contractor's imports through ``create_import``, one after the other, each waited for
+   until ``done`` (a stop at ``needs_mapping`` confirms the proposed mapping and goes on): six
+   P6 updates (the first is the baseline), the Aconex register with its PDFs, the Unifier
+   change orders and the three Fusion exports;
+6. the link proposals waited for (the rules and the model's step) and every proposed link
+   confirmed;
+7. the letters filed against each main contract and read; every event they propose confirmed,
+   the other side's Notice of Claim from the awareness date it states, so CBB-0231 shows as
+   late (a watching clock with a positive ``late_by_days``).
+
+The worker runs the jobs. ``drain`` (tests) runs this tenant's due jobs in-process before each
+wait (``in_process_drain``); without it the seed polls until the worker container has finished
+each step (10 minutes at most per step).
+
+``seed`` refuses when the demo company already has projects ("already seeded, use reset").
+``reset`` wipes the demo company's rows and files (``app.demo.wipe``) and seeds the same tenant
+id again, so the Keycloak demo users, who carry that id, stay valid (ruling F13).
+
+``--users-json`` (written by ``python -m app.platform demo-users``, Task 6) holds the Keycloak
+user ids of the three demo users, and the tenant id they carry when it was made first::
+
+    {"tenant_id": "<uuid, optional>", "admin": "<sub>", "planner": "<sub>", "viewer": "<sub>"}
+"""
+
+import asyncio
+import json
+import time
+import uuid
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import date
+from io import BytesIO
+from typing import Any, cast
+
+from fastapi import UploadFile
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.datastructures import Headers
+
+from app.auth import CurrentUser
+from app.config import Settings
+from app.db import tenant_session
+from app.demo.pack import BP_TYPE as UNIFIER_BP_TYPE
+from app.demo.pack import (
+    CONTRACTOR,
+    DEMO_SEED,
+    ERP_PROJECT,
+    FUSION_PROFILES,
+    OWN_ORGANISATION,
+    PROJECTS,
+    DemoFile,
+    DemoPack,
+    ProjectKey,
+    build_demo_pack,
+)
+from app.demo.wipe import WipeReport, wipe_tenant
+from app.directory import Directory, DirectoryUser
+from app.documents.intake import discard_object, ingest_pdf
+from app.documents.storage import ObjectStore
+from app.licensing import seats
+from app.notices import clocks, letters
+from app.notices import register as notice_register
+from app.notices.models import NoticeDuty, PossibleEvent, Register
+from app.platform.dev_licence import install_dev_licence
+from app.pmo import api as pmo_api
+from app.pmo.links import proposal_state
+from app.pmo.links_api import IdsIn, confirm_links
+from app.pmo.models import PmoLink
+from app.pmo.settings import PmoSettingsIn, put_pmo_settings
+from app.projects.models import Letter
+from app.projects.router import (
+    ContractIn,
+    DocumentRoleIn,
+    ProjectIn,
+    attach_document,
+    create_contract,
+    create_project,
+)
+from app.worker.handlers import HANDLERS, WorkerContext
+from app.worker.main import run_job
+from app.worker.queue import ClaimedJob, JobKind
+
+DEMO_COMPANY = "Demo — Wadi Al-Noor Contracting"
+DEMO_COUNTRY = "SA"
+DEMO_SEATS = 5
+DEMO_MODULES = ("notices_claims", "pmo")
+LICENCE_DAYS = 365
+STEP_TIMEOUT_SECONDS = 600.0
+POLL_SECONDS = 2.0
+MAX_MAPPING_ROUNDS = 3
+ADMIN_EMAIL = "demo-admin@manara.local"
+ADMIN_ROLES = frozenset({"admin", "contracts_manager"})
+PROJECT_CODES: Mapping[ProjectKey, str] = {"contractor": "C2-MARINE", "developer": "WNR-RESORT"}
+CONTRACT_TITLES: Mapping[ProjectKey, str] = {
+    "contractor": "Main contract — Package C2 Marine Works and Villas",
+    "developer": "Main contract — Wadi Al-Noor Resort",
+}
+ALREADY_SEEDED = "The demo company is already seeded, use reset."
+
+Drain = Callable[[], Awaitable[None]]
+
+
+class SeedError(Exception):
+    """The seed cannot go on; the message is safe to show (no secrets, no document text)."""
+
+
+class AlreadySeededError(SeedError):
+    def __init__(self) -> None:
+        super().__init__(ALREADY_SEEDED)
+
+
+@dataclass(frozen=True)
+class DemoUsers:
+    """The Keycloak user ids (``sub``) of the three demo users, and the tenant id they carry."""
+
+    admin: str
+    planner: str
+    viewer: str
+    tenant_id: uuid.UUID | None = None
+
+    @classmethod
+    def from_json(cls, raw: str) -> "DemoUsers":
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            raise SeedError("The users file is not JSON.") from None
+        if not isinstance(data, dict):
+            raise SeedError("The users file must be a JSON object.")
+        ids = {}
+        for name in ("admin", "planner", "viewer"):
+            value = data.get(name)
+            if not isinstance(value, str) or not value.strip():
+                raise SeedError(f"The users file needs a user id for {name!r}.")
+            ids[name] = value.strip()
+        tenant = data.get("tenant_id")
+        try:
+            tenant_id = None if tenant in (None, "") else uuid.UUID(str(tenant))
+        except ValueError:
+            raise SeedError("The users file's tenant_id is not a UUID.") from None
+        return cls(ids["admin"], ids["planner"], ids["viewer"], tenant_id)
+
+    def directory_users(self) -> list[DirectoryUser]:
+        """The three users as the directory lists them (spec 12.1: their roles)."""
+        return [
+            DirectoryUser(self.admin, "Demo Admin", ADMIN_EMAIL, ADMIN_ROLES),
+            DirectoryUser(
+                self.planner,
+                "Demo Planner",
+                "demo-planner@manara.local",
+                frozenset({"project_user"}),
+            ),
+            DirectoryUser(
+                self.viewer, "Demo Viewer", "demo-viewer@manara.local", frozenset({"viewer"})
+            ),
+        ]
+
+
+@dataclass
+class SeedReport:
+    tenant_id: uuid.UUID
+    projects: dict[str, uuid.UUID] = field(default_factory=dict)
+    imports: int = 0
+    duties_confirmed: int = 0
+    links_confirmed: int = 0
+    events_confirmed: int = 0
+    wiped: WipeReport | None = None
+
+
+# --- waiting on the worker ---------------------------------------------------------------
+
+
+async def _wait(
+    what: str,
+    finished: Callable[[], Awaitable[bool]],
+    drain: Drain | None,
+    timeout: float,
+) -> None:
+    """Return once ``finished()``; run ``drain`` first when given (it leaves nothing due, so an
+    unfinished step after it is a failure), else poll the worker's progress until ``timeout``."""
+    deadline = time.monotonic() + timeout
+    while True:
+        if drain is not None:
+            await drain()
+        if await finished():
+            return
+        if drain is not None:
+            raise SeedError(f"{what} did not finish.")
+        if time.monotonic() >= deadline:
+            raise SeedError(f"{what} did not finish within {timeout:.0f} seconds.")
+        await asyncio.sleep(POLL_SECONDS)
+
+
+def in_process_drain(owner_engine: AsyncEngine, ctx: WorkerContext, tenant_id: uuid.UUID) -> Drain:
+    """A ``drain`` that runs the tenant's due jobs in this process, as the worker would, until
+    none is due (tests). Only this tenant's jobs are taken, leased as ``claim_next_job`` does."""
+
+    async def take() -> ClaimedJob | None:
+        async with owner_engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "update jobs set status = 'running', attempts = attempts + 1, "
+                        "lease_until = now() + interval '15 minutes', updated_at = now() "
+                        "where id = (select id from jobs where tenant_id = :t "
+                        "and kind = any(:kinds) and status = 'queued' and run_after <= now() "
+                        "order by run_after, created_at, id limit 1 for update skip locked) "
+                        "returning id, tenant_id, kind, ref_id, attempts"
+                    ),
+                    {"t": tenant_id, "kinds": list(HANDLERS)},
+                )
+            ).one_or_none()
+        if row is None:
+            return None
+        return ClaimedJob(row.id, row.tenant_id, cast(JobKind, row.kind), row.ref_id, row.attempts)
+
+    async def drain() -> None:
+        while (job := await take()) is not None:
+            await run_job(job, ctx)
+
+    return drain
+
+
+# --- the tenant --------------------------------------------------------------------------
+
+
+async def demo_tenant_id(owner_engine: AsyncEngine) -> uuid.UUID | None:
+    async with owner_engine.connect() as conn:
+        found = await conn.scalar(text("select demo_tenant_id from platform_settings where id = 1"))
+    return None if found is None else uuid.UUID(str(found))
+
+
+async def _claim_tenant(
+    owner_engine: AsyncEngine, users: DemoUsers, today: date, seed_number: int
+) -> uuid.UUID:
+    """The demo tenant to seed (created when there is none), its seed day and number stored."""
+    async with owner_engine.begin() as conn:
+        stored = await conn.scalar(
+            text("select demo_tenant_id from platform_settings where id = 1 for update")
+        )
+        tenant_id = None if stored is None else uuid.UUID(str(stored))
+        if tenant_id is not None:
+            if users.tenant_id is not None and users.tenant_id != tenant_id:
+                raise SeedError(
+                    "The users file names another tenant than the demo company's; "
+                    "make the demo users again."
+                )
+            has_projects = await conn.scalar(
+                text("select exists (select 1 from projects where tenant_id = :t)"),
+                {"t": tenant_id},
+            )
+            if has_projects:
+                raise AlreadySeededError
+        else:
+            tenant_id = users.tenant_id or uuid.uuid4()
+        await conn.execute(
+            text(
+                "insert into tenants (id, name, country) values (:i, :n, :c) "
+                "on conflict (id) do nothing"
+            ),
+            {"i": tenant_id, "n": DEMO_COMPANY, "c": DEMO_COUNTRY},
+        )
+        await conn.execute(
+            text(
+                "update platform_settings set demo_tenant_id = :t, demo_seed_day = :d, "
+                "demo_seed = :s, updated_by = :u, updated_at = now() where id = 1"
+            ),
+            {"t": tenant_id, "d": today, "s": seed_number, "u": "demo-seed"},
+        )
+    return tenant_id
+
+
+# --- the steps ---------------------------------------------------------------------------
+
+
+def _upload(file: DemoFile) -> UploadFile:
+    return UploadFile(
+        BytesIO(file.data),
+        size=len(file.data),
+        filename=file.filename,
+        headers=Headers({"content-type": "application/octet-stream"}),
+    )
+
+
+@dataclass(frozen=True)
+class _ImportStep:
+    """One ``create_import`` upload: the source kind, its files and its options."""
+
+    source_kind: str
+    file: DemoFile
+    attachments: DemoFile | None = None
+    profile_key: str | None = None
+    is_baseline: str | None = None
+    bp_type: str | None = None
+    bp_category: str | None = None
+
+
+@dataclass
+class _Seeder:
+    store: ObjectStore
+    directory: Directory
+    users: DemoUsers
+    pack: DemoPack
+    user: CurrentUser
+    drain: Drain | None
+    timeout: float
+    report: SeedReport
+    projects: dict[ProjectKey, uuid.UUID] = field(default_factory=dict)
+    contracts: dict[ProjectKey, uuid.UUID] = field(default_factory=dict)
+
+    async def wait(self, what: str, finished: Callable[[], Awaitable[bool]]) -> None:
+        await _wait(what, finished, self.drain, self.timeout)
+
+    async def seats(self) -> None:
+        async with tenant_session(self.user.tenant_id) as session:
+            for user_id in (self.users.admin, self.users.planner):
+                try:
+                    await seats.assign(session, self.user, self.directory, user_id, "pooled")
+                except seats.SeatError as exc:
+                    raise SeedError(f"A demo user could not get a seat ({exc.code}).") from None
+
+    async def create_projects(self) -> None:
+        for project in PROJECTS:
+            created = await create_project(
+                ProjectIn(
+                    name=project.name,
+                    code=PROJECT_CODES[project.key],
+                    contract_role=project.contract_role,
+                ),
+                self.user,
+            )
+            self.projects[project.key] = created.id
+            self.report.projects[project.key] = created.id
+            await put_pmo_settings(
+                created.id,
+                PmoSettingsIn(
+                    currency=project.currency,
+                    own_organisation=OWN_ORGANISATION if project.key == CONTRACTOR else None,
+                    erp_system=project.erp_system,
+                    erp_project_ref=ERP_PROJECT if project.erp_system else None,
+                ),
+                self.user,
+            )
+
+    async def contracts_and_registers(self) -> None:
+        for key, project_id in self.projects.items():
+            contract = await create_contract(
+                project_id,
+                ContractIn(
+                    title=CONTRACT_TITLES[key],
+                    form="fidic_2017_red",
+                    governing_language="en",
+                    governing_law="SA",
+                ),
+                self.user,
+            )
+            self.contracts[key] = contract.id
+            for doc in self.pack.contracts[key]:
+                document_id = await self._store_pdf(doc.title, "contract", doc.pdf())
+                await attach_document(
+                    contract.id, document_id, DocumentRoleIn(role=doc.role), self.user
+                )
+        for key, contract_id in self.contracts.items():
+            async with tenant_session(self.user.tenant_id) as session:
+                started = await notice_register.start_extraction(session, self.user, contract_id)
+                register_id = started.id
+            await self.wait(f"Reading the {key} contract's register", self._read(register_id))
+            await self._confirm_duties(register_id)
+
+    async def _store_pdf(self, title: str, kind: str, data: bytes) -> uuid.UUID:
+        stored: str | None = None
+        try:
+            async with tenant_session(self.user.tenant_id) as session:
+                document = await ingest_pdf(session, self.store, self.user, title, kind, data)
+                stored = document.storage_key
+                return document.id
+        except BaseException:
+            if stored is not None:  # the commit failed after the object was stored
+                await discard_object(self.store, stored)
+            raise
+
+    def _read(self, register_id: uuid.UUID) -> Callable[[], Awaitable[bool]]:
+        async def finished() -> bool:
+            async with tenant_session(self.user.tenant_id) as session:
+                row = await session.get(Register, register_id)
+                assert row is not None
+                status, code = await notice_register.effective_status(session, row)
+            if status == "failed":
+                raise SeedError(f"A register reading failed ({code}).")
+            return status != "reading"
+
+        return finished
+
+    async def _confirm_duties(self, register_id: uuid.UUID) -> None:
+        async with tenant_session(self.user.tenant_id) as session:
+            ids = list(
+                (
+                    await session.execute(
+                        select(NoticeDuty.id)
+                        .where(NoticeDuty.register_id == register_id)
+                        .where(NoticeDuty.status == "proposed")
+                        .order_by(NoticeDuty.clause_ref, NoticeDuty.id)
+                    )
+                ).scalars()
+            )
+            confirmed = 0
+            for duty_id in ids:
+                try:
+                    await notice_register.confirm_duty(session, self.user, duty_id)
+                except notice_register.DutyDecisionError as exc:
+                    # A duty with no fixed period ("as soon as practicable") cannot be confirmed
+                    # as read: it stays for a person to review, as it would after a real reading.
+                    if exc.code != "invalid_period":
+                        raise SeedError(f"A duty could not be confirmed ({exc.code}).") from None
+                else:
+                    confirmed += 1
+        if not confirmed:
+            raise SeedError("A register reading proposed no duty to confirm.")
+        self.report.duties_confirmed += confirmed
+
+    def _pmo_imports(self) -> list[_ImportStep]:
+        """The contractor's imports, in order."""
+        pack = self.pack
+        steps = [
+            _ImportStep("p6_xer", update, is_baseline="true" if n == 0 else None)
+            for n, update in enumerate(pack.p6_updates)
+        ]
+        steps.append(_ImportStep("aconex", pack.aconex_register, attachments=pack.aconex_zip))
+        steps.append(
+            _ImportStep(
+                "unifier", pack.unifier, bp_type=UNIFIER_BP_TYPE, bp_category="change_order"
+            )
+        )
+        steps += [_ImportStep("erp", pack.fusion[key], profile_key=key) for key in FUSION_PROFILES]
+        return steps
+
+    async def imports(self) -> None:
+        project_id = self.projects[CONTRACTOR]
+        for step in self._pmo_imports():
+            created = await pmo_api.create_import(
+                project_id=project_id,
+                user=self.user,
+                store=self.store,
+                source_kind=step.source_kind,
+                file=_upload(step.file),
+                attachments=None if step.attachments is None else _upload(step.attachments),
+                profile_key=step.profile_key,
+                is_baseline=step.is_baseline,
+                bp_type=step.bp_type,
+                bp_category=step.bp_category,
+            )
+            await self._finish_import(created.import_id, f"The {step.source_kind} import")
+            self.report.imports += 1
+
+    async def _finish_import(self, import_id: uuid.UUID, what: str) -> None:
+        async def finished() -> bool:
+            view = await pmo_api.get_import(import_id, self.user)
+            if view.status == "failed":
+                raise SeedError(f"{what} failed ({view.error_code}).")
+            return view.status in ("done", "needs_mapping")
+
+        for _ in range(MAX_MAPPING_ROUNDS):
+            await self.wait(what, finished)
+            view = await pmo_api.get_import(import_id, self.user)
+            if view.status == "done":
+                return
+            proposal = view.mapping_proposal or {}
+            mapping = {k: v for k, v in dict(proposal.get("mapping") or {}).items() if v}
+            await pmo_api.confirm_mapping(import_id, pmo_api.MappingIn(mapping=mapping), self.user)
+        raise SeedError(f"{what} kept asking for its column mapping.")
+
+    async def links(self) -> None:
+        for key, project_id in self.projects.items():
+
+            async def proposed(project_id: uuid.UUID = project_id) -> bool:
+                async with tenant_session(self.user.tenant_id) as session:
+                    state = await proposal_state(session, project_id)
+                if state.ai_unavailable:
+                    raise SeedError(f"Proposing links failed ({state.ai_error}).")
+                return not state.proposing
+
+            await self.wait(f"Proposing the {key} project's links", proposed)
+            async with tenant_session(self.user.tenant_id) as session:
+                ids = list(
+                    (
+                        await session.execute(
+                            select(PmoLink.id)
+                            .where(PmoLink.project_id == project_id)
+                            .where(PmoLink.status == "proposed")
+                            .order_by(PmoLink.id)
+                        )
+                    ).scalars()
+                )
+            if ids:
+                confirmed = await confirm_links(project_id, IdsIn(ids=ids), self.user)
+                self.report.links_confirmed += confirmed.confirmed
+
+    async def letters(self) -> None:
+        for letter in self.pack.letters:
+            async with tenant_session(self.user.tenant_id) as session:
+                filed, document = await letters.file_letter(
+                    session,
+                    self.store,
+                    self.user,
+                    self.projects[letter.project],
+                    None,
+                    letter.title,
+                    letter.pdf,
+                )
+                letter_id = filed.id
+            await self.wait(f"Reading letter {letter.mail_number}", self._letter_read(letter_id))
+            await self._confirm_events(letter_id, letter.mail_number)
+
+    def _letter_read(self, letter_id: uuid.UUID) -> Callable[[], Awaitable[bool]]:
+        async def finished() -> bool:
+            async with tenant_session(self.user.tenant_id) as session:
+                row = await session.get(Letter, letter_id)
+                assert row is not None
+                status, code = await letters.effective_status(session, row)
+            if status == "failed":
+                raise SeedError(f"A letter reading failed ({code}).")
+            return status == "done"
+
+        return finished
+
+    async def _confirm_events(self, letter_id: uuid.UUID, mail_number: str) -> None:
+        """Confirm the letter's proposed events; the other side's own notice from the awareness
+        date the letter states (the start the person enters, so its lateness shows)."""
+        aware = {
+            e.kind: e.aware_on
+            for e in self.pack.truth.letter_events.get(mail_number, ())
+            if e.aware_on is not None
+        }
+        async with tenant_session(self.user.tenant_id) as session:
+            events = list(
+                (
+                    await session.execute(
+                        select(PossibleEvent.id, PossibleEvent.kind)
+                        .where(PossibleEvent.letter_id == letter_id)
+                        .where(PossibleEvent.status == "proposed")
+                        .order_by(PossibleEvent.kind, PossibleEvent.id)
+                    )
+                ).all()
+            )
+            for event_id, kind in events:
+                try:
+                    await clocks.confirm_event(
+                        session,
+                        self.user,
+                        event_id,
+                        start_date=aware.get(kind),
+                        owner_user_id=self.users.admin,
+                        directory=self.directory,
+                    )
+                except clocks.ClockError as exc:
+                    raise SeedError(
+                        f"An event of letter {mail_number} could not be confirmed ({exc.code})."
+                    ) from None
+        if not events:
+            raise SeedError(f"Letter {mail_number} proposed no events.")
+        self.report.events_confirmed += len(events)
+
+
+# --- seed and reset ----------------------------------------------------------------------
+
+
+async def seed(
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    directory: Directory,
+    users: DemoUsers,
+    *,
+    today: date | None = None,
+    seed_number: int = DEMO_SEED,
+    drain: Callable[[uuid.UUID], Drain] | None = None,
+    settings: Settings | None = None,
+    timeout: float = STEP_TIMEOUT_SECONDS,
+) -> SeedReport:
+    """Seed the demo company (see the module docstring). ``drain`` makes the in-process drain
+    for the tenant, once its id is known (tests); without it the worker container runs the jobs.
+    Raises ``AlreadySeededError`` when the demo company has projects, ``SeedError`` otherwise."""
+    day = today or date.today()
+    pack = build_demo_pack(day, seed_number)
+    tenant_id = await _claim_tenant(owner_engine, users, day, seed_number)
+    await install_dev_licence(
+        tenant_id, DEMO_COMPANY, DEMO_SEATS, DEMO_MODULES, LICENCE_DAYS, settings=settings
+    )
+    admin = CurrentUser(
+        user_id=users.admin, tenant_id=tenant_id, email=ADMIN_EMAIL, roles=ADMIN_ROLES
+    )
+    seeder = _Seeder(
+        store=store,
+        directory=directory,
+        users=users,
+        pack=pack,
+        user=admin,
+        drain=None if drain is None else drain(tenant_id),
+        timeout=timeout,
+        report=SeedReport(tenant_id=tenant_id),
+    )
+    await seeder.seats()
+    await seeder.create_projects()
+    await seeder.contracts_and_registers()
+    await seeder.imports()
+    await seeder.links()
+    await seeder.letters()
+    return seeder.report
+
+
+async def reset(
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    directory: Directory,
+    users: DemoUsers,
+    *,
+    force: bool = False,
+    **options: Any,
+) -> SeedReport:
+    """Wipe the demo company's rows and files (keeping its tenant id) and seed it again."""
+    tenant_id = await demo_tenant_id(owner_engine)
+    wiped = None
+    if tenant_id is not None:
+        wiped = await wipe_tenant(owner_engine, store, tenant_id, force=force)
+    report = await seed(owner_engine, store, directory, users, **options)
+    report.wiped = wiped
+    return report
+
+
+__all__ = [
+    "ALREADY_SEEDED",
+    "DEMO_COMPANY",
+    "AlreadySeededError",
+    "DemoUsers",
+    "SeedError",
+    "SeedReport",
+    "demo_tenant_id",
+    "in_process_drain",
+    "reset",
+    "seed",
+]
