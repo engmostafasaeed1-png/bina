@@ -1,14 +1,17 @@
 """Migration 0029 (sides of the contract): defaults, checks, keys, row-level security, views."""
 
+import importlib.util
 import uuid
 from datetime import date, datetime
+from pathlib import Path
+from types import ModuleType
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
 from sqlalchemy import select, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db import tenant_session
@@ -131,7 +134,8 @@ async def test_migration_defaults_keep_contractor_behaviour(
 
 
 async def _rejected(owner_engine: AsyncEngine, sql: str, params: dict[str, Any]) -> None:
-    with pytest.raises((IntegrityError, DBAPIError)):
+    """The statement violates a check or a key (an SQL mistake does not pass as rejected)."""
+    with pytest.raises(IntegrityError):
         async with owner_engine.begin() as conn:
             await conn.execute(text(sql), params)
 
@@ -170,85 +174,158 @@ async def test_checks_reject_unknown_values(
         )
 
     # The other side's notice is an event kind.
-    other_side_event = await add_event(owner_engine, seeded, duty, EVENT_DAY)
+    event = await add_event(owner_engine, seeded, duty, EVENT_DAY)
     async with owner_engine.begin() as conn:
         await conn.execute(
             text("update possible_events set kind = 'other_side_notice' where id = :id"),
-            {"id": other_side_event},
+            {"id": event},
         )
     await _rejected(
         owner_engine,
         "update possible_events set kind = 'their_notice' where id = :id",
-        {"id": other_side_event},
+        {"id": event},
     )
 
-    # A received clock may have no start yet: no start, due date or explanation.
-    letter_id, _ = await seed_letter(owner_engine, store, seeded)
-    received = await insert_clock(
-        owner_engine,
-        seeded,
-        duty,
-        await add_event(owner_engine, seeded, duty, EVENT_DAY),
-        status="received",
-        start_date=None,
-        due_date=None,
-        explanation_en=None,
-        explanation_ar=None,
-        falls_on_non_working_day=None,
-        received_on=date(2027, 3, 10),
-        received_letter_id=letter_id,
-        received_event_id=other_side_event,
-    )
-    # A received clock with a known start keeps the whole calculation.
-    await insert_clock(
-        owner_engine,
-        seeded,
-        duty,
-        await add_event(owner_engine, seeded, duty, EVENT_DAY),
-        status="received",
-        received_on=date(2027, 3, 10),
-    )
+
+NO_START: dict[str, Any] = {
+    "start_date": None,
+    "due_date": None,
+    "explanation_en": None,
+    "explanation_ar": None,
+    "falls_on_non_working_day": None,
+}
+RECEIVED: dict[str, Any] = {"status": "received", "received_on": date(2027, 3, 10)}
+WITHDRAWN: dict[str, Any] = {"status": "withdrawn", "withdraw_reason": "Logged twice."}
+
+
+async def test_received_clock_checks(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = register_tenants[0]
+    seeded, duty = await one_duty(owner_engine, store, tenant)
+
+    async def clock(**overrides: Any) -> uuid.UUID:
+        event = await add_event(owner_engine, seeded, duty, EVENT_DAY)
+        return await insert_clock(owner_engine, seeded, duty, event, **overrides)
 
     async def clock_rejected(**overrides: Any) -> None:
-        event = await add_event(owner_engine, seeded, duty, EVENT_DAY)
         with pytest.raises(IntegrityError):
-            await insert_clock(owner_engine, seeded, duty, event, **overrides)
+            await clock(**overrides)
+
+    # A received clock may have no start yet: no start, due date or explanation.
+    startless = await clock(**RECEIVED, **NO_START)
+    # A received clock with a known start keeps the whole calculation.
+    await clock(**RECEIVED)
+    # A start-less received clock can be withdrawn; it keeps its received date (ruling T1-R1).
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update clocks set status = 'withdrawn', withdraw_reason = 'Logged twice.' "
+                "where id = :id"
+            ),
+            {"id": startless},
+        )
+    await clock(**WITHDRAWN, **NO_START, received_on=date(2027, 3, 10))
 
     await clock_rejected(status="paused")
     # Received means a received date.
     await clock_rejected(status="received")
-    # Only a received clock may lack its start.
-    await clock_rejected(
-        start_date=None,
-        due_date=None,
-        explanation_en=None,
-        explanation_ar=None,
-        falls_on_non_working_day=None,
-    )
+    # Only a clock with a received date may lack its start.
+    await clock_rejected(**NO_START)
+    await clock_rejected(**WITHDRAWN, **NO_START)
     # A due date comes with its start and its explanation, never alone.
-    await clock_rejected(status="received", received_on=date(2027, 3, 10), start_date=None)
-    await clock_rejected(status="received", received_on=date(2027, 3, 10), explanation_ar=None)
+    await clock_rejected(**RECEIVED, start_date=None)
+    await clock_rejected(**RECEIVED, explanation_ar=None)
+    await clock_rejected(**RECEIVED, falls_on_non_working_day=None)
+
+
+async def test_received_references_keep_their_contract_and_restrict_deletes(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = register_tenants[0]
+    seeded, duty = await one_duty(owner_engine, store, tenant)
+    letter_id, _ = await seed_letter(owner_engine, store, seeded)
+    their_notice = await add_event(owner_engine, seeded, duty, EVENT_DAY)
+
+    async def clock(**overrides: Any) -> uuid.UUID:
+        event = await add_event(owner_engine, seeded, duty, EVENT_DAY)
+        return await insert_clock(owner_engine, seeded, duty, event, **RECEIVED, **overrides)
+
+    received = await clock(received_letter_id=letter_id, received_event_id=their_notice)
     # The letter is one of the clock's contract (composite key, as every clock reference).
     other = await add_contract(owner_engine, seeded)
     other_letter, _ = await seed_letter(owner_engine, store, other)
-    await clock_rejected(
-        status="received", received_on=date(2027, 3, 10), received_letter_id=other_letter
-    )
+    with pytest.raises(IntegrityError):
+        await clock(received_letter_id=other_letter)
     # One event receives one clock.
-    await clock_rejected(
-        status="received", received_on=date(2027, 3, 10), received_event_id=other_side_event
-    )
+    with pytest.raises(IntegrityError):
+        await clock(received_event_id=their_notice)
 
     # A letter or event a clock was received through cannot be deleted.
     await _rejected(owner_engine, "delete from letters where id = :id", {"id": letter_id})
     await _rejected(
-        owner_engine, "delete from possible_events where id = :id", {"id": other_side_event}
+        owner_engine, "delete from possible_events where id = :id", {"id": their_notice}
     )
     async with owner_engine.connect() as conn:
         status = (
             await conn.execute(text("select status from clocks where id = :id"), {"id": received})
         ).scalar_one()
     assert status == "received"
+
+
+def _migration_0029() -> ModuleType:
+    path = Path(__file__).parents[2] / "alembic" / "versions" / "0029_notices_sides.py"
+    spec = importlib.util.spec_from_file_location("migration_0029", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def test_downgrade_blockers_find_new_values(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    """Each guard of 0029's downgrade finds a row holding the value it guards. Scoped to this
+    test's contract: other tenants' rows share the database."""
+    blockers: dict[str, str] = _migration_0029()._BLOCKERS
+    tenant = register_tenants[0]
+    seeded, duty = await one_duty(owner_engine, store, tenant)
+
+    async def found(query: str) -> bool:
+        async with owner_engine.connect() as conn:
+            return bool(
+                (
+                    await conn.execute(
+                        text(f"select exists (select 1 from ({query}) b where b.contract_id = :c)"),
+                        {"c": seeded.contract_id},
+                    )
+                ).scalar_one()
+            )
+
+    assert [what for what, query in blockers.items() if await found(query)] == []
+
+    event = await add_event(owner_engine, seeded, duty, EVENT_DAY)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update notice_duties set owed_by = 'other_side' where id = :d"), {"d": duty}
+        )
+        await conn.execute(
+            text("update possible_events set kind = 'other_side_notice' where id = :e"),
+            {"e": event},
+        )
+        await conn.execute(
+            text("update registers set read_for_role = 'employer' where contract_id = :c"),
+            {"c": seeded.contract_id},
+        )
+    await insert_clock(
+        owner_engine,
+        seeded,
+        duty,
+        await add_event(owner_engine, seeded, duty, EVENT_DAY),
+        **RECEIVED,
+        **NO_START,
+    )
+    assert [what for what, query in blockers.items() if not await found(query)] == []
 
 
 async def test_rls_on_new_columns_unchanged(

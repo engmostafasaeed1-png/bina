@@ -11,9 +11,10 @@ and registers were read for the contractor.
 A clock of the other side's duty is a *watching* clock. When their notice arrives the clock
 becomes ``received``, with the date (``received_on``) and the letter and event it came through.
 A received clock may have no start yet (no triggering event known), so the start, due date and
-its calculation become nullable for received clocks only, and are null or set together. Those
-references are composite keys carrying ``(tenant_id, contract_id)`` with ON DELETE RESTRICT,
-as every clock reference in 0010. Whose a clock is comes from its duty; it is not copied.
+its calculation become nullable for clocks with a received date only (a withdrawn one keeps
+it), and are null or set together. The received letter and event references are composite
+keys carrying ``(tenant_id, contract_id)`` with ON DELETE RESTRICT, as every clock reference
+in 0010. Whose a clock is comes from its duty; it is not copied.
 
 The other side's notice is a new event kind, ``other_side_notice``.
 
@@ -108,9 +109,10 @@ def upgrade() -> None:
     )
     for column in NULLABLE_FOR_RECEIVED:
         op.alter_column("clocks", column, nullable=True)
-    # Only a received clock may lack its start (their notice came before any start was known).
+    # Only a clock whose notice was received may lack its start (their notice came before any
+    # start was known); it keeps that once withdrawn.
     op.create_check_constraint(
-        "clocks_start_known_check", "clocks", "start_date is not null or status = 'received'"
+        "clocks_start_known_check", "clocks", "start_date is not null or received_on is not null"
     )
     # The start, the due date and its calculation are known together or not at all.
     op.create_check_constraint(
@@ -137,18 +139,18 @@ def upgrade() -> None:
 # Rows the old schema cannot hold; the downgrade stops while any exists.
 _BLOCKERS = {
     "clocks received or watching a notice": (
-        "select 1 from clocks where status = 'received' or start_date is null "
+        "select contract_id from clocks where status = 'received' or start_date is null "
         "or received_on is not null or received_letter_id is not null "
         "or received_event_id is not null"
     ),
     "events of the other side's notices": (
-        "select 1 from possible_events where kind = 'other_side_notice'"
+        "select contract_id from possible_events where kind = 'other_side_notice'"
     ),
     "duties of the other side or with an owing party": (
-        "select 1 from notice_duties where owed_by <> 'us' or owing_party is not null"
+        "select contract_id from notice_duties where owed_by <> 'us' or owing_party is not null"
     ),
     "registers read for another role than the contractor": (
-        "select 1 from registers where read_for_role <> 'contractor'"
+        "select contract_id from registers where read_for_role <> 'contractor'"
     ),
 }
 
