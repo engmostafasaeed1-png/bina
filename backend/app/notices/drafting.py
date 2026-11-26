@@ -119,8 +119,9 @@ async def _locked_clock(session: AsyncSession, clock_id: uuid.UUID) -> Clock:
     return clock
 
 
-async def _refuse_if_theirs(session: AsyncSession, clock: Clock) -> None:
-    """A clock for a duty the other side owes is only watched: no letter is drafted for it."""
+async def _refuse_if_theirs(session: AsyncSession, clock: Clock) -> NoticeDuty:
+    """The clock's duty. A clock for a duty the other side owes is only watched: no letter is
+    drafted for it."""
     duty = (
         await session.execute(select(NoticeDuty).where(NoticeDuty.id == clock.duty_id))
     ).scalar_one()
@@ -131,6 +132,7 @@ async def _refuse_if_theirs(session: AsyncSession, clock: Clock) -> None:
             "The other side owes this notice. Your side does not send it, so there is no "
             "letter to draft.",
         )
+    return duty
 
 
 async def _next_version(session: AsyncSession, clock_id: uuid.UUID, language: str) -> int:
@@ -156,7 +158,7 @@ async def request_draft(
     transaction; the job becomes visible on commit.
     """
     clock = await _locked_clock(session, clock_id)  # serialises versions of this clock
-    await _refuse_if_theirs(session, clock)
+    duty = await _refuse_if_theirs(session, clock)
     if clock.status not in DRAFTABLE:
         raise DraftError(
             409, "invalid_state", f"A letter can't be drafted for a {clock.status} clock."
@@ -184,9 +186,6 @@ async def request_draft(
             raise DraftError(409, "draft_in_progress", "This letter is being drafted.")
         generating.status, generating.error_code = "failed", INTERRUPTED
         await session.flush()
-    duty = (
-        await session.execute(select(NoticeDuty).where(NoticeDuty.id == clock.duty_id))
-    ).scalar_one()
     draft = LetterDraft(
         id=uuid.uuid4(),
         tenant_id=user.tenant_id,

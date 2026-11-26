@@ -3,6 +3,7 @@ duty the other side owes (Plan 04b Task 6)."""
 
 import uuid
 from datetime import date
+from pathlib import Path
 
 import httpx
 import pytest
@@ -30,10 +31,11 @@ from tests.notices.test_watching_clocks import Employer, employer
 pytestmark = pytest.mark.usefixtures("oidc_patched", "register_tenants")
 __all__ = ["client"]
 
+GOLDEN = Path(__file__).parent / "golden"
 START = date(2027, 3, 1)
 ROLES: tuple[ContractRole, ...] = ("contractor", "employer", "employer_agent")
 FORBIDDING = (
-    "When the letter answers the other side's notice or claim, state the dates and the "
+    "- When the letter answers the other side's notice or claim, state the dates and the "
     "clause only; never say their notice or claim is time-barred or invalid."
 )
 
@@ -46,10 +48,13 @@ EVENT: dict[str, str | None] = {"kind": "trigger", "what": "The Engineer instruc
 CLOCK = {"start_date": "1 March 2027", "due_date": "29 March 2027"}
 
 
+def raw_prompt(role: ContractRole) -> str:
+    return draft_instructions("en", DUTY, EVENT, CLOCK, [("GC, pages 1", "clause")], role=role)
+
+
 def prompt(role: ContractRole) -> str:
     """The draft prompt for ``role``, with its line breaks folded to single spaces."""
-    text_ = draft_instructions("en", DUTY, EVENT, CLOCK, [("GC, pages 1", "clause")], role=role)
-    return " ".join(text_.split())
+    return " ".join(raw_prompt(role).split())
 
 
 def test_draft_prompt_per_role() -> None:
@@ -58,32 +63,25 @@ def test_draft_prompt_per_role() -> None:
         assert f"working for {ROLE_PHRASE[role]}. Draft your side's notice letter" in flat
         assert "Reserve your side's rights in general terms" in flat
         assert "the contractor's" not in flat
-    assert "You write for the Employer: address the Contractor." in prompt("employer")
+    assert "- You write for the Employer: address the Contractor." in prompt("employer")
+    assert "to_party says so" not in prompt(
+        "employer"
+    )  # only the Engineer may write to the Employer
     assert (
-        "You write as the Engineer: address the Contractor, or the Employer when the duty's "
+        "- You write as the Engineer: address the Contractor, or the Employer when the duty's "
         "to_party says so."
     ) in prompt("employer_agent")
     assert "address the Contractor" not in prompt("contractor")
 
 
-def test_contractor_draft_changes_only_the_listed_phrases() -> None:
-    """Ruling F22: today's contractor text apart from exactly these two phrases."""
-    flat = prompt("contractor")
-    assert (
-        "You are a construction contracts manager working for the main contractor. Draft your "
-        "side's notice letter for the notice duty and the event described below."
-    ) in flat
-    assert (
-        "Do not quantify money or time beyond what the sources state. Reserve your side's "
-        "rights in general terms instead."
-    ) in flat
-    # Put today's two phrases back: the rest is today's text, and no employer guidance is in it.
-    today = flat.replace("Draft your side's notice letter", "Draft the contractor's notice letter")
-    today = today.replace("Reserve your side's rights", "Reserve the contractor's rights")
-    assert "working for the main contractor. Draft the contractor's notice letter" in today
-    assert "Reserve the contractor's rights in general terms instead." in today
-    assert "time-barred" not in flat
-    assert "You write" not in flat
+def test_contractor_draft_prompt_is_the_golden_text() -> None:
+    """Ruling F22/T6-R1: the whole contractor prompt, character for character. It is today's
+    text apart from two phrases ("Draft your side's notice letter", "Reserve your side's
+    rights"); any other change to the contractor prompt must update the golden file on purpose."""
+    golden = (GOLDEN / "contractor_draft_prompt.txt").read_text(encoding="utf-8")
+    assert raw_prompt("contractor") == golden
+    assert "Draft your side's notice letter" in golden
+    assert "Reserve your side's rights in general terms" in golden
 
 
 def test_employer_draft_prompt_forbids_time_bar_verdict() -> None:
@@ -91,10 +89,20 @@ def test_employer_draft_prompt_forbids_time_bar_verdict() -> None:
     sentence is what is pinned: for the employer and the Engineer, not for the contractor."""
     for role in ("employer", "employer_agent"):
         assert FORBIDDING in prompt(role)
+        assert "say only when it was given and how many days after the period" in prompt(role)
+        assert "with no verdict on its effect" in prompt(role)
     assert FORBIDDING not in prompt("contractor")
-    # Our 20.2.2 reply is legitimately a "your notice came late" letter: dates and clause only.
-    assert "say only when it was given and how many days after the period" in prompt("employer")
-    assert "with no verdict on its effect" in prompt("employer_agent")
+
+
+def test_day_count_is_an_explicit_exception_to_not_quantifying_time() -> None:
+    for role in ("employer", "employer_agent"):
+        flat = prompt(role)
+        assert "Do not quantify money or time beyond what the sources state." in flat
+        assert (
+            "Exception to the rule above on quantifying time: in a letter about a late notice "
+            "you may state the number of days, worked out only from the dates given below."
+        ) in flat
+    assert "Exception to the rule" not in prompt("contractor")
 
 
 async def employer_clock(

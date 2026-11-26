@@ -260,7 +260,7 @@ rights in general terms instead.
 under, and that this letter is that notice.
 - Do not write the reference, date, addressee, subject or clause reference line into the body; \
 they are laid out separately. Do not add a signature block.
-- Keep clause numbers, defined terms and party names exactly as the sources write them.
+- Keep clause numbers, defined terms and party names exactly as the sources write them.{role_rules}
 
 Write the draft as one record in exactly this format, one key per line, with body last:
 
@@ -276,19 +276,33 @@ Write nothing outside the record.
 """
 
 # Extra rules for a letter written for the employer's side (the developer, or the Engineer
-# acting for it). They name what the contractor's letters need not say.
-_EMPLOYER_RULE = (
-    "The letter goes to the Contractor, unless the duty's to_party says another party. "
-    "When the letter answers the other side's notice or claim, state the dates and the "
-    "clause only; never say their notice or claim is time-barred or invalid. If it says "
-    "their notice was given after the period, say only when it was given and how many days "
-    "after the period in the clause, citing that clause, with no verdict on its effect."
+# acting for it): who it goes to, no verdict on the other side's notice, and the one
+# exception that lets a late-notice letter state a day count. Each starts with a line break.
+_NO_VERDICT_RULE = (
+    "\n- When the letter answers the other side's notice or claim, state the dates and the "
+    "clause only; never say their notice or claim is time-barred or invalid. If their notice "
+    "was given after the period, say only when it was given and how many days after the "
+    "period in the clause, citing that clause, with no verdict on its effect."
 )
-_ENGINEER_ADDRESSEE = (
-    "You write as the Engineer: address the Contractor, or the Employer when the duty's "
-    "to_party says so."
+_DAY_COUNT_EXCEPTION = (
+    "\n- Exception to the rule above on quantifying time: in a letter about a late notice you "
+    "may state the number of days, worked out only from the dates given below."
 )
-_DEVELOPER_ADDRESSEE = "You write for the Employer: address the Contractor."
+_ADDRESSEE_RULES: dict[str, str] = {
+    "employer": "\n- You write for the Employer: address the Contractor.",
+    "employer_agent": (
+        "\n- You write as the Engineer: address the Contractor, or the Employer when the "
+        "duty's to_party says so."
+    ),
+}
+
+
+def _role_rules(role: ContractRole) -> str:
+    """The extra rules for ``role``, each starting with a line break; none for the contractor."""
+    if role == "contractor":
+        return ""
+    return _ADDRESSEE_RULES[role] + _NO_VERDICT_RULE + _DAY_COUNT_EXCEPTION
+
 
 _LETTER_SOURCES = (
     "The documents provided are excerpts: first the contract clause pages that create the "
@@ -342,14 +356,8 @@ def draft_instructions(
         citing=_MANUAL_CITING if manual else _LETTER_CITING,
         reference=_MANUAL_REFERENCE if manual else _LETTER_REFERENCE,
         role_phrase=ROLE_PHRASE[role],
+        role_rules=_role_rules(role),
     )
-    if role != "contractor":
-        addressee = _ENGINEER_ADDRESSEE if role == "employer_agent" else _DEVELOPER_ADDRESSEE
-        rules = rules.replace(
-            "\n\nWrite the draft as one record",
-            f"\n- {_EMPLOYER_RULE}\n- {addressee}\n\nWrite the draft as one record",
-            1,
-        )
     event_heading = (
         "Event (entered by hand; the only event facts you may use):"
         if manual
