@@ -1020,6 +1020,9 @@ class DeadlineView(BaseModel):
     # The title of the letter the clock came from: its event's letter, else the letter that
     # brought the notice its parent received. Set on the Deadlines list (None elsewhere).
     letter_title: str | None = None
+    # The project of the clock's contract. Set on the Deadlines list (None elsewhere).
+    project_id: uuid.UUID | None = None
+    project_name: str | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -1270,10 +1273,30 @@ async def _letter_titles(session: AsyncSession, rows: list[Clock]) -> dict[uuid.
 async def list_deadlines(
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
     side: OwedBy | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> list[DeadlineView]:
     """Running and proposed clocks of the tenant, soonest due first, then the other side's
-    notices received in the last 28 days; ``side`` keeps ours (``us``) or theirs only."""
+    notices received in the last 28 days; ``side`` keeps ours (``us``) or theirs only.
+    ``project_id`` keeps one project's clocks (404 when the company has no such project), and
+    then lists every notice of theirs received, however long ago, so the counts match the
+    Overview (ruling T8-R1). Each row names its project."""
     async with tenant_session(user.tenant_id) as session:
+        projects: dict[uuid.UUID, tuple[uuid.UUID, str]] = {
+            contract_id: (project, name)
+            for contract_id, project, name in await session.execute(
+                select(Contract.id, Project.id, Project.name).join(
+                    Project, Project.id == Contract.project_id
+                )
+            )
+        }
+        contract_ids: list[uuid.UUID] | None = None
+        if project_id is not None:
+            found = (
+                await session.execute(select(Project.id).where(Project.id == project_id))
+            ).scalar_one_or_none()
+            if found is None:
+                raise HTTPException(status_code=404, detail="Project not found.")
+            contract_ids = [c for c, (p, _) in projects.items() if p == project_id]
         tz, _ = await get_work_settings(session, user.tenant_id)
         on = clocks.today(tz)
         failed: dict[uuid.UUID, int] = {
@@ -1284,17 +1307,22 @@ async def list_deadlines(
                 .group_by(ReminderStep.clock_id)
             )
         }
-        listed = await clocks.deadline_clocks(session, on, side)
+        listed = await clocks.deadline_clocks(session, on, side, contract_ids)
         titles = await _letter_titles(session, [clock for clock, _ in listed])
-        return [
-            DeadlineView.model_validate(
-                {
-                    **_deadline_data(clock, duty, on, failed.get(clock.id, 0)),
-                    "letter_title": titles.get(clock.id),
-                }
+        views = []
+        for clock, duty in listed:
+            project, name = projects.get(clock.contract_id, (None, None))
+            views.append(
+                DeadlineView.model_validate(
+                    {
+                        **_deadline_data(clock, duty, on, failed.get(clock.id, 0)),
+                        "letter_title": titles.get(clock.id),
+                        "project_id": project,
+                        "project_name": name,
+                    }
+                )
             )
-            for clock, duty in listed
-        ]
+        return views
 
 
 # --- Letter drafts -------------------------------------------------------------------------

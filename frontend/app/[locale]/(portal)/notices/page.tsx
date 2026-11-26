@@ -17,9 +17,15 @@ import {
   type DeadlineView,
 } from "@/lib/notices-api";
 
+/** The `?project=` of the address (the Overview's tiles link with it), or null. */
+function projectOfAddress(): string | null {
+  return new URLSearchParams(window.location.search).get("project") || null;
+}
+
 /**
  * Deadlines (the home screen): our running clocks, the other side's periods we watch (with
- * their notices received lately), and proposed follow-ons to confirm.
+ * their notices received lately), and proposed follow-ons to confirm. `?project=<id>` keeps
+ * one project's, with every notice of theirs received on it, behind a chip that clears it.
  */
 export default function DeadlinesPage() {
   const t = useTranslations("deadlines");
@@ -31,19 +37,57 @@ export default function DeadlinesPage() {
   const locale = useLocale();
   // Said here, not on the card: the reload moves a confirmed card out of its group.
   const [note, setNote] = useState<string | null>(null);
+  // undefined until the address is read (in the browser, after the first render)
+  const [projectId, setProjectId] = useState<string | null | undefined>(undefined);
+  const [projectName, setProjectName] = useState<string | null>(null);
+
+  useEffect(() => {
+    setProjectId(projectOfAddress());
+  }, []);
 
   const load = useCallback(async () => {
+    if (projectId === undefined) return;
     try {
-      setDeadlines(await noticesApi.listDeadlines());
+      setDeadlines(
+        await (projectId
+          ? noticesApi.listDeadlines(undefined, projectId)
+          : noticesApi.listDeadlines()),
+      );
       setError(null);
     } catch (err) {
       setError(toNotice(err));
     }
-  }, [toNotice]);
+  }, [toNotice, projectId]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The chip's name: from a listed clock, else (nothing listed) from the projects.
+  const listedName = projectId
+    ? (deadlines?.find((d) => d.project_id === projectId)?.project_name ?? null)
+    : null;
+  const lookUpName = !!projectId && deadlines !== null && listedName === null;
+  useEffect(() => {
+    if (!lookUpName) return;
+    let cancelled = false;
+    noticesApi
+      .listProjects()
+      .then((list) => {
+        if (!cancelled) setProjectName(list.find((p) => p.id === projectId)?.name ?? null);
+      })
+      .catch(() => {}); // the chip then shows no name; the list itself is unaffected
+    return () => {
+      cancelled = true;
+    };
+  }, [lookUpName, projectId]);
+
+  const clearProject = () => {
+    window.history.replaceState(null, "", window.location.pathname);
+    setDeadlines(null);
+    setProjectName(null);
+    setProjectId(null);
+  };
 
   const proposed = deadlines?.filter((d) => d.status === "proposed") ?? [];
   const placed = deadlines?.filter((d) => d.status !== "proposed") ?? [];
@@ -59,6 +103,23 @@ export default function DeadlinesPage() {
         <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
         <p className="text-sm text-muted">{t("intro")}</p>
       </header>
+      {projectId && (
+        <p
+          data-testid="project-filter"
+          className="inline-flex items-center gap-2 rounded-sm border border-line bg-surface py-1 ps-3 pe-1 text-sm font-medium"
+        >
+          <span dir="auto">{t("project", { name: listedName ?? projectName ?? "…" })}</span>
+          <button
+            type="button"
+            aria-label={t("clearProject")}
+            title={t("clearProject")}
+            onClick={clearProject}
+            className="rounded-sm px-2 text-muted hover:bg-concrete hover:text-text focus-visible:outline-2 focus-visible:outline-steel"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        </p>
+      )}
       {error && <Alert notice={error} />}
       {note && (
         <p role="status" data-testid="confirmed-note" className="text-sm font-medium text-done">
@@ -110,6 +171,7 @@ export default function DeadlinesPage() {
               {received.length > 0 && (
                 <>
                   <h3 className="font-medium">{t("theirsReceived")}</h3>
+                  {projectId && <p className="text-sm text-muted">{t("allReceivedOnProject")}</p>}
                   <DeadlineList
                     clocks={received}
                     ownerNames={ownerNames}

@@ -123,6 +123,7 @@ const overview = (over: Partial<ProjectOverview> = {}): ProjectOverview => ({
   data_health: [
     { source: "p6_xer", last_import_at: "2027-03-02T09:00:00Z", skipped: 0 },
     { source: "erp", last_import_at: "2027-03-03T09:00:00Z", skipped: 4 },
+    { source: "aconex", last_import_at: "2027-03-04T09:00:00Z", skipped: null },
   ],
   links: { proposed: 7, confirmed: 20 },
   ...over,
@@ -221,7 +222,11 @@ describe("Overview screen", () => {
     expect(health.getAllByTestId("source-row").map((r) => r.dataset.source)).toEqual([
       "p6_xer",
       "erp",
+      "aconex",
     ]);
+    // an unknown skipped count is not a 0
+    const skipped = health.getAllByTestId("source-row").map((r) => r.lastElementChild?.textContent);
+    expect(skipped).toEqual(["0", "4", "—"]);
     expect(health.getByText(en.pmo.sources.erp)).toBeInTheDocument();
     expect(health.getByTestId("count-proposed")).toHaveTextContent("7");
     expect(health.getByTestId("count-confirmed")).toHaveTextContent("20");
@@ -259,8 +264,8 @@ describe("Overview screen", () => {
       finish: "/pmo/p1/schedule",
       earnedValue: "/pmo/p1/cost",
       cost: "/pmo/p1/cost",
-      deadlines: "/notices",
-      watching: "/notices",
+      deadlines: "/notices?project=p1",
+      watching: "/notices?project=p1",
       correspondence: "/pmo/p1/correspondence",
       changeRecords: "/pmo/p1/change-records",
       dataHealth: "/pmo/p1/imports",
@@ -341,7 +346,10 @@ describe("Overview screen", () => {
     expect(plain(within(tile("cost")).getByTestId("cost-budget").textContent)).toBe(
       money("2000000", "ar"),
     );
-    expect(screen.getByTestId("overview-as-of")).toHaveTextContent(formatDual("2027-03-10", "ar"));
+    expect(screen.getByTestId("overview-as-of")).toHaveTextContent(
+      `حتى ${formatDual("2027-03-10", "ar")}`,
+    );
+    expect(ar.overview.tiles.deadlines.d14).toBe("تستحق خلال 14 يومًا");
   });
 
   it("every new plural form keeps its number, and new text names Manara", () => {

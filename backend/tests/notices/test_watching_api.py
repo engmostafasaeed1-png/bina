@@ -286,3 +286,54 @@ async def test_deadlines_name_the_letter_of_each_clock(
     assert titles[manual] is None
     assert titles[follow_on["id"]] == "Letter 7"
     assert titles[lettered] == "Letter 7"
+
+
+async def test_deadlines_project_filter(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """Ruling T8-R1: ``project_id`` keeps one project's clocks, each row names its project, and
+    their notices received come back however long ago (the Overview's watching counts)."""
+    tenant = register_tenants[0]
+    tower = await employer(owner_engine, store, tenant)
+    mall = await employer(owner_engine, store, tenant)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update projects set name = 'Mall' where id = :p"),
+            {"p": mall.seeded.project_id},
+        )
+    cm = auth(tenant, "contracts_manager")
+    running = await watching_id(client, owner_engine, tower, date(2027, 4, 2))
+    old = await watching_id(client, owner_engine, tower, date(2027, 1, 1))
+    r = await client.post(f"/clocks/{old}/received", headers=cm, json={"received_on": "2027-03-01"})
+    assert r.status_code == 200, r.text
+    elsewhere = await watching_id(client, owner_engine, mall, date(2027, 4, 2))
+    viewer = auth(tenant, "viewer")
+
+    async def listed(query: str = "") -> dict[str, dict[str, Any]]:
+        r = await client.get(f"/deadlines{query}", headers=viewer)
+        assert r.status_code == 200, r.text
+        return {row["id"]: row for row in r.json()}
+
+    in_tower = await listed(f"?project_id={tower.seeded.project_id}")
+    assert {running, old} <= set(in_tower)  # received 40 days ago: no 28-day window
+    assert elsewhere not in in_tower
+    assert {row["project_id"] for row in in_tower.values()} == {str(tower.seeded.project_id)}
+    assert in_tower[old]["project_name"] == "Tower"
+    in_mall = await listed(f"?project_id={mall.seeded.project_id}&side=other_side")
+    assert elsewhere in in_mall and running not in in_mall
+    assert in_mall[elsewhere]["project_name"] == "Mall"
+    # Without the filter: every project, each row named, and the 28-day window as before.
+    every = await listed()
+    assert {running, elsewhere} <= set(every) and old not in every
+    assert every[elsewhere]["project_id"] == str(mall.seeded.project_id)
+
+    r = await client.get(f"/deadlines?project_id={uuid.uuid4()}", headers=viewer)
+    assert r.status_code == 404
+    r = await client.get(
+        f"/deadlines?project_id={tower.seeded.project_id}",
+        headers=auth(register_tenants[1], "viewer"),
+    )
+    assert r.status_code == 404

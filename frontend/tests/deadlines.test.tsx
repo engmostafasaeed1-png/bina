@@ -1102,3 +1102,57 @@ describe("failed reminders and system reasons", () => {
     );
   });
 });
+
+describe("deadlines filtered by project (ruling T8-R1)", () => {
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("reads ?project, shows a clearable chip and names each card's project", async () => {
+    signedInAs("viewer");
+    window.history.replaceState(null, "", "/notices?project=p1");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    const list = vi
+      .spyOn(noticesApi, "listDeadlines")
+      .mockResolvedValueOnce([deadline(3, { project_id: "p1", project_name: "Tower A" })])
+      .mockResolvedValue([
+        deadline(3, { project_id: "p1", project_name: "Tower A" }),
+        deadline(5, { project_id: "p2", project_name: "Villa B" }),
+      ]);
+    wrap(<DeadlinesPage />);
+
+    const chip = await screen.findByTestId("project-filter");
+    expect(chip).toHaveTextContent("Project: Tower A");
+    expect(list).toHaveBeenCalledWith(undefined, "p1");
+    expect(within(screen.getByTestId("deadline-k3")).getByTestId("project-name")).toHaveTextContent(
+      "Tower A",
+    );
+
+    await userEvent.click(within(chip).getByRole("button", { name: en.deadlines.clearProject }));
+    await waitFor(() => expect(screen.queryByTestId("project-filter")).toBeNull());
+    expect(list).toHaveBeenLastCalledWith();
+    expect(window.location.search).toBe("");
+    expect(await screen.findByTestId("deadline-k5")).toHaveTextContent("Villa B");
+  });
+
+  it("names the project in the chip in Arabic", async () => {
+    signedInAs("viewer");
+    window.history.replaceState(null, "", "/notices?project=p1");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([
+      deadline(3, { project_id: "p1", project_name: "برج أ" }),
+    ]);
+    wrap(<DeadlinesPage />, "ar");
+    expect(await screen.findByTestId("project-filter")).toHaveTextContent("المشروع: برج أ");
+  });
+
+  it("asks without a project when the address has none", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    const list = vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([deadline(3)]);
+    wrap(<DeadlinesPage />);
+    await screen.findByTestId("deadline-k3");
+    expect(list).toHaveBeenCalledWith();
+    expect(screen.queryByTestId("project-filter")).toBeNull();
+  });
+});

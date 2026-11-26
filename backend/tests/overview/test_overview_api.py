@@ -489,6 +489,19 @@ async def test_late_notice_received_long_ago_still_counts(
         cards = (await client.get("/overview/portfolio", headers=admin)).json()
         (card,) = [c for c in cards if c["project_id"] == str(developer)]
         assert card["theirs_late"] == before["watching"]["late"]
+        # The Deadlines list filtered by the project shows them all, so the counts match
+        # (ruling T8-R1).
+        filtered = await client.get(f"/deadlines?project_id={developer}", headers=admin)
+        assert filtered.status_code == 200, filtered.text
+        rows = filtered.json()
+        assert {r["project_id"] for r in rows} == {str(developer)}
+        theirs = [r for r in rows if r["owed_by"] == "other_side"]
+        assert sum(r["status"] == "received" for r in theirs) == after["watching"]["received"]
+        assert sum(r["status"] == "running" for r in theirs) == after["watching"]["running"]
+        assert (
+            sum(r["status"] == "received" and (r["late_by_days"] or 0) > 0 for r in theirs)
+            == after["watching"]["late"]
+        )
     finally:
         async with owner_engine.begin() as conn:
             await conn.execute(

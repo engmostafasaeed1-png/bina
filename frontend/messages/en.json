@@ -70,7 +70,7 @@
         "d7": "Due within 7 days",
         "d14": "Due within 14 days",
         "d30": "Due within 30 days",
-        "cumulative": "Our running deadlines. Each window includes the shorter ones."
+        "cumulative": "Our running deadlines not yet overdue. Each window includes the shorter ones."
       },
       "watching": {
         "title": "Watching the other side",
@@ -579,6 +579,9 @@
     "theirs": "Watching the other side",
     "theirsHint": "Periods the other side must keep under the contract. Manara sends no reminders for them.",
     "theirsReceived": "Their notice received",
+    "project": "Project: {name}",
+    "clearProject": "Show every project",
+    "allReceivedOnProject": "Every notice of theirs received on this project, however long ago.",
     "theirPeriodEnded": "{count, plural, one {Their period ended # day ago. No notice recorded.} other {Their period ended # days ago. No notice recorded.}}",
     "periodEnded": "Period ended",
     "noStart": "No start date yet",

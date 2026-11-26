@@ -154,7 +154,7 @@ function DataHealth({
                     <DualDate value={s.last_import_at} timestamp />
                   </td>
                   <td className={`${cell} tabular-nums ${s.skipped ? "text-soon" : ""}`}>
-                    {s.skipped ?? 0}
+                    {s.skipped ?? "—"}
                   </td>
                 </tr>
               ))}
@@ -188,9 +188,12 @@ function DataHealth({
 export function ProjectDashboard({ view }: { view: ProjectOverview }) {
   const t = useTranslations("overview.tiles");
   const pmo = (path: string) => `/pmo/${encodeURIComponent(view.project_id)}/${path}`;
+  // The Deadlines list kept to this project, with every notice received (ruling T8-R1)
+  const deadlinesHref = `/notices?project=${encodeURIComponent(view.project_id)}`;
   const trend: TrendPoint[] | null = isUnavailable(view.finish_trend)
     ? null
     : view.finish_trend.map((p, i) => ({
+        // the Schedule screen's update number: both come from list_updates' row_number
         number: i + 1,
         data_date: p.data_date,
         finish_date: p.finish,
@@ -243,7 +246,7 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
         name="deadlines"
         title={t("deadlines.title")}
         screen={t("deadlines.screen")}
-        href="/notices"
+        href={deadlinesHref}
         unavailable={isUnavailable(deadlines)}
       >
         {!isUnavailable(deadlines) && (
@@ -267,7 +270,7 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
         name="watching"
         title={t("watching.title")}
         screen={t("watching.screen")}
-        href="/notices"
+        href={deadlinesHref}
         unavailable={isUnavailable(watching)}
       >
         {!isUnavailable(watching) && (
