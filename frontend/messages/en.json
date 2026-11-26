@@ -581,6 +581,7 @@
     "theirsReceived": "Their notice received",
     "project": "Project: {name}",
     "clearProject": "Show every project",
+    "projectNotFound": "Project not found. It may have been removed, or the link is not for this company.",
     "allReceivedOnProject": "Every notice of theirs received on this project, however long ago.",
     "theirPeriodEnded": "{count, plural, one {Their period ended # day ago. No notice recorded.} other {Their period ended # days ago. No notice recorded.}}",
     "periodEnded": "Period ended",
