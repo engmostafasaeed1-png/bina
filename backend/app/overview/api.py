@@ -1,0 +1,422 @@
+"""The Overview API: the admin's portfolio strip and one project's dashboard (spec section 7.2).
+
+Read-only, and computed from the tables and functions the other screens already use, so every
+figure is the one the screen behind it shows:
+
+- the finish trend from the schedule updates (``list_updates``, as the Schedule screen's trend);
+- earned value as ``earned_value`` returns it (the Cost screen's tile);
+- the cost totals row, currency and left-out counts (``project_totals``, ``left_out_counts``);
+- our deadlines and the other side's periods from the Deadlines list (``deadline_clocks``,
+  ``facts``, ``late_by_days``), kept to the project's contracts;
+- incoming mail awaiting our reply by the Mail screen's ``has_reply``;
+- change records by their status as the export wrote it;
+- the last finished import per source, and the links proposed and confirmed.
+
+Admin only: ``require_roles()`` with no roles lets only ``admin`` through (ruling F37). The
+licence gate is "pmo or notices" (ruling F22), which ``module_guard`` cannot express: the
+handler loads the entitlements, answers 403 ``module_not_licensed`` when neither module is
+readable, and otherwise marks each block of a module that is not as
+``{"unavailable": "not_licensed"}``. Readable means what a GET through ``module_guard`` allows.
+"""
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Annotated, Final, Literal
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.audit import record_event
+from app.auth import CurrentUser
+from app.db import tenant_session
+from app.licensing import state
+from app.licensing.catalogue import READABLE_WHEN_DROPPED, ModuleKey
+from app.licensing.enforce import LicenceDenied
+from app.notices import clocks
+from app.pmo import cost
+from app.pmo.cost_api import CostTotals
+from app.pmo.earned_value import EvResult, earned_value
+from app.pmo.mail_api import _HAS_REPLY
+from app.pmo.models import MailItem, PmoLink, PmoProject, UnifierRecord
+from app.pmo.schedule import UpdateView, list_updates
+from app.pmo.settings import ensure_project
+from app.projects.models import Contract, Project
+from app.roles import require_roles
+from app.tenants.settings import get_work_settings
+
+router = APIRouter(tags=["overview"])
+
+ADMIN_ONLY: Final = require_roles()  # admin passes every role check, and nobody else here
+OVERVIEW_MODULES: Final[tuple[ModuleKey, ...]] = ("pmo", "notices_claims")
+# Statuses of a change record that is no longer open (compared trimmed and in lower case).
+APPROVED_STATUS: Final = "approved"
+CLOSED_STATUSES: Final = frozenset(
+    {APPROVED_STATUS, "rejected", "closed", "cancelled", "canceled", "void", "withdrawn"}
+)
+DEADLINE_DAYS: Final = {"d7": 7, "d14": 14, "d30": 30}
+
+
+class Unavailable(BaseModel):
+    """A block of a module the company's licence does not include."""
+
+    unavailable: Literal["not_licensed"] = "not_licensed"
+
+
+NOT_LICENSED: Final = Unavailable()
+
+
+class PortfolioCard(BaseModel):
+    project_id: uuid.UUID
+    name: str
+    contract_role: str
+    forecast_finish: datetime | None | Unavailable  # the latest update's finish
+    finish_moved_days: int | None | Unavailable  # against the update before it
+    spi: Decimal | None | Unavailable
+    cpi: Decimal | None | Unavailable
+    ours_due_14d: int | Unavailable  # our running deadlines due in 0 to 14 days
+    theirs_late: int | Unavailable  # their notices received after the period ended
+    links_to_review: int | Unavailable  # links proposed and not yet decided
+
+
+class TrendPoint(BaseModel):
+    data_date: datetime
+    finish: datetime | None
+
+
+class CostBlock(BaseModel):
+    """The Cost screen's totals row; the role's labels are the screen's to choose."""
+
+    currency: str | None
+    totals: CostTotals
+    left_out: dict[str, int]
+
+
+class DeadlineCounts(BaseModel):
+    """Our running deadlines: overdue, and due within 7, 14 and 30 days (each includes the
+    shorter ones; a deadline due today is due within 7 days)."""
+
+    overdue: int = 0
+    d7: int = 0
+    d14: int = 0
+    d30: int = 0
+
+
+class WatchingCounts(BaseModel):
+    """The other side's periods: running, notices received (those the Deadlines list shows,
+    the last 28 days), and of those how many came after their period ended."""
+
+    running: int = 0
+    received: int = 0
+    late: int = 0
+
+
+class CorrespondenceCounts(BaseModel):
+    """Incoming mail with a reply-by date that nothing in its thread answers yet, and of those
+    how many are past that date."""
+
+    awaiting_reply: int
+    overdue: int
+
+
+class CurrencyAmount(BaseModel):
+    currency: str | None
+    amount: Decimal
+
+
+class ChangeRecordCounts(BaseModel):
+    """Records still open (any status but approved, rejected, closed, cancelled, void or
+    withdrawn) and approved, with the approved amount per currency where records carry one."""
+
+    open: int
+    approved: int
+    value: list[CurrencyAmount]
+
+
+class SourceHealth(BaseModel):
+    """The last finished import of one source and the rows it skipped."""
+
+    source: str
+    last_import_at: datetime | None
+    skipped: int | None
+
+
+class LinkCounts(BaseModel):
+    proposed: int
+    confirmed: int
+
+
+class ProjectOverview(BaseModel):
+    project_id: uuid.UUID
+    name: str
+    contract_role: str
+    as_of: date  # the company's day the deadlines and the reply-by dates are counted on
+    finish_trend: list[TrendPoint] | Unavailable
+    baseline_finish: datetime | None | Unavailable
+    earned_value: EvResult | Unavailable
+    cost: CostBlock | Unavailable
+    deadlines: DeadlineCounts | Unavailable
+    watching: WatchingCounts | Unavailable
+    correspondence: CorrespondenceCounts | Unavailable
+    change_records: ChangeRecordCounts | Unavailable
+    data_health: list[SourceHealth] | Unavailable
+    links: LinkCounts | Unavailable
+
+
+# --- the licence gate ----------------------------------------------------------------------
+
+
+async def _readable_modules(user: CurrentUser, request: Request) -> frozenset[ModuleKey]:
+    """The Overview's modules the company may read; 403 ``module_not_licensed`` (audited, as
+    ``module_guard`` audits) when it may read neither."""
+    async with tenant_session(user.tenant_id) as session:
+        ent = await state.load_entitlements(session, user.tenant_id)
+    readable = frozenset(
+        m
+        for m in OVERVIEW_MODULES
+        if m in ent.licensed or (m in READABLE_WHEN_DROPPED and m in ent.ever_licensed)
+    )
+    if readable:
+        return readable
+    code = "module_not_licensed"
+    async with tenant_session(user.tenant_id) as session:  # stays although the request fails
+        await record_event(
+            session,
+            user,
+            action="licence.denied",
+            target_type="route",
+            target_id=request.url.path,
+            outcome="refused",
+            data={"code": code, "scope": list(OVERVIEW_MODULES)},
+        )
+    raise LicenceDenied(code)
+
+
+# --- the blocks ----------------------------------------------------------------------------
+
+
+@dataclass
+class _ClockCounts:
+    deadlines: DeadlineCounts = field(default_factory=DeadlineCounts)
+    watching: WatchingCounts = field(default_factory=WatchingCounts)
+
+
+async def _clock_counts(session: AsyncSession, on: date) -> dict[uuid.UUID, _ClockCounts]:
+    """Per project, the counts of the clocks the Deadlines list shows on day ``on``."""
+    project_of: dict[uuid.UUID, uuid.UUID] = {
+        contract_id: project_id
+        for contract_id, project_id in await session.execute(
+            select(Contract.id, Contract.project_id)
+        )
+    }
+    found: dict[uuid.UUID, _ClockCounts] = {}
+    for clock, duty in await clocks.deadline_clocks(session, on):
+        counts = found.setdefault(project_of[clock.contract_id], _ClockCounts())
+        if (duty.owed_by or "us") == "us":
+            days_left = clocks.facts(clock, on).days_left
+            if clock.status != "running" or days_left is None:
+                continue
+            if days_left < 0:
+                counts.deadlines.overdue += 1
+            for name, days in DEADLINE_DAYS.items():
+                if 0 <= days_left <= days:
+                    setattr(counts.deadlines, name, getattr(counts.deadlines, name) + 1)
+        elif clock.status == "running":
+            counts.watching.running += 1
+        elif clock.status == "received":
+            counts.watching.received += 1
+            late_by = clocks.late_by_days(clock)
+            if late_by is not None and late_by > 0:
+                counts.watching.late += 1
+    return found
+
+
+async def _link_counts(session: AsyncSession, project_id: uuid.UUID) -> LinkCounts:
+    by_status = dict(
+        (
+            await session.execute(
+                select(PmoLink.status, func.count())
+                .where(PmoLink.project_id == project_id)
+                .group_by(PmoLink.status)
+            )
+        ).all()
+    )
+    return LinkCounts(
+        proposed=int(by_status.get("proposed", 0)), confirmed=int(by_status.get("confirmed", 0))
+    )
+
+
+async def _cost(session: AsyncSession, project_id: uuid.UUID) -> CostBlock:
+    currency = (
+        await session.execute(
+            select(PmoProject.currency).where(PmoProject.project_id == project_id)
+        )
+    ).scalar_one_or_none()
+    return CostBlock(
+        currency=currency,
+        totals=CostTotals(**await cost.project_totals(session, project_id)),
+        left_out=await cost.left_out_counts(session, project_id),
+    )
+
+
+async def _correspondence(
+    session: AsyncSession, project_id: uuid.UUID, on: date
+) -> CorrespondenceCounts:
+    waiting, overdue = (
+        await session.execute(
+            select(func.count(), func.count().filter(MailItem.response_required_by < on)).where(
+                MailItem.project_id == project_id,
+                MailItem.direction == "incoming",
+                MailItem.response_required_by.is_not(None),
+                ~_HAS_REPLY,
+            )
+        )
+    ).one()
+    return CorrespondenceCounts(awaiting_reply=int(waiting), overdue=int(overdue))
+
+
+async def _change_records(session: AsyncSession, project_id: uuid.UUID) -> ChangeRecordCounts:
+    rows = await session.execute(
+        select(
+            UnifierRecord.status_raw, UnifierRecord.approved_amount, UnifierRecord.currency
+        ).where(UnifierRecord.project_id == project_id)
+    )
+    open_count = approved = 0
+    value: dict[str | None, Decimal] = {}
+    for status_raw, approved_amount, currency in rows:
+        status = (status_raw or "").strip().lower()
+        if status == APPROVED_STATUS:
+            approved += 1
+            if approved_amount is not None:
+                value[currency] = value.get(currency, Decimal(0)) + approved_amount
+        elif status not in CLOSED_STATUSES:
+            open_count += 1
+    return ChangeRecordCounts(
+        open=open_count,
+        approved=approved,
+        value=[
+            CurrencyAmount(currency=c, amount=a)
+            for c, a in sorted(value.items(), key=lambda item: item[0] or "")
+        ],
+    )
+
+
+async def _data_health(session: AsyncSession, project_id: uuid.UUID) -> list[SourceHealth]:
+    found = await session.execute(
+        text(
+            "select distinct on (source_kind) source_kind, finished_at, "
+            "(report -> 'counts' ->> 'skipped')::int as skipped from pmo_imports "
+            "where project_id = :p and status = 'done' "
+            "order by source_kind, created_at desc, id"
+        ),
+        {"p": project_id},
+    )
+    return [
+        SourceHealth(source=r.source_kind, last_import_at=r.finished_at, skipped=r.skipped)
+        for r in found
+    ]
+
+
+def _baseline_finish(updates: list[UpdateView]) -> datetime | None:
+    return next((u.finish_date for u in updates if u.is_baseline), None)
+
+
+async def _today(session: AsyncSession, tenant_id: uuid.UUID) -> date:
+    tz, _ = await get_work_settings(session, tenant_id)
+    return clocks.today(tz)
+
+
+# --- the routes ----------------------------------------------------------------------------
+
+
+@router.get("/overview/portfolio")
+async def get_portfolio(
+    request: Request, user: Annotated[CurrentUser, Depends(ADMIN_ONLY)]
+) -> list[PortfolioCard]:
+    """One card per project of the company, newest project first."""
+    readable = await _readable_modules(user, request)
+    pmo, notices = "pmo" in readable, "notices_claims" in readable
+    async with tenant_session(user.tenant_id) as session:
+        projects = (
+            (await session.execute(select(Project).order_by(Project.created_at.desc())))
+            .scalars()
+            .all()
+        )
+        clock_counts = await _clock_counts(session, await _today(session, user.tenant_id))
+        cards = []
+        for project in projects:
+            counts = clock_counts.get(project.id, _ClockCounts())
+            card = PortfolioCard(
+                project_id=project.id,
+                name=project.name,
+                contract_role=project.contract_role,
+                forecast_finish=NOT_LICENSED,
+                finish_moved_days=NOT_LICENSED,
+                spi=NOT_LICENSED,
+                cpi=NOT_LICENSED,
+                ours_due_14d=counts.deadlines.d14 if notices else NOT_LICENSED,
+                theirs_late=counts.watching.late if notices else NOT_LICENSED,
+                links_to_review=NOT_LICENSED,
+            )
+            if pmo:
+                updates = await list_updates(session, project.id)
+                ev = await earned_value(session, project.id)
+                card.forecast_finish = updates[-1].finish_date if updates else None
+                card.finish_moved_days = updates[-1].finish_change_days if updates else None
+                card.spi, card.cpi = ev.spi, ev.cpi
+                card.links_to_review = (await _link_counts(session, project.id)).proposed
+            cards.append(card)
+        return cards
+
+
+@router.get("/projects/{project_id}/overview")
+async def get_project_overview(
+    project_id: uuid.UUID, request: Request, user: Annotated[CurrentUser, Depends(ADMIN_ONLY)]
+) -> ProjectOverview:
+    """The project's dashboard: each block as the screen behind it shows it."""
+    readable = await _readable_modules(user, request)
+    pmo, notices = "pmo" in readable, "notices_claims" in readable
+    async with tenant_session(user.tenant_id) as session:
+        await ensure_project(session, project_id)  # another company's project is a plain 404
+        project = (
+            await session.execute(select(Project).where(Project.id == project_id))
+        ).scalar_one()
+        on = await _today(session, user.tenant_id)
+        overview = ProjectOverview(
+            project_id=project.id,
+            name=project.name,
+            contract_role=project.contract_role,
+            as_of=on,
+            finish_trend=NOT_LICENSED,
+            baseline_finish=NOT_LICENSED,
+            earned_value=NOT_LICENSED,
+            cost=NOT_LICENSED,
+            deadlines=NOT_LICENSED,
+            watching=NOT_LICENSED,
+            correspondence=NOT_LICENSED,
+            change_records=NOT_LICENSED,
+            data_health=NOT_LICENSED,
+            links=NOT_LICENSED,
+        )
+        if notices:
+            counts = (await _clock_counts(session, on)).get(project_id, _ClockCounts())
+            overview.deadlines, overview.watching = counts.deadlines, counts.watching
+        if pmo:
+            updates = await list_updates(session, project_id)
+            overview.finish_trend = [
+                TrendPoint(data_date=u.data_date, finish=u.finish_date) for u in updates
+            ]
+            overview.baseline_finish = _baseline_finish(updates)
+            overview.earned_value = await earned_value(session, project_id)
+            overview.cost = await _cost(session, project_id)
+            overview.correspondence = await _correspondence(session, project_id, on)
+            overview.change_records = await _change_records(session, project_id)
+            overview.data_health = await _data_health(session, project_id)
+            overview.links = await _link_counts(session, project_id)
+        return overview
+
+
+__all__ = ["router"]

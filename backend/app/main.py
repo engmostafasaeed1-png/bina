@@ -18,6 +18,7 @@ from app.licensing.keys import require_release_keys
 from app.licensing.router import me_router as me_router
 from app.licensing.router import router as licence_router
 from app.notices.router import router as notices_router
+from app.overview.api import router as overview_router
 from app.platform.ai_settings_api import router as platform_ai_router
 from app.platform.ai_settings_api import secrets_error_handler
 from app.platform.secrets import SecretsKeyMissing, SecretUnreadable
@@ -77,6 +78,7 @@ def create_app() -> FastAPI:
     app.include_router(licence_router)
     app.include_router(me_router)
     app.include_router(notices_router)
+    app.include_router(overview_router)
     app.include_router(platform_ai_router)
     app.include_router(pmo_router)
     app.include_router(projects_router)
