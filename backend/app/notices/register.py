@@ -251,8 +251,9 @@ def _choice(value: str | None, allowed: tuple[str, ...]) -> str | None:
 
 # Names a model may give a dispute board instead of the label "board" (final review FW-7).
 _BOARD_NAMES = re.compile(
-    r"^(the\s+)?(daab|dab|dispute\s+(avoidance\s*/\s*|avoidance\s+and\s+)?"
-    r"(adjudication\s+)?board)$"
+    r"^(the\s+)?(daab|dab|dispute"
+    r"(\s+(avoidance|adjudication|and)|\s*/\s*(avoidance|adjudication))*"
+    r"\s+board)$"
 )
 
 

@@ -516,6 +516,114 @@ async def test_sending_ours_proposes_the_engineers_period_as_watching(
     assert await step_count(owner_engine, follow_on.id) == 0
 
 
+async def set_parties(owner_engine: AsyncEngine, sides: dict[uuid.UUID, tuple[str, str]]) -> None:
+    """Give these duties (by id) their (owed_by, owing_party)."""
+    async with owner_engine.begin() as conn:
+        for duty_id, (owed_by, party) in sides.items():
+            await conn.execute(
+                text("update notice_duties set owed_by = :o, owing_party = :p where id = :id"),
+                {"o": owed_by, "p": party, "id": duty_id},
+            )
+
+
+async def set_role(owner_engine: AsyncEngine, seeded: SeededContract, role: str) -> None:
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update projects set contract_role = :r where id = :p"),
+            {"r": role, "p": seeded.project_id},
+        )
+
+
+@pytest.mark.parametrize(
+    ("clause", "kind", "follow_clause"),
+    [
+        ("3.7.2", "reply_to_received", "3.7.5"),  # FIDIC 2017: determination, then NOD
+        ("20.1", "reply_to_received", "20.4"),  # FIDIC 1999: Engineer's response, referral
+    ],
+)
+async def test_engineers_period_received_proposes_our_either_follow_on(
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    clause: str,
+    kind: str,
+    follow_clause: str,
+) -> None:
+    """Ruling FW-R3: on a contractor project the Engineer's period (a one-party duty) is
+    watched; its receipt proposes our single "either" follow-on (3.7.5 NOD, or the FIDIC 1999
+    referral), which runs with our reminders once confirmed."""
+    tenant = register_tenants[0]
+    seeded = await seed_contract(owner_engine, store, tenant)
+    engineer, ours = await add_register(
+        owner_engine,
+        seeded,
+        [(clause, kind, "confirmed"), (follow_clause, "notice_to_send", "confirmed")],
+    )
+    await set_parties(owner_engine, {engineer: ("other_side", "engineer"), ours: ("us", "either")})
+    await chain_duties(owner_engine, engineer, ours)
+    watched = await confirm(tenant, await add_event(owner_engine, seeded, engineer, START))
+    assert await step_count(owner_engine, watched.id) == 0
+
+    _, follow_ons = await received(tenant, watched.id, date(2027, 4, 5))
+
+    [follow_on] = follow_ons
+    assert (follow_on.duty_id, follow_on.status) == (ours, "proposed")
+    assert (follow_on.parent_clock_id, follow_on.start_date) == (watched.id, date(2027, 4, 5))
+    async with tenant_session(tenant) as session:
+        await clocks.confirm_proposed(
+            session, make_user(tenant), follow_on.id, directory=owners(tenant)
+        )
+    assert await step_count(owner_engine, follow_on.id) == 5
+
+
+async def test_our_determination_sent_proposes_both_sides_nod(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    """Ruling FW-R3: on an employer project our Engineer's 3.7.2 is a one-party duty, so its
+    sending proposes both halves of the "either" 3.7.5: ours, and theirs as a watching clock."""
+    tenant = register_tenants[0]
+    seeded = await seed_contract(owner_engine, store, tenant)
+    await set_role(owner_engine, seeded, "employer")
+    determination, our_nod, their_nod = await add_register(
+        owner_engine,
+        seeded,
+        [
+            ("3.7.2", "reply_to_received", "confirmed"),
+            ("3.7.5", "notice_to_send", "confirmed"),
+            ("3.7.5", "notice_to_send", "confirmed"),
+        ],
+    )
+    await set_parties(
+        owner_engine,
+        {
+            determination: ("us", "engineer"),
+            our_nod: ("us", "either"),
+            their_nod: ("other_side", "either"),
+        },
+    )
+    await chain_duties(owner_engine, determination, our_nod)
+    ours = await confirm(tenant, await add_event(owner_engine, seeded, determination, START))
+
+    async with tenant_session(tenant) as session:
+        follow_ons = await clocks.mark_sent(
+            session,
+            make_user(tenant),
+            ours.id,
+            date(2027, 3, 20),
+            seeded.documents["general_conditions"],
+        )
+
+    assert sorted(f.duty_id for f in follow_ons) == sorted([our_nod, their_nod])
+    by_duty = {f.duty_id: f for f in follow_ons}
+    for duty_id, steps in ((our_nod, 5), (their_nod, 0)):
+        assert by_duty[duty_id].status == "proposed"
+        async with tenant_session(tenant) as session:
+            await clocks.confirm_proposed(
+                session, make_user(tenant), by_duty[duty_id].id, directory=owners(tenant)
+            )
+        assert await step_count(owner_engine, by_duty[duty_id].id) == steps
+
+
 async def test_our_actions_refused_on_watching_clock(
     register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
 ) -> None:

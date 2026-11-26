@@ -304,6 +304,11 @@ def test_board_duty_is_always_the_other_side() -> None:
         "Dispute Adjudication Board",
         "Dispute Avoidance/Adjudication Board",
         "the DAAB",
+        "Dispute Avoidance Board",
+        "dispute avoidance board",
+        "Dispute Adjudication Board",
+        "DISPUTE ADJUDICATION BOARD",
+        "Dispute Avoidance and Adjudication Board",
     ],
 )
 def test_dispute_board_names_map_to_board(answer: str) -> None:

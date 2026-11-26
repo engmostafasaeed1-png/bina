@@ -954,15 +954,19 @@ async def propose_follow_ons(
     it runs. Returns the clocks proposed.
 
     Each side's duty is its own row, so a follow-on is proposed whatever its side (ruling
-    FW-R1): the Engineer's 3.7.2 after our 20.2.4 is a watching clock, with no reminders. Only
-    the opposite-side twin of an F2 pair is skipped, a follow-on of "either" party owed by the
-    other side than ``duty``: our 20.2.1 sent never proposes their 20.2.4.
+    FW-R3): the Engineer's 3.7.2 after our 20.2.4 is a watching clock, with no reminders, and
+    the Engineer's 3.7.2 received proposes our 3.7.5. Only when ``duty`` itself is of "either"
+    party is the chain one claiming party's own, so the opposite-side twin of an "either"
+    follow-on is skipped: our 20.2.1 sent never proposes their 20.2.4. After a one-party duty
+    (our Engineer's 3.7.2 on an employer project) both halves of an "either" follow-on are
+    proposed, ours and theirs (a watching clock).
 
     The follow-on counts from the day our notice was sent, or their notice received: the
     same simplification for both.
     """
     wanted = {normalise_ref(ref) for ref in duty.follow_on_refs}
     side = duty.owed_by or "us"
+    own_chain = duty.owing_party == "either"
     proposed = set(
         (
             await session.execute(select(Clock.duty_id).where(Clock.parent_clock_id == parent.id))
@@ -974,7 +978,7 @@ async def propose_follow_ons(
             follow.id == duty.id
             or follow.id in proposed
             or normalise_ref(follow.clause_ref) not in wanted
-            or (follow.owing_party == "either" and (follow.owed_by or "us") != side)
+            or (own_chain and follow.owing_party == "either" and (follow.owed_by or "us") != side)
             or await _started_from_letter(session, follow.id, letter_id)
         ):
             continue
