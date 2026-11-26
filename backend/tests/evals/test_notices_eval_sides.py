@@ -9,6 +9,7 @@ import yaml
 
 from app.ai.fake_backend import FakeBackend
 from app.ai.types import Citation, ExtractedRecord, ExtractRequest, ExtractResult
+from app.notices.sides import OwedBy
 from evals.notices import run as eval_run
 from evals.notices.run import main
 from evals.notices.scoring import Duty, Event, score_duties, score_events
@@ -26,7 +27,7 @@ def _cases_dir(tmp_path: Path, *names: str) -> Path:
     return folder
 
 
-def _duty(ref: str, kind: str, owed_by: str) -> Duty:
+def _duty(ref: str, kind: str, owed_by: OwedBy) -> Duty:
     return Duty(ref, kind, 14, "calendar_days", None, owed_by)
 
 
@@ -90,10 +91,10 @@ async def test_employer_case_runs_fake_full_score(
     folder = _cases_dir(tmp_path, *EMPLOYER_FILES)
     assert await main(["--backend", "fake", "--min-recall", "1.0", "--cases-dir", str(folder)]) == 0
     out = capsys.readouterr().out
-    assert "duty recall: 11/11 = 100%" in out
-    assert "duty precision: 11/11 = 100%" in out
-    assert "event recall: 4/4 = 100%" in out
-    assert "due dates correct: 5/5 = 100%" in out
+    assert "duty recall: 12/12 = 100%" in out
+    assert "duty precision: 12/12 = 100%" in out
+    assert "event recall: 5/5 = 100%" in out
+    assert "due dates correct: 6/6 = 100%" in out
     assert "    missed" not in out and "    extra " not in out
 
 
@@ -141,7 +142,7 @@ async def test_a_read_with_no_sides_misses_the_employer_pairs(
     out = capsys.readouterr().out
     assert "missed 20.2.1 notice_to_send [other_side]" in out
     assert "missed 16.1 notice_to_send [other_side]" in out
-    assert "duty recall: 5/11 = 45%" in out
+    assert "duty recall: 6/12 = 50%" in out
 
 
 @pytest.mark.parametrize(

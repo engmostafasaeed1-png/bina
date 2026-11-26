@@ -4,6 +4,8 @@
 # should find the other side's own notice (20.2.1, theirs) and the notice we may need to reply to
 # (20.2.2, ours: the Engineer's initial response). One is nine days after the 14-day period
 # ended, one is in time; the eval scores the events and dates, the product works out lateness.
+# A third letter reports an event that starts the Employer's own 20.2.1 period: a trigger that
+# fits both halves of the 20.2.1 pair, so the side the reading gives (ours) picks one.
 # "due" is the expected deadline: the event date plus the confirmed duty's period.
 verified_by: synthetic set, written with the cases by the Bina team
 letters:
@@ -56,3 +58,23 @@ letters:
         owed_by: us
         event_date: 2026-10-12
         due: 2026-10-26
+  - id: en-employer-own-trigger
+    contract_case: synthetic-fidic2017-employer
+    letter:
+      title: ENG-0530 Late handover of Level 3
+      build: |
+        From: The Engineer. To: Northgate Health Holding (the Employer). Ref: ENG-0530.
+        Date: 22 October 2026.
+
+        Subject: Late handover of Level 3.
+
+        For your information: on 20 October 2026 the Contractor handed over Level 3 six weeks
+        later than the programme required. Your tenant has told us that it will charge you
+        for the delay to its fit-out. You may wish to consider a claim against the Contractor
+        for this.
+    expected_events:
+      - duty_clause_ref: "20.2.1"
+        kind: trigger
+        owed_by: us
+        event_date: 2026-10-20
+        due: 2026-11-03

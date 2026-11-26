@@ -115,9 +115,10 @@ side of the contract case they name, and an event is matched with the side of th
 
 `cases/synthetic_contract_fidic2017_employer.yaml` has its own contract text (the contractor
 case's clauses plus 14.6 and 14.7, minus the ones the employer case does not need) and
-11 expected duties; `cases/letters_employer.yaml` has two Contractor Notices of Claim (one nine
+12 expected duties; `cases/letters_employer.yaml` has two Contractor Notices of Claim (one nine
 days after the 14-day period ended, one in time), each expecting an `other_side_notice` on 20.2.1
-and a `received_notice` on 20.2.2. The eval scores the events and dates; lateness is the product's.
+and a `received_notice` on 20.2.2, and one Engineer letter whose event starts our own 20.2.1
+period (a `trigger` that fits both halves of the pair, so its `side` picks ours). The eval scores the events and dates; lateness is the product's.
 
 ## Answer keys for real documents
 

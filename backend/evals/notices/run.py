@@ -24,7 +24,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any, get_args
+from typing import Any, cast, get_args
 
 import yaml
 from pydantic import SecretStr
@@ -185,10 +185,10 @@ def _doc(where: str, item: object, base: Path, default_title: str, *, role: bool
     return DocSpec(title, doc_role, language, pages=pages)
 
 
-def _owed_by(where: str, value: object) -> str:
+def _owed_by(where: str, value: object) -> OwedBy:
     if value not in OWED_BY_VALUES:
         raise CaseError(f"{where}: field 'owed_by' must be one of {', '.join(OWED_BY_VALUES)}")
-    return str(value)
+    return cast(OwedBy, value)
 
 
 def _expected_duty(where: str, item: object) -> ExpectedDuty:
@@ -406,7 +406,7 @@ async def read_register(
 
 def as_duty(d: NoticeDuty) -> Duty:
     # A mapped duty always has its side; a row not yet flushed reads None, which is ours.
-    owed_by = "other_side" if d.owed_by == "other_side" else "us"
+    owed_by: OwedBy = "other_side" if d.owed_by == "other_side" else "us"
     return Duty(d.clause_ref, d.kind, d.period_value, d.period_unit, d.month_calendar, owed_by)
 
 

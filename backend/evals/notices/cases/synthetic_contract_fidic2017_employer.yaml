@@ -8,8 +8,9 @@
 #   expected list has one of each (the register's "either party" split, ruling F2);
 # - the Engineer acts for the Employer, so 20.2.2 (reply to a Notice of Claim) and 14.6 are ours;
 #   14.7 is the Employer's own payment period, ours too;
-# - the Contractor's own periods (20.2.4 detailed claim, 4.12.1, 16.1) and the Contractor's reply
-#   to a Notice to Correct (15.1) are the other side's: we watch them.
+# - 20.2.4 (a fully detailed Claim by "the claiming Party") is two-sided too, so it is a pair;
+# - the Contractor's own periods (4.12.1, 16.1) and the Contractor's reply to a Notice to Correct
+#   (15.1) are the other side's: we watch them.
 # English build text must stay Latin-1 (fpdf2 core font): no curly quotes or long dashes.
 verified_by: synthetic set, written with the cases by the Bina team
 id: synthetic-fidic2017-employer
@@ -72,10 +73,10 @@ documents:
         Party within 14 days after receiving the Notice of Claim. If the Engineer does not,
         the Notice of Claim is taken to be valid.
 
-        20.2.4 Fully Detailed Claim. Within 84 days after the Contractor became aware, or
-        should have become aware, of the event or circumstance, the Contractor shall submit
-        a fully detailed Claim to the Engineer, stating the contractual or legal basis of
-        the Claim. If the basis is not stated in time, the Notice of Claim lapses.
+        20.2.4 Fully Detailed Claim. Within 84 days after the claiming Party became aware,
+        or should have become aware, of the event or circumstance, the claiming Party shall
+        submit a fully detailed Claim to the Engineer, stating the contractual or legal basis
+        of the Claim. If the basis is not stated in time, the Notice of Claim lapses.
 expected_duties:
   - clause_ref: "20.2.1"
     title: Notice of Claim
@@ -99,6 +100,13 @@ expected_duties:
     period_value: 14
     period_unit: calendar_days
     trigger: the Engineer receives a Notice of Claim
+    owed_by: us
+  - clause_ref: "20.2.4"
+    title: Fully detailed Claim
+    kind: claim
+    period_value: 84
+    period_unit: calendar_days
+    trigger: the Employer became aware, or should have become aware, of the event
     owed_by: us
   - clause_ref: "20.2.4"
     title: Fully detailed Claim

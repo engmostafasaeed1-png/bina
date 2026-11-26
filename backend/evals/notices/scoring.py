@@ -14,6 +14,7 @@ from datetime import date
 
 from app.notices.calendar import Period, WorkCalendar, compute_due
 from app.notices.letters import normalise_ref
+from app.notices.sides import OwedBy
 
 
 def same_ref(a: str, b: str) -> bool:
@@ -28,9 +29,9 @@ class Duty:
     period_value: int | None
     period_unit: str | None
     month_calendar: str | None
-    owed_by: str = "us"  # last, with a default: built positionally (ruling F21)
+    owed_by: OwedBy = "us"  # last, with a default: built positionally (ruling F21)
 
-    def key(self) -> tuple[str, str, str]:
+    def key(self) -> tuple[str, str, OwedBy]:
         return normalise_ref(self.clause_ref), self.kind, self.owed_by
 
     def period(self) -> tuple[int | None, str | None, str | None]:
@@ -104,9 +105,9 @@ class Event:
     duty_clause_ref: str | None  # None: the event links to no duty
     kind: str
     event_date: date | None
-    owed_by: str = "us"  # the side of the duty it links to (ruling F3)
+    owed_by: OwedBy = "us"  # the side of the duty it links to (ruling F3)
 
-    def key(self) -> tuple[str, str, str] | None:
+    def key(self) -> tuple[str, str, OwedBy] | None:
         if self.duty_clause_ref is None:
             return None
         return normalise_ref(self.duty_clause_ref), self.kind, self.owed_by
