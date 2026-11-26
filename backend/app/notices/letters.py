@@ -376,29 +376,32 @@ def _match_duty(
 ) -> uuid.UUID | None:
     """The confirmed duty an event relates to; ``None`` when unknown or ambiguous.
 
-    The event's kind says which sides' duties it can relate to; a trigger's ``side`` (when the
-    letter record gives one) narrows that to one side. A trigger without a side under a clause
-    with a duty of the same kind on each side is ambiguous: the reviewer chooses.
+    The event's kind says which sides' duties it can relate to. A trigger's ``side`` (when the
+    letter record gives one) only breaks a tie (ruling T4-R1): when one duty of the kind fits
+    the clause, it is matched whatever side the record names; when there is one on each side
+    (an F2 pair), the side picks one, and without a side the reviewer chooses.
     """
     if clause_ref is None:
         return None
     wanted = normalise_ref(clause_ref)
     candidates = [d for d in duties if normalise_ref(d.clause_ref) == wanted]
-    for duty_kind, sides in _duty_steps(kind, side):
+    for duty_kind, sides in _duty_steps(kind):
         matches = [d for d in candidates if d.kind == duty_kind and d.owed_by in sides]
         if len(matches) == 1:
             return matches[0].id
         if matches:
-            return None  # several duties of one kind under one clause: the reviewer chooses
+            on_side = [d for d in matches if kind == "trigger" and d.owed_by == side]
+            # several duties of one kind under one clause: the side, or else the reviewer, chooses
+            return on_side[0].id if len(on_side) == 1 else None
     return None
 
 
-def _duty_steps(kind: str, side: OwedBy | None) -> list[tuple[str, frozenset[OwedBy]]]:
+def _duty_steps(kind: str) -> list[tuple[str, frozenset[OwedBy]]]:
     """The duty kinds an event can relate to, in order of preference, each with the sides its
-    duty may be on. One step holds both sides, so a duty of that kind on each is ambiguous."""
+    duty may be on. One step holds both sides, so a duty of that kind on each is a tie."""
     steps: dict[str, set[OwedBy]] = {}
     for (event_kind, owed), duty_kinds in _DUTY_KINDS_FOR_EVENT.items():
-        if event_kind != kind or (kind == "trigger" and side is not None and owed != side):
+        if event_kind != kind:
             continue
         for duty_kind in duty_kinds:
             steps.setdefault(duty_kind, set()).add(owed)

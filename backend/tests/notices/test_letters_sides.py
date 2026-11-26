@@ -276,7 +276,7 @@ def test_trigger_matches_the_side_the_letter_names() -> None:
         rec(duty_clause_ref="20.2.1", side=""),  # both fit: the reviewer chooses
         rec(duty_clause_ref="20.2.1", side="both"),  # not a side: as if not stated
         rec(duty_clause_ref="1.9"),  # a trigger may start the other side's period
-        rec(duty_clause_ref="1.9", side="ours"),  # the named side has no such duty
+        rec(duty_clause_ref="1.9", side="ours"),  # one duty fits: the side is ignored (T4-R1)
     )
     assert found == [
         ("trigger", ours_notice.id),
@@ -284,8 +284,35 @@ def test_trigger_matches_the_side_the_letter_names() -> None:
         ("trigger", None),
         ("trigger", None),
         ("trigger", theirs_only.id),
-        ("trigger", None),
+        ("trigger", theirs_only.id),
     ]
+
+
+def test_trigger_side_only_breaks_a_tie_on_a_contractor_project() -> None:
+    """Ruling T4-R1: a trigger labelled theirs under a clause with only our duty still
+    matches our duty."""
+    notice = duty("20.2.1", "notice_to_send")
+    claim = duty("20.2.4", "claim")
+    found = events_for(
+        [notice, claim],
+        rec(duty_clause_ref="20.2.1", side="theirs"),
+        rec(duty_clause_ref="20.2.4", side="theirs"),
+        role="contractor",
+    )
+    assert found == [("trigger", notice.id), ("trigger", claim.id)]
+
+
+def test_trigger_side_picks_the_duty_of_an_employer_pair() -> None:
+    """Ruling T4-R1: on an employer project's F2 pair, ours and theirs each pick their duty."""
+    ours_notice = duty("20.2.1", "notice_to_send")
+    theirs_notice = duty("20.2.1", "notice_to_send", "other_side")
+    found = events_for(
+        [theirs_notice, ours_notice],
+        rec(duty_clause_ref="20.2.1", side="ours"),
+        rec(duty_clause_ref="20.2.1", side="theirs"),
+        role="employer",
+    )
+    assert found == [("trigger", ours_notice.id), ("trigger", theirs_notice.id)]
 
 
 def test_duty_without_owed_by_is_ours() -> None:
