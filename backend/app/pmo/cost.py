@@ -784,24 +784,66 @@ _CURRENT_LINES: Final = (
 )
 
 
-async def element_totals(session: AsyncSession, project_id: uuid.UUID) -> list[ElementTotals]:
-    """Every cost element of the project with its totals, by code."""
-    sums = ", ".join(
-        f"coalesce(sum(s.amount) filter (where s.kind = '{kind}'), 0) as {name}"
-        for kind, name in _TOTAL_OF_KIND.items()
-    )
+async def element_totals(
+    session: AsyncSession, project_id: uuid.UUID, *, limit: int | None = None, offset: int = 0
+) -> list[ElementTotals]:
+    """The project's cost elements with their totals, by code: all of them, or the page of
+    ``limit`` from ``offset``.
+
+    The elements and the sums are two plain queries joined here: in one statement the planner
+    misjudges the row counts under row-level security and nests 20,000 elements into 20,000
+    lines. A page sums only its own elements' lines."""
+    elements = (
+        await session.execute(
+            select(CostElement.id, CostElement.code, CostElement.name)
+            .where(CostElement.project_id == project_id)
+            .order_by(CostElement.code, CostElement.erp_system, CostElement.id)
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    if not elements:
+        return []
+    only = " and cost_element_id = any(:ids)" if limit is not None else ""
     found = await session.execute(
         text(
-            _CURRENT_LINES
-            + ", sums as (select cost_element_id, kind, sum(amount_project) as amount"
-            " from judged where left_out is null group by cost_element_id, kind) "
-            f"select e.id as cost_element_id, e.code, e.name, {sums} "
-            "from cost_elements e left join sums s on s.cost_element_id = e.id "
-            "where e.project_id = :p group by e.id, e.code, e.name order by e.code, e.erp_system"
+            _CURRENT_LINES + "select cost_element_id, kind, sum(amount_project) as amount"
+            f" from judged where left_out is null{only} group by cost_element_id, kind"
+        ),
+        {"p": project_id, "ids": [e.id for e in elements]} if only else {"p": project_id},
+    )
+    sums: dict[uuid.UUID, dict[str, Decimal]] = {}
+    for row in found:
+        if row.kind in _TOTAL_OF_KIND and row.amount is not None:
+            sums.setdefault(row.cost_element_id, {})[_TOTAL_OF_KIND[row.kind]] = row.amount
+    zero = dict.fromkeys(_TOTAL_OF_KIND.values(), Decimal(0))
+    return [
+        ElementTotals(cost_element_id=e.id, code=e.code, name=e.name, **(zero | sums.get(e.id, {})))
+        for e in elements
+    ]
+
+
+async def element_count(session: AsyncSession, project_id: uuid.UUID) -> int:
+    found = await session.execute(
+        select(func.count()).select_from(CostElement).where(CostElement.project_id == project_id)
+    )
+    return int(found.scalar_one())
+
+
+async def project_totals(session: AsyncSession, project_id: uuid.UUID) -> dict[str, Decimal]:
+    """The totals row over every element of the project (``ElementTotals`` field -> sum)."""
+    found = await session.execute(
+        text(
+            _CURRENT_LINES + "select kind, sum(amount_project) as amount from judged"
+            " where left_out is null group by kind"
         ),
         {"p": project_id},
     )
-    return [ElementTotals.model_validate(dict(row._mapping)) for row in found]
+    totals = dict.fromkeys(_TOTAL_OF_KIND.values(), Decimal(0))
+    for row in found:
+        if row.kind in _TOTAL_OF_KIND and row.amount is not None:
+            totals[_TOTAL_OF_KIND[row.kind]] += row.amount
+    return totals
 
 
 async def left_out_counts(session: AsyncSession, project_id: uuid.UUID) -> dict[str, int]:

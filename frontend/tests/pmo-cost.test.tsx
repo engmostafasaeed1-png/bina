@@ -8,6 +8,7 @@ import { EarnedValuePanel } from "@/components/pmo/EarnedValuePanel";
 import { LeftOutNotice } from "@/components/pmo/LeftOutNotice";
 import { formatDual } from "@/lib/hijri";
 import {
+  PAGE_SIZE,
   pmoApi,
   type ContractRole,
   type CostElementsView,
@@ -93,6 +94,7 @@ const COST: CostElementsView = {
       received: "0",
     },
   ],
+  total: 2,
   // The backend sums the totals; the screen shows them as sent and never adds amounts itself
   // (these differ from the items' sum on purpose).
   totals: {
@@ -204,6 +206,51 @@ describe("PMO cost", () => {
     expect(screen.getByTestId("as-of-commitment")).toHaveTextContent(en.pmo.cost.notImported);
   });
 
+  it("cost elements come a page at a time, with the totals over every element", async () => {
+    const element = (i: number) => ({
+      ...COST.items[0],
+      cost_element_id: `e${i}`,
+      code: `C-${String(i).padStart(5, "0")}`,
+    });
+    const pageOf = (offset: number): CostElementsView => ({
+      ...COST,
+      items: Array.from({ length: Math.min(PAGE_SIZE, 120 - offset) }, (_, i) =>
+        element(offset + i),
+      ),
+      total: 120,
+    });
+    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([project()]);
+    const list = vi
+      .spyOn(pmoApi, "listCostElements")
+      .mockImplementation(async (_id, offset = 0) => pageOf(offset));
+    const ev = vi.spyOn(pmoApi, "getEarnedValue").mockResolvedValue(EV);
+    page();
+    expect(await screen.findAllByTestId("cost-row")).toHaveLength(PAGE_SIZE);
+    expect(list).toHaveBeenLastCalledWith("p1", 0);
+    expect(screen.getByText("1–50 of 120")).toBeInTheDocument();
+    const totals = () =>
+      plain(within(screen.getByTestId("totals-row")).getAllByRole("cell")[1].textContent);
+    expect(totals()).toBe(money("1250000.0100"));
+
+    await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", 50));
+    await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
+    await waitFor(() => expect(screen.getAllByTestId("cost-row")).toHaveLength(20));
+    expect(screen.getByText("101–120 of 120")).toBeInTheDocument();
+    expect(screen.getAllByTestId("cost-row")[0]).toHaveTextContent("C-00100");
+    expect(totals()).toBe(money("1250000.0100")); // the same totals row on every page
+    expect(ev).toHaveBeenCalledTimes(1); // paging does not ask for earned value again
+  });
+
+  it("Money builds one number format per locale and currency", async () => {
+    const spy = vi.spyOn(Intl, "NumberFormat");
+    mockApi();
+    page();
+    await screen.findAllByTestId("cost-row");
+    const sar = spy.mock.calls.filter(([, o]) => o?.currency === "SAR");
+    expect(sar.length).toBeLessThanOrEqual(1); // 2 rows and the totals: 18 amounts
+  });
+
   it("cost totals in Arabic keep the exact digits", async () => {
     mockApi();
     page("ar");
@@ -217,6 +264,7 @@ describe("PMO cost", () => {
     mockApi("contractor", {
       ...COST,
       items: [],
+      total: 0,
       totals: {
         budget: "0",
         committed: "0",

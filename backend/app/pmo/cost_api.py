@@ -24,6 +24,8 @@ from app.pmo.settings import ensure_project
 from app.roles import CAN_READ, require_roles
 
 LIST_LIMIT = 200
+ELEMENTS_PAGE = 100  # cost elements per page by default
+ELEMENTS_LIMIT = 500  # and at most
 SEARCH_LIMIT = 50
 SEARCH_MIN_CHARS = 2
 
@@ -41,13 +43,11 @@ class CostTotals(BaseModel):
     received: Decimal
 
 
-TOTAL_COLUMNS = tuple(CostTotals.model_fields)
-
-
 class CostElementsView(BaseModel):
     currency: str | None
-    items: list[cost.ElementTotals]
-    totals: CostTotals
+    items: list[cost.ElementTotals]  # one page, by code
+    total: int  # every cost element of the project
+    totals: CostTotals  # over every element, not just the page
     left_out: dict[str, int]  # current lines left out of the totals, by "<kind>.<flag>"
     as_of: dict[SnapshotKind, date | None]  # the date of the current snapshot of each kind
 
@@ -111,10 +111,13 @@ async def _ensure_element(session: AsyncSession, cost_element_id: uuid.UUID) -> 
 
 @cost_router.get("/projects/{project_id}/pmo/cost/elements")
 async def list_cost_elements(
-    project_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
+    project_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    limit: Annotated[int, Query(ge=1, le=ELEMENTS_LIMIT)] = ELEMENTS_PAGE,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CostElementsView:
-    """The project's cost elements with their totals (current, unflagged project amounts), and
-    the totals row."""
+    """A page of the project's cost elements with their totals (current, unflagged project
+    amounts), how many elements there are, and the totals row over all of them."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
         settings = (
@@ -125,16 +128,11 @@ async def list_cost_elements(
             )
         ).one_or_none()
         currency, erp_system = settings if settings is not None else (None, None)
-        items = await cost.element_totals(session, project_id)
         return CostElementsView(
             currency=currency,
-            items=items,
-            totals=CostTotals(
-                **{
-                    name: sum((getattr(i, name) for i in items), Decimal(0))
-                    for name in TOTAL_COLUMNS
-                }
-            ),
+            items=await cost.element_totals(session, project_id, limit=limit, offset=offset),
+            total=await cost.element_count(session, project_id),
+            totals=CostTotals(**await cost.project_totals(session, project_id)),
             left_out=await cost.left_out_counts(session, project_id),
             as_of=await cost.snapshot_dates(session, project_id, erp_system),
         )

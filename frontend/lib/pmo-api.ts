@@ -364,8 +364,11 @@ export type CostElementTotals = CostAmounts & {
 /** `GET /projects/{id}/pmo/cost/elements` (backend `cost_api.CostElementsView`). */
 export type CostElementsView = {
   currency: string | null;
+  /** One page of the elements, by code. */
   items: CostElementTotals[];
-  /** The totals row, summed by the backend (exact decimals). */
+  /** How many cost elements the project has. */
+  total: number;
+  /** The totals row over every element (not just the page), summed by the backend. */
   totals: CostAmounts;
   /** Current lines left out of the totals, by `"<kind>.<flag>"`. */
   left_out: Record<string, number>;
@@ -625,8 +628,8 @@ export const pmoApi = {
       `/projects/${id(projectId)}/pmo/change-records?${listQuery(filters, offset, limit)}`,
     );
   },
-  listCostElements(projectId: string): Promise<CostElementsView> {
-    return request(`/projects/${id(projectId)}/pmo/cost/elements`);
+  listCostElements(projectId: string, offset = 0, limit = PAGE_SIZE): Promise<CostElementsView> {
+    return request(`/projects/${id(projectId)}/pmo/cost/elements?limit=${limit}&offset=${offset}`);
   },
   /** Cost elements whose code or name contains `q` (2+ characters), without amounts. */
   searchCostElements(

@@ -1,5 +1,6 @@
 """The cost API: element totals, an element's current lines and its current snapshot lines."""
 
+import time
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -9,6 +10,7 @@ from typing import Any
 import httpx
 
 from app.db import tenant_session
+from app.pmo import cost
 from app.pmo.models import CostElement
 from app.worker.handlers import WorkerContext
 from evals.pmo.synth import erp_rows
@@ -183,6 +185,7 @@ async def test_empty_project_has_no_elements(
     assert body == {
         "currency": None,
         "items": [],
+        "total": 0,
         "totals": {
             "budget": "0",
             "committed": "0",
@@ -314,3 +317,47 @@ async def test_search_elements_is_tenant_isolated(
 
     assert seen.status_code == 404
     assert elsewhere == []
+
+
+async def test_elements_come_in_pages_with_totals_over_every_element(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await project_for(tenant, ref=None)
+    n = 20_000
+    path = tmp_path / "budget.csv"
+    with path.open("w", encoding="utf-8", newline="") as out:
+        out.write("Cost Element,Amount\n")
+        for i in range(n):
+            out.write(f"E-{i:05d},{i % 997}.{i % 100:02d}\n")
+    expected = sum((Decimal(f"{i % 997}.{i % 100:02d}") for i in range(n)), Decimal(0))
+    body = await run_erp_import(
+        client, worker_ctx, tenant, project, path, "generic_snapshot", record_kind="budget"
+    )
+    assert body["report"]["counts"]["imported"] == n, body
+    url = f"/projects/{project}/pmo/cost/elements"
+
+    started = time.monotonic()
+    first = await get(client, tenant, url)
+    seconds = time.monotonic() - started
+    last = await get(client, tenant, f"{url}?limit=500&offset={n - 10}")
+
+    print(f"\nfirst page of {n} cost elements in {seconds:.2f}s")
+    assert seconds < 3
+    assert first["total"] == last["total"] == n
+    assert [i["code"] for i in first["items"]] == [f"E-{i:05d}" for i in range(100)]
+    assert [i["code"] for i in last["items"]] == [f"E-{i:05d}" for i in range(n - 10, n)]
+    assert Decimal(last["items"][-1]["budget"]) == Decimal(f"{(n - 1) % 997}.{(n - 1) % 100:02d}")
+    for page in (first, last):  # the totals row covers every element, not the page
+        assert Decimal(page["totals"]["budget"]) == expected
+    started = time.monotonic()
+    async with tenant_session(tenant) as session:  # unpaged, as the tests and scripts read it
+        every = await cost.element_totals(session, project)
+    assert len(every) == n
+    assert time.monotonic() - started < 10
+    for bad in ("limit=0", "limit=501", "offset=-1"):
+        refused = await client.get(f"{url}?{bad}", headers=bearer(tenant, "viewer"))
+        assert refused.status_code == 422, bad

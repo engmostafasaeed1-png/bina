@@ -44,16 +44,21 @@ export function useCostLabel(role: ContractRole): (column: CostColumn) => string
 }
 
 /**
- * One row per cost element (code, name and the six amounts in the project currency), and the
- * totals row the backend summed. A row's button opens its lines.
+ * One row per cost element of the page (code, name and the six amounts in the project
+ * currency), the totals row the backend summed over every element, and the pager. A row's
+ * button opens its lines.
  */
 export function CostTable({
   view,
   role,
+  offset,
+  onPage,
   onOpen,
 }: {
   view: CostElementsView;
   role: ContractRole;
+  offset: number;
+  onPage: (offset: number) => void;
   onOpen: (element: CostElementTotals) => void;
 }) {
   const t = useTranslations("pmo.cost");
@@ -126,6 +131,9 @@ export function CostTable({
           </tr>
         </tfoot>
       </table>
+      <div className="p-2">
+        <Pager total={view.total} offset={offset} pageSize={PAGE_SIZE} onChange={onPage} />
+      </div>
     </div>
   );
 }

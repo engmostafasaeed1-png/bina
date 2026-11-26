@@ -29,18 +29,27 @@ export default function PmoCostPage({ params }: { params: Promise<{ projectId: s
   const toNotice = usePmoErrorNotice();
   const { project, error: projectError } = useCurrentPmoProject(projectId);
   const [view, setView] = useState<CostElementsView | null>(null);
+  const [offset, setOffset] = useState(0);
   const [ev, setEv] = useState<EarnedValue | null>(null);
   const [open, setOpen] = useState<CostElementTotals | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([pmoApi.listCostElements(projectId), pmoApi.getEarnedValue(projectId)])
-      .then(([v, e]) => {
-        if (cancelled) return;
-        setView(v);
-        setEv(e);
-      })
+    pmoApi
+      .listCostElements(projectId, offset)
+      .then((v) => !cancelled && setView(v))
+      .catch((err) => !cancelled && setError(toNotice(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, offset, toNotice]);
+
+  useEffect(() => {
+    let cancelled = false;
+    pmoApi
+      .getEarnedValue(projectId)
+      .then((e) => !cancelled && setEv(e))
       .catch((err) => !cancelled && setError(toNotice(err)));
     return () => {
       cancelled = true;
@@ -74,10 +83,16 @@ export default function PmoCostPage({ params }: { params: Promise<{ projectId: s
             {view.currency ? t("currency", { currency: view.currency }) : t("noCurrency")}
           </p>
           <LeftOutNotice leftOut={view.left_out} />
-          {view.items.length === 0 ? (
+          {view.total === 0 ? (
             <p className="text-muted">{t("empty")}</p>
           ) : (
-            <CostTable view={view} role={role} onOpen={setOpen} />
+            <CostTable
+              view={view}
+              role={role}
+              offset={offset}
+              onPage={setOffset}
+              onOpen={setOpen}
+            />
           )}
           {open && (
             <ElementLines
