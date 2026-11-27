@@ -16,14 +16,21 @@ import { overviewApi, type PortfolioCard, type ProjectOverview } from "@/lib/ove
 
 /**
  * The Overview: admins see the portfolio strip, then the dashboard of the project selected in
- * it (the first one to start with). Everyone else keeps the "Coming soon" placeholder, and the
- * admin-only API is never called for them.
+ * it (to start with, the first one with a forecast finish, so the opening dashboard has a schedule
+ * to show). Everyone else keeps the "Coming soon" placeholder, and the admin-only API is never
+ * called for them.
  */
 export default function OverviewPage() {
   const { data: ent, error } = useEntitlements();
   if (!ent && !error) return null; // nothing to decide on before the first answer
   if (!ent?.is_admin) return <ComingSoon />;
   return <AdminOverview />;
+}
+
+/** The project the Overview opens on: the first card with a forecast finish date, else the first. */
+function firstWithSchedule(list: PortfolioCard[]): string | null {
+  const scheduled = list.find((c) => typeof c.forecast_finish === "string");
+  return (scheduled ?? list[0])?.project_id ?? null;
 }
 
 function AdminOverview() {
@@ -44,7 +51,7 @@ function AdminOverview() {
       .then((list) => {
         if (cancelled) return;
         setCards(list);
-        setSelected((current) => current ?? list[0]?.project_id ?? null);
+        setSelected((current) => current ?? firstWithSchedule(list));
       })
       .catch((err) => !cancelled && setError(toNotice(err)));
     return () => {

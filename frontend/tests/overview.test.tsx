@@ -232,6 +232,28 @@ describe("Overview screen", () => {
     expect(health.getByTestId("count-confirmed")).toHaveTextContent("20");
   });
 
+  it("opens on the first project with a forecast finish, not the first card", async () => {
+    // The demo's developer view comes first and has no schedule yet.
+    const { project } = mockApi([
+      card({ project_id: "dev", name: "Resort (Developer view)", forecast_finish: null }),
+      card({ project_id: "p2", name: "Package C2" }),
+    ]);
+    wrap(<OverviewPage />);
+    const cards = await screen.findAllByTestId("portfolio-card");
+    await waitFor(() => expect(project).toHaveBeenCalledWith("p2"));
+    expect(project).not.toHaveBeenCalledWith("dev");
+    expect(cards[1]).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("opens on the first card when no project has a forecast finish", async () => {
+    const { project } = mockApi([
+      card({ project_id: "a", forecast_finish: null }),
+      card({ project_id: "b", forecast_finish: NL }),
+    ]);
+    wrap(<OverviewPage />);
+    await waitFor(() => expect(project).toHaveBeenCalledWith("a"));
+  });
+
   it("selecting another card shows that project's dashboard", async () => {
     const { project } = mockApi([card(), card({ project_id: "p2", name: "Villa B" })]);
     wrap(<OverviewPage />);
