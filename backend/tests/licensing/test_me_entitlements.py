@@ -162,3 +162,23 @@ async def test_platform_owner_flag_and_no_licence_needed(
     assert (owner["status"], owner["is_platform_owner"], owner["is_admin"]) == ("none", True, False)
     admin = await me(client, lic_tenants[0], "a1", "admin")
     assert admin["is_platform_owner"] is False
+
+
+async def test_sees_cost_false_only_for_a_viewer(
+    client: httpx.AsyncClient, lic_tenants: list[uuid.UUID]
+) -> None:
+    tenant = lic_tenants[0]
+    await accept(tenant, modules=["pmo"], seats=2, ends_on="2026-06-11")
+    expected = {
+        ("viewer",): False,
+        ("admin",): True,
+        ("contracts_manager",): True,
+        ("project_user",): True,
+        ("viewer", "project_user"): True,
+        ("viewer", "contracts_manager"): True,
+        ("viewer", "admin"): True,
+    }
+    for roles, sees in expected.items():
+        r = await client.get("/me/entitlements", headers=auth(tenant, "u1", *roles))
+        assert r.status_code == 200
+        assert r.json()["sees_cost"] is sees, roles

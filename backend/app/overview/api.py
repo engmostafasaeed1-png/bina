@@ -30,7 +30,7 @@ readable, and otherwise marks each block of a module that is not as
 import re
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Final, Literal
@@ -50,13 +50,13 @@ from app.notices import clocks
 from app.notices.models import Clock, NoticeDuty
 from app.pmo import cost
 from app.pmo.cost_api import CostTotals
-from app.pmo.earned_value import EvResult, earned_value, earned_values
+from app.pmo.earned_value import EvResult, earned_value, earned_values, without_cost
 from app.pmo.mail_api import HAS_REPLY
 from app.pmo.models import MailItem, PmoLink, PmoProject, SnapshotKind, UnifierRecord
 from app.pmo.schedule import UpdateView, list_updates, list_updates_many
 from app.pmo.settings import ensure_project
 from app.projects.models import Contract, Project
-from app.roles import CAN_READ, require_roles
+from app.roles import CAN_READ, require_roles, sees_cost
 from app.tenants.settings import get_work_settings
 
 router = APIRouter(tags=["overview"])
@@ -79,28 +79,6 @@ class Unavailable(BaseModel):
 
 NOT_LICENSED: Final = Unavailable()
 NOT_PERMITTED: Final = Unavailable(unavailable="not_permitted")
-
-
-def sees_cost(user: CurrentUser) -> bool:
-    """False only for a user whose only company role is ``viewer``."""
-    roles = set(user.roles)
-    return not (
-        "viewer" in roles and roles.isdisjoint({"admin", "contracts_manager", "project_user"})
-    )
-
-
-def _without_cost(ev: EvResult) -> EvResult:
-    return replace(
-        ev,
-        ac=None,
-        cpi=None,
-        cpi_reason=None,
-        bac=None,
-        bac_source=None,
-        ev=None,
-        pv=None,
-        lines_left_out={},
-    )
 
 
 class Waiting(BaseModel):
@@ -590,7 +568,7 @@ async def get_project_overview(
             ]
             overview.baseline_finish = _baseline_finish(updates)
             ev = await earned_value(session, project_id)
-            overview.earned_value = ev if cost_visible else _without_cost(ev)
+            overview.earned_value = ev if cost_visible else without_cost(ev)
             overview.cost = await _cost(session, project_id) if cost_visible else NOT_PERMITTED
             overview.correspondence = await _correspondence(session, project_id, on)
             overview.change_records = await _change_records(session, project_id)

@@ -21,7 +21,7 @@ in ``lines_left_out``. Amounts are rounded to 4 places, SPI and CPI to 2 (half e
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Final, Literal
@@ -85,6 +85,23 @@ class EvResult:
     # The budget and actual cost lines of linked elements left out of BAC and AC, by
     # "<kind>.<reason>" (as the cost screen counts them).
     lines_left_out: dict[str, int] = field(default_factory=dict)
+
+
+def without_cost(ev: EvResult) -> EvResult:
+    """``ev`` for a reader who sees no cost (``app.roles.sees_cost``): the money (PV, EV, AC,
+    BAC and where it came from, CPI and why it is missing, the left-out cost lines) is taken
+    out; SPI, the data date, the reason and the counts stay."""
+    return replace(
+        ev,
+        ac=None,
+        cpi=None,
+        cpi_reason=None,
+        bac=None,
+        bac_source=None,
+        ev=None,
+        pv=None,
+        lines_left_out={},
+    )
 
 
 def _not_shown(

@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import AsyncIterator
+from itertools import combinations
 
 import httpx
 import pytest
@@ -10,11 +11,13 @@ from httpx import ASGITransport
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.auth import CurrentUser
 from app.db import tenant_session
 from app.documents.router import get_object_store
 from app.documents.storage import ObjectStore
 from app.main import create_app
-from app.roles import CAN_READ, CAN_UPLOAD
+from app.overview import api as overview_api
+from app.roles import CAN_READ, CAN_UPLOAD, COST_ROLES, holds_any, sees_cost
 from tests.documents.conftest import oidc_patched, store, tenants
 from tests.documents.test_intake import blank_pdf
 from tests.jwt_helpers import make_token
@@ -50,6 +53,36 @@ async def upload(client: httpx.AsyncClient, tenant: uuid.UUID, *roles: str) -> h
 def test_role_constants() -> None:
     assert CAN_UPLOAD == ("contracts_manager", "project_user")
     assert CAN_READ == ("contracts_manager", "project_user", "viewer")
+    assert COST_ROLES == ("contracts_manager", "project_user")
+
+
+FOUR_ROLES = ("admin", "contracts_manager", "project_user", "viewer")
+
+
+def test_cost_readers_are_exactly_the_readers_who_see_cost() -> None:
+    """For every combination of the four roles: the cost routes' role check passes exactly when
+    the user may read at all and ``sees_cost`` holds. (A user with none of the four roles
+    fails both checks; ``sees_cost`` alone says True for them, but they read nothing.)"""
+    for size in range(len(FOUR_ROLES) + 1):
+        for combo in combinations(FOUR_ROLES, size):
+            roles = frozenset(combo)
+            user = CurrentUser(user_id="u", tenant_id=uuid.uuid4(), email="u@x", roles=roles)
+            reads = holds_any(roles, CAN_READ)
+            assert holds_any(roles, COST_ROLES) == (reads and sees_cost(user)), combo
+            if reads:
+                assert holds_any(roles, COST_ROLES) == sees_cost(user), combo
+    only_viewer = CurrentUser(
+        user_id="u", tenant_id=uuid.uuid4(), email="u@x", roles=frozenset({"viewer"})
+    )
+    assert sees_cost(only_viewer) is False
+
+
+def test_one_definition_of_the_cost_helpers() -> None:
+    from app.pmo.earned_value import without_cost
+
+    assert vars(overview_api)["sees_cost"] is sees_cost
+    assert vars(overview_api)["without_cost"] is without_cost
+    assert not hasattr(overview_api, "_without_cost")
 
 
 async def test_admin_passes_every_check(
