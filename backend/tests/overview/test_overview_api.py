@@ -461,7 +461,11 @@ async def test_viewer_gets_no_cost(
     body = response.json()
     assert body["cost"] == NOT_PERMITTED
     ev = body["earned_value"]
-    assert ev["cpi"] is None and ev["ac"] is None and ev["cpi_reason"] is None
+    for hidden in ("cpi", "ac", "cpi_reason", "bac", "bac_source", "ev", "pv"):
+        assert ev[hidden] is None, hidden
+    assert ev["lines_left_out"] == {}
+    for kept in ("shown", "reason", "data_date"):
+        assert ev[kept] == by_admin["earned_value"][kept], kept
     assert ev["spi"] == by_admin["earned_value"]["spi"] is not None
 
     cards = {

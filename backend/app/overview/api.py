@@ -19,7 +19,7 @@ figure is the one the screen behind it shows:
 Every reader role may read it (spec 6.3, which supersedes ruling F37 for these two reads): the
 route needs ``admin`` or one of ``CAN_READ``. A user who is only a ``viewer`` does not see cost:
 the cost block and the card's CPI are ``{"unavailable": "not_permitted"}``, and the earned value
-comes back without actual cost, CPI and the CPI reason.
+comes back without its money figures (budget, planned and earned value, actual cost, CPI).
 
 The licence gate is "pmo or notices" (ruling F22), which ``module_guard`` cannot express: the
 handler loads the entitlements, answers 403 ``module_not_licensed`` when neither module is
@@ -89,7 +89,17 @@ def sees_cost(user: CurrentUser) -> bool:
 
 
 def _without_cost(ev: EvResult) -> EvResult:
-    return replace(ev, ac=None, cpi=None, cpi_reason=None)
+    return replace(
+        ev,
+        ac=None,
+        cpi=None,
+        cpi_reason=None,
+        bac=None,
+        bac_source=None,
+        ev=None,
+        pv=None,
+        lines_left_out={},
+    )
 
 
 class PortfolioCard(BaseModel):
