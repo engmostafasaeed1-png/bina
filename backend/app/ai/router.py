@@ -1,0 +1,448 @@
+"""Routing each AI call to a provider: by job, with a fallback, company pins and an accuracy gate.
+
+``RoutingBackend`` is a customer company's backend in the ``settings`` mode. For every call it
+reads, in one short transaction on the runtime engine (the platform tables have no row-level
+security): the master switch and the cap, the company's pin, the job's routing row, those
+providers and their latest accuracy results. No connection is held while a provider works.
+Then:
+
+1. The master switch off -> ``ai_off``; this month's spend at or above the cap ->
+   ``spend_cap_reached``. Nothing else is read.
+2. The task's job (``job_of``). An unknown task fails closed with ``ai_unavailable``.
+3. A pinned company goes to its provider only: off -> ``provider_off``; a cited job it has not
+   passed -> ``provider_not_passed``; whatever the call returns (a transient failure,
+   ``scanned_needs_claude``) is the answer. Never another provider.
+4. Otherwise the primary, then the fallback. A provider that is off, or one that has not passed
+   a cited job, is skipped; with none left the call fails with ``provider_not_passed`` when one
+   was skipped for the gate, else ``provider_off``.
+5. ``scanned_needs_claude`` goes once to the first enabled ``claude`` provider among the
+   primary and the fallback not yet tried. A retryable failure of the primary goes once to
+   the fallback. A refusal, ``answer_not_verified``, ``answer_cut_off`` or
+   ``document_too_large`` never does, nor a provider that could not be used at all (a refused
+   address, no key, a key that cannot be decrypted): that is a set-up fault, not a passing one.
+
+The gate: a cited job (``CITED_JOBS``) on a provider that is not of kind ``claude`` needs a
+current pass on ``GATE_JOB[job]``: the latest result for that provider and job must have
+passed, on the provider's present model and with the present ``QV_PROMPT_VERSION``. An older
+pass behind a later fail does not count.
+
+Every attempt that reached a provider is one ``ai_usage`` row with that provider's name, the
+model that answered, the tokens, the outcome, and that provider's prices. An attempt that sent
+nothing (a skipped provider, a refused address, the scanned and size checks made before
+sending) is not recorded.
+
+Nothing of ``ai_providers`` reaches a result except the provider's display name
+(``provider``). The key is decrypted only when a backend is built, and is never logged.
+"""
+
+import asyncio
+import hashlib
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
+from typing import Final, TypeVar
+from uuid import UUID
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.addresses import check_address
+from app.ai.claude_backend import UNAVAILABLE_MESSAGE, ClaudeBackend
+from app.ai.jobs import CITED_JOBS, GATE_JOB, QV_PROMPT_VERSION, Job, UnknownTask, job_of
+from app.ai.openai_backend import OpenAICompatibleBackend
+from app.ai.types import (
+    AskRequest,
+    AskResult,
+    ExtractRequest,
+    ExtractResult,
+    MatchRequest,
+    MatchResult,
+    ModelBackend,
+)
+from app.ai.unavailable import (
+    AI_OFF,
+    AI_UNAVAILABLE,
+    MESSAGES,
+    MODEL,
+    NO_AI_KEY,
+    PROVIDER_NOT_PASSED,
+    PROVIDER_OFF,
+    SPEND_CAP_REACHED,
+)
+from app.ai.usage import month_spend_usd, record_call
+from app.db import get_engine
+from app.platform.models import AiCompanyPin, AiEvalResult, AiProvider, AiRouting, PlatformSettings
+from app.platform.secrets import decrypt
+
+__all__ = ["ProviderClients", "ProviderUnusable", "RoutingBackend", "build_backend"]
+
+logger = logging.getLogger(__name__)
+
+CLAUDE: Final = "claude"
+OPENAI_COMPATIBLE: Final = "openai_compatible"
+SCANNED_NEEDS_CLAUDE: Final = "scanned_needs_claude"
+# Checks the connector makes before it sends anything: such a failure, with no tokens, never
+# reached the provider and is not recorded.
+_BEFORE_SENDING: Final = frozenset({SCANNED_NEEDS_CLAUDE, "document_too_large"})
+
+Result = AskResult | ExtractResult | MatchResult
+R = TypeVar("R", AskResult, ExtractResult, MatchResult)
+
+
+# --- backends per provider -------------------------------------------------------------------
+
+
+class ProviderUnusable(Exception):
+    """A provider cannot be called at all (refused address, no key, undecryptable key). Carries
+    only the code for the result: never the address, the key or the underlying error."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def build_backend(
+    provider: AiProvider, api_key: str | None, *, transport: httpx.AsyncBaseTransport | None = None
+) -> ModelBackend:
+    """The connector for one provider row, with its decrypted key."""
+    if provider.kind == CLAUDE:
+        return ClaudeBackend(api_key=api_key or "", model=provider.model)
+    return OpenAICompatibleBackend(
+        base_url=provider.base_url or "",
+        api_key=api_key,
+        model=provider.model,
+        context_tokens=provider.context_tokens,
+        transport=transport,
+    )
+
+
+BuildBackend = Callable[[AiProvider, str | None], ModelBackend]
+# (kind, SHA-256 of the encrypted key bytes, model, address, context size): a change of any of
+# them is a new backend. Never the key itself.
+_Fingerprint = tuple[str, str, str, str, int]
+
+
+def _fingerprint(provider: AiProvider) -> _Fingerprint:
+    stored = provider.api_key_encrypted
+    key_hash = hashlib.sha256(bytes(stored)).hexdigest() if stored is not None else ""
+    return (
+        provider.kind,
+        key_hash,
+        provider.model,
+        provider.base_url or "",
+        provider.context_tokens,
+    )
+
+
+class ProviderClients:
+    """One backend per provider, cached by its settings. When a provider's settings change, its
+    old backend is closed and a new one built; ``aclose`` closes them all at shutdown.
+
+    A call still running on a backend closed for a settings change fails as unreachable."""
+
+    def __init__(self, build: BuildBackend = build_backend) -> None:
+        self._build = build
+        self._entries: dict[UUID, tuple[_Fingerprint, ModelBackend]] = {}
+        self._lock = asyncio.Lock()
+
+    async def backend_for(self, provider: AiProvider) -> ModelBackend:
+        """The provider's backend; raises ``ProviderUnusable`` when it cannot be called."""
+        if provider.kind == CLAUDE:
+            if provider.api_key_encrypted is None:
+                raise ProviderUnusable(NO_AI_KEY)
+        elif provider.kind == OPENAI_COMPATIBLE:
+            # The key goes to this address: a refused one is never built, never sent to.
+            if check_address(provider.base_url or "") is not None:
+                logger.warning("AI provider %s has a refused address; not called", provider.id)
+                raise ProviderUnusable(AI_UNAVAILABLE)
+        else:
+            raise ProviderUnusable(AI_UNAVAILABLE)
+        fingerprint = _fingerprint(provider)
+        async with self._lock:
+            found = self._entries.get(provider.id)
+            if found is not None and found[0] == fingerprint:
+                return found[1]
+            if found is not None:  # the provider's settings changed: the old backend is stale
+                del self._entries[provider.id]
+                await _close(found[1])
+            try:
+                stored = provider.api_key_encrypted
+                api_key = decrypt(bytes(stored)) if stored is not None else None
+                backend = self._build(provider, api_key)
+            except Exception as exc:  # its message might carry the key: only the type is logged
+                logger.warning(
+                    "Building the backend of AI provider %s failed: %s",
+                    provider.id,
+                    type(exc).__name__,
+                )
+                raise ProviderUnusable(AI_UNAVAILABLE) from None
+            self._entries[provider.id] = (fingerprint, backend)
+            return backend
+
+    async def aclose(self) -> None:
+        entries, self._entries = list(self._entries.values()), {}
+        for _, backend in entries:
+            await _close(backend)
+
+
+async def _close(backend: ModelBackend) -> None:
+    close = getattr(backend, "aclose", None)
+    if close is None:
+        return
+    try:
+        await close()
+    except Exception as exc:
+        logger.warning("Closing an AI provider's client failed with %s", type(exc).__name__)
+
+
+# --- reading the route ---------------------------------------------------------------------
+
+
+@dataclass
+class Route:
+    """What one call may use: the pinned provider, or the primary and the fallback."""
+
+    job: Job
+    pinned: bool
+    providers: list[AiProvider]  # pinned: [pin]; else [primary] or [primary, fallback]
+    passed: dict[UUID, bool]  # a current gate pass, for each provider the gate applies to
+
+    def gate_ok(self, provider: AiProvider) -> bool:
+        return not _gated(provider, self.job) or self.passed.get(provider.id, False)
+
+
+def _gated(provider: AiProvider, job: Job) -> bool:
+    """A cited job on any provider that is not Claude must hold a current pass."""
+    return job in CITED_JOBS and provider.kind != CLAUDE
+
+
+async def has_current_pass(session: AsyncSession, provider: AiProvider, job: Job) -> bool:
+    """Whether the latest result of ``provider`` on ``GATE_JOB[job]`` is a pass on its present
+    model and the present prompt version. Two results at the same time count as a fail."""
+    latest = (
+        await session.execute(
+            select(AiEvalResult.passed, AiEvalResult.model, AiEvalResult.prompt_version)
+            .where(AiEvalResult.provider_id == provider.id, AiEvalResult.job == GATE_JOB[job])
+            .order_by(AiEvalResult.ran_at.desc(), AiEvalResult.passed.asc())
+            .limit(1)
+        )
+    ).one_or_none()
+    return (
+        latest is not None
+        and latest.passed
+        and latest.model == provider.model
+        and latest.prompt_version == QV_PROMPT_VERSION
+    )
+
+
+async def read_route(session: AsyncSession, tenant_id: UUID, job: Job) -> Route | str:
+    """The company's pin or the job's routing, with the providers; an error code when broken."""
+    pin = await session.get(AiCompanyPin, tenant_id)
+    if pin is not None:
+        provider = await session.get(AiProvider, pin.provider_id)
+        if provider is None:
+            return AI_UNAVAILABLE
+        providers = [provider]
+    else:
+        routing = await session.get(AiRouting, job)
+        if routing is None:
+            logger.warning("No AI routing row for job %s", job)
+            return AI_UNAVAILABLE
+        primary = await session.get(AiProvider, routing.primary_id)
+        if primary is None:
+            return AI_UNAVAILABLE
+        providers = [primary]
+        if routing.fallback_id is not None and routing.fallback_id != routing.primary_id:
+            fallback = await session.get(AiProvider, routing.fallback_id)
+            if fallback is not None:
+                providers.append(fallback)
+    passed = {p.id: await has_current_pass(session, p, job) for p in providers if _gated(p, job)}
+    return Route(job=job, pinned=pin is not None, providers=providers, passed=passed)
+
+
+# --- failures the router answers itself ----------------------------------------------------
+
+
+def _message(code: str) -> str:
+    return MESSAGES.get(code, UNAVAILABLE_MESSAGE)
+
+
+def _ask_error(code: str) -> AskResult:
+    return AskResult("error", [], MODEL, 0, 0, _message(code), code)
+
+
+def _extract_error(code: str) -> ExtractResult:
+    return ExtractResult("error", [], 0, MODEL, 0, 0, code)
+
+
+def _match_error(code: str) -> MatchResult:
+    return MatchResult("error", [], MODEL, 0, 0, code)
+
+
+def _reached(provider: AiProvider, result: Result) -> bool:
+    """Whether the attempt sent anything to the provider (and so is recorded)."""
+    return not (
+        provider.kind == OPENAI_COMPATIBLE
+        and result.status == "error"
+        and result.error_code in _BEFORE_SENDING
+        and result.input_tokens == 0
+        and result.output_tokens == 0
+    )
+
+
+def _retryable(provider: AiProvider, result: Result) -> bool:
+    """A transient failure another provider may be tried for. The Claude connector does not set
+    ``retryable``: its ``ai_unavailable`` is a connection fault or an error status left after
+    the SDK's own retries, so it counts as one."""
+    if result.status != "error":
+        return False
+    if result.retryable:
+        return True
+    return provider.kind == CLAUDE and result.error_code == AI_UNAVAILABLE
+
+
+# --- the router ----------------------------------------------------------------------------
+
+
+class RoutingBackend:
+    """A customer company's backend in the ``settings`` mode: each call routed by its job.
+    It does not own the clients: ``SettingsBackends`` closes them."""
+
+    def __init__(self, tenant_id: UUID, clients: ProviderClients) -> None:
+        self.tenant_id = tenant_id
+        self._clients = clients
+
+    async def aclose(self) -> None:
+        """Nothing of its own to release."""
+
+    async def ask(self, req: AskRequest) -> AskResult:
+        async def call(backend: ModelBackend) -> AskResult:
+            return await backend.ask(req)
+
+        return await self._run(req.task, call, _ask_error)
+
+    async def extract(self, req: ExtractRequest) -> ExtractResult:
+        async def call(backend: ModelBackend) -> ExtractResult:
+            return await backend.extract(req)
+
+        return await self._run(req.task, call, _extract_error)
+
+    async def match(self, req: MatchRequest) -> MatchResult:
+        async def call(backend: ModelBackend) -> MatchResult:
+            return await backend.match(req)
+
+        return await self._run(req.task, call, _match_error)
+
+    async def _read(self, task: str) -> Route | str:
+        """Everything one call needs, in one short transaction; or the code it fails with."""
+        async with AsyncSession(get_engine(), expire_on_commit=False) as session, session.begin():
+            settings = await session.get(PlatformSettings, 1)
+            if settings is None or not settings.enabled:
+                return AI_OFF
+            if await month_spend_usd(session) >= settings.monthly_cap_usd:
+                return SPEND_CAP_REACHED
+            try:
+                job = job_of(task)
+            except UnknownTask:
+                logger.warning("AI call with unknown task %r refused", task)
+                return AI_UNAVAILABLE
+            return await read_route(session, self.tenant_id, job)
+
+    async def _run(
+        self,
+        task: str,
+        call: Callable[[ModelBackend], Awaitable[R]],
+        fail: Callable[[str], R],
+    ) -> R:
+        route = await self._read(task)
+        if isinstance(route, str):
+            return fail(route)
+        if route.pinned:
+            return await self._pinned(route, task, call, fail)
+        return await self._routed(route, task, call, fail)
+
+    async def _pinned(
+        self,
+        route: Route,
+        task: str,
+        call: Callable[[ModelBackend], Awaitable[R]],
+        fail: Callable[[str], R],
+    ) -> R:
+        """Only the pinned provider, whatever happens: no fallback, no Claude for scans."""
+        provider = route.providers[0]
+        if not provider.enabled:
+            return fail(PROVIDER_OFF)
+        if not route.gate_ok(provider):
+            return fail(PROVIDER_NOT_PASSED)
+        result, _ = await self._attempt(provider, task, call, fail)
+        return result
+
+    async def _routed(
+        self,
+        route: Route,
+        task: str,
+        call: Callable[[ModelBackend], Awaitable[R]],
+        fail: Callable[[str], R],
+    ) -> R:
+        usable: list[AiProvider] = []
+        gate_skipped = False
+        for provider in route.providers:
+            if not provider.enabled:
+                continue
+            if not route.gate_ok(provider):
+                gate_skipped = True
+                continue
+            usable.append(provider)
+        if not usable:
+            return fail(PROVIDER_NOT_PASSED if gate_skipped else PROVIDER_OFF)
+
+        first = usable[0]
+        result, reached = await self._attempt(first, task, call, fail)
+        if result.status == "error" and result.error_code == SCANNED_NEEDS_CLAUDE:
+            claude = next(
+                (p for p in route.providers if p.kind == CLAUDE and p.enabled and p.id != first.id),
+                None,
+            )
+            if claude is None:
+                return result
+            logger.info("Scanned document: job %s goes to provider %s", route.job, claude.name)
+            result, _ = await self._attempt(claude, task, call, fail)
+            return result
+        primary_tried = first.id == route.providers[0].id
+        if reached and primary_tried and len(usable) > 1 and _retryable(first, result):
+            fallback = usable[1]
+            logger.warning(
+                "AI provider %s failed (%s) on job %s; trying %s",
+                first.name,
+                result.error_code,
+                route.job,
+                fallback.name,
+            )
+            result, _ = await self._attempt(fallback, task, call, fail)
+        return result
+
+    async def _attempt(
+        self,
+        provider: AiProvider,
+        task: str,
+        call: Callable[[ModelBackend], Awaitable[R]],
+        fail: Callable[[str], R],
+    ) -> tuple[R, bool]:
+        """One call on ``provider``: ``(its result, whether it was called)``. Recorded when it
+        reached the provider."""
+        try:
+            backend = await self._clients.backend_for(provider)
+        except ProviderUnusable as exc:
+            return replace(fail(exc.code), provider=provider.name), False
+        result = replace(await call(backend), provider=provider.name)
+        if _reached(provider, result):
+            await record_call(
+                self.tenant_id,
+                task,
+                result,
+                provider=provider.name,
+                price_in=provider.price_in_usd,
+                price_out=provider.price_out_usd,
+            )
+        return result, True
