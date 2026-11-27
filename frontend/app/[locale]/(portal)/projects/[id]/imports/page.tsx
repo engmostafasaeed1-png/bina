@@ -111,7 +111,9 @@ function Imports({ projectId }: { projectId: string }) {
           {error && <Notice notice={error} />}
           {imports === null && !error && (
             <>
-              <p className="sr-only">{t("loading")}</p>
+              <p role="status" className="sr-only">
+                {t("loading")}
+              </p>
               <Skeleton lines={4} />
             </>
           )}

@@ -25,10 +25,11 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Field } from "@/components/ui/Field";
+import { NOTICE } from "@/components/ui/notice";
 
 import { ProfileBadge } from "./ProfileBadge";
 import { usePmoErrorNotice, usePmoText } from "./reasonText";
-import { NOTICE, Notice } from "./ui";
+import { Notice } from "./ui";
 
 const ACCEPT: Record<SourceKind, string> = {
   p6_xer: ".xer",

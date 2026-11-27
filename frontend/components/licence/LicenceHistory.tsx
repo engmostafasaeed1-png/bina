@@ -3,6 +3,7 @@
 import { useLocale, useTranslations } from "next-intl";
 
 import { Card } from "@/components/ui/Card";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { licenceDate, formatUploadDay, type LicenceView } from "@/lib/licence-api";
 
@@ -21,6 +22,7 @@ export function LicenceHistory({ history }: { history: LicenceView[] }) {
   ];
   return (
     <Card
+      as="section"
       data-testid="licence-history"
       aria-labelledby="licence-history-title"
       className="overflow-hidden"
@@ -29,7 +31,7 @@ export function LicenceHistory({ history }: { history: LicenceView[] }) {
         <h2 id="licence-history-title" className="font-display text-lg font-semibold">
           {t("title")}
         </h2>
-        {history.length === 0 && <p className="mt-3 text-sm text-muted">{t("empty")}</p>}
+        {history.length === 0 && <EmptyState compact title={t("empty")} />}
       </div>
       {history.length > 0 && (
         <DataTable

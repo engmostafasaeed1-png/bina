@@ -6,6 +6,7 @@ import { useEffect, useId, useState } from "react";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { ContractRegister } from "@/components/notices/ContractRegister";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
+import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Field } from "@/components/ui/Field";
 import { NOTICE } from "@/components/ui/notice";
@@ -47,7 +48,12 @@ export function ProjectRegisterTab({ projectId }: { projectId: string }) {
     );
   }
   if (contracts === null) return null;
-  if (contracts.length === 0) return <EmptyState title={t("noContract")} />;
+  if (contracts.length === 0)
+    return (
+      <Card>
+        <EmptyState compact title={t("noContract")} />
+      </Card>
+    );
   const selected = contracts.find((c) => c.id === chosen) ?? contracts[0];
   return (
     <div className="space-y-4">

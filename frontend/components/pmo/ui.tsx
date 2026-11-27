@@ -5,24 +5,20 @@ import { useTranslations } from "next-intl";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Button, buttonClass } from "@/components/ui/Button";
-import { FIELD_BASE } from "@/components/ui/Field";
+import { FIELD_BASE, FIELD_TEXTAREA } from "@/components/ui/Field";
 import { NOTICE } from "@/components/ui/notice";
-
-export { NOTICE };
 
 /** Shared styles of the PMO screens: aliases of the kit's classes, for the screens not yet moved. */
 export const field = FIELD_BASE;
+export const fieldTextarea = FIELD_TEXTAREA;
 export const primary = buttonClass("brass");
+// Intentionally separate from the kit's `TD_CLASS`: the dashboard table has no row borders.
 export const cell = "px-3 py-2 text-start align-top";
 
 /** A failed call, said in words (with "Sign in again" when the session needs it). */
 export function Notice({ notice }: { notice: ErrorNotice }) {
   return (
-    <p
-      role="alert"
-      dir="auto"
-      className={NOTICE.error}
-    >
+    <p role="alert" dir="auto" className={NOTICE.error}>
       {notice.text}
       {notice.signInAgain && <SignInAgainButton />}
     </p>

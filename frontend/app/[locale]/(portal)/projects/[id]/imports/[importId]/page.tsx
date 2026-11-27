@@ -107,7 +107,9 @@ export default function PmoImportPage({
       {error && <Notice notice={error} />}
       {!view && !error && (
         <Card className="p-4">
-          <p className="sr-only">{t("loading")}</p>
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
           <Skeleton lines={4} />
         </Card>
       )}

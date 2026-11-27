@@ -9,10 +9,11 @@ import { LinkBulkBar } from "@/components/pmo/LinkBulkBar";
 import { LinkList } from "@/components/pmo/LinkList";
 import { ManualLinkForm } from "@/components/pmo/ManualLinkForm";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
-import { NOTICE, Notice, Pager } from "@/components/pmo/ui";
+import { Notice, Pager } from "@/components/pmo/ui";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Field } from "@/components/ui/Field";
+import { NOTICE } from "@/components/ui/notice";
 import { Segmented } from "@/components/ui/Segmented";
 import { Skeleton } from "@/components/ui/Skeleton";
 import {
@@ -209,7 +210,9 @@ export function LinksPanel({ projectId }: { projectId: string }) {
           )}
           {page === null && !error && (
             <>
-              <p className="sr-only">{t("loading")}</p>
+              <p role="status" className="sr-only">
+                {t("loading")}
+              </p>
               <Skeleton lines={4} />
             </>
           )}

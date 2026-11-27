@@ -10,8 +10,8 @@ export function ProfileBadge({ profile }: { profile: Pick<ProfileView, "status">
   const t = useTranslations("pmo");
   if (profile?.status !== "draft") return null;
   return (
-    <span data-testid="profile-draft">
-      <Pill tone="amber">{t("profileDraft")}</Pill>
-    </span>
+    <Pill tone="amber" data-testid="profile-draft">
+      {t("profileDraft")}
+    </Pill>
   );
 }

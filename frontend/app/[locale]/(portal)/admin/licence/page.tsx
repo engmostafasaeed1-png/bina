@@ -104,7 +104,9 @@ export default function LicencePage() {
       <PageHeader title={t("title")} />
       {!loaded && (
         <Card className="p-6">
-          <p className="sr-only">{t("loading")}</p>
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
           <Skeleton lines={5} />
         </Card>
       )}

@@ -21,8 +21,9 @@ import { usePmoErrorNotice } from "./reasonText";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Field, FIELD_CLASS } from "@/components/ui/Field";
+import { NOTICE } from "@/components/ui/notice";
 
-import { NOTICE, Notice } from "./ui";
+import { Notice } from "./ui";
 
 type Choice = { value: string; label: string };
 /** The matches, or `null` when activities cannot be searched: no schedule update yet. */

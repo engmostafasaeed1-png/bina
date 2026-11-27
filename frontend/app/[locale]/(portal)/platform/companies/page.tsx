@@ -7,6 +7,7 @@ import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErro
 import { CopyCommand, OwnerGate } from "@/components/platform/OwnerGate";
 import { Notice } from "@/components/pmo/ui";
 import { Card } from "@/components/ui/Card";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pill } from "@/components/ui/Pill";
@@ -102,13 +103,15 @@ function CompaniesScreen() {
       {error && <Notice notice={error} />}
       {rows === null && !error && (
         <Card className="p-4">
-          <p className="sr-only">{t("loading")}</p>
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
           <Skeleton lines={4} />
         </Card>
       )}
       {rows?.length === 0 && (
         <Card className="p-4">
-          <p className="text-muted">{t("empty")}</p>
+          <EmptyState compact title={t("empty")} />
         </Card>
       )}
       {rows && rows.length > 0 && (

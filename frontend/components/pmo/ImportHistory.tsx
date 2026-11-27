@@ -2,6 +2,7 @@
 
 import { useTranslations } from "next-intl";
 
+import { EmptyState } from "@/components/ui/EmptyState";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { Link } from "@/i18n/navigation";
 import { projectHref } from "@/lib/nav";
@@ -23,7 +24,7 @@ export function ImportHistory({
 }) {
   const t = useTranslations("pmo.history");
   const say = usePmoText();
-  if (imports.length === 0) return <p className="px-4 pb-4 text-muted">{t("empty")}</p>;
+  if (imports.length === 0) return <EmptyState compact title={t("empty")} />;
   const columns: Column<ImportSummary>[] = [
     { key: "source", header: t("columns.source"), cell: (i) => say.source(i.source_kind) },
     {

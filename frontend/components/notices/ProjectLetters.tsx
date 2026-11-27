@@ -12,6 +12,7 @@ import { LetterStatusBadge, LetterUpload } from "@/components/notices/LetterUplo
 import { ManualEvent } from "@/components/notices/ManualEvent";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
@@ -170,7 +171,9 @@ export function ProjectLetters({ id }: { id: string }) {
       )}
       {!error && project === undefined && (
         <Card className="p-4">
-          <p className="sr-only">{t("loading")}</p>
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
           <Skeleton lines={4} />
         </Card>
       )}
@@ -203,7 +206,7 @@ export function ProjectLetters({ id }: { id: string }) {
               <p dir="auto" className="mt-1 text-muted">
                 {project.name}
               </p>
-              {letters.length === 0 && <p className="mt-2 text-muted">{t("empty")}</p>}
+              {letters.length === 0 && <EmptyState compact title={t("empty")} />}
             </div>
             {letters.length > 0 && (
               <DataTable

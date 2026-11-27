@@ -71,7 +71,9 @@ export default function PmoCostPage({ params }: { params: Promise<{ id: string }
       {error && <Notice notice={error} />}
       {(view === null || !role) && !error && (
         <Card className="p-4">
-          <p className="sr-only">{t("loading")}</p>
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
           <Skeleton lines={6} />
         </Card>
       )}

@@ -45,9 +45,22 @@ export function ScheduleUpdates({
   const t = useTranslations("pmo.schedule");
   const change = useFinishChangeText();
   const columns: Column<ScheduleUpdate>[] = [
-    { key: "number", header: t("columns.number"), cell: (u) => u.number, cellClass: "tabular-nums" },
-    { key: "dataDate", header: t("columns.dataDate"), cell: (u) => <DualDate value={u.data_date} /> },
-    { key: "finishDate", header: t("columns.finishDate"), cell: (u) => <DualDate value={u.finish_date} /> },
+    {
+      key: "number",
+      header: t("columns.number"),
+      cell: (u) => u.number,
+      cellClass: "tabular-nums",
+    },
+    {
+      key: "dataDate",
+      header: t("columns.dataDate"),
+      cell: (u) => <DualDate value={u.data_date} />,
+    },
+    {
+      key: "finishDate",
+      header: t("columns.finishDate"),
+      cell: (u) => <DualDate value={u.finish_date} />,
+    },
     {
       key: "finishChange",
       header: t("columns.finishChange"),
@@ -59,9 +72,9 @@ export function ScheduleUpdates({
       cell: (u) => (
         <div className="flex flex-wrap items-center gap-2">
           {u.is_baseline && (
-            <span data-testid="baseline-badge">
-              <Pill tone="lapis">{t("baselineBadge")}</Pill>
-            </span>
+            <Pill tone="lapis" data-testid="baseline-badge">
+              {t("baselineBadge")}
+            </Pill>
           )}
           {onBaseline && (
             <Button
@@ -79,8 +92,18 @@ export function ScheduleUpdates({
         </div>
       ),
     },
-    { key: "activities", header: t("columns.activities"), cell: (u) => u.activity_count, cellClass: "tabular-nums" },
-    { key: "critical", header: t("columns.critical"), cell: (u) => u.critical_count, cellClass: "tabular-nums" },
+    {
+      key: "activities",
+      header: t("columns.activities"),
+      cell: (u) => u.activity_count,
+      cellClass: "tabular-nums",
+    },
+    {
+      key: "critical",
+      header: t("columns.critical"),
+      cell: (u) => u.critical_count,
+      cellClass: "tabular-nums",
+    },
   ];
   return (
     <DataTable

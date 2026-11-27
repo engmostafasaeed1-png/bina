@@ -197,6 +197,8 @@ describe("PMO links", () => {
     await userEvent.click(within(rows[0]).getByRole("checkbox"));
     await userEvent.click(within(rows[2]).getByRole("checkbox"));
     expect(screen.getByTestId("bulk-bar")).toHaveTextContent("2 selected");
+    // a confirm, not the page's main action: dark, while Propose stays brass
+    expect(screen.getByRole("button", { name: t.bulk.confirm })).toHaveClass("bg-nav");
     await userEvent.click(screen.getByRole("button", { name: t.bulk.confirm }));
     expect(confirm).toHaveBeenCalledWith("p1", ["l1", "l3"]);
     expect(await screen.findByTestId("bulk-result")).toHaveTextContent("2 links confirmed.");

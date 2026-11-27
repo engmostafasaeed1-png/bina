@@ -28,7 +28,7 @@ export function LicenceUpload({ busy, outcome, onFile }: Props) {
   }
 
   return (
-    <Card aria-labelledby="licence-upload-title" className="space-y-3 p-6">
+    <Card as="section" aria-labelledby="licence-upload-title" className="space-y-3 p-6">
       <h2 id="licence-upload-title" className="font-display text-lg font-semibold">
         {t("upload.title")}
       </h2>

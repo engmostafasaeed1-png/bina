@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import type { SeatKey, SeatsView, SeatUser } from "@/lib/licence-api";
 
@@ -65,12 +66,17 @@ export function SeatUserList({ seats, busy, onToggle }: Props) {
     },
   ];
   return (
-    <Card data-testid="seat-users" aria-labelledby="seat-users-title" className="overflow-hidden">
+    <Card
+      as="section"
+      data-testid="seat-users"
+      aria-labelledby="seat-users-title"
+      className="overflow-hidden"
+    >
       <div className="p-6 pb-3">
         <h2 id="seat-users-title" className="font-display text-lg font-semibold">
           {t("users.title")}
         </h2>
-        {seats.users.length === 0 && <p className="mt-3 text-sm text-muted">{t("users.empty")}</p>}
+        {seats.users.length === 0 && <EmptyState compact title={t("users.empty")} />}
       </div>
       {seats.users.length > 0 && (
         <DataTable

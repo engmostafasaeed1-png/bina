@@ -18,10 +18,23 @@ export function CriticalPath({ data }: { data: CriticalPathData }) {
   const locale = useLocale() === "ar" ? "ar" : "en";
   const days = new Intl.NumberFormat(`${locale}-u-nu-latn`, { maximumFractionDigits: 1 });
   const columns: Column<ActivityView>[] = [
-    { key: "code", header: t("columns.code"), cell: (a) => <span dir="auto">{a.code}</span>, cellClass: "tabular-nums" },
+    {
+      key: "code",
+      header: t("columns.code"),
+      cell: (a) => <span dir="auto">{a.code}</span>,
+      cellClass: "tabular-nums",
+    },
     { key: "name", header: t("columns.name"), cell: (a) => <span dir="auto">{a.name}</span> },
-    { key: "earlyStart", header: t("columns.earlyStart"), cell: (a) => <DualDate value={a.early_start} /> },
-    { key: "earlyFinish", header: t("columns.earlyFinish"), cell: (a) => <DualDate value={a.early_finish} /> },
+    {
+      key: "earlyStart",
+      header: t("columns.earlyStart"),
+      cell: (a) => <DualDate value={a.early_start} />,
+    },
+    {
+      key: "earlyFinish",
+      header: t("columns.earlyFinish"),
+      cell: (a) => <DualDate value={a.early_finish} />,
+    },
     {
       key: "totalFloat",
       header: t("columns.totalFloat"),
@@ -36,9 +49,9 @@ export function CriticalPath({ data }: { data: CriticalPathData }) {
       cell: (a) => (
         <div className="flex flex-wrap gap-1">
           {a.driving_path && (
-            <span data-testid="driving-badge">
-              <Pill tone="lapis">{t("driving")}</Pill>
-            </span>
+            <Pill tone="lapis" data-testid="driving-badge">
+              {t("driving")}
+            </Pill>
           )}
           {a.is_critical && <Pill tone="red">{t("criticalBadge")}</Pill>}
         </div>

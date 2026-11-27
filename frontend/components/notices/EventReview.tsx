@@ -6,8 +6,9 @@ import { useEffect, useId, useState } from "react";
 import { CitationList } from "@/components/documents/CitationList";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { Card } from "@/components/ui/Card";
 import { buttonClass } from "@/components/ui/Button";
-import { FIELD_BASE } from "@/components/ui/Field";
+import { FIELD_BASE, FIELD_TEXTAREA } from "@/components/ui/Field";
 import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
 import type { Tone } from "@/lib/status";
@@ -30,6 +31,7 @@ import { LatenessNote } from "./DeadlineList";
 import { OwnerPicker } from "./OwnerPicker";
 
 export const field = FIELD_BASE;
+export const fieldTextarea = FIELD_TEXTAREA;
 export const secondary = buttonClass("ghost");
 // Not yellow: the view's one yellow button is the page's main action.
 export const primary = buttonClass("dark");
@@ -126,10 +128,7 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
   const date = event.event_date ? dual(event.event_date) : null;
 
   return (
-    <li
-      data-testid={`event-${event.id}`}
-      className="space-y-2 rounded-[var(--radius-card)] border border-line bg-surface p-4"
-    >
+    <Card as="li" data-testid={`event-${event.id}`} className="space-y-2 p-4">
       <p className="flex flex-wrap items-center gap-2 text-xs">
         <Pill tone="grey">{t(`kinds.${event.kind}`)}</Pill>
         {event.kind === "received_notice" && <Pill tone="amber">{t("replyNeeded")}</Pill>}
@@ -208,7 +207,7 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
       {canDecide && event.status === "proposed" && (
         <EventReview event={event} onDecided={onDecided} />
       )}
-    </li>
+    </Card>
   );
 }
 
@@ -347,7 +346,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
           maxLength={2000}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          className={field}
+          className={fieldTextarea}
         />
         {error && <Alert notice={error} />}
         <div className="flex gap-2">

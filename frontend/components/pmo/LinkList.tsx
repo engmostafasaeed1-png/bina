@@ -2,6 +2,7 @@
 
 import { useTranslations } from "next-intl";
 
+import { EmptyState } from "@/components/ui/EmptyState";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { Pill } from "@/components/ui/Pill";
 import type { LinkItem } from "@/lib/pmo-api";
@@ -25,7 +26,7 @@ export function LinkList({
   onToggleAll: () => void;
 }) {
   const t = useTranslations("pmo.links");
-  if (links.length === 0) return <p className="px-4 pb-4 text-muted">{t("empty")}</p>;
+  if (links.length === 0) return <EmptyState compact title={t("empty")} />;
   const allSelected = links.every((l) => selected.has(l.id));
   const columns: Column<LinkItem>[] = [
     ...(selectable
@@ -62,8 +63,10 @@ export function LinkList({
           <span className="mx-2 text-muted">↔</span>
           <span dir="auto">{l.right.label}</span>
           {l.basis === "ai" && (
-            <span data-testid="ai-badge" className="ms-2 inline-block">
-              <Pill tone="lapis">{t("aiBadge")}</Pill>
+            <span className="ms-2 inline-block">
+              <Pill tone="lapis" data-testid="ai-badge">
+                {t("aiBadge")}
+              </Pill>
             </span>
           )}
         </>

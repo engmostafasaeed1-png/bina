@@ -40,7 +40,9 @@ export default function PmoSettingsPage({ params }: { params: Promise<{ id: stri
         <Notice notice={shown} />
       ) : !project || !settings ? (
         <Card className="p-4">
-          <p className="sr-only">{t("loading")}</p>
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
           <Skeleton lines={5} />
         </Card>
       ) : (

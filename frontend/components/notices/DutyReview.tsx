@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { buttonClass } from "@/components/ui/Button";
-import { FIELD_BASE } from "@/components/ui/Field";
+import { FIELD_BASE, FIELD_TEXTAREA } from "@/components/ui/Field";
 import { NOTICE } from "@/components/ui/notice";
 import {
   isTheirs,
@@ -26,6 +26,7 @@ type Props = { duty: DutyView; onDecided: (duty: DutyView) => void };
 const OWED_BY: readonly OwedBy[] = ["us", "other_side"];
 
 const field = FIELD_BASE;
+const fieldTextarea = FIELD_TEXTAREA;
 const secondary = buttonClass("ghost");
 // Not yellow: the view's one yellow button is the page's main action.
 const primary = buttonClass("dark");
@@ -112,7 +113,7 @@ export function DutyReview({ duty, onDecided }: Props) {
           maxLength={2000}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          className={field}
+          className={fieldTextarea}
         />
         {alert}
         <div className="flex gap-2">

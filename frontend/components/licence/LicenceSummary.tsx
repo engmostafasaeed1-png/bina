@@ -33,6 +33,7 @@ export function LicenceSummary({ licence }: { licence: LicenceStatusView }) {
 
   return (
     <Card
+      as="section"
       data-testid="licence-summary"
       aria-labelledby="licence-summary-title"
       className="space-y-4 p-6"

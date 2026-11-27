@@ -193,7 +193,9 @@ export function ContractRegister({ id, embedded = false }: { id: string; embedde
       {error && <Alert notice={error} />}
       {!error && (!contract || !view) && (
         <Card className="p-4">
-          <p className="sr-only">{t("loading")}</p>
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
           <Skeleton lines={5} />
         </Card>
       )}
@@ -290,15 +292,17 @@ export function ContractRegister({ id, embedded = false }: { id: string; embedde
           )}
 
           {view.previous_confirmed.length > 0 && (
-            <div className="space-y-2">
-              <h2 className="font-display text-lg font-semibold">{t("previousTitle")}</h2>
+            <Card as="section" aria-labelledby="register-previous" className="space-y-2 p-4">
+              <h2 id="register-previous" className="font-display text-lg font-semibold">
+                {t("previousTitle")}
+              </h2>
               <RegisterTable
                 duties={view.previous_confirmed}
                 canDecide={false}
                 onDecided={() => {}}
                 previous
               />
-            </div>
+            </Card>
           )}
         </>
       )}

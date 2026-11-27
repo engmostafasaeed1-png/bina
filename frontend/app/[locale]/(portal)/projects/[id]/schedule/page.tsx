@@ -84,7 +84,9 @@ export default function PmoSchedulePage({ params }: { params: Promise<{ id: stri
           {error && <Notice notice={error} />}
           {updates === null && !error && (
             <>
-              <p className="sr-only">{t("loading")}</p>
+              <p role="status" className="sr-only">
+                {t("loading")}
+              </p>
               <Skeleton lines={4} />
             </>
           )}

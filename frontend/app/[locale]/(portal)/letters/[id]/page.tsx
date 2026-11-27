@@ -130,7 +130,9 @@ export default function LetterPage({ params }: { params: Promise<{ id: string }>
       {error && <Alert notice={error} />}
       {!error && !letter && (
         <Card className="p-4">
-          <p className="sr-only">{t("loading")}</p>
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
           <Skeleton lines={4} />
         </Card>
       )}

@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 
 import { Card } from "@/components/ui/Card";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import type { SeatsView } from "@/lib/licence-api";
 
@@ -30,12 +31,17 @@ export function SeatUsageTable({ seats }: { seats: SeatsView }) {
     },
   ];
   return (
-    <Card data-testid="seat-usage" aria-labelledby="seat-usage-title" className="overflow-hidden">
+    <Card
+      as="section"
+      data-testid="seat-usage"
+      aria-labelledby="seat-usage-title"
+      className="overflow-hidden"
+    >
       <div className="space-y-3 p-6 pb-3">
         <h2 id="seat-usage-title" className="font-display text-lg font-semibold">
           {t("usage.title")}
         </h2>
-        {seats.usage.length === 0 && <p className="text-sm text-muted">{t("usage.empty")}</p>}
+        {seats.usage.length === 0 && <EmptyState compact title={t("usage.empty")} />}
       </div>
       {seats.usage.length > 0 && (
         <DataTable

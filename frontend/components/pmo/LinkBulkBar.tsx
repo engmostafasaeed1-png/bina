@@ -41,7 +41,7 @@ export function LinkBulkBar({
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-medium">{t("selected", { count })}</span>
           {(canConfirm || relink) && (
-            <Button kind="brass" disabled={busy} onClick={onConfirm}>
+            <Button kind="dark" disabled={busy} onClick={onConfirm}>
               {busy ? t("saving") : relink ? t("relink") : t("confirm")}
             </Button>
           )}

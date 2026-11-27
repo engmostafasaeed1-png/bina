@@ -5,10 +5,10 @@ import { useTranslations } from "next-intl";
 import type { ImportReport as Report } from "@/lib/pmo-api";
 import { MAX_LISTED_ROWS } from "@/lib/pmo-api";
 import { Card } from "@/components/ui/Card";
+import { NOTICE } from "@/components/ui/notice";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 
 import { usePmoText } from "./reasonText";
-import { NOTICE } from "./ui";
 
 const COUNTS = ["imported", "updated", "unchanged", "skipped", "unmapped"] as const;
 

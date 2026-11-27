@@ -8,6 +8,7 @@ import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { useCoreAccess } from "@/components/licence/useAccess";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { Field } from "@/components/ui/Field";
 import { NOTICE } from "@/components/ui/notice";
@@ -213,7 +214,9 @@ export function ProjectDocuments({ id }: { id: string }) {
       {!error && project === null && <Alert notice={{ text: t("notFound"), signInAgain: false }} />}
       {!error && project === undefined && (
         <Card className="p-4">
-          <p className="sr-only">{t("loading")}</p>
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
           <Skeleton lines={4} />
         </Card>
       )}
@@ -239,7 +242,7 @@ export function ProjectDocuments({ id }: { id: string }) {
           <Card className="overflow-hidden">
             <div className="p-4">
               <h2 className="font-display text-lg font-semibold">{t("contracts.title")}</h2>
-              {contracts.length === 0 && <p className="mt-2 text-muted">{t("contracts.empty")}</p>}
+              {contracts.length === 0 && <EmptyState compact title={t("contracts.empty")} />}
             </div>
             {contracts.length > 0 && (
               <DataTable

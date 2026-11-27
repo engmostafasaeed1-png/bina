@@ -71,16 +71,19 @@ export function CostTable({
   const label = useCostLabel(role);
   const { currency } = view;
   const columns: Column<CostElementTotals>[] = [
-    { key: "code", header: t("columns.code"), cell: (e) => <span dir="auto">{e.code}</span>, cellClass: "tabular-nums" },
+    {
+      key: "code",
+      header: t("columns.code"),
+      cell: (e) => <span dir="auto">{e.code}</span>,
+      cellClass: "tabular-nums",
+    },
     { key: "name", header: t("columns.name"), cell: (e) => <span dir="auto">{e.name}</span> },
-    ...COST_COLUMNS.map(
-      (c): Column<CostElementTotals> => ({
-        key: c,
-        header: label(c),
-        align: "end",
-        cell: (e) => <Money amount={e[c]} currency={currency} />,
-      }),
-    ),
+    ...COST_COLUMNS.map((c): Column<CostElementTotals> => ({
+      key: c,
+      header: label(c),
+      align: "end",
+      cell: (e) => <Money amount={e[c]} currency={currency} />,
+    })),
     {
       key: "lines",
       header: t("columns.lines"),
@@ -244,7 +247,9 @@ export function ElementLines({
           {error && <Notice notice={error} />}
           {lines === null && !error && (
             <>
-              <p className="sr-only">{t("loading")}</p>
+              <p role="status" className="sr-only">
+                {t("loading")}
+              </p>
               <Skeleton lines={3} />
             </>
           )}

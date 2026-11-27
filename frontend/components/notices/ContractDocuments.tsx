@@ -68,8 +68,10 @@ export function ContractDocuments({ contract, canEdit, onChange }: Props) {
   const available = library.filter((d) => !attached.has(d.id));
 
   return (
-    <Card className="space-y-3 p-4">
-      <h2 className="font-display text-lg font-semibold">{t("documents.title")}</h2>
+    <Card as="section" aria-labelledby={`${formId}-title`} className="space-y-3 p-4">
+      <h2 id={`${formId}-title`} className="font-display text-lg font-semibold">
+        {t("documents.title")}
+      </h2>
       {contract.documents.length === 0 ? (
         <p className="text-sm text-muted">{t("documents.empty")}</p>
       ) : (

@@ -114,7 +114,12 @@ export default function ProjectsPage() {
         </span>
       ),
     },
-    { key: "code", header: t("columns.code"), cell: (p) => <span dir="auto">{p.code}</span>, cellClass: "tabular-nums" },
+    {
+      key: "code",
+      header: t("columns.code"),
+      cell: (p) => <span dir="auto">{p.code}</span>,
+      cellClass: "tabular-nums",
+    },
     {
       key: "role",
       header: tPmo("projects.columns.role"),
@@ -151,7 +156,9 @@ export default function ProjectsPage() {
       {error && <Notice notice={error} />}
       {projects === null && !error && (
         <Card className="p-4">
-          <p className="sr-only">{t("loading")}</p>
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
           <Skeleton lines={5} />
         </Card>
       )}

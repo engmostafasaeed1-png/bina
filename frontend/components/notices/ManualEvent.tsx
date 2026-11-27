@@ -14,7 +14,16 @@ import {
   type EventView,
 } from "@/lib/notices-api";
 
-import { Alert, field, primary, secondary, useDualDate, useDutyLabel } from "./EventReview";
+import { Card } from "@/components/ui/Card";
+import {
+  Alert,
+  field,
+  fieldTextarea,
+  primary,
+  secondary,
+  useDualDate,
+  useDutyLabel,
+} from "./EventReview";
 
 type Props = {
   contracts: ContractView[];
@@ -88,107 +97,106 @@ export function ManualEvent({ contracts, onCreated, onCancel }: Props) {
   }
 
   return (
-    <form
-      onSubmit={(e) => void submit(e)}
-      className="flex max-w-xl flex-col gap-3 rounded-[var(--radius-card)] border border-line bg-surface p-4"
-    >
-      <h2 className="font-display text-lg font-semibold">{t("title")}</h2>
-      {contracts.length > 1 && (
-        <label htmlFor={`${formId}-contract`} className="flex flex-col gap-1 text-xs text-muted">
-          {t("contract")}
-          <select
-            id={`${formId}-contract`}
-            value={contractId}
-            onChange={(e) => {
-              setContractId(e.target.value);
-              setError(null); // an earlier contract's load error no longer applies
-              setDuties(null);
-              setDutyId("");
-            }}
-            className={field}
-          >
-            {contracts.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.title}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <div className="flex flex-col gap-1">
-        <label htmlFor={`${formId}-duty`} className="text-xs text-muted">
-          {t("duty")}
-        </label>
-        {duties === null ? (
-          !error && <p className="text-xs text-muted">{te("form.dutiesLoading")}</p>
-        ) : duties.length === 0 ? (
-          <p className="text-sm text-on-red">{t("noDuties")}</p>
-        ) : (
-          <select
-            id={`${formId}-duty`}
-            value={dutyId}
-            onChange={(e) => setDutyId(e.target.value)}
-            className={field}
-          >
-            <option value="">{te("form.chooseDuty")}</option>
-            {duties.map((d) => (
-              <option key={d.id} value={d.id}>
-                {dutyLabel(d)}
-              </option>
-            ))}
-          </select>
+    <Card className="max-w-xl p-4">
+      <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
+        <h2 className="font-display text-lg font-semibold">{t("title")}</h2>
+        {contracts.length > 1 && (
+          <label htmlFor={`${formId}-contract`} className="flex flex-col gap-1 text-xs text-muted">
+            {t("contract")}
+            <select
+              id={`${formId}-contract`}
+              value={contractId}
+              onChange={(e) => {
+                setContractId(e.target.value);
+                setError(null); // an earlier contract's load error no longer applies
+                setDuties(null);
+                setDutyId("");
+              }}
+              className={field}
+            >
+              {contracts.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.title}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
-      </div>
-      {canBeTheirs && (
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={theirNotice}
-            onChange={(e) => setTheirNotice(e.target.checked)}
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${formId}-duty`} className="text-xs text-muted">
+            {t("duty")}
+          </label>
+          {duties === null ? (
+            !error && <p className="text-xs text-muted">{te("form.dutiesLoading")}</p>
+          ) : duties.length === 0 ? (
+            <p className="text-sm text-on-red">{t("noDuties")}</p>
+          ) : (
+            <select
+              id={`${formId}-duty`}
+              value={dutyId}
+              onChange={(e) => setDutyId(e.target.value)}
+              className={field}
+            >
+              <option value="">{te("form.chooseDuty")}</option>
+              {duties.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {dutyLabel(d)}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        {canBeTheirs && (
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={theirNotice}
+              onChange={(e) => setTheirNotice(e.target.checked)}
+            />
+            {t("asTheirNotice")}
+          </label>
+        )}
+        <label htmlFor={`${formId}-what`} className="flex flex-col gap-1 text-xs text-muted">
+          {t("what")}
+          <textarea
+            id={`${formId}-what`}
+            dir="auto"
+            rows={2}
+            maxLength={2000}
+            value={what}
+            onChange={(e) => setWhat(e.target.value)}
+            className={fieldTextarea}
           />
-          {t("asTheirNotice")}
         </label>
-      )}
-      <label htmlFor={`${formId}-what`} className="flex flex-col gap-1 text-xs text-muted">
-        {t("what")}
-        <textarea
-          id={`${formId}-what`}
-          dir="auto"
-          rows={2}
-          maxLength={2000}
-          value={what}
-          onChange={(e) => setWhat(e.target.value)}
-          className={field}
-        />
-      </label>
-      <div className="flex flex-col gap-1">
-        <label htmlFor={`${formId}-date`} className="text-xs text-muted">
-          {t("date")}
-        </label>
-        <input
-          id={`${formId}-date`}
-          type="date"
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
-          className={`${field} w-44 tabular-nums`}
-        />
-        {date && (
-          <p data-testid="manual-dual" className="text-xs text-muted tabular-nums">
-            {dateDual ?? te("dateOutOfRange")}
-          </p>
-        )}
-      </div>
-      {error && <Alert notice={error} />}
-      <div className="flex gap-2">
-        <button type="submit" className={primary} disabled={!ready}>
-          {busy ? te("saving") : t("submit")}
-        </button>
-        {onCancel && (
-          <button type="button" className={secondary} onClick={onCancel}>
-            {te("cancel")}
+        <div className="flex flex-col gap-1">
+          <label htmlFor={`${formId}-date`} className="text-xs text-muted">
+            {t("date")}
+          </label>
+          <input
+            id={`${formId}-date`}
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className={`${field} w-44 tabular-nums`}
+          />
+          {date && (
+            <p data-testid="manual-dual" className="text-xs text-muted tabular-nums">
+              {dateDual ?? te("dateOutOfRange")}
+            </p>
+          )}
+        </div>
+        {error && <Alert notice={error} />}
+        <div className="flex gap-2">
+          <button type="submit" className={primary} disabled={!ready}>
+            {busy ? te("saving") : t("submit")}
           </button>
-        )}
-      </div>
-    </form>
+          {onCancel && (
+            <button type="button" className={secondary} onClick={onCancel}>
+              {te("cancel")}
+            </button>
+          )}
+        </div>
+      </form>
+    </Card>
   );
 }

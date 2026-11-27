@@ -76,7 +76,9 @@ function AiSettingsScreen() {
       {loadError && <Notice notice={loadError} />}
       {!settings && !loadError && (
         <Card className="p-4">
-          <p className="sr-only">{t("loading")}</p>
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
           <Skeleton lines={4} />
         </Card>
       )}
@@ -145,7 +147,7 @@ function KeyPanel({ settings, onSaved, failure }: PanelProps) {
   };
 
   return (
-    <Card aria-labelledby="ai-key" className="space-y-3 p-4">
+    <Card as="section" aria-labelledby="ai-key" className="space-y-3 p-4">
       <h2 id="ai-key" className="font-display text-lg font-semibold">
         {t("key")}
       </h2>
