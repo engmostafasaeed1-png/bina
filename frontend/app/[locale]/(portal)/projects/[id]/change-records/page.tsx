@@ -1,8 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useSearchParams } from "next/navigation";
-import { Suspense, use, useEffect, useState } from "react";
+import { Suspense, use, useEffect, useMemo, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { ChangeRecordDetail } from "@/components/pmo/ChangeRecordDetail";
@@ -10,8 +9,8 @@ import { ChangeRecordFilters, ChangeRecordList } from "@/components/pmo/ChangeRe
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { Notice, Pager } from "@/components/pmo/ui";
+import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { ListSearch } from "@/components/ui/ListSearch";
 import { MasterDetail } from "@/components/ui/MasterDetail";
 import { SkeletonCards } from "@/components/ui/Skeleton";
 import { Link } from "@/i18n/navigation";
@@ -23,11 +22,16 @@ import {
   type ChangeRecordView,
   type Page,
 } from "@/lib/pmo-api";
+import { useQueryState, withQuery } from "@/lib/useQueryState";
+
+const FILTER_KEYS = ["bp_type", "category", "status", "q"] as const;
+const KEYS = [...FILTER_KEYS, "offset", "record"] as const;
 
 /**
  * The project's Unifier change records, filtered and a page at a time, newest first, beside the
  * chosen record's fields (`?record=<id>`; the first record's on wide screens when none is chosen).
- * The boundary lets the page render statically without the query.
+ * The filters, the search and the page live in the query too, so a shared link shows what the
+ * sender saw. The boundary lets the page render statically without the query.
  */
 export default function PmoChangeRecordsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params);
@@ -44,13 +48,20 @@ export default function PmoChangeRecordsPage({ params }: { params: Promise<{ id:
 function ChangeRecords({ projectId }: { projectId: string }) {
   const t = useTranslations("pmo.changes");
   const toNotice = usePmoErrorNotice();
-  const chosen = useSearchParams()?.get("record") || null;
-  const [filters, setFilters] = useState<Filters>({});
-  const [offset, setOffset] = useState(0);
+  const { values, set, query } = useQueryState(KEYS);
+  const chosen = values.record ?? null;
   const [page, setPage] = useState<Page<ChangeRecordView> | null>(null);
   const [bpTypes, setBpTypes] = useState<string[]>([]);
   const [error, setError] = useState<ErrorNotice | null>(null);
-  const [search, setSearch] = useState("");
+
+  const filterText = JSON.stringify(FILTER_KEYS.map((k) => values[k] ?? ""));
+  const filters = useMemo<Filters>(() => {
+    const list = JSON.parse(filterText) as string[];
+    return Object.fromEntries(
+      FILTER_KEYS.flatMap((k, i) => (list[i] ? [[k, list[i]]] : [])),
+    ) as Filters;
+  }, [filterText]);
+  const offset = Number(values.offset ?? 0) || 0;
 
   useEffect(() => {
     let cancelled = false;
@@ -69,47 +80,86 @@ function ChangeRecords({ projectId }: { projectId: string }) {
   }, [projectId, filters, offset, toNotice]);
 
   const listHref = projectHref(projectId, "change-records");
-  // The chosen record, else (not on this page, or none chosen) the page's first one.
-  const selected = page?.items.find((r) => r.id === chosen) ?? page?.items[0] ?? null;
+  // The list's own query, without the chosen record: the way back, and what cards build on.
+  const listQuery = withQuery(query, { record: null });
+  // The chosen record, or (none chosen) the page's first one. A chosen record that is not on
+  // this page is said, never replaced by another one.
+  const selected = chosen
+    ? (page?.items.find((r) => r.id === chosen) ?? null)
+    : (page?.items[0] ?? null);
+  const hasItems = page !== null && page.items.length > 0;
 
   return (
     <>
       {/* The list's filters: with a record chosen, narrow screens show the record alone. */}
-      <div className={chosen ? "hidden lg:block" : ""}>
+      <div className={chosen && hasItems ? "hidden lg:block" : ""}>
         <ChangeRecordFilters
           bpTypes={bpTypes}
-          onApply={(f) => {
-            setFilters(f);
-            setOffset(0);
-          }}
+          initial={filters}
+          onApply={(f) =>
+            set({
+              ...Object.fromEntries(FILTER_KEYS.map((k) => [k, f[k] ?? null])),
+              offset: null,
+              record: null,
+            })
+          }
         />
       </div>
       {error && <Notice notice={error} />}
-      {page === null && !error && <SkeletonCards />}
-      {page && page.items.length === 0 && <EmptyState title={t("empty")} />}
-      {page && page.items.length > 0 && (
+      {page === null && !error && (
+        <>
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
+          <SkeletonCards />
+        </>
+      )}
+      {page && !hasItems && <EmptyState title={t("empty")} />}
+      {hasItems && (
         <MasterDetail
           listLabel={t("title")}
           narrow={chosen ? "detail" : "list"}
           back={
-            <Link href={listHref} className="text-sm underline-offset-2 hover:underline">
+            <Link
+              href={`${listHref}${listQuery}`}
+              className="text-sm underline-offset-2 hover:underline"
+            >
               {t("backToList")}
             </Link>
           }
           list={
             <>
-              <ListSearch label={t("find")} value={search} onChange={setSearch} />
               <ChangeRecordList
                 records={page.items}
                 selectedId={selected?.id ?? null}
                 selectedWide={!chosen}
-                search={search}
-                hrefFor={(id) => `${listHref}?record=${encodeURIComponent(id)}`}
+                hrefFor={(id) => `${listHref}${withQuery(listQuery, { record: id })}`}
               />
-              <Pager total={page.total} offset={offset} pageSize={PAGE_SIZE} onChange={setOffset} />
+              <Pager
+                total={page.total}
+                offset={offset}
+                pageSize={PAGE_SIZE}
+                onChange={(o) => set({ offset: o ? String(o) : null, record: null })}
+              />
             </>
           }
-          detail={selected && <ChangeRecordDetail record={selected} />}
+          detail={
+            selected ? (
+              <ChangeRecordDetail record={selected} />
+            ) : (
+              <div data-testid="record-not-on-page">
+                <Card className="space-y-2 p-5">
+                  <p role="status">{t("notOnPage")}</p>
+                  <Link
+                    href={`${listHref}${listQuery}`}
+                    className="inline-flex min-h-11 items-center text-sm text-on-lapis underline underline-offset-2"
+                  >
+                    {t("backToList")}
+                  </Link>
+                </Card>
+              </div>
+            )
+          }
         />
       )}
     </>

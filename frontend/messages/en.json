@@ -1536,8 +1536,8 @@
       "title": "Change records",
       "loading": "Loading the change records…",
       "empty": "No change records match.",
-      "find": "Find a change record",
       "backToList": "All change records",
+      "notOnPage": "This record is not on this page of results.",
       "filters": {
         "title": "Filter the records",
         "bpType": "Business process type",

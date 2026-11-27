@@ -625,20 +625,112 @@ describe("PMO change records", () => {
     );
   });
 
-  it("the search box filters the cards", async () => {
-    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+  it("one search box: the server search, in the filter form", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({ items: [record()], total: 1 });
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("change-row");
+    expect(screen.getAllByRole("searchbox")).toHaveLength(1);
+    const form = screen.getByRole("form", { name: en.pmo.changes.filters.title });
+    expect(within(form).getByRole("searchbox", { name: en.pmo.changes.filters.search })).toHaveClass(
+      "min-h-11",
+    );
+  });
+
+  /** The page at an address: the query in Next's search params and in the window's location. */
+  function atAddress(query: string) {
+    window.history.replaceState(null, "", `/projects/p1/change-records?${query}`);
+    return wrap(
+      <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+        <PmoChangeRecordsPage params={params({ id: "p1" })} />
+      </SearchParamsContext.Provider>,
+    );
+  }
+
+  it("the filters, search and page live in the address, and cards keep them", async () => {
+    const list = vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
       items: [record(), record({ id: "r2", record_number: "V-7", title: "Slab" })],
+      total: 120,
+    });
+    atAddress("bp_type=Change+Order&q=rebar&offset=50&record=r2");
+    const region = await screen.findByRole("region", { name: en.pmo.changes.title });
+    expect(list).toHaveBeenCalledWith("p1", { bp_type: "Change Order", q: "rebar" }, 50);
+    expect(within(region).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+      "/projects/p1/change-records?bp_type=Change+Order&q=rebar&offset=50&record=r1",
+      "/projects/p1/change-records?bp_type=Change+Order&q=rebar&offset=50&record=r2",
+    ]);
+    expect(within(region).getByRole("link", { current: true })).toHaveTextContent("V-7");
+    expect(screen.getByRole("link", { name: en.pmo.changes.backToList })).toHaveAttribute(
+      "href",
+      "/projects/p1/change-records?bp_type=Change+Order&q=rebar&offset=50",
+    );
+    const form = screen.getByRole("form", { name: en.pmo.changes.filters.title });
+    expect(within(form).getByLabelText(en.pmo.changes.filters.bpType)).toHaveValue("Change Order");
+  });
+
+  it("a chosen record not on this page is said, with no card current and a way to clear it", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+      items: [record(), record({ id: "r2", record_number: "V-7" })],
       total: 2,
     });
-    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
-    const region = await screen.findByRole("region", { name: en.pmo.changes.title });
-    await userEvent.type(
-      within(region).getByRole("searchbox", { name: en.pmo.changes.find }),
-      "v-7",
+    atAddress("status=Open&record=gone");
+    const notice = await screen.findByTestId("record-not-on-page");
+    expect(notice).toHaveTextContent(en.pmo.changes.notOnPage);
+    expect(screen.queryByTestId("change-record-detail")).toBeNull();
+    const region = screen.getByRole("region", { name: en.pmo.changes.title });
+    expect(within(region).queryByRole("link", { current: true })).toBeNull();
+    for (const card of within(region).getAllByRole("link")) {
+      expect(card).not.toHaveClass("lg:border-lapis");
+    }
+    expect(within(notice).getByRole("link", { name: en.pmo.changes.backToList })).toHaveAttribute(
+      "href",
+      "/projects/p1/change-records?status=Open",
     );
-    expect(within(region).getAllByRole("link").map((a) => a.textContent)).toEqual([
-      expect.stringContaining("V-7"),
-    ]);
+  });
+
+  it("applying a filter or turning the page drops the chosen record", async () => {
+    const list = vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+      items: [record(), record({ id: "r2", record_number: "V-7" })],
+      total: 120,
+    });
+    atAddress("record=r2");
+    await screen.findByTestId("change-record-detail");
+    await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}, 50));
+    expect(window.location.search).toBe("?offset=50");
+
+    window.history.replaceState(null, "", "/projects/p1/change-records?record=r2&offset=50");
+    const form = screen.getByRole("form", { name: en.pmo.changes.filters.title });
+    await userEvent.type(within(form).getByLabelText(en.pmo.changes.filters.status), "Open");
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.apply }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { status: "Open" }, 0));
+    expect(window.location.search).toBe("?status=Open");
+  });
+
+  it("with a record chosen and nothing listed, the filters stay reachable", async () => {
+    stubEmptyPages();
+    atAddress("status=Nope&record=r2");
+    expect(await screen.findByRole("heading", { name: en.pmo.changes.empty })).toBeInTheDocument();
+    const form = screen.getByRole("form", { name: en.pmo.changes.filters.title });
+    expect(form.parentElement).not.toHaveClass("hidden");
+  });
+
+  it("announces loading beside the skeleton", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockReturnValue(new Promise(() => {}));
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    expect(await screen.findByRole("status")).toHaveTextContent(en.pmo.changes.loading);
+  });
+
+  it("a failed reload keeps the list under the notice", async () => {
+    const list = vi
+      .spyOn(pmoApi, "listChangeRecords")
+      .mockResolvedValueOnce({ items: [record()], total: 120 })
+      .mockRejectedValue(new Error("offline"));
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("change-row");
+    await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getAllByTestId("change-row")).toHaveLength(1);
   });
 
   it("an empty list shows the empty state", async () => {
