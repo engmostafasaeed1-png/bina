@@ -189,7 +189,8 @@ def test_fusion_cost_tells_a_believable_story(pack: DemoPack) -> None:
         ac += plan.actual[element]
     assert Decimal("0.85") <= ev / ac <= Decimal("1.05")
     for element, budget in plan.budget.items():
-        assert commitments.get(element, Decimal(0)) <= max(budget - plan.actual[element], 0)
+        left = max(budget - plan.actual[element], Decimal(0))
+        assert commitments.get(element, Decimal(0)) <= left
 
 
 def test_demo_duties_match_the_eval_contract_cases() -> None:

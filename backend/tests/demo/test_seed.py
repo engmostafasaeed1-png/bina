@@ -530,8 +530,7 @@ async def test_reset_refused_by_a_release_build_before_anything_is_wiped(
         assert (
             await _scalar(
                 owner_engine,
-                "select count(*) from platform_events where action = 'demo.wiped' "
-                "and subject = :s",
+                "select count(*) from platform_events where action = 'demo.wiped' and subject = :s",
                 s=str(tenant_id),
             )
             == 0

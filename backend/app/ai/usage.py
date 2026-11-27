@@ -38,7 +38,7 @@ _MONTH_SPEND = text(
     "select coalesce(sum(usd_estimate), 0) from ai_usage "
     "where created_at >= date_trunc('month', now() at time zone 'utc') at time zone 'utc'"
 )
-# One query for the three pre-call checks: switched on, a key stored, and the spend under the cap.
+# One query for the three pre-call checks: a key stored, switched on, and the spend under the cap.
 _CALL_ALLOWED = text(
     "select s.enabled, s.api_key_encrypted is not null as has_key, "
     "coalesce(s.monthly_cap_usd, 0) > ("
@@ -80,14 +80,17 @@ async def record_usage(
 
 
 async def refusal_code() -> str | None:
-    """Why the next Claude call may not start (``ai_off``, ``no_ai_key``, ``spend_cap_reached``),
-    or None when it may. No settings row refuses with ``ai_off``."""
+    """Why the next Claude call may not start (``no_ai_key``, ``ai_off``, ``spend_cap_reached``,
+    checked in the order ``SettingsBackends.for_tenant`` uses), or None when it may. No settings
+    row refuses with ``ai_off``."""
     async with AsyncSession(get_engine()) as session, session.begin():
         row = (await session.execute(_CALL_ALLOWED)).one_or_none()
-    if row is None or not row.enabled:
+    if row is None:
         return AI_OFF
     if not row.has_key:
         return NO_AI_KEY
+    if not row.enabled:
+        return AI_OFF
     if not row.under_cap:
         return SPEND_CAP_REACHED
     return None
