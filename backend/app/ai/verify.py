@@ -3,7 +3,8 @@
 Matching is exact, word-bounded substring matching on normalised text. Normalising only absorbs
 differences of typography (case, spacing, quote, dash and hyphenation styles, trailing
 punctuation) and of Arabic spelling variants, diacritics and digit style; it never ignores or
-reorders words, and the match must start and end on a word boundary.
+reorders words, and the match must start and end on a word boundary (a number is one word:
+``10`` does not match inside ``10.5``, ``1,000,000``, ``5-10`` or ``10:30``).
 """
 
 import re
@@ -11,12 +12,13 @@ import unicodedata
 from typing import Final
 
 MIN_QUOTE_CHARS: Final = 20
+MAX_QUOTE_CHARS: Final = 2000
 
-# Trimmed from both ends of a normalised quote: the quote marks and sentence punctuation a model
-# adds around what it copies. The 20-character minimum is checked after this.
-_QUOTE_TRIM: Final = " \t\n'\".,;:()[]{}\u2022\u00b7*\u25aa\u2023"
+# Trimmed from both ends of a normalised quote: the quote marks, sentence punctuation, brackets
+# and bullets a model adds around what it copies. The length limits apply after this.
+_QUOTE_TRIM: Final = " \t\n'\".,;:()[]{}•·*▪‣"
 
-_HYPHENS: Final = "-‐­"  # hyphen-minus, hyphen (U+2011 becomes this), soft hyphen
+_HYPHENS: Final = r"\-‐­"  # hyphen-minus, hyphen (U+2011 becomes this), soft hyphen
 _LINE_BREAK: Final = r"(?:\r\n|[\n\r  \x0b\x0c])"
 _LETTER = re.compile(r"[^\W\d_]")
 
@@ -26,12 +28,16 @@ _HYPHEN_AT_BREAK = re.compile(rf"(\w)[{_HYPHENS}][ \t]*{_LINE_BREAK}[ \t]*(?=(\w
 _LETTER_HYPHEN_LETTER = re.compile(r"(?<=[^\W\d_])-(?=[^\W\d_])")
 _WHITESPACE = re.compile(r"\s+")
 
-# Before NFKC: Arabic presentation-form diacritics, and superscript/subscript digits (which NFKC
-# would turn into plain digits, so a footnote marker "1" would become part of the text).
-_PRE_NFKC_DELETE = re.compile("[\ufe70-\ufe7f\ufc5e-\ufc63]")
-_SCRIPT_DIGITS = "\u00b2\u00b3\u00b9\u2070\u2074-\u2079\u2080-\u2089"
-_SCRIPT_RUN = re.compile(rf"(\d)?([{_SCRIPT_DIGITS}]+)")
-_ZERO_WIDTH_SPACE = "​"
+# Before NFKC: Arabic presentation-form diacritics are deleted. A superscript/subscript digit run
+# is a power after a digit or a unit (10^5, m^3) and a footnote marker elsewhere (deleted); NFKC
+# would otherwise turn it into plain digits.
+_PRE_NFKC_DELETE = re.compile("[ﹰ-ﹿﱞ-ﱣ]")
+_SCRIPT_DIGITS: Final = "²³¹⁰⁴-⁹₀-₉"
+_SCRIPT_RUN = re.compile(
+    rf"(?:(?<![^\W\d_])(?P<unit>cm|mm|km|kg|ft|yd|in|m/s|m)|(?P<digit>\d))?(?P<run>[{_SCRIPT_DIGITS}]+)",
+    re.IGNORECASE,
+)
+_ZERO_WIDTH_SPACE: Final = "​"
 # Other zero-width and bidi control characters that PDF text extraction scatters through text.
 _INVISIBLE = re.compile("[‌-‏‪-‮⁠-⁤⁦-⁩﻿]")
 # Arabic diacritics (U+064B-U+065F, U+0670) and tatweel (U+0640).
@@ -84,11 +90,11 @@ _TRANSLATE: Final = str.maketrans(_CHAR_MAP)
 
 
 def _script_digits(match: re.Match[str]) -> str:
-    """A super/subscript digit run after a digit is a power (10^5); elsewhere a footnote marker."""
-    before, run = match.group(1), match.group(2)
+    """A super/subscript digit run after a digit or unit is a power; elsewhere a footnote marker."""
+    before = match.group("digit") or match.group("unit")
     if before is None:
         return ""
-    return before + "^" + "".join(str(unicodedata.digit(c)) for c in run)
+    return before + "^" + "".join(str(unicodedata.digit(c)) for c in match.group("run"))
 
 
 def _join_break(match: re.Match[str]) -> str:
@@ -100,9 +106,10 @@ def normalise(text: str) -> str:
     """Reduce text to a form in which formatting differences vanish. Idempotent.
 
     Steps, in order:
-    1. delete Arabic presentation diacritics; a super/subscript digit after a digit becomes
-       "^" and the digit (a power), after anything else it is deleted (a footnote marker); all
-       before NFKC, which would otherwise turn them into letters and digits;
+    1. delete Arabic presentation diacritics; a super/subscript digit run after a digit or a
+       unit (m, cm, mm, km, ft, in, yd, m/s, kg) becomes "^" and the digits (a power), anywhere
+       else it is deleted (a footnote marker); all before NFKC, which would otherwise turn them
+       into letters and digits;
     2. NFKC; zero-width space becomes a space, other invisible/bidi controls are deleted;
     3. case-fold, then NFKC again (case-folding can leave non-NFKC text);
     4. delete Arabic diacritics and tatweel;
@@ -125,7 +132,12 @@ def normalise(text: str) -> str:
     return _WHITESPACE.sub(" ", text).strip()
 
 
-_BREAKS_A_WORD = re.compile(r"\w[-\u2010\u00ad]\Z")
+# A page ends in a word or number broken for the next page: a letter or digit and a hyphen (after
+# a letter also U+2011; after a digit also the dashes ranges are set with).
+_BREAKS_A_WORD = re.compile(r"(?:\d[\-‐-―−­]|[^\W\d_][\-‐‑­]|_[\-‐­])\Z")
+_STARTS_WORD = re.compile(r"\w")
+_NEXT_CONTINUES_NUMBER = re.compile(r"(?:[\-‐-―−]|[.,])\d")
+_PREV_ENDS_NUMBER_PART = re.compile(r"\d[.,/]\Z")
 
 
 def _trim(needle: str) -> str:
@@ -142,27 +154,48 @@ def _trim(needle: str) -> str:
 def _pattern(needle: str) -> re.Pattern[str]:
     """The needle, which must not be glued to more of the same word or number.
 
-    A number is not a word: a needle starting with a digit (or a minus sign and a digit) must not
-    follow a word character, a hyphen or a power sign, nor be the tail of a number such as
-    ``1,000,000`` or ``1.5``; one ending with a digit must not be followed by a word character,
-    ``%``, a power sign, or the start of a longer number (``10.5``, ``5-10``).
+    A needle starting with a digit (or a minus sign and a digit) must not follow a word
+    character, a hyphen, a power sign or ``%``, nor be the tail of a number (``1,000,000``,
+    ``1.5``, ``1:2``, ``10×20``, ``1 000``). One ending with a digit must not be followed by a
+    word character, ``%``, a power sign, or the start of a longer number (``10.5``, ``5-10``,
+    ``10:30``, ``10×20``, ``1 000``). One ending with ``%`` must not run into ``-15%``.
     """
     first_digit = needle[0].isdigit() or (needle[0] == "-" and needle[1:2].isdigit())
-    start = r"(?<![\w^-])(?<!\d[.,/])" if first_digit else r"(?<!\w)"
-    end = r"(?![\w%^])(?![.,/-]\d)" if needle[-1].isdigit() else r"(?!\w)"
+    start = r"(?<!\w)"
+    if first_digit:
+        start = r"(?<![\w^%-])(?<!\d[.,/:×])"
+        if re.match(r"\d{3}(?!\d)", needle):
+            start += r"(?<!\d )"
+    end = r"(?!\w)"
+    if needle[-1].isdigit():
+        end = r"(?![\w%^])(?![.,/:\-]\d)(?!×\d)(?! \d{3}(?!\d))"
+    elif needle[-1] == "%":
+        end = r"(?!\w)(?!-\d)"
     return re.compile(start + re.escape(needle) + end)
 
 
-def _glued_to_previous(pages: list[str], number: int) -> bool:
-    """The previous page ends in a hyphenated word whose rest starts this page."""
-    return number > 1 and _BREAKS_A_WORD.search(pages[number - 2].rstrip()) is not None
+def _edge_refused(
+    pages: list[str], first: int, second: int, needle: str, at_start: bool, at_end: bool
+) -> bool:
+    """A match at the edge of a window of pages ``first..second`` that continues over the edge.
 
-
-def _glued_to_next(pages: list[str], number: int) -> bool:
-    """This page ends in a hyphenated word whose rest starts the next page."""
-    if number >= len(pages) or _BREAKS_A_WORD.search(pages[number - 1].rstrip()) is None:
-        return False
-    return re.match(r"\w", pages[number].lstrip()) is not None
+    The previous page ends in a hyphenated word (or number part) that this window's first page
+    finishes, or the window's last page ends in one that the next page finishes. Only the raw
+    text at the neighbouring page's edge is read.
+    """
+    if at_start and first > 1:
+        previous = pages[first - 2].rstrip()
+        if _BREAKS_A_WORD.search(previous):
+            return True
+        if needle[0].isdigit() and _PREV_ENDS_NUMBER_PART.search(previous):
+            return True
+    if at_end and second < len(pages):
+        following = pages[second].lstrip()
+        if _BREAKS_A_WORD.search(pages[second - 1].rstrip()) and _STARTS_WORD.match(following):
+            return True
+        if needle[-1].isdigit() and _NEXT_CONTINUES_NUMBER.match(following):
+            return True
+    return False
 
 
 def find_quote(quote: str, pages: list[str], page: int) -> tuple[int, int] | None:
@@ -171,12 +204,14 @@ def find_quote(quote: str, pages: list[str], page: int) -> tuple[int, int] | Non
     ``page`` is the page the model cited (1-based). Searched in order: that page, the page
     before, the page after, then that page joined to the next, then the previous page joined
     to it (the raw texts joined by a line break, then normalised, so a word hyphenated across
-    the break rejoins). The match must not be glued to a word character on either side.
+    the break rejoins). The match must not be glued to a word character on either side, nor
+    continue a word or number over a page break at the edge of the pages searched. In a joined
+    search only a match that crosses from one page into the next counts.
     """
     if not 1 <= page <= len(pages):
         return None
     needle = _trim(normalise(quote))
-    if len(needle) < MIN_QUOTE_CHARS:
+    if not MIN_QUOTE_CHARS <= len(needle) <= MAX_QUOTE_CHARS:
         return None
     pattern = _pattern(needle)
 
@@ -194,20 +229,32 @@ def find_quote(quote: str, pages: list[str], page: int) -> tuple[int, int] | Non
         if text is None:
             return False
         for match in pattern.finditer(text):
-            if match.start() == 0 and _glued_to_previous(pages, number):
-                continue
-            if text[match.end() :] in ("", "-") and _glued_to_next(pages, number):
-                continue
-            return True
+            at_start = match.start() == 0
+            at_end = text[match.end() :] in ("", "-")
+            if not _edge_refused(pages, number, number, needle, at_start, at_end):
+                return True
+        return False
+
+    def found_joined(first: int, second: int) -> bool:
+        head, tail = single(first), single(second)
+        if head is None or tail is None:
+            return False
+        joined = normalise(pages[first - 1].rstrip() + "\n" + pages[second - 1].lstrip())
+        head_end = len(head) - (1 if head.endswith("-") else 0)
+        tail_start = len(joined) - len(tail)
+        for match in pattern.finditer(joined):
+            if match.end() <= head_end or match.start() >= tail_start:
+                continue  # wholly inside one page: only the single-page search may accept it
+            at_start = match.start() == 0
+            at_end = joined[match.end() :] in ("", "-")
+            if not _edge_refused(pages, first, second, needle, at_start, at_end):
+                return True
         return False
 
     for number in (page, page - 1, page + 1):
         if found_alone(number):
             return (number, number)
     for first, second in ((page, page + 1), (page - 1, page)):
-        if first < 1 or second > len(pages):
-            continue
-        joined = normalise(pages[first - 1].rstrip() + "\n" + pages[second - 1].lstrip())
-        if pattern.search(joined):
+        if first >= 1 and second <= len(pages) and found_joined(first, second):
             return (first, second)
     return None

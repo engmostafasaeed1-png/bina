@@ -179,6 +179,7 @@ _SAMPLES = [
     "end. ; , : \u201cquote\u201d, 1\u066c000 \u00ab x \u00bb",
     "10\u2075\u2076 x\u00b9 5\u2082 [ \u2022 - 5 ^ 10^5 \u2080\u00b2",
     "\u0661\u0660\u2075 un-\n10\u2075-\n\u2076",
+    "m\u00b2 Km\u00b3 M/S\u00b2 in\u00b9 farm\u00b2 m^3 5\u2013\n10 10:30 1 000 10%-15%",
 ]
 
 
@@ -441,3 +442,216 @@ def test_trimmed_brackets_bullets_and_list_dash() -> None:
     page = ["the Employer shall pay the sum of money due."]
     assert find_quote("- the Employer shall pay the sum", page, 1) == (1, 1)
     assert find_quote("– the Employer shall pay the sum", page, 1) == (1, 1)
+
+
+# ---- Round 3 review findings -------------------------------------------------------------
+
+_THREE = ["Next page text."]
+
+
+@pytest.mark.parametrize(
+    ("quote", "pages", "cited"),
+    [
+        (
+            "Contractor shall pay the Employer",
+            ["the Sub-", "Contractor shall pay the Employer", "Other text follows here."],
+            2,
+        ),
+        (
+            "timely notice shall be void",
+            ["Any un-", "timely notice shall be void.", "Next page text."],
+            2,
+        ),
+        (
+            "10 days of the notice shall apply",
+            ["within 5-", "10 days of the notice shall apply", "Next page text."],
+            2,
+        ),
+        (
+            "The Contractor shall pay the Sub",
+            ["Intro page text.", "The Contractor shall pay the Sub-", "Contractor monthly."],
+            2,
+        ),
+        (
+            "The Contractor shall pay the Sub",
+            ["Intro page text.", "The Contractor shall pay the Sub-", "Contractor monthly."],
+            1,
+        ),
+        # four pages: glue before and after the window
+        (
+            "timely notice shall be void",
+            ["First page.", "Any un-", "timely notice shall be void.", "Last page text."],
+            3,
+        ),
+        (
+            "timely notice shall be void",
+            ["First page.", "Any un-", "timely notice shall be void.", "Last page text."],
+            2,
+        ),
+        (
+            "The Contractor shall pay the Sub",
+            ["First page.", "Intro.", "The Contractor shall pay the Sub-", "Contractor monthly."],
+            2,
+        ),
+        (
+            "The Contractor shall pay the Sub",
+            ["First page.", "Intro.", "The Contractor shall pay the Sub-", "Contractor monthly."],
+            4,
+        ),
+        # rule F: dashes and U+2011 glue
+        (
+            "10 days of the notice shall apply",
+            ["within 5–", "10 days of the notice shall apply"],
+            2,
+        ),
+        (
+            "10 days of the notice shall apply",
+            ["within 5—", "10 days of the notice shall apply"],
+            2,
+        ),
+        (
+            "10 days of the notice shall apply",
+            ["within 5−", "10 days of the notice shall apply"],
+            2,
+        ),
+        (
+            "10 days of the notice shall apply",
+            ["within 5‒", "10 days of the notice shall apply"],
+            2,
+        ),
+        (
+            "10 days of the notice shall apply",
+            ["within 5‑", "10 days of the notice shall apply"],
+            2,
+        ),
+        ("timely notice shall be void", ["Any un‑", "timely notice shall be void."], 2),
+    ],
+)
+def test_glue_at_window_edges_is_refused(quote: str, pages: list[str], cited: int) -> None:
+    assert find_quote(quote, pages, cited) is None
+
+
+def test_glued_controls_across_three_and_four_pages() -> None:
+    pages = ["Any un-", "timely notice shall be void.", "Next page text."]
+    quote = "Any untimely notice shall be void"
+    assert find_quote(quote, pages, 1) == (1, 2)
+    assert find_quote(quote, pages, 2) == (1, 2)
+    assert find_quote(quote, pages, 3) is None
+    pages = ["First page.", "Any un-", "timely notice shall be void.", "Last page text."]
+    assert find_quote(quote, pages, 2) == (2, 3)
+    assert find_quote(quote, pages, 3) == (2, 3)
+    pages = ["Intro.", "The Contractor shall pay the Sub-", "Contractor monthly.", "Last."]
+    assert find_quote("The Contractor shall pay the Subcontractor", pages, 2) == (2, 3)
+
+
+def test_joined_match_wholly_inside_one_page_is_not_a_joined_match() -> None:
+    pages = ["Intro. The Employer shall pay the retention within 28 days.", "Next page here."]
+    assert find_quote("The Employer shall pay the retention", pages, 1) == (1, 1)
+    # Cited as page 3 (two pages away from page 1) it must not be found through a join either.
+    pages = ["Intro. The Employer shall pay the retention.", "Middle page.", "Last page."]
+    assert find_quote("The Employer shall pay the retention", pages, 3) is None
+
+
+@pytest.mark.parametrize(
+    ("quote", "page"),
+    [
+        ("the site shall open within 10", "the site shall open within 10:30 hours"),
+        ("2:4 concrete mix ratio shall be used", "a 1:2:4 concrete mix ratio shall be used"),
+        ("the retention shall be 10%", "the retention shall be 10%-15% of each payment"),
+        ("the retention shall be 10%", "the retention shall be 10%–15% of each payment"),
+        ("10 من قيمة العقد الاجمالية للمشروع", "المقاول %10 من قيمة العقد الاجمالية للمشروع"),
+        ("the panel size shall be 10", "the panel size shall be 10×20 m"),
+        ("20 m panel size shall be used", "the panel size 10×20 m panel size shall be used"),
+        ("the price shall be SAR 1 000", "the price shall be SAR 1 000 000"),
+        ("the price shall be SAR 1 000", "the price shall be SAR 1 000 000"),
+        ("000 riyals shall be paid at once", "a sum of 1 000 000 riyals shall be paid at once"),
+    ],
+)
+def test_more_number_shapes(quote: str, page: str) -> None:
+    assert find_quote(quote, [page], 1) is None
+
+
+def test_more_number_shapes_controls() -> None:
+    page = ["the site shall open within 10 hours and 30 minutes"]
+    assert find_quote("the site shall open within 10", page, 1) == (1, 1)
+    page = ["the retention shall be 10% of each payment"]
+    assert find_quote("the retention shall be 10%", page, 1) == (1, 1)
+    page = ["the retention shall be 10%, then reduced"]
+    assert find_quote("the retention shall be 10%", page, 1) == (1, 1)
+    page = ["the Contractor shall respond within 28 days 100 percent of the time"]
+    assert find_quote("the Contractor shall respond within 28 days", page, 1) == (1, 1)
+    page = ["the price shall be SAR 1 000 payable monthly"]
+    assert find_quote("the price shall be SAR 1 000", page, 1) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("quote", "pages", "cited"),
+    [
+        (
+            "the Contractor shall respond within 5",
+            ["the Contractor shall respond within 5", "-10 days of notice"],
+            1,
+        ),
+        (
+            "the Contractor shall respond within 5",
+            ["the Contractor shall respond within 5", "–10 days"],
+            1,
+        ),
+        (
+            "a sum of one million riyals, 1,000",
+            ["a sum of one million riyals, 1,000", ".5 more"],
+            1,
+        ),
+        (
+            "000 riyals shall be paid at once",
+            ["a sum of 1,000,", "000 riyals shall be paid at once"],
+            2,
+        ),
+        (
+            "1 of the Conditions of Contract",
+            ["as in Clause 20.", "1 of the Conditions of Contract"],
+            2,
+        ),
+        (
+            "5 of the Conditions of Contract",
+            ["as in Clause 14/", "5 of the Conditions of Contract"],
+            2,
+        ),
+    ],
+)
+def test_number_continued_over_a_page_break_is_refused(
+    quote: str, pages: list[str], cited: int
+) -> None:
+    assert find_quote(quote, pages, cited) is None
+
+
+def test_number_page_break_controls() -> None:
+    pages = ["the Contractor shall respond within 5", "days of the notice"]
+    assert find_quote("the Contractor shall respond within 5", pages, 1) == (1, 1)
+    pages = ["as in the Clause.", "1 of the Conditions of Contract"]
+    assert find_quote("1 of the Conditions of Contract", pages, 2) == (
+        2,
+        2,
+    )  # no digit before the stop
+
+
+def test_unit_superscripts_stay_distinct() -> None:
+    m3 = ["the rate is SAR 50 per m³ of concrete"]
+    m2 = ["the rate is SAR 50 per m² of concrete"]
+    quote = "the rate is SAR 50 per m³ of concrete"
+    assert find_quote(quote, m2, 1) is None
+    assert find_quote(quote, m3, 1) == (1, 1)
+    assert find_quote("the rate is SAR 50 per m^3 of concrete", m3, 1) == (1, 1)
+    assert find_quote("the rate is SAR 50 per m3 of concrete", m3, 1) is None  # accepted reject
+    assert normalise("m² km³ M/S² in¹ 10⁵") == "m^2 km^3 m/s^2 in^1 10^5"
+    assert normalise("farm² and word¹") == "farm and word"
+
+
+def test_quote_longer_than_the_cap_is_none() -> None:
+    long_page = "word " * 600
+    ok = ("word " * 399).strip()
+    assert len(ok) < 2000
+    assert find_quote(ok, [long_page], 1) == (1, 1)
+    too_long = ("word " * 401).strip()
+    assert len(too_long) > 2000
+    assert find_quote(too_long, [long_page], 1) is None
