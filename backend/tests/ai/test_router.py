@@ -14,8 +14,11 @@ from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
+import anthropic
+import httpx2
 import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
@@ -428,20 +431,144 @@ async def test_retryable_failure_of_the_fallback_is_not_retried(
     assert len(await _usage(owner_engine, tenant)) == 2
 
 
-async def test_claude_primary_unavailable_goes_to_fallback(
+class _AnthropicStub:
+    """Stands in for ``anthropic.AsyncAnthropic``: every request raises ``error``."""
+
+    error: Exception = RuntimeError("unset")
+
+    def __init__(self, **_: Any) -> None:
+        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._stream))
+
+    def _stream(self, **kwargs: Any) -> Any:
+        error = type(self).error
+
+        class _Stream:
+            async def __aenter__(self) -> Any:
+                raise error
+
+            async def __aexit__(self, *exc: object) -> None:
+                return None
+
+        return _Stream()
+
+    async def close(self) -> None:
+        return None
+
+
+def _claude_error(case: str) -> Exception:
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    if case == "connection":
+        return anthropic.APIConnectionError(message="secret provider detail", request=request)
+    response = httpx2.Response(int(case), request=request)
+    return anthropic.APIStatusError("secret provider detail", response=response, body=None)
+
+
+@pytest.mark.parametrize(
+    ("case", "falls_back"), [("401", False), ("529", True), ("connection", True)]
+)
+async def test_claude_primary_falls_back_only_on_transient_errors(
+    owner_engine: AsyncEngine,
+    tenant: uuid.UUID,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    case: str,
+    falls_back: bool,
+) -> None:
+    """The real Claude connector: a 401 stays with Claude, an overload or a lost connection goes
+    to the fallback. The provider's message is never logged."""
+    caplog.set_level(logging.DEBUG)
+    _AnthropicStub.error = _claude_error(case)
+    monkeypatch.setattr(anthropic, "AsyncAnthropic", _AnthropicStub)
+    claude = await _provider(owner_engine, kind="claude", model="claude-opus-5-5")
+    other = await _provider(owner_engine)
+    await _route(owner_engine, "links", claude, other)
+    stubs = Stubs()
+    fallback = stubs.add(other)
+
+    def build(p: AiProvider, api_key: str | None) -> ModelBackend:
+        return build_backend(p, api_key) if p.kind == "claude" else stubs.build(p, api_key)
+
+    clients = ProviderClients(build=build)
+    try:
+        result = await RoutingBackend(tenant, clients).match(_match())
+    finally:
+        await clients.aclose()
+
+    if falls_back:
+        assert (result.status, result.provider) == ("done", other.name)
+        assert fallback.calls == ["pmo_link_match"]
+    else:
+        assert (result.error_code, result.provider, result.retryable) == (
+            "ai_unavailable",
+            claude.name,
+            False,
+        )
+        assert fallback.calls == []
+    assert "secret provider detail" not in caplog.text
+    assert all(r.exc_info is None for r in caplog.records)
+
+
+async def test_unflagged_unavailable_does_not_fall_back(
     owner_engine: AsyncEngine, tenant: uuid.UUID
 ) -> None:
-    """The Claude connector does not set ``retryable``; its ``ai_unavailable`` falls back."""
+    """One rule for every kind: only ``retryable`` sends a call to the fallback."""
     claude = await _provider(owner_engine, kind="claude", model="claude-opus-5-5")
     other = await _provider(owner_engine)
     await _route(owner_engine, "links", claude, other)
     stubs = Stubs()
     stubs.add(claude, Stub(match_result=MatchResult("error", [], "x", 0, 0, "ai_unavailable")))
-    stubs.add(other)
+    fallback = stubs.add(other)
 
     result = await _router(tenant, stubs).match(_match())
 
-    assert (result.status, result.provider) == ("done", other.name)
+    assert (result.error_code, result.provider) == ("ai_unavailable", claude.name)
+    assert fallback.calls == []
+
+
+@dataclass
+class Raising(Stub):
+    """A backend with a bug: every call raises, with the key in its message."""
+
+    async def ask(self, req: AskRequest) -> AskResult:
+        raise RuntimeError(f"bug {KEY}")
+
+    async def extract(self, req: ExtractRequest) -> ExtractResult:
+        raise RuntimeError(f"bug {KEY}")
+
+    async def match(self, req: MatchRequest) -> MatchResult:
+        raise RuntimeError(f"bug {KEY}")
+
+
+async def test_an_exception_from_a_backend_is_a_closed_failure(
+    owner_engine: AsyncEngine, tenant: uuid.UUID, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    broken = await _provider(owner_engine)
+    other = await _provider(owner_engine)
+    for job in ("reading", "questions"):
+        await _result(owner_engine, broken, job)
+        await _result(owner_engine, other, job)
+    for job in ("links", "reading", "questions"):
+        await _route(owner_engine, job, broken, other)
+    stubs = Stubs()
+    stubs.add(broken, Raising())
+    fallback = stubs.add(other)
+    backend = _router(tenant, stubs)
+
+    results: list[Any] = [
+        await backend.ask(_ask()),
+        await backend.extract(_extract()),
+        await backend.match(_match()),
+    ]
+
+    assert [(r.status, r.error_code, r.retryable) for r in results] == [
+        ("error", "ai_unavailable", False)
+    ] * 3
+    assert [r.provider for r in results] == [broken.name] * 3
+    assert fallback.calls == []  # not retryable: no fallback
+    assert await _usage(owner_engine, tenant) == []
+    assert KEY not in caplog.text and "RuntimeError" in caplog.text
+    assert all(r.exc_info is None for r in caplog.records)
 
 
 @pytest.mark.parametrize(
@@ -871,44 +998,89 @@ async def test_key_never_appears_in_logs_or_results(
     assert "RuntimeError" in caplog.text
 
 
-async def test_provider_change_builds_a_new_backend_and_closes_the_old() -> None:
-    built: list[Stub] = []
+_KEY_BYTES: dict[str, bytes] = {}
 
+
+def _encrypted(key: str) -> bytes:
+    """The same stored bytes for the same key, as a row read twice from the database has."""
+    if key not in _KEY_BYTES:
+        _KEY_BYTES[key] = encrypt(key)
+    return _KEY_BYTES[key]
+
+
+def _row(**over: Any) -> AiProvider:
+    values: dict[str, Any] = {
+        "id": uuid.UUID(int=5),
+        "name": "t5-cache",
+        "kind": "openai_compatible",
+        "base_url": LOCAL_URL,
+        "model": "m1",
+        "api_key_encrypted": _encrypted(KEY),
+        "price_in_usd": Decimal(0),
+        "price_out_usd": Decimal(0),
+        "context_tokens": 1000,
+        "enabled": True,
+        "updated_at": datetime(2026, 11, 1, tzinfo=UTC),
+    }
+    values.update(over)
+    return AiProvider(**values)
+
+
+def _builder(built: list[Stub]) -> Any:
     def build(p: AiProvider, api_key: str | None) -> ModelBackend:
         built.append(Stub(model=p.model))
         return built[-1]
 
-    provider = AiProvider(
-        id=uuid.uuid4(),
-        name="t5-cache",
-        kind="openai_compatible",
-        base_url=LOCAL_URL,
-        model="m1",
-        api_key_encrypted=encrypt(KEY),
-        price_in_usd=Decimal(0),
-        price_out_usd=Decimal(0),
-        context_tokens=1000,
-        enabled=True,
-    )
-    clients = ProviderClients(build=build)
-    first = await clients.backend_for(provider)
-    assert await clients.backend_for(provider) is first  # cached
-    assert len(built) == 1
+    return build
 
-    provider.model = "m2"
-    second = await clients.backend_for(provider)
-    assert second is not first and built[0].closed == 1
 
-    provider.api_key_encrypted = encrypt("another-key-value-0000")
-    third = await clients.backend_for(provider)
-    assert third is not second and built[1].closed == 1
-
-    provider.base_url = "http://127.0.0.1:8000/v1"
-    fourth = await clients.backend_for(provider)
-    assert fourth is not third and built[2].closed == 1
+async def test_provider_change_builds_a_new_backend_and_keeps_the_old_open() -> None:
+    """A changed row gets a new backend. The old one may still be serving a call, so it is
+    retired, not closed; ``aclose`` closes the current and the retired ones."""
+    _KEY_BYTES.clear()  # each test has its own secrets key
+    built: list[Stub] = []
+    clients = ProviderClients(build=_builder(built))
+    day = datetime(2026, 11, 1, tzinfo=UTC)
+    first = await clients.backend_for(_row())
+    assert await clients.backend_for(_row()) is first  # cached
+    changes: list[dict[str, Any]] = [
+        {"model": "m2"},
+        {"model": "m2", "api_key_encrypted": _encrypted("another-key-value-0000")},
+        {
+            "model": "m2",
+            "api_key_encrypted": _encrypted("x-key-0000"),
+            "base_url": "http://127.0.0.1:8/v1",
+        },
+    ]
+    backends = [first]
+    for n, change in enumerate(changes, 1):
+        row = _row(updated_at=day + timedelta(hours=n), **change)
+        backends.append(await clients.backend_for(row))
+    assert len(built) == 4 and len({id(b) for b in backends}) == 4
+    assert [b.closed for b in built] == [0, 0, 0, 0]  # nothing closed while it may be in use
 
     await clients.aclose()
     assert [b.closed for b in built] == [1, 1, 1, 1]
+
+
+async def test_an_older_row_never_replaces_a_newer_backend() -> None:
+    """Two calls read the row before and after the owner changed it. The newer backend serves
+    both: the old row builds nothing, closes nothing, and does not flip the cache back."""
+    _KEY_BYTES.clear()  # each test has its own secrets key
+    built: list[Stub] = []
+    clients = ProviderClients(build=_builder(built))
+    old = _row(model="m1", updated_at=datetime(2026, 11, 1, tzinfo=UTC))
+    new = _row(model="m2", updated_at=datetime(2026, 11, 2, tzinfo=UTC))
+
+    in_use = await clients.backend_for(old)  # a call starts on the old settings
+    newer = await clients.backend_for(new)  # the owner changes the model meanwhile
+    assert newer is not in_use and built[0].closed == 0  # the running call keeps its backend
+    assert await clients.backend_for(old) is newer  # a late reader of the old row
+    assert await clients.backend_for(new) is newer  # no flip-flop
+    assert len(built) == 2 and [b.closed for b in built] == [0, 0]
+
+    await clients.aclose()
+    assert [b.closed for b in built] == [1, 1]
 
 
 # --- the backend modes ---------------------------------------------------------------------

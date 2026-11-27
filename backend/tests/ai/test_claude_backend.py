@@ -10,7 +10,7 @@ import httpx2
 import pytest
 
 from app.ai.claude_backend import ClaudeBackend
-from app.ai.types import AskRequest, SourceDocument
+from app.ai.types import AskRequest, ExtractRequest, MatchRequest, SourceDocument
 
 UNAVAILABLE = "The AI service is unavailable. Try again in a few minutes."
 
@@ -151,7 +151,10 @@ async def test_api_error_maps_to_friendly_error(
     assert result.error_message == UNAVAILABLE
     assert result.error_code == "ai_unavailable"
     assert "secret internal detail" not in (result.error_message or "")
-    assert "secret internal detail" in caplog.text
+    # the log names the error type and status only: no provider message, no traceback
+    assert "secret internal detail" not in caplog.text
+    assert "InternalServerError" in caplog.text and "500" in caplog.text
+    assert all(r.exc_info is None for r in caplog.records)
 
 
 async def test_connection_error_maps_to_friendly_error(stub: type[_StubClient]) -> None:
@@ -279,3 +282,65 @@ async def test_ping_maps_provider_errors_to_their_type(
         assert "sk-ant-secret" not in caplog.text  # the provider's message is never logged
     finally:
         await backend.aclose()
+
+
+# --- retryable: only transient failures may go to another provider --------------------------
+
+
+def _match_request() -> MatchRequest:
+    return MatchRequest(task="pmo_link_match", left=[], right=[], instructions="i")
+
+
+def _extract_request() -> ExtractRequest:
+    return ExtractRequest(task="notice_register", documents=[], instructions="i")
+
+
+async def _all_three(backend: ClaudeBackend) -> list[Any]:
+    return [
+        await backend.ask(_request()),
+        await backend.extract(_extract_request()),
+        await backend.match(_match_request()),
+    ]
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 529])
+async def test_rate_limit_and_server_errors_are_retryable(
+    stub: type[_StubClient], status: int
+) -> None:
+    stub.message = _status_error(status)
+    results = await _all_three(ClaudeBackend(api_key="k"))
+    assert [(r.error_code, r.retryable) for r in results] == [("ai_unavailable", True)] * 3
+
+
+@pytest.mark.parametrize("timeout", [False, True], ids=["connection", "timeout"])
+async def test_connection_errors_and_timeouts_are_retryable(
+    stub: type[_StubClient], caplog: pytest.LogCaptureFixture, timeout: bool
+) -> None:
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    stub.message = (
+        anthropic.APITimeoutError(request=request)
+        if timeout
+        else anthropic.APIConnectionError(message="secret connect detail", request=request)
+    )
+    results = await _all_three(ClaudeBackend(api_key="k"))
+    assert [(r.error_code, r.retryable) for r in results] == [("ai_unavailable", True)] * 3
+    assert "secret connect detail" not in caplog.text
+    assert all(r.exc_info is None for r in caplog.records)
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 413, 422])
+async def test_other_status_errors_are_not_retryable(
+    stub: type[_StubClient], caplog: pytest.LogCaptureFixture, status: int
+) -> None:
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx2.Response(status, request=request)
+    stub.message = anthropic.APIStatusError("secret status detail", response=response, body=None)
+    results = await _all_three(ClaudeBackend(api_key="k"))
+    assert all(r.status == "error" and not r.retryable for r in results)
+    assert "secret status detail" not in caplog.text
+
+
+async def test_answer_cut_off_is_not_retryable(stub: type[_StubClient]) -> None:
+    stub.message = _message([], stop_reason="max_tokens")
+    results = await _all_three(ClaudeBackend(api_key="k"))
+    assert [(r.error_code, r.retryable) for r in results] == [("answer_cut_off", False)] * 3

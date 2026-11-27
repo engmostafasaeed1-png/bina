@@ -16,23 +16,35 @@ Then:
    a cited job, is skipped; with none left the call fails with ``provider_not_passed`` when one
    was skipped for the gate, else ``provider_off``.
 5. ``scanned_needs_claude`` goes once to the first enabled ``claude`` provider among the
-   primary and the fallback not yet tried. A retryable failure of the primary goes once to
-   the fallback. A refusal, ``answer_not_verified``, ``answer_cut_off`` or
+   primary and the fallback not yet tried. A failure of the primary flagged ``retryable`` by
+   its connector (connection, timeout, 429, 5xx) goes once to the fallback; that is the only
+   rule, for every kind. A refusal, ``answer_not_verified``, ``answer_cut_off`` or
    ``document_too_large`` never does, nor a provider that could not be used at all (a refused
    address, no key, a key that cannot be decrypted): that is a set-up fault, not a passing one.
+   An exception escaping a connector is logged by type only and answered as a non-retryable
+   ``ai_unavailable``; it never propagates.
+
+The cap is checked once per routed call, before its first attempt. One call's primary attempt
+and its fallback attempt together may therefore take the month's spend past the cap by what
+that one call cost; the next call is refused.
 
 The gate: a cited job (``CITED_JOBS``) on a provider that is not of kind ``claude`` needs a
 current pass on ``GATE_JOB[job]``: the latest result for that provider and job must have
 passed, on the provider's present model and with the present ``QV_PROMPT_VERSION``. An older
 pass behind a later fail does not count.
 
-Every attempt that reached a provider is one ``ai_usage`` row with that provider's name, the
-model that answered, the tokens, the outcome, and that provider's prices. An attempt that sent
-nothing (a skipped provider, a refused address, the scanned and size checks made before
-sending) is not recorded.
+Every attempt on which the connector was invoked is one ``ai_usage`` row with that provider's
+name, the model that answered, the tokens, the outcome, and that provider's row prices (a
+``claude`` row too: its row prices, not the built-in table). An attempt that failed before any
+tokens were used (a connection error, a 5xx) is still a zero-token ``error`` row. Nothing is
+recorded when the router refused before invoking a connector (switch, cap, unknown task, a
+skipped or unusable provider), when the connector's own checks stopped it before sending
+(``scanned_needs_claude``, ``document_too_large`` with no tokens), or when the connector raised.
 
-Nothing of ``ai_providers`` reaches a result except the provider's display name
-(``provider``). The key is decrypted only when a backend is built, and is never logged.
+What reaches a result: the provider's display name (``provider``) and ``model``, the
+provider's model name, visible to the company as Claude's model name is today. Nothing else
+of ``ai_providers`` (address, key, prices). The key is decrypted only when a backend is built,
+and is never logged.
 """
 
 import asyncio
@@ -40,6 +52,7 @@ import hashlib
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Final, TypeVar
 from uuid import UUID
 
@@ -135,15 +148,38 @@ def _fingerprint(provider: AiProvider) -> _Fingerprint:
     )
 
 
-class ProviderClients:
-    """One backend per provider, cached by its settings. When a provider's settings change, its
-    old backend is closed and a new one built; ``aclose`` closes them all at shutdown.
+@dataclass
+class _Entry:
+    fingerprint: _Fingerprint
+    updated_at: datetime | None
+    backend: ModelBackend
 
-    A call still running on a backend closed for a settings change fails as unreachable."""
+
+def _newer(incoming: datetime | None, cached: datetime | None) -> bool:
+    """Whether a row read at ``incoming`` may replace the backend built from ``cached``. An
+    equal time counts as newer, so a change made without moving ``updated_at`` still takes
+    effect; a row without a time (never stored) always does."""
+    return incoming is None or cached is None or incoming >= cached
+
+
+class ProviderClients:
+    """One backend per provider, cached by its settings, for every company.
+
+    When a provider's settings change, a new backend is built and the old one is retired, not
+    closed: a call that started on it may still be running. Retired backends are closed by
+    ``aclose`` at shutdown only; one is kept per settings change, which the owner makes by
+    hand, so the list stays small.
+
+    Two calls can read the row on either side of a change. A row older than the cached
+    backend's (by ``updated_at``) builds nothing and replaces nothing: that call is served by
+    the newer backend (its routing, gate and prices still come from the row it read), so the
+    cache never flips back to old settings.
+    """
 
     def __init__(self, build: BuildBackend = build_backend) -> None:
         self._build = build
-        self._entries: dict[UUID, tuple[_Fingerprint, ModelBackend]] = {}
+        self._entries: dict[UUID, _Entry] = {}
+        self._retired: list[ModelBackend] = []
         self._lock = asyncio.Lock()
 
     async def backend_for(self, provider: AiProvider) -> ModelBackend:
@@ -159,13 +195,13 @@ class ProviderClients:
         else:
             raise ProviderUnusable(AI_UNAVAILABLE)
         fingerprint = _fingerprint(provider)
-        async with self._lock:
+        async with self._lock:  # no awaits inside: building is synchronous
             found = self._entries.get(provider.id)
-            if found is not None and found[0] == fingerprint:
-                return found[1]
-            if found is not None:  # the provider's settings changed: the old backend is stale
-                del self._entries[provider.id]
-                await _close(found[1])
+            if found is not None and (
+                found.fingerprint == fingerprint
+                or not _newer(provider.updated_at, found.updated_at)
+            ):
+                return found.backend
             try:
                 stored = provider.api_key_encrypted
                 api_key = decrypt(bytes(stored)) if stored is not None else None
@@ -177,12 +213,16 @@ class ProviderClients:
                     type(exc).__name__,
                 )
                 raise ProviderUnusable(AI_UNAVAILABLE) from None
-            self._entries[provider.id] = (fingerprint, backend)
+            if found is not None:  # the provider's settings changed: retire, do not close
+                self._retired.append(found.backend)
+            self._entries[provider.id] = _Entry(fingerprint, provider.updated_at, backend)
             return backend
 
     async def aclose(self) -> None:
-        entries, self._entries = list(self._entries.values()), {}
-        for _, backend in entries:
+        async with self._lock:
+            backends = [e.backend for e in self._entries.values()] + self._retired
+            self._entries, self._retired = {}, []
+        for backend in backends:
             await _close(backend)
 
 
@@ -291,15 +331,9 @@ def _reached(provider: AiProvider, result: Result) -> bool:
     )
 
 
-def _retryable(provider: AiProvider, result: Result) -> bool:
-    """A transient failure another provider may be tried for. The Claude connector does not set
-    ``retryable``: its ``ai_unavailable`` is a connection fault or an error status left after
-    the SDK's own retries, so it counts as one."""
-    if result.status != "error":
-        return False
-    if result.retryable:
-        return True
-    return provider.kind == CLAUDE and result.error_code == AI_UNAVAILABLE
+def _retryable(result: Result) -> bool:
+    """A transient failure, as its connector flagged it, that another provider may be tried for."""
+    return result.status == "error" and result.retryable
 
 
 # --- the router ----------------------------------------------------------------------------
@@ -410,7 +444,7 @@ class RoutingBackend:
             result, _ = await self._attempt(claude, task, call, fail)
             return result
         primary_tried = first.id == route.providers[0].id
-        if reached and primary_tried and len(usable) > 1 and _retryable(first, result):
+        if reached and primary_tried and len(usable) > 1 and _retryable(result):
             fallback = usable[1]
             logger.warning(
                 "AI provider %s failed (%s) on job %s; trying %s",
@@ -435,7 +469,16 @@ class RoutingBackend:
             backend = await self._clients.backend_for(provider)
         except ProviderUnusable as exc:
             return replace(fail(exc.code), provider=provider.name), False
-        result = replace(await call(backend), provider=provider.name)
+        try:
+            answered = await call(backend)
+        except Exception as exc:  # a connector bug; its message may quote the key or a document
+            logger.error(
+                "AI provider %s raised %s; answered as unavailable",
+                provider.name,
+                type(exc).__name__,
+            )
+            return replace(fail(AI_UNAVAILABLE), provider=provider.name), True
+        result = replace(answered, provider=provider.name)
         if _reached(provider, result):
             await record_call(
                 self.tenant_id,
