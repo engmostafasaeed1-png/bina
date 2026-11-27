@@ -4,12 +4,12 @@ import { useTranslations } from "next-intl";
 
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { Button, buttonClass } from "@/components/ui/Button";
+import { FIELD_BASE } from "@/components/ui/Field";
 
-/** Shared styles of the PMO screens. */
-export const field =
-  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-lapis disabled:bg-page";
-export const primary =
-  "rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:opacity-50";
+/** Shared styles of the PMO screens: aliases of the kit's classes, for the screens not yet moved. */
+export const field = FIELD_BASE;
+export const primary = buttonClass("brass");
 export const cell = "px-3 py-2 text-start align-top";
 
 /** A failed call, said in words (with "Sign in again" when the session needs it). */
@@ -18,7 +18,7 @@ export function Notice({ notice }: { notice: ErrorNotice }) {
     <p
       role="alert"
       dir="auto"
-      className="rounded-sm border-s-4 border-s-coral bg-surface p-2 text-sm"
+      className="rounded-[var(--radius-ctl)] border border-s-4 border-line border-s-coral bg-tint-red p-3 text-sm text-on-red"
     >
       {notice.text}
       {notice.signInAgain && <SignInAgainButton />}
@@ -40,29 +40,25 @@ export function Pager({
 }) {
   const t = useTranslations("pmo.pager");
   if (total <= pageSize && offset === 0) return null;
-  const button =
-    "min-h-11 rounded-sm border border-line px-3 py-1 text-sm focus-visible:outline-2 focus-visible:outline-lapis disabled:opacity-50";
   return (
     <nav aria-label={t("label")} className="flex items-center gap-3 text-sm">
-      <button
-        type="button"
-        className={button}
+      <Button
+        kind="ghost"
         disabled={offset === 0}
         onClick={() => onChange(Math.max(0, offset - pageSize))}
       >
         {t("previous")}
-      </button>
+      </Button>
       <span className="tabular-nums text-muted">
         {t("shown", { from: offset + 1, to: Math.min(offset + pageSize, total), total })}
       </span>
-      <button
-        type="button"
-        className={button}
+      <Button
+        kind="ghost"
         disabled={offset + pageSize >= total}
         onClick={() => onChange(offset + pageSize)}
       >
         {t("next")}
-      </button>
+      </Button>
     </nav>
   );
 }

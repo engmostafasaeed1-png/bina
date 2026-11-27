@@ -4,10 +4,21 @@ import { Link } from "@/i18n/navigation";
 
 export type Column<Row> = {
   key: string;
-  header: string;
+  /** Words; a visually hidden label (for an actions column) is a node. */
+  header: ReactNode;
   cell: (row: Row) => ReactNode;
   align?: "start" | "end";
+  /** Extra classes of the column's cells (`tabular-nums` for figures). */
+  cellClass?: string;
 };
+
+/** The table's classes, exported so a table that cannot use `DataTable` looks the same. */
+export const TABLE_CLASS = "w-full border-collapse text-sm";
+export const TH_CLASS =
+  "sticky top-0 whitespace-nowrap bg-surface-2 px-4 py-2 text-xs font-medium text-muted";
+export const TD_CLASS = "border-t border-line px-4 py-3 align-top";
+export const TR_CLASS = "hover:bg-surface-2";
+export const TFOOT_ROW_CLASS = "border-t-2 border-line font-medium";
 
 const alignClass = (a?: "start" | "end") => (a === "end" ? "text-end" : "text-start");
 
@@ -17,16 +28,22 @@ export function DataTable<Row>({
   rowKey,
   rowHref,
   caption,
+  rowTestId,
+  footer,
 }: {
   columns: Column<Row>[];
   rows: Row[];
   rowKey: (row: Row) => string;
   rowHref?: (row: Row) => string;
   caption: string;
+  /** A `data-testid` for every body row. */
+  rowTestId?: string;
+  /** Rows for a `<tfoot>` (totals), built with `TD_CLASS` / `TFOOT_ROW_CLASS`. */
+  footer?: ReactNode;
 }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-sm">
+      <table className={TABLE_CLASS}>
         <caption className="sr-only">{caption}</caption>
         <thead>
           <tr>
@@ -34,7 +51,7 @@ export function DataTable<Row>({
               <th
                 key={c.key}
                 scope="col"
-                className={`sticky top-0 whitespace-nowrap bg-surface-2 px-4 py-2 text-xs font-medium text-muted ${alignClass(c.align)}`}
+                className={`${TH_CLASS} ${alignClass(c.align)}`}
               >
                 {c.header}
               </th>
@@ -43,9 +60,9 @@ export function DataTable<Row>({
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={rowKey(row)} className="hover:bg-surface-2">
+            <tr key={rowKey(row)} data-testid={rowTestId} className={TR_CLASS}>
               {columns.map((c, i) => (
-                <td key={c.key} className={`border-t border-line px-4 py-3 ${alignClass(c.align)}`}>
+                <td key={c.key} className={`${TD_CLASS} ${alignClass(c.align)} ${c.cellClass ?? ""}`}>
                   {i === 0 && rowHref ? (
                     <Link
                       href={rowHref(row)}
@@ -61,6 +78,7 @@ export function DataTable<Row>({
             </tr>
           ))}
         </tbody>
+        {footer ? <tfoot>{footer}</tfoot> : null}
       </table>
     </div>
   );

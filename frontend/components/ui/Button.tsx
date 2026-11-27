@@ -8,6 +8,11 @@ const KIND: Record<Kind, string> = {
   dark: "bg-nav text-white",
 };
 
+/** The classes of a button of this kind, for a link or other element that must look like one. */
+export function buttonClass(kind: Kind, extra = ""): string {
+  return `inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-ctl)] px-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50 ${KIND[kind]} ${extra}`.trim();
+}
+
 export function Button({
   kind,
   className = "",
@@ -17,7 +22,7 @@ export function Button({
   return (
     <button
       type={type}
-      className={`inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-ctl)] px-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50 ${KIND[kind]} ${className}`}
+      className={buttonClass(kind, className)}
       {...rest}
     />
   );

@@ -2,13 +2,15 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { Avatar } from "@/components/ui/Avatar";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClass } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { DataTable } from "@/components/ui/DataTable";
 import { DetailHeader } from "@/components/ui/DetailHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Field } from "@/components/ui/Field";
 import { Hero } from "@/components/ui/Hero";
 import { KpiCard } from "@/components/ui/KpiCard";
+import { LinkTabs, pickTab } from "@/components/ui/LinkTabs";
 import { ListCard } from "@/components/ui/ListCard";
 import { ListSearch, matchesSearch } from "@/components/ui/ListSearch";
 import { MasterDetail } from "@/components/ui/MasterDetail";
@@ -450,5 +452,101 @@ describe("Card", () => {
   it("renders children with the given class", () => {
     render(<Card className="extra">hi</Card>);
     expect(screen.getByText("hi")).toHaveClass("extra");
+  });
+});
+
+describe("Field", () => {
+  it("labels an input and keeps the attributes given", () => {
+    render(<Field label="Name" value="x" onChange={() => {}} maxLength={20} />);
+    const input = screen.getByLabelText("Name");
+    expect(input.tagName).toBe("INPUT");
+    expect(input).toHaveAttribute("maxlength", "20");
+    expect(input).toHaveClass("min-h-11", "rounded-[var(--radius-ctl)]");
+    expect(input).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("wires the hint and the error to the control", () => {
+    render(<Field label="Code" hint="Short code" error="Required" />);
+    const input = screen.getByLabelText("Code");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription("Short code Required");
+  });
+
+  it("renders a select with options and a textarea", () => {
+    render(
+      <>
+        <Field as="select" label="Kind" defaultValue="b">
+          <option value="a">A</option>
+          <option value="b">B</option>
+        </Field>
+        <Field as="textarea" label="Notes" rows={3} />
+      </>,
+    );
+    expect(screen.getByLabelText("Kind").tagName).toBe("SELECT");
+    expect(screen.getByLabelText("Kind")).toHaveValue("b");
+    expect(screen.getByLabelText("Notes").tagName).toBe("TEXTAREA");
+  });
+
+  it("keeps a caller's id and describedby", () => {
+    render(<Field label="Q" id="q1" aria-describedby="extra" hint="h" />);
+    const input = screen.getByLabelText("Q");
+    expect(input).toHaveAttribute("id", "q1");
+    expect(input.getAttribute("aria-describedby")).toBe("extra q1-hint");
+  });
+});
+
+describe("LinkTabs", () => {
+  const tabs = [
+    { key: "a", label: "Alpha" },
+    { key: "b", label: "Beta" },
+  ] as const;
+
+  it("is a nav of links with the current one marked", () => {
+    render(<LinkTabs label="Sections" basePath="/p" tabs={tabs} current="b" />);
+    expect(screen.getByRole("navigation", { name: "Sections" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Beta" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Alpha" })).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("link", { name: "Alpha" })).toHaveAttribute("href", "/p?tab=a");
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.getByRole("link", { name: "Alpha" })).toHaveClass("min-h-11");
+  });
+
+  it("picks the named tab, else the first", () => {
+    expect(pickTab(tabs, "b")).toBe("b");
+    expect(pickTab(tabs, "zzz")).toBe("a");
+    expect(pickTab(tabs, null)).toBe("a");
+  });
+});
+
+describe("DataTable extras", () => {
+  it("renders a footer, row test ids, node headers and cell classes", () => {
+    render(
+      <DataTable
+        caption="Totals"
+        columns={[
+          { key: "n", header: "Name", cell: (r: { n: string }) => r.n },
+          { key: "v", header: <span className="sr-only">Open</span>, cell: () => "x", cellClass: "tabular-nums" },
+        ]}
+        rows={[{ n: "Ann" }]}
+        rowKey={(r) => r.n}
+        rowTestId="r"
+        footer={
+          <tr data-testid="foot">
+            <td>Sum</td>
+          </tr>
+        }
+      />,
+    );
+    expect(screen.getByTestId("r")).toBeInTheDocument();
+    expect(screen.getByTestId("foot").closest("tfoot")).not.toBeNull();
+    expect(screen.getByRole("columnheader", { name: "Open" })).toBeInTheDocument();
+    expect(screen.getByText("x")).toHaveClass("tabular-nums");
+  });
+});
+
+describe("buttonClass", () => {
+  it("gives a link the look of a button", () => {
+    expect(buttonClass("brass")).toContain("min-h-11");
+    expect(buttonClass("ghost", "w-full")).toContain("w-full");
   });
 });
