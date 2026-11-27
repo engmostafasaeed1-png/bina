@@ -31,11 +31,11 @@ import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
 from app.demo.synth import (
-    ErpRow,
     PlantedDelay,
     SynthMail,
     SynthMailSet,
@@ -689,12 +689,121 @@ def _records(mailset: SynthMailSet, today: date, seed: int) -> tuple[SynthRecord
     return tuple(out)
 
 
-def _fusion(today: date, seed: int) -> dict[str, bytes]:
-    def spread(rows: list[ErpRow]) -> list[ErpRow]:
-        for i, row in enumerate(rows):
-            row["cost_element"], row["cost_element_name"] = COST_ELEMENTS[i % len(COST_ELEMENTS)]
-        return rows
+# The demo's cost story: each element spends a little more than it has earned (a CPI of about
+# 0.95), so the contractor project reads as a believable job running slightly over budget.
+FUSION_TARGET_CPI = Decimal("0.95")
+FUSION_CPI_SPREAD = 0.05  # each element's own CPI is drawn within this of the target
+# The P6 cost loading prices hours at a few resource rates; the ERP budget of an element is
+# that cost loading times this, so the budgets keep the schedule's proportions at package size.
+BUDGET_PER_COST_LOADED = Decimal(75)
+UNLINKED_BUDGET = Decimal("420000.00")  # GEN-FAC, which no activity links to
+UNLINKED_SPENT = Decimal("0.4")  # the share of its budget it has spent
+SAR_PER_USD = Decimal("3.75")
+_CENT = Decimal("0.01")
 
+
+def element_activities(schedule: list[SynthUpdate]) -> dict[str, tuple[str, ...]]:
+    """The activities each cost element is linked to once the seed has confirmed every
+    proposal: the rules' best tier (the activity's own code, else its WBS code), then the
+    model's planted ``LINK_PAIRS``. An element in neither has none (GEN-FAC)."""
+    by_element: dict[str, list[str]] = {code: [] for code, _ in COST_ELEMENTS}
+    for activity in schedule[-1].activities:
+        if activity.code in by_element:
+            by_element[activity.code].append(activity.code)
+        elif activity.wbs_code in by_element:
+            by_element[activity.wbs_code].append(activity.code)
+    for activity_code, element in LINK_PAIRS:
+        by_element[element].append(activity_code)
+    return {code: tuple(codes) for code, codes in by_element.items()}
+
+
+@dataclass(frozen=True)
+class FusionPlan:
+    """What the Fusion exports add up to per cost element, in SAR."""
+
+    budget: dict[str, Decimal]  # the BAC
+    earned_share: dict[str, Decimal]  # 0-1, from the last update, weighted as earned value is
+    actual: dict[str, Decimal]  # actual cost to date
+    committed: dict[str, Decimal]  # open commitments, never more than budget - actual
+
+
+def fusion_plan(schedule: list[SynthUpdate], seed: int) -> FusionPlan:
+    """Budgets from the schedule's cost loading (the baseline target cost of the linked
+    activities, scaled by ``BUDGET_PER_COST_LOADED``), actuals from each element's earned value
+    at a CPI near ``FUSION_TARGET_CPI``, and commitments within what is left of each budget."""
+    rng = random.Random(seed + 40)
+    baseline, latest = schedule[0], schedule[-1]
+    cost: dict[str, Decimal] = {}
+    for assignment in baseline.assignments:
+        cost[assignment.task_code] = cost.get(assignment.task_code, Decimal(0)) + (
+            assignment.target_cost
+        )
+    weight = {code: s.original_hours for code, s in baseline.schedule.items()}
+    percent = {a.code: Decimal(a.percent) for a in latest.activities}
+    budget: dict[str, Decimal] = {}
+    share: dict[str, Decimal] = {}
+    actual: dict[str, Decimal] = {}
+    committed: dict[str, Decimal] = {}
+    for element, codes in element_activities(schedule).items():
+        if codes:
+            loaded = sum((cost.get(c, Decimal(0)) for c in codes), Decimal(0))
+            budget[element] = (loaded * BUDGET_PER_COST_LOADED or UNLINKED_BUDGET).quantize(_CENT)
+            weights = [weight.get(c, Decimal(0)) for c in codes]
+            if sum(weights) == 0:  # equal weights, as earned value uses then
+                weights = [Decimal(1)] * len(codes)
+            earned = sum(
+                (w * percent.get(c, Decimal(0)) / 100 for w, c in zip(weights, codes, strict=True)),
+                Decimal(0),
+            )
+            share[element] = earned / sum(weights, Decimal(0))
+            cpi = FUSION_TARGET_CPI + Decimal(
+                str(round(rng.uniform(-FUSION_CPI_SPREAD, FUSION_CPI_SPREAD), 3))
+            )
+            actual[element] = (budget[element] * share[element] / cpi).quantize(_CENT)
+        else:
+            budget[element] = UNLINKED_BUDGET
+            share[element] = Decimal(0)
+            actual[element] = (UNLINKED_BUDGET * UNLINKED_SPENT).quantize(_CENT)
+        left = budget[element] - actual[element]
+        committed[element] = (
+            (left * Decimal(str(round(rng.uniform(0.5, 0.9), 3)))).quantize(_CENT)
+            if left > 0
+            else Decimal(0)
+        )
+    return FusionPlan(budget, share, actual, committed)
+
+
+def _split(total: Decimal, n_rows: int, reversals: set[int], rng: random.Random) -> list[Decimal]:
+    """``total`` over ``n_rows`` rows with seeded weights. The rows in ``reversals`` are small
+    negative postings (1-3 % of the total), which the other rows make up for."""
+    if not reversals < set(range(n_rows)):
+        reversals = set()  # at least one row stays positive
+    out = {
+        i: -(total * Decimal(str(round(rng.uniform(0.01, 0.03), 4)))).quantize(_CENT)
+        for i in sorted(reversals)
+    }
+    positive = [i for i in range(n_rows) if i not in out]
+    weights = [Decimal(str(round(rng.uniform(0.5, 1.5), 4))) for _ in positive]
+    rest = total - sum(out.values(), Decimal(0))
+    running = Decimal(0)
+    for k, (i, w) in enumerate(zip(positive, weights, strict=True)):
+        if k == len(positive) - 1:
+            out[i] = rest - running  # the last row takes the rounding
+        else:
+            out[i] = (rest * w / sum(weights, Decimal(0))).quantize(_CENT)
+            running += out[i]
+    return [out[i] for i in range(n_rows)]
+
+
+def _fusion(today: date, seed: int, schedule: list[SynthUpdate]) -> dict[str, bytes]:
+    plan = fusion_plan(schedule, seed)
+    totals = {
+        "fusion_budgets": plan.budget,
+        "fusion_commitments": plan.committed,
+        "fusion_actuals": plan.actual,
+    }
+    names = dict(COST_ELEMENTS)
+    rng = random.Random(seed + 50)
     first = today - timedelta(days=150)
     counts = {"fusion_budgets": len(COST_ELEMENTS), "fusion_commitments": 18, "fusion_actuals": 60}
     out: dict[str, bytes] = {}
@@ -705,12 +814,34 @@ def _fusion(today: date, seed: int) -> dict[str, bytes]:
             seed=seed + 30 + n,
             erp_project=ERP_PROJECT,
             start=first,
-            negative_every=0 if key != "fusion_actuals" else 11,
+            negative_every=0,
         )
+        # The rows go round the elements that have an amount of this kind, in element order.
+        elements = [code for code, _ in COST_ELEMENTS if totals[key][code] > 0]
+        rows_of: dict[str, list[int]] = {code: [] for code in elements}
+        for i in range(len(rows)):
+            rows_of[elements[i % len(elements)]].append(i)
+        for code, indexes in rows_of.items():
+            reversals = (
+                {k for k, i in enumerate(indexes) if (i + 1) % 11 == 0}
+                if key == "fusion_actuals"
+                else set()
+            )
+            amounts = _split(totals[key][code], len(indexes), reversals, rng)
+            for i, amount in zip(indexes, amounts, strict=True):
+                row = rows[i]
+                row["cost_element"], row["cost_element_name"] = code, names[code]
+                row["amount_project"] = amount
+                if "amount_txn" in row:  # the same amount in SAR, at the peg in USD
+                    row["amount_txn"] = (
+                        amount
+                        if row.get("txn_currency") == row.get("project_currency", "SAR")
+                        else (amount / SAR_PER_USD).quantize(_CENT)
+                    )
         for i, row in enumerate(rows):
             if "posting_date" in row:
                 row["posting_date"] = first + timedelta(days=2 * i)
-        out[key] = erp_export(key, spread(rows), xlsx=False)
+        out[key] = erp_export(key, rows, xlsx=False)
     return out
 
 
@@ -754,7 +885,9 @@ def build_demo_pack(today: date, seed: int = DEMO_SEED) -> DemoPack:
         unifier = _file(
             folder / "c2-unifier-change-orders.csv", lambda p: unifier_export(p, records)
         )
-    fusion = {key: DemoFile(f"c2-{key}.csv", data) for key, data in _fusion(today, seed).items()}
+    fusion = {
+        key: DemoFile(f"c2-{key}.csv", data) for key, data in _fusion(today, seed, schedule).items()
+    }
     letters = []
     for planned in _LETTERS:
         on = today - timedelta(days=planned.age_days)

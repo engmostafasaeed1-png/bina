@@ -3,7 +3,9 @@
 import csv
 import io
 import zipfile
+from collections import defaultdict
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -21,6 +23,8 @@ from app.demo.pack import (
     awaiting_reply,
     build_demo_pack,
     build_demo_truth,
+    element_activities,
+    fusion_plan,
     series_start,
 )
 from app.demo.synth import SynthMail
@@ -140,6 +144,52 @@ def test_fusion_exports_pass_their_profiles(pack: DemoPack, key: str, tmp_path: 
     path.write_bytes(pack.fusion[key].data)
     out = io.StringIO()
     assert check(profile, path, out), out.getvalue()
+
+
+def _fusion_totals(pack: DemoPack, key: str) -> dict[str, Decimal]:
+    """The export's project-currency amount per task (cost element), checking on the way that
+    a SAR row's transaction amount is its project amount."""
+    rows = list(csv.reader(io.StringIO(pack.fusion[key].data.decode("utf-8"))))
+    head = rows[0]
+    task, cur, txn_cur = (
+        head.index("Task Number"),
+        head.index("Project Currency"),
+        head.index("Transaction Currency"),
+    )
+    totals: dict[str, Decimal] = defaultdict(Decimal)
+    for row in rows[1:]:
+        amount = Decimal(row[cur - 1].replace(",", ""))
+        if row[txn_cur] == row[cur]:
+            assert row[txn_cur - 1] == row[cur - 1], row
+        totals[row[task]] += amount
+    return dict(totals)
+
+
+def test_fusion_cost_tells_a_believable_story(pack: DemoPack) -> None:
+    """Each linked element has spent a little more than it has earned (CPI near 0.95), and
+    its open commitments fit in what is left of its budget: the demo reads as a job running
+    slightly over, not as a sixfold overrun."""
+    plan = fusion_plan(list(pack.schedule), pack.seed)
+    budgets = _fusion_totals(pack, "fusion_budgets")
+    actuals = _fusion_totals(pack, "fusion_actuals")
+    commitments = _fusion_totals(pack, "fusion_commitments")
+    assert budgets == plan.budget
+    assert actuals == {e: a for e, a in plan.actual.items() if a > 0}
+    assert commitments == {e: c for e, c in plan.committed.items() if c > 0}
+    linked = [e for e, codes in element_activities(list(pack.schedule)).items() if codes]
+    assert len(linked) == 8  # all but GEN-FAC
+    ev = ac = Decimal(0)
+    for element in linked:
+        earned = plan.budget[element] * plan.earned_share[element]
+        if plan.actual[element]:
+            assert Decimal("0.85") <= earned / plan.actual[element] <= Decimal("1.05"), element
+        else:
+            assert earned == 0, element  # nothing spent on what has not started
+        ev += earned
+        ac += plan.actual[element]
+    assert Decimal("0.85") <= ev / ac <= Decimal("1.05")
+    for element, budget in plan.budget.items():
+        assert commitments.get(element, Decimal(0)) <= max(budget - plan.actual[element], 0)
 
 
 def test_demo_duties_match_the_eval_contract_cases() -> None:

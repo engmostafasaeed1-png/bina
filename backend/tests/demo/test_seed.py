@@ -8,6 +8,7 @@ marks it ``slow`` only above 60 s).
 import uuid
 from collections.abc import AsyncIterator
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +174,10 @@ async def _assert_populated(owner: AsyncEngine, store: ObjectStore, tenant_id: u
     async with tenant_session(tenant_id) as session:
         ev = await earned_value(session, contractor)
     assert ev.shown, ev.reason
+    # A believable job: a little over budget and a little behind, never a sixfold overrun.
+    assert ev.cpi is not None and ev.spi is not None
+    assert Decimal("0.85") <= ev.cpi <= Decimal("1.05"), ev.cpi
+    assert Decimal("0.85") <= ev.spi <= Decimal("1.05"), ev.spi
     # Clocks: running ones, and the Contractor's late Notice of Claim on the developer side.
     async with tenant_session(tenant_id) as session:
         rows = list((await session.execute(select(Clock))).scalars())
