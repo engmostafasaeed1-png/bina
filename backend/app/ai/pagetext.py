@@ -1,4 +1,10 @@
-"""Text of each page of a PDF, for checking that a quoted passage really is in the contract."""
+"""Text of each page of a PDF, for checking that a quoted passage really is in the contract.
+
+Known limit: some PDFs (older Arabic documents, scanned-then-OCRed ones, some exports) yield
+Arabic text in visual, reversed order. Such text cannot be verified against a quote in reading
+order, so every quote for such a document fails the check. PDFs made with a shaping engine and
+a modern font (as in the tests) extract in reading order.
+"""
 
 import io
 import logging
@@ -15,7 +21,7 @@ def page_texts(pdf_bytes: bytes) -> list[str]:
     """One string per page; ``""`` for a page without text. ``[]`` for a PDF that cannot be read."""
     try:
         reader = PdfReader(io.BytesIO(pdf_bytes))
-        if reader.is_encrypted:
+        if reader.is_encrypted and not reader.decrypt(""):  # many PDFs open with no password
             return []
         pages = list(reader.pages)
     except Exception:  # untrusted input: any parser failure (corrupt, encrypted) means unusable

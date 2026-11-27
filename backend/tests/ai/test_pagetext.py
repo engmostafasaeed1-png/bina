@@ -2,6 +2,7 @@
 
 from io import BytesIO
 
+import pytest
 from fpdf import FPDF
 from pypdf import PdfReader, PdfWriter
 
@@ -64,3 +65,27 @@ def test_all_pages_have_text() -> None:
     assert all_pages_have_text(["abc", "  \n "]) is False
     assert all_pages_have_text(["abc", ""]) is False
     assert all_pages_have_text([]) is False
+
+
+def test_encrypted_with_empty_user_password_is_read() -> None:
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(_pdf([_P1, _P2]))))
+    writer.encrypt(user_password="", owner_password="owner")
+    out = BytesIO()
+    writer.write(out)
+    pages = page_texts(out.getvalue())
+    assert len(pages) == 2
+    assert "Time for Completion" in pages[0]
+
+
+def test_real_arabic_pdf_extracts_in_logical_order() -> None:
+    from app.ai.verify import find_quote
+    from evals.notices.build_pdfs import DEFAULT_FONT, ArabicUnavailableError, render_pdf
+
+    text = "المادة الخامسة: يلتزم المقاول بإنجاز الأعمال خلال مئة يوم من تاريخ تسلم الموقع"
+    try:
+        data = render_pdf([text], "ar", DEFAULT_FONT)
+    except ArabicUnavailableError:
+        pytest.skip("Arabic font or uharfbuzz not available")
+    pages = page_texts(data)
+    assert len(pages) == 1
+    assert find_quote("يلتزم المقاول بإنجاز الأعمال خلال مئة يوم", pages, 1) == (1, 1)
