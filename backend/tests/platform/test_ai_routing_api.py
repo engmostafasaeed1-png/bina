@@ -296,10 +296,34 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
     view = r.json()
     assert view == await _get(client)
     assert view["jobs"] == {
-        "questions": {"primary_id": str(other.id), "fallback_id": str(claude.id), "cited": True},
-        "reading": {"primary_id": str(claude.id), "fallback_id": None, "cited": True},
-        "drafting": {"primary_id": str(other.id), "fallback_id": None, "cited": True},
-        "links": {"primary_id": str(links.id), "fallback_id": str(other.id), "cited": False},
+        "questions": {
+            "primary_id": str(other.id),
+            "fallback_id": str(claude.id),
+            "cited": True,
+            "primary_ok": True,
+            "fallback_ok": True,
+        },
+        "reading": {
+            "primary_id": str(claude.id),
+            "fallback_id": None,
+            "cited": True,
+            "primary_ok": True,
+            "fallback_ok": None,
+        },
+        "drafting": {
+            "primary_id": str(other.id),
+            "fallback_id": None,
+            "cited": True,
+            "primary_ok": True,
+            "fallback_ok": None,
+        },
+        "links": {
+            "primary_id": str(links.id),
+            "fallback_id": str(other.id),
+            "cited": False,
+            "primary_ok": True,
+            "fallback_ok": True,
+        },
     }
     assert await _routing_rows(owner_engine) == {
         "questions": (other.id, claude.id),
@@ -313,7 +337,7 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
     for secret in ("1.25", "7.75", "m1", other.name):
         assert secret not in raw, secret
     assert set(view) == {"jobs", "pins", "companies"}
-    assert all(set(p) == {"tenant_id", "tenant_name", "provider_id"} for p in view["pins"])
+    assert all(set(p) == {"tenant_id", "tenant_name", "provider_id", "ok"} for p in view["pins"])
     assert all(set(c) == {"tenant_id", "name"} for c in view["companies"])
 
     [event] = await _events(owner_engine)
@@ -566,3 +590,88 @@ async def test_routed_or_pinned_provider_stays_in_use(
         r = await client.delete(f"/platform/ai/providers/{provider.id}", headers=owner())
         assert r.status_code == 409, r.text
         assert r.json()["code"] == "provider_in_use"
+
+
+async def test_ok_flags_follow_the_providers_state(
+    client: AsyncClient, owner_engine: AsyncEngine, state: State
+) -> None:
+    """Changing a provider's model voids its pass; switching it off turns it off. Only a report."""
+    claude = await _provider(owner_engine, kind="claude")
+    other = await _provider(owner_engine)
+    await _passed(owner_engine, other, "questions", "reading")
+    company = str(state.companies[0])
+    r = await _put(
+        client,
+        jobs=_jobs(claude, questions=(other, claude), links=(other, None)),
+        pins=[{"tenant_id": company, "provider_id": str(other.id)}],
+    )
+    assert r.status_code == 200, r.text
+    view = await _get(client)
+    assert view["jobs"]["questions"]["primary_ok"] is True
+    assert view["jobs"]["links"]["primary_ok"] is True
+    [pin] = [p for p in view["pins"] if p["tenant_id"] == company]
+    assert pin["ok"] is True
+
+    # A new model: the pass no longer counts on the cited jobs; links needs none.
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update ai_providers set model = 'm2' where id = :i"), {"i": other.id}
+        )
+    view = await _get(client)
+    questions = view["jobs"]["questions"]
+    assert (questions["primary_ok"], questions["fallback_ok"]) == (False, True)
+    assert view["jobs"]["links"]["primary_ok"] is True
+    [pin] = [p for p in view["pins"] if p["tenant_id"] == company]
+    assert pin["ok"] is False
+    # Nothing was changed by the report.
+    assert (await _routing_rows(owner_engine))["questions"] == (other.id, claude.id)
+    assert (await _pins(owner_engine, [state.companies[0]])) == {state.companies[0]: other.id}
+
+    # Passed again on the new model: ok again. Then switched off: not ok on any job.
+    await _passed(owner_engine, other, "questions", "reading", model="m2")
+    view = await _get(client)
+    assert view["jobs"]["questions"]["primary_ok"] is True
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update ai_providers set enabled = false where id = :i"), {"i": other.id}
+        )
+    view = await _get(client)
+    assert view["jobs"]["questions"]["primary_ok"] is False
+    assert view["jobs"]["links"]["primary_ok"] is False
+    assert view["jobs"]["questions"]["fallback_ok"] is True
+    [pin] = [p for p in view["pins"] if p["tenant_id"] == company]
+    assert pin["ok"] is False
+
+
+async def test_platform_company_is_not_listed_or_pinnable(
+    client: AsyncClient, owner_engine: AsyncEngine, state: State
+) -> None:
+    claude = await _provider(owner_engine, kind="claude")
+    platform = state.companies[1]
+    async with owner_engine.connect() as conn:
+        before = await conn.scalar(
+            text("select platform_tenant_id from platform_settings where id = 1")
+        )
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update platform_settings set platform_tenant_id = :t where id = 1"),
+            {"t": platform},
+        )
+    try:
+        view = await _get(client)
+        listed = {c["tenant_id"] for c in view["companies"]}
+        assert str(platform) not in listed
+        assert str(state.companies[0]) in listed
+        await _refused(
+            client,
+            owner_engine,
+            state,
+            "platform_company",
+            pins=[{"tenant_id": str(platform), "provider_id": str(claude.id)}],
+        )
+    finally:
+        async with owner_engine.begin() as conn:
+            await conn.execute(
+                text("update platform_settings set platform_tenant_id = :t where id = 1"),
+                {"t": before},
+            )

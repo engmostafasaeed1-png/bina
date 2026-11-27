@@ -245,3 +245,37 @@ async def test_failed_answer_records_no_provider(
     assert (body["ai_provider"], body["ai_verification"]) == (None, None)
     row = await _row(owner_engine, body["id"])
     assert (row.ai_provider, row.ai_verification) == (None, None)
+
+
+class UncitedClaude:
+    """The provider finished, but the answer carries no citation: the question ends no_source."""
+
+    async def ask(self, req: AskRequest) -> AskResult:
+        return AskResult(
+            "answered",
+            [AnswerPart("Within 56 days.", [])],
+            "claude-test",
+            10,
+            5,
+            verification="native",
+        )
+
+    async def extract(self, req: ExtractRequest) -> ExtractResult:
+        raise NotImplementedError
+
+    async def match(self, req: MatchRequest) -> MatchResult:
+        raise NotImplementedError
+
+
+async def test_no_source_answer_records_no_provider(
+    store: ObjectStore, tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = tenants[0]
+    await _pinned_provider(owner_engine, tenant, "claude")
+    router = RoutingBackend(tenant, ProviderClients(build=lambda p, k: UncitedClaude()))
+    async with _client(store, router) as client:
+        body = await _ask(client, tenant)
+    assert body["status"] == "no_source", body
+    assert (body["ai_provider"], body["ai_verification"]) == (None, None)
+    row = await _row(owner_engine, body["id"])
+    assert (row.status, row.ai_provider, row.ai_verification) == ("no_source", None, None)

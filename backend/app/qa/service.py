@@ -155,8 +155,9 @@ async def ask_document(
         status, message, code = _classify(result)
         parts = result.parts
         model, input_tokens, output_tokens = result.model, result.input_tokens, result.output_tokens
-        # Recorded only for an answer: a failure names no provider, even one that was tried.
-        answered = result.status == "answered"
+        # Recorded only for a question that ends answered: a failure, or an answer without a
+        # source, names no provider, even one that was tried.
+        answered = status == "answered"
         provider = result.provider if answered else None
         verification = result.verification if answered else None
 

@@ -5,8 +5,11 @@ only thing keeping a company user away from the routing and the pins.
 
 ``GET /platform/ai/routing`` shows, per job, the primary and fallback provider ids and whether
 the job is cited; the company pins; and the companies that can be pinned (every company but the
-demo company). Providers appear by id only: never a key, an address, a price or a model (the
-console joins the ids with the providers list).
+demo company and the Platform company). Each job says whether its primary and fallback are
+still allowed now (``primary_ok``, ``fallback_ok``) and each pin whether its provider is
+(``ok``): the provider is on and, for one that is not Claude, holds a current pass where the
+router asks for one. That only reports; no rule changes. Providers appear by id only: never a
+key, an address, a price or a model (the console joins the ids with the providers list).
 
 ``PUT /platform/ai/routing`` changes the routing (``jobs``: every job, each with a primary and
 an optional fallback) and/or pins (``pins``: a company and a provider, or ``null`` to unpin).
@@ -21,10 +24,10 @@ nothing applied and no event recorded. The checks, in order:
 3. each job, in job order, primary then fallback: the provider is on (``provider_off``), and on
    a cited job a provider that is not Claude holds a current pass (``provider_not_passed``),
    by the router's own gate (``app.ai.router``);
-4. each pin, in the order sent: the company is not the demo company (``demo_company``) and
-   exists (``unknown_company``); its provider is on (``provider_off``) and, when it is not
-   Claude, holds a current pass for every cited job (``provider_not_passed``): a pinned company
-   sends every job there and never anywhere else.
+4. each pin, in the order sent: the company is not the demo company (``demo_company``) or the
+   Platform company (``platform_company``) and exists (``unknown_company``); its provider is
+   on (``provider_off``) and, when it is not Claude, holds a current pass for every cited job
+   (``provider_not_passed``): a pinned company sends every job there and never anywhere else.
 
 Locking the chosen providers ``FOR UPDATE`` serialises this with the providers API, which locks
 the provider row before it checks ``provider_in_use`` to switch one off or delete it: either
@@ -46,7 +49,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.jobs import CITED_JOBS, JOBS, Job
-from app.ai.router import _gated, has_current_pass
+from app.ai.router import has_current_pass, needs_pass
 from app.platform.ai_common import Owner, error, open_session
 from app.platform.ai_providers_api import Refusal
 from app.platform.events import record_platform_event
@@ -85,12 +88,17 @@ class JobView(BaseModel):
     primary_id: uuid.UUID | None  # None only when the job has no routing row (a broken install)
     fallback_id: uuid.UUID | None
     cited: bool
+    # Whether the stored choice is allowed right now (provider on and, on a cited job for a
+    # provider that is not Claude, a current pass). Reports only; no rule changes.
+    primary_ok: bool
+    fallback_ok: bool | None  # None when the job has no fallback
 
 
 class PinView(BaseModel):
     tenant_id: uuid.UUID
     tenant_name: str | None  # None when the company no longer exists
     provider_id: uuid.UUID
+    ok: bool  # on, and passed every cited job (when not Claude): a pin sends every job there
 
 
 class CompanyOption(BaseModel):
@@ -104,9 +112,8 @@ class RoutingView(BaseModel):
     companies: list[CompanyOption]
 
 
-async def _demo_id(session: AsyncSession) -> uuid.UUID | None:
-    settings = await session.get(PlatformSettings, 1)
-    return settings.demo_tenant_id if settings is not None else None
+async def _settings(session: AsyncSession) -> PlatformSettings | None:
+    return await session.get(PlatformSettings, 1)
 
 
 async def _tenant_names(session: AsyncSession) -> dict[uuid.UUID, str]:
@@ -114,36 +121,73 @@ async def _tenant_names(session: AsyncSession) -> dict[uuid.UUID, str]:
     return {r.id: r.name for r in rows}
 
 
+async def _job_ok(session: AsyncSession, provider: AiProvider | None, job: Job) -> bool:
+    """Whether the provider may do the job now: the same test the PUT applies."""
+    if provider is None or not provider.enabled:
+        return False
+    return not needs_pass(provider, job) or await has_current_pass(session, provider, job)
+
+
+async def _pin_ok(session: AsyncSession, provider: AiProvider | None) -> bool:
+    if provider is None or not provider.enabled:
+        return False
+    for job in JOBS:
+        if needs_pass(provider, job) and not await has_current_pass(session, provider, job):
+            return False
+    return True
+
+
 async def _view(session: AsyncSession) -> RoutingView:
     routing = {r.job: r for r in (await session.scalars(select(AiRouting))).all()}
-    jobs: dict[str, JobView] = {
-        job: JobView(
-            primary_id=routing[job].primary_id if job in routing else None,
-            fallback_id=routing[job].fallback_id if job in routing else None,
-            cited=job in CITED_JOBS,
-        )
-        for job in JOBS
+    providers = {
+        p.id: p
+        for p in (
+            await session.scalars(select(AiProvider).execution_options(populate_existing=True))
+        ).all()
     }
+    jobs: dict[str, JobView] = {}
+    for job in JOBS:
+        row = routing.get(job)
+        primary_id = row.primary_id if row is not None else None
+        fallback_id = row.fallback_id if row is not None else None
+        jobs[job] = JobView(
+            primary_id=primary_id,
+            fallback_id=fallback_id,
+            cited=job in CITED_JOBS,
+            primary_ok=primary_id is not None
+            and await _job_ok(session, providers.get(primary_id), job),
+            fallback_ok=None
+            if fallback_id is None
+            else await _job_ok(session, providers.get(fallback_id), job),
+        )
     names = await _tenant_names(session)
     pins = (
         await session.scalars(select(AiCompanyPin).execution_options(populate_existing=True))
     ).all()
-    demo = await _demo_id(session)
+    settings = await _settings(session)
+    special = {
+        t
+        for t in (
+            (settings.demo_tenant_id, settings.platform_tenant_id) if settings is not None else ()
+        )
+        if t is not None
+    }
+    pin_views = [
+        PinView(
+            tenant_id=p.tenant_id,
+            tenant_name=names.get(p.tenant_id),
+            provider_id=p.provider_id,
+            ok=await _pin_ok(session, providers.get(p.provider_id)),
+        )
+        for p in pins
+    ]
     return RoutingView(
         jobs=jobs,
-        pins=sorted(
-            (
-                PinView(
-                    tenant_id=p.tenant_id,
-                    tenant_name=names.get(p.tenant_id),
-                    provider_id=p.provider_id,
-                )
-                for p in pins
-            ),
-            key=lambda v: (v.tenant_name or "", str(v.tenant_id)),
-        ),
+        pins=sorted(pin_views, key=lambda v: (v.tenant_name or "", str(v.tenant_id))),
         companies=[
-            CompanyOption(tenant_id=tid, name=name) for tid, name in names.items() if tid != demo
+            CompanyOption(tenant_id=tid, name=name)
+            for tid, name in names.items()
+            if tid not in special
         ],
     )
 
@@ -186,7 +230,7 @@ def _off() -> Refusal:
 async def _check_job(session: AsyncSession, provider: AiProvider, job: Job) -> None:
     if not provider.enabled:
         raise _off()
-    if _gated(provider, job) and not await has_current_pass(session, provider, job):
+    if needs_pass(provider, job) and not await has_current_pass(session, provider, job):
         raise _not_passed()
 
 
@@ -194,9 +238,8 @@ async def _check_pin(session: AsyncSession, provider: AiProvider) -> None:
     """A pinned company sends every job to its provider: it must be fit for all of them."""
     if not provider.enabled:
         raise _off()
-    for job in JOBS:
-        if _gated(provider, job) and not await has_current_pass(session, provider, job):
-            raise _not_passed()
+    if not await _pin_ok(session, provider):
+        raise _not_passed()
 
 
 @router.get("")
@@ -262,7 +305,9 @@ async def change_routing(body: RoutingChange, user: Owner) -> RoutingView | JSON
             pinned: list[str] = []
             unpinned: list[str] = []
             if body.pins:
-                demo = await _demo_id(session)
+                settings = await _settings(session)
+                demo = settings.demo_tenant_id if settings is not None else None
+                platform = settings.platform_tenant_id if settings is not None else None
                 names = await _tenant_names(session)
                 tenants = [p.tenant_id for p in body.pins]
                 current = {
@@ -290,6 +335,8 @@ async def change_routing(body: RoutingChange, user: Owner) -> RoutingView | JSON
                         raise _refuse(
                             "demo_company", "The demo company keeps its scripted answers."
                         )
+                    if tid == platform:
+                        raise _refuse("platform_company", "The Platform company cannot be pinned.")
                     if tid not in names:
                         raise _refuse("unknown_company", "No such company.")
                     await _check_pin(session, providers[change.provider_id])

@@ -770,3 +770,27 @@ async def test_draft_shows_where_it_came_from(
     latest = next(d for d in await drafts(client, tenant, s.clock_id) if d["id"] == r.json()["id"])
     assert latest["status"] == "failed", latest
     assert (latest["ai_provider"], latest["ai_verification"]) == (None, None)
+
+
+async def test_draft_that_fails_our_checks_names_no_provider(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """The provider finished, but the draft failed no_source: nothing is stored about it."""
+    tenant = register_tenants[0]
+    s = await running_clock(client, owner_engine, store, tenant)
+    r = await request_draft(client, tenant, s.clock_id)
+    assert r.status_code == 202, r.text
+    scripted = replace(result(uncited=1), provider="Local model", verification="quotes")
+    await run_draft(
+        owner_engine,
+        store,
+        tenant,
+        uuid.UUID(r.json()["id"]),
+        FakeBackend(extract_script={"notice_letter": scripted}),
+    )
+    latest = next(d for d in await drafts(client, tenant, s.clock_id) if d["id"] == r.json()["id"])
+    assert (latest["status"], latest["error_code"]) == ("failed", "no_source")
+    assert (latest["ai_provider"], latest["ai_verification"]) == (None, None)

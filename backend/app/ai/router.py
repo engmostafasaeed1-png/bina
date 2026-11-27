@@ -249,12 +249,15 @@ class Route:
     passed: dict[UUID, bool]  # a current gate pass, for each provider the gate applies to
 
     def gate_ok(self, provider: AiProvider) -> bool:
-        return not _gated(provider, self.job) or self.passed.get(provider.id, False)
+        return not needs_pass(provider, self.job) or self.passed.get(provider.id, False)
 
 
-def _gated(provider: AiProvider, job: Job) -> bool:
+def needs_pass(provider: AiProvider, job: Job) -> bool:
     """A cited job on any provider that is not Claude must hold a current pass."""
     return job in CITED_JOBS and provider.kind != CLAUDE
+
+
+_gated = needs_pass  # the old private name, kept for code that still imports it
 
 
 async def has_current_pass(session: AsyncSession, provider: AiProvider, job: Job) -> bool:
@@ -297,7 +300,9 @@ async def read_route(session: AsyncSession, tenant_id: UUID, job: Job) -> Route 
             fallback = await session.get(AiProvider, routing.fallback_id)
             if fallback is not None:
                 providers.append(fallback)
-    passed = {p.id: await has_current_pass(session, p, job) for p in providers if _gated(p, job)}
+    passed = {
+        p.id: await has_current_pass(session, p, job) for p in providers if needs_pass(p, job)
+    }
     return Route(job=job, pinned=pin is not None, providers=providers, passed=passed)
 
 
