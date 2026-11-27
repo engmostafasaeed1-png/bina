@@ -10,16 +10,18 @@ Initialize-DockerPath
 Read-EnvLocal | Out-Null
 
 # Role ids, read as the realm's master admin (the password comes from the container's own
-# environment, never from a command line).
+# environment, never from a command line). kcadm's messages go to stderr, which shows on the
+# console (it prints no secret), and set -e stops at the first failing call with its exit code.
 $kc = @'
+set -e
 export KC_CLI_PASSWORD="$KC_BOOTSTRAP_ADMIN_PASSWORD"
 K=/opt/keycloak/bin/kcadm.sh
 A="--no-config --server http://localhost:8080/auth --realm master --user $KC_BOOTSTRAP_ADMIN_USERNAME"
-ID=$($K get clients -r manara $A -q clientId=realm-management --fields id --format csv --noquotes 2>/dev/null)
+ID=$($K get clients -r manara $A -q clientId=realm-management --fields id --format csv --noquotes)
 printf '{"client":'
-$K get clients/$ID/roles -r manara $A --fields id,name 2>/dev/null
+$K get clients/$ID/roles -r manara $A --fields id,name
 printf ',"realm":'
-$K get roles -r manara $A --fields id,name 2>/dev/null
+$K get roles -r manara $A --fields id,name
 printf '}'
 '@
 $b64 = [Convert]::ToBase64String($script:Utf8NoBom.GetBytes($kc))

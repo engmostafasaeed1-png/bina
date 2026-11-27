@@ -174,6 +174,13 @@ Describe 'Compose file' {
     }
 }
 
+Describe 'Caddyfile template' {
+    It 'refuses a raw backslash under /auth, as it does %5c (review m-3)' {
+        $template = Get-Content -Raw (Join-Path $laptop 'Caddyfile.tmpl')
+        $template | Should Match ([regex]::Escape('(;|\\|%2f|%5c|'))
+    }
+}
+
 Describe 'Get-MemoryBudget' {
     It 'Get-MemoryBudget totals at most 3GB' {
         $budget = Get-MemoryBudget

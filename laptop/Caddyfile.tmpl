@@ -22,7 +22,7 @@ https://{{ADDRESS}} {
 		@keycloak_public path /auth/realms/manara/* /auth/resources/* /auth/robots.txt
 		# Matrix parameters (;), encoded slashes, backslashes, semicolons or dots, and dot segments
 		# in the raw path could be read differently by Keycloak than by this matcher: refused.
-		@keycloak_odd vars_regexp {http.request.orig_uri} "(?i)^[^?]*(;|%2f|%5c|%3b|%2e|/\.\.?(/|\?|$))"
+		@keycloak_odd vars_regexp {http.request.orig_uri} "(?i)^[^?]*(;|\\|%2f|%5c|%3b|%2e|/\.\.?(/|\?|$))"
 		handle @keycloak_odd {
 			respond 404
 		}

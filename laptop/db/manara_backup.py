@@ -34,6 +34,9 @@ MAGIC = b"MANARABK"
 VERSION = 1
 CHUNK_SIZE = 1 << 20  # 1 MiB of plaintext per chunk
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 1 << 15, 8, 1  # about 32 MiB of memory per derivation
+# The only (n, r, p) a header may name: what this tool writes. The header is read before it can
+# be authenticated, so looser bounds would let a changed file make restore derive a key in GiBs.
+ACCEPTED_KDF = frozenset({(SCRYPT_N, SCRYPT_R, SCRYPT_P)})
 MAX_HEADER = 4096
 PASSPHRASE_ENV = "MANARA_BACKUP_PASSPHRASE"
 _TAG = 16
@@ -145,7 +148,9 @@ def decrypt(
         salt = base64.b64decode(str(meta["salt"]), validate=True)
     except (KeyError, TypeError, ValueError):
         raise BackupError("the backup file header is damaged") from None
-    if not (2 <= n <= 1 << 20 and 1 <= r <= 16 and 1 <= p <= 4 and 1 <= chunk <= 1 << 24):
+    if (n, r, p) not in ACCEPTED_KDF:
+        raise BackupError("the backup file header names key settings this tool never writes")
+    if not 1 <= chunk <= 1 << 24:
         raise BackupError("the backup file header is damaged")
     if part is not None and meta.get("part") != part:
         raise BackupError(f"this file is not the {part} part of the backup")
