@@ -354,6 +354,10 @@ async def test_unmapped_columns_ask_for_a_mapping_and_the_requeue_clears_the_rep
     waiting = await shown(client, tenant, import_id)
     assert waiting["status"] == "needs_mapping"
     assert waiting["report"] is not None  # what the run had counted when it stopped
+    assert waiting["mapping_proposal"]["sample_rows"]  # the file's own rows
+    as_viewer = await shown(client, tenant, import_id, "viewer")
+    assert (as_viewer["status"], as_viewer["mapping_proposal"]) == ("needs_mapping", None)
+    assert "CO-2" not in str(as_viewer)
 
     put = await client.put(
         f"/pmo/imports/{import_id}/mapping",

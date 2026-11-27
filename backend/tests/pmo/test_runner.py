@@ -55,8 +55,10 @@ async def queue_import(
     return project, uuid.UUID(response.json()["import_id"])
 
 
-async def show(client: httpx.AsyncClient, tenant: uuid.UUID, import_id: uuid.UUID) -> Any:
-    response = await client.get(f"/pmo/imports/{import_id}", headers=bearer(tenant, "viewer"))
+async def show(
+    client: httpx.AsyncClient, tenant: uuid.UUID, import_id: uuid.UUID, role: str = "project_user"
+) -> Any:
+    response = await client.get(f"/pmo/imports/{import_id}", headers=bearer(tenant, role))
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -200,6 +202,12 @@ async def test_runner_needs_mapping_keeps_files_active(
     assert body["status"] == "needs_mapping"
     assert body["mapping_proposal"] == {"columns": ["a", "b"]}
     assert body["finished_at"] is not None
+    # only a reader who may upload (and so confirm the mapping) gets the proposal
+    as_viewer = await show(client, tenant, import_id, "viewer")
+    assert as_viewer["mapping_proposal"] is None
+    assert {k: v for k, v in as_viewer.items() if k != "mapping_proposal"} == {
+        k: v for k, v in body.items() if k != "mapping_proposal"
+    }
     assert body["files"][0]["active"] is True
 
 

@@ -160,6 +160,7 @@ async def test_platform_owner_flag_and_no_licence_needed(
     """The owner's Platform tenant has no licence: /me answers, and says it is the owner."""
     owner = await me(client, lic_tenants[0], "o1", "platform_owner")
     assert (owner["status"], owner["is_platform_owner"], owner["is_admin"]) == ("none", True, False)
+    assert owner["sees_cost"] is False  # no company role
     admin = await me(client, lic_tenants[0], "a1", "admin")
     assert admin["is_platform_owner"] is False
 
@@ -177,6 +178,7 @@ async def test_sees_cost_false_only_for_a_viewer(
         ("viewer", "project_user"): True,
         ("viewer", "contracts_manager"): True,
         ("viewer", "admin"): True,
+        ("offline_access",): False,  # no company role
     }
     for roles, sees in expected.items():
         r = await client.get("/me/entitlements", headers=auth(tenant, "u1", *roles))

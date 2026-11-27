@@ -14,7 +14,7 @@ CAN_UPLOAD: tuple[Role, ...] = ("contracts_manager", "project_user")
 CAN_DECIDE: tuple[Role, ...] = ("contracts_manager",)
 CAN_READ: tuple[Role, ...] = ("contracts_manager", "project_user", "viewer")
 # Cost figures (budget, actual cost, earned-value money) are read by every reader but a viewer
-# (design 2026-11-27 §8a item 5). ``sees_cost`` says the same for a user who may read at all.
+# (design 2026-11-27 §8a item 5). ``sees_cost`` is this check.
 COST_ROLES: tuple[Role, ...] = ("contracts_manager", "project_user")
 
 FORBIDDEN_MESSAGE = "You don't have permission to do this."
@@ -34,11 +34,9 @@ def holds_any(roles: frozenset[str], allowed: tuple[Role, ...]) -> bool:
 
 
 def sees_cost(user: CurrentUser) -> bool:
-    """False only for a user whose only company role is ``viewer``."""
-    roles = set(user.roles)
-    return not (
-        "viewer" in roles and roles.isdisjoint({"admin", "contracts_manager", "project_user"})
-    )
+    """Cost figures are shown to the user: they hold admin, contracts_manager or project_user
+    (not a viewer alone, not a user with no company role). The cost routes check the same."""
+    return holds_any(user.roles, COST_ROLES)
 
 
 def require_roles(*allowed: Role) -> Callable[..., Awaitable[CurrentUser]]:

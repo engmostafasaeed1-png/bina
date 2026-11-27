@@ -59,22 +59,22 @@ def test_role_constants() -> None:
 FOUR_ROLES = ("admin", "contracts_manager", "project_user", "viewer")
 
 
-def test_cost_readers_are_exactly_the_readers_who_see_cost() -> None:
-    """For every combination of the four roles: the cost routes' role check passes exactly when
-    the user may read at all and ``sees_cost`` holds. (A user with none of the four roles
-    fails both checks; ``sees_cost`` alone says True for them, but they read nothing.)"""
+def test_cost_readers_are_exactly_the_users_who_see_cost() -> None:
+    """For every combination of the four roles, the cost routes' role check passes exactly
+    when ``sees_cost`` holds: the user has admin, contracts_manager or project_user."""
     for size in range(len(FOUR_ROLES) + 1):
         for combo in combinations(FOUR_ROLES, size):
             roles = frozenset(combo)
             user = CurrentUser(user_id="u", tenant_id=uuid.uuid4(), email="u@x", roles=roles)
-            reads = holds_any(roles, CAN_READ)
-            assert holds_any(roles, COST_ROLES) == (reads and sees_cost(user)), combo
-            if reads:
-                assert holds_any(roles, COST_ROLES) == sees_cost(user), combo
-    only_viewer = CurrentUser(
-        user_id="u", tenant_id=uuid.uuid4(), email="u@x", roles=frozenset({"viewer"})
-    )
-    assert sees_cost(only_viewer) is False
+            assert holds_any(roles, COST_ROLES) == sees_cost(user), combo
+            assert sees_cost(user) == bool(roles - {"viewer"}), combo
+
+    def holding(*roles: str) -> CurrentUser:
+        return CurrentUser(user_id="u", tenant_id=uuid.uuid4(), email="u@x", roles=frozenset(roles))
+
+    assert sees_cost(holding("viewer")) is False
+    assert sees_cost(holding()) is False  # no company role: sees nothing
+    assert sees_cost(holding("platform_owner")) is False
 
 
 def test_one_definition_of_the_cost_helpers() -> None:
