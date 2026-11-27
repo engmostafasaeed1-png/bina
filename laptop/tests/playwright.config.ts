@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 // The laptop smoke test: runs against the live laptop stack (https://<address>), not a dev
-// server. Run it with laptop/tests/run-smoke.ps1 (see laptop/SMOKE.md).
+// server. How to run it: see laptop/SMOKE.md ("How to run it").
 // ignoreHTTPSErrors is for this smoke config only: Caddy signs the stack's certificate with its
 // own internal CA, which this headless browser has not been told to trust.
 export default defineConfig({

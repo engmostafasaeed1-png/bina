@@ -88,11 +88,34 @@ test("owner: platform menu, AI settings shows No key, test without a key", async
 });
 
 test("demo-viewer: no overview tiles and no platform menu", async ({ page }) => {
+  // Start listening before the sign-in: the nav follows the entitlements answer.
+  const entitlements = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/api/me/entitlements" && r.status() === 200,
+  );
   await signIn(page, "demo-viewer@manara.local", env.DEMO_PASSWORD);
-  // Signed in (the portal shell is up) before looking for what must be absent.
-  await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await entitlements;
+  // Settled, positively: the viewer lands on the Overview, where the portal says the area is not
+  // available to this role, and the licensed menu items have rendered.
+  expect(new URL(page.url()).pathname).toBe("/en/overview");
+  await expect(page.getByRole("heading", { name: "Coming soon", level: 1 })).toBeVisible();
+  await expect(page.getByText("This area is not available yet.")).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  await expect(nav.getByRole("link", { name: "Contracts" })).toBeVisible();
+  // Only now, absence.
+  await expect(page.getByTestId("overview")).toHaveCount(0);
   await expect(page.getByTestId("overview-tile")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "AI settings" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Companies" })).toHaveCount(0);
+});
+
+test("keycloak: only the manara realm is reachable under /auth", async ({ request }) => {
+  const status = async (path: string) =>
+    (await request.get(path, { maxRedirects: 0, failOnStatusCode: false })).status();
+  expect(await status("/auth/admin/")).toBe(404);
+  expect(await status("/auth/realms/master/")).toBe(404);
+  expect(await status("/auth/realms/master/.well-known/openid-configuration")).toBe(404);
+  // Matrix parameters must not slip past the allow-list (ruling T11-R2).
+  expect(await status("/auth/admin;x=1/")).toBe(404);
+  expect(await status("/auth/realms/master;x=1/")).toBe(404);
+  expect(await status("/auth/realms/manara/.well-known/openid-configuration")).toBe(200);
 });
