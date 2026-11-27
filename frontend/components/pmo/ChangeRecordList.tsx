@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { Card } from "@/components/ui/Card";
 import { ListCard } from "@/components/ui/ListCard";
 import { ListSearch } from "@/components/ui/ListSearch";
 import {
@@ -37,9 +38,10 @@ export function ChangeRecordFilters({
   const set = (name: keyof Filters) => (e: { target: { value: string } }) =>
     setValue((v) => ({ ...v, [name]: e.target.value }));
   return (
-    <form
+    <Card
+      as="form"
       aria-label={t("title")}
-      className="flex flex-wrap items-end gap-3 rounded-sm bg-surface p-3 text-sm"
+      className="flex flex-wrap items-end gap-3 p-3 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
         onApply(value);
@@ -101,7 +103,7 @@ export function ChangeRecordFilters({
       >
         {tf("clear")}
       </button>
-    </form>
+    </Card>
   );
 }
 

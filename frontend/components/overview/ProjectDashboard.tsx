@@ -92,7 +92,7 @@ function ChangeRecords({ records }: { records: ChangeRecordCounts }) {
       </div>
       <dl className="grid gap-2 sm:grid-cols-2">
         <Stat name="approved" label={t("approved")} value={records.approved} />
-        <div className="rounded-sm bg-page/60 px-3 py-2">
+        <div className="rounded-[var(--radius-ctl)] bg-page/60 px-3 py-2">
           <dt className="text-xs text-muted">{t("approvedValue")}</dt>
           {records.value.length === 0 ? (
             <dd className="text-sm text-muted">{t("noApprovedValue")}</dd>

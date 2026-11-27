@@ -2,6 +2,7 @@
 
 import { useTranslations } from "next-intl";
 
+import { Card } from "@/components/ui/Card";
 import { Link } from "@/i18n/navigation";
 import { projectHref } from "@/lib/nav";
 import type { MailDetail } from "@/lib/pmo-api";
@@ -36,11 +37,12 @@ export function MailThread({
         {inSentOrder(thread).map((m) => {
           const current = m.id === mailId;
           return (
-            <li
+            <Card
+              as="li"
               key={m.id}
               data-testid="thread-item"
               aria-current={current ? "true" : undefined}
-              className={`rounded-sm border-s-4 bg-surface p-2 text-sm ${current ? "border-s-lapis" : "border-s-line"}`}
+              className={`border-s-4 p-2 text-sm ${current ? "border-s-lapis" : "border-s-line"}`}
             >
               <p className="flex flex-wrap items-center gap-2">
                 {current ? (
@@ -63,7 +65,7 @@ export function MailThread({
                 </span>
               </p>
               <p dir="auto">{m.subject ?? noSubject}</p>
-            </li>
+            </Card>
           );
         })}
       </ol>

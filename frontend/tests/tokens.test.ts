@@ -88,4 +88,19 @@ describe("design tokens", () => {
       });
     expect(offenders).toEqual([]);
   });
+
+  it("leaves no old square corner (rounded-sm) outside the kit: corners come from the kit", () => {
+    const kit = resolve(process.cwd(), "components/ui");
+    const offenders = ["app", "components"]
+      .flatMap((d) => files(resolve(process.cwd(), d)))
+      .filter((f) => !f.startsWith(kit))
+      .filter((f) => /\brounded-sm\b/.test(readFileSync(f, "utf8")))
+      .map((f) =>
+        f
+          .slice(process.cwd().length + 1)
+          .split("\\")
+          .join("/"),
+      );
+    expect(offenders).toEqual([]);
+  });
 });

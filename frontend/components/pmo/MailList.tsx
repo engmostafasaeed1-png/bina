@@ -4,6 +4,7 @@ import { Paperclip } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 
 import { ListCard } from "@/components/ui/ListCard";
+import { Pill } from "@/components/ui/Pill";
 import { replyOverdue, type MailView } from "@/lib/pmo-api";
 
 import { DualDate } from "./DualDate";
@@ -13,13 +14,10 @@ import { usePmoText } from "./reasonText";
 export function ReplyOverdue() {
   const t = useTranslations("pmo.mail");
   return (
-    <span
-      data-testid="reply-overdue"
-      className="inline-flex items-center gap-1 rounded-sm border border-coral px-1.5 py-0.5 text-xs font-medium text-on-red"
-    >
+    <Pill tone="red" data-testid="reply-overdue">
       <span aria-hidden="true">⛔</span>
       {t("overdue")}
-    </span>
+    </Pill>
   );
 }
 

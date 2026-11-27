@@ -9,6 +9,7 @@ import { ProjectsTable } from "@/components/overview/ProjectsTable";
 import { WaitingList } from "@/components/overview/WaitingList";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
+import { buttonClass } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Segmented } from "@/components/ui/Segmented";
@@ -140,10 +141,7 @@ export default function PortfolioPage() {
           title={t("empty.title")}
           body={t("empty.body")}
           action={
-            <Link
-              href="/projects"
-              className="inline-flex min-h-11 items-center rounded-[var(--radius-ctl)] border border-line px-4 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
-            >
+            <Link href="/projects" className={buttonClass("ghost")}>
               {t("empty.action")}
             </Link>
           }

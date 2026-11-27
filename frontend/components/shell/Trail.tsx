@@ -10,9 +10,9 @@ import { ProjectCrumb } from "./ProjectCrumb";
 import { useShellNav } from "./useShellNav";
 
 const STEP =
-  "flex size-11 shrink-0 items-center justify-center rounded-sm text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-lapis";
+  "flex size-11 shrink-0 items-center justify-center rounded-[var(--radius-ctl)] text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-lapis";
 const CRUMB_LINK =
-  "inline-flex min-h-11 items-center rounded-sm px-1.5 hover:text-text focus-visible:outline-2 focus-visible:outline-lapis";
+  "inline-flex min-h-11 items-center rounded-[var(--radius-ctl)] px-1.5 hover:text-text focus-visible:outline-2 focus-visible:outline-lapis";
 
 /** One crumb; every crumb after the first starts with a separator. */
 function Crumb({

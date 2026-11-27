@@ -101,7 +101,7 @@ export function JumpTo() {
         />
         <kbd
           aria-hidden="true"
-          className="rounded-sm border border-line px-1.5 font-sans text-[11px] text-muted"
+          className="rounded-[var(--radius-ctl)] border border-line px-1.5 font-sans text-[11px] text-muted"
         >
           /
         </kbd>

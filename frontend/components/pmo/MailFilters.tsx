@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { Card } from "@/components/ui/Card";
 import { ListSearch } from "@/components/ui/ListSearch";
 import { MAIL_CATEGORIES, MAIL_DIRECTIONS, type MailFilters as Filters } from "@/lib/pmo-api";
 
@@ -33,9 +34,10 @@ export function MailFilters({
     setValue((v) => ({ ...v, [name]: e.target.value }));
 
   return (
-    <form
+    <Card
+      as="form"
       aria-label={t("title")}
-      className="flex flex-wrap items-end gap-3 rounded-sm bg-surface p-3 text-sm"
+      className="flex flex-wrap items-end gap-3 p-3 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
         onApply(value);
@@ -110,6 +112,6 @@ export function MailFilters({
         {tf("clear")}
       </button>
       <p className="basis-full text-xs text-muted">{hint}</p>
-    </form>
+    </Card>
   );
 }

@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { useEntitlements } from "@/components/licence/EntitlementsProvider";
+import { FIELD_CLASS } from "@/components/ui/Field";
 import { navigateWithTransition } from "@/components/ui/NavLink";
 import { useRouter } from "@/i18n/navigation";
 import { switchProjectHref, type ProjectTool } from "@/lib/nav";
@@ -81,7 +82,7 @@ export function ProjectCrumb({ id, name, tool, projects }: Props) {
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => (open ? close(false) : setOpen(true))}
-        className="flex min-h-11 max-w-60 min-w-0 items-center gap-1 rounded-sm px-1.5 text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-lapis"
+        className="flex min-h-11 max-w-60 min-w-0 items-center gap-1 rounded-[var(--radius-ctl)] px-1.5 text-text hover:bg-surface focus-visible:outline-2 focus-visible:outline-lapis"
       >
         <span dir="auto" title={name} className="truncate">
           {name}
@@ -107,7 +108,7 @@ export function ProjectCrumb({ id, name, tool, projects }: Props) {
                 setActive(-1);
               }}
               onKeyDown={onKeyDown}
-              className="min-h-11 w-full rounded-sm border border-line bg-surface-2 px-3 text-sm text-text placeholder:text-muted focus-visible:outline-2 focus-visible:outline-lapis"
+              className={`${FIELD_CLASS} text-sm placeholder:text-muted`}
             />
           </div>
           <div

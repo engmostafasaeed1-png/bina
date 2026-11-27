@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 import { useId } from "react";
 
+import { Card } from "@/components/ui/Card";
 import { Link } from "@/i18n/navigation";
 
 /**
@@ -30,11 +31,12 @@ export function Tile({
   const t = useTranslations("overview");
   const titleId = useId();
   return (
-    <section
+    <Card
+      as="section"
       data-testid="overview-tile"
       data-tile={name}
       aria-labelledby={titleId}
-      className={`flex min-w-0 flex-col gap-3 rounded-sm border-t-[3px] border-t-lapis bg-surface p-4 ${
+      className={`flex min-w-0 flex-col gap-3 border-t-[3px] border-t-lapis p-4 ${
         wide ? "lg:col-span-2" : ""
       }`}
     >
@@ -54,7 +56,7 @@ export function Tile({
         </Link>
       </header>
       {children}
-    </section>
+    </Card>
   );
 }
 
@@ -73,7 +75,7 @@ export function Stat({
   const tone =
     alert && value > 0 ? (alert === "urgent" ? "text-on-red" : "text-on-amber") : "text-text";
   return (
-    <div data-testid={`count-${name}`} className="rounded-sm bg-page/60 px-3 py-2">
+    <div data-testid={`count-${name}`} className="rounded-[var(--radius-ctl)] bg-page/60 px-3 py-2">
       <dt className="text-xs text-muted">{label}</dt>
       <dd className={`font-display text-2xl font-medium tabular-nums ${tone}`}>{value}</dd>
     </div>
