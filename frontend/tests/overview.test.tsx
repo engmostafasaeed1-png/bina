@@ -203,7 +203,7 @@ describe("Project dashboard", () => {
     );
   });
 
-  it("not licensed tile", () => {
+  it("leaves out the tile of a module that is not licensed, with no message", () => {
     renderDashboard(
       overview({
         finish_trend: NL,
@@ -224,13 +224,49 @@ describe("Project dashboard", () => {
       "changeRecords",
       "dataHealth",
     ]) {
-      expect(within(tile(key)).getByText("Not in your licence")).toBeInTheDocument();
-      expect(within(tile(key)).queryByTestId("tile-link")).toBeNull();
+      expect(tile(key)).toBeUndefined();
     }
+    expect(screen.queryByText("Not in your licence")).toBeNull();
     for (const key of ["deadlines", "watching"]) {
       expect(within(tile(key)).queryByText("Not in your licence")).toBeNull();
       expect(within(tile(key)).getByTestId("tile-link")).toBeInTheDocument();
     }
+    expect(screen.getAllByTestId("overview-tile").map((t) => t.dataset.tile)).toEqual([
+      "deadlines",
+      "watching",
+    ]);
+  });
+
+  it("gives a viewer earned value without money, CPI or BAC, and no cost tile", () => {
+    renderDashboard(
+      overview({
+        cost: { unavailable: "not_permitted" },
+        earned_value: {
+          ...EV,
+          pv: null,
+          ev: null,
+          ac: null,
+          cpi: null,
+          cpi_reason: null,
+          bac: null,
+          bac_source: null,
+          lines_left_out: {},
+        },
+      }),
+    );
+    expect(tile("cost")).toBeUndefined();
+    const ev = within(tile("earnedValue"));
+    expect(ev.getByTestId("ev-spi")).toHaveTextContent("0.94");
+    for (const id of ["ev-pv", "ev-ev", "ev-ac", "ev-cpi", "ev-bac"]) {
+      expect(ev.queryByTestId(id)).toBeNull();
+    }
+    for (const label of [en.pmo.ev.pv, en.pmo.ev.ev, en.pmo.ev.ac, en.pmo.ev.cpi, en.pmo.ev.bac]) {
+      expect(ev.queryByText(label)).toBeNull();
+    }
+    expect(screen.queryByText("Not in your licence")).toBeNull();
+    expect(screen.getAllByTestId("overview-tile").map((t) => t.dataset.tile)).toEqual(
+      TILE_ORDER.filter((key) => key !== "cost"),
+    );
   });
 
   it("arabic keeps Latin digits in the counts and the window labels in Arabic", () => {

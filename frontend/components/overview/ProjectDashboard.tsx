@@ -184,7 +184,8 @@ function DataHealth({
 /**
  * The project's eight tiles in spec order (§7.2): finish date trend, earned value, cost against
  * budget, our deadlines, watching the other side, correspondence, change records and data
- * health. Each links to the screen behind it, whose components it reuses.
+ * health. Each links to the screen behind it, whose components it reuses. A block the reader
+ * may not see (its module not licensed, or cost for a viewer) is left out, with no message.
  */
 export function ProjectDashboard({ view }: { view: ProjectOverview }) {
   const t = useTranslations("overview.tiles");
@@ -209,90 +210,84 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <Tile
-        name="finish"
-        title={t("finish.title")}
-        screen={t("finish.screen")}
-        href={tool("schedule")}
-        unavailable={trend === null}
-        wide
-      >
-        {trend && trend.length > 0 ? (
-          <FinishTrend points={trend} hideTitle />
-        ) : (
-          <p className="text-sm text-muted">{t("finish.empty")}</p>
-        )}
-      </Tile>
-      <Tile
-        name="earnedValue"
-        title={t("earnedValue.title")}
-        screen={t("earnedValue.screen")}
-        href={tool("cost")}
-        unavailable={isUnavailable(view.earned_value)}
-      >
-        {!isUnavailable(view.earned_value) && (
-          <EarnedValuePanel ev={view.earned_value} currency={currency} hideTitle />
-        )}
-      </Tile>
-      <Tile
-        name="cost"
-        title={t("cost.title")}
-        screen={t("cost.screen")}
-        href={tool("cost")}
-        unavailable={isUnavailable(view.cost)}
-      >
-        {!isUnavailable(view.cost) && <CostFigures cost={view.cost} role={view.contract_role} />}
-      </Tile>
-      <Tile
-        name="deadlines"
-        title={t("deadlines.title")}
-        screen={t("deadlines.screen")}
-        href={deadlinesHref}
-        unavailable={isUnavailable(deadlines)}
-      >
-        {!isUnavailable(deadlines) && (
-          <>
-            <dl className="grid grid-cols-2 gap-2">
-              <Stat
-                name="overdue"
-                label={t("deadlines.overdue")}
-                value={deadlines.overdue}
-                alert="urgent"
-              />
-              <Stat name="d7" label={t("deadlines.d7")} value={deadlines.d7} alert="soon" />
-              <Stat name="d14" label={t("deadlines.d14")} value={deadlines.d14} />
-              <Stat name="d30" label={t("deadlines.d30")} value={deadlines.d30} />
-            </dl>
-            <p className="text-xs text-muted">{t("deadlines.cumulative")}</p>
-          </>
-        )}
-      </Tile>
-      <Tile
-        name="watching"
-        title={t("watching.title")}
-        screen={t("watching.screen")}
-        href={deadlinesHref}
-        unavailable={isUnavailable(watching)}
-      >
-        {!isUnavailable(watching) && (
-          <>
-            <dl className="grid grid-cols-3 gap-2">
-              <Stat name="running" label={t("watching.running")} value={watching.running} />
-              <Stat name="received" label={t("watching.received")} value={watching.received} />
-              <Stat name="late" label={t("watching.late")} value={watching.late} alert="soon" />
-            </dl>
-            <p className="text-xs text-muted">{t("watching.allReceived")}</p>
-          </>
-        )}
-      </Tile>
-      <Tile
-        name="correspondence"
-        title={t("correspondence.title")}
-        screen={t("correspondence.screen")}
-        href={tool("correspondence")}
-        unavailable={isUnavailable(mail)}
-      >
-        {!isUnavailable(mail) && (
+      {trend !== null && (
+        <Tile
+          name="finish"
+          title={t("finish.title")}
+          screen={t("finish.screen")}
+          href={tool("schedule")}
+          wide
+        >
+          {trend.length > 0 ? (
+            <FinishTrend points={trend} hideTitle />
+          ) : (
+            <p className="text-sm text-muted">{t("finish.empty")}</p>
+          )}
+        </Tile>
+      )}
+      {!isUnavailable(view.earned_value) && (
+        <Tile
+          name="earnedValue"
+          title={t("earnedValue.title")}
+          screen={t("earnedValue.screen")}
+          href={tool("cost")}
+        >
+          <EarnedValuePanel
+            ev={view.earned_value}
+            currency={currency}
+            hideTitle
+            noCost={isUnavailable(view.cost)}
+          />
+        </Tile>
+      )}
+      {!isUnavailable(view.cost) && (
+        <Tile name="cost" title={t("cost.title")} screen={t("cost.screen")} href={tool("cost")}>
+          <CostFigures cost={view.cost} role={view.contract_role} />
+        </Tile>
+      )}
+      {!isUnavailable(deadlines) && (
+        <Tile
+          name="deadlines"
+          title={t("deadlines.title")}
+          screen={t("deadlines.screen")}
+          href={deadlinesHref}
+        >
+          <dl className="grid grid-cols-2 gap-2">
+            <Stat
+              name="overdue"
+              label={t("deadlines.overdue")}
+              value={deadlines.overdue}
+              alert="urgent"
+            />
+            <Stat name="d7" label={t("deadlines.d7")} value={deadlines.d7} alert="soon" />
+            <Stat name="d14" label={t("deadlines.d14")} value={deadlines.d14} />
+            <Stat name="d30" label={t("deadlines.d30")} value={deadlines.d30} />
+          </dl>
+          <p className="text-xs text-muted">{t("deadlines.cumulative")}</p>
+        </Tile>
+      )}
+      {!isUnavailable(watching) && (
+        <Tile
+          name="watching"
+          title={t("watching.title")}
+          screen={t("watching.screen")}
+          href={deadlinesHref}
+        >
+          <dl className="grid grid-cols-3 gap-2">
+            <Stat name="running" label={t("watching.running")} value={watching.running} />
+            <Stat name="received" label={t("watching.received")} value={watching.received} />
+            <Stat name="late" label={t("watching.late")} value={watching.late} alert="soon" />
+          </dl>
+          <p className="text-xs text-muted">{t("watching.allReceived")}</p>
+        </Tile>
+      )}
+      {!isUnavailable(mail) && (
+        <Tile
+          name="correspondence"
+          title={t("correspondence.title")}
+          screen={t("correspondence.screen")}
+          href={tool("correspondence")}
+        >
           <dl className="grid grid-cols-2 gap-2">
             <Stat
               name="awaiting"
@@ -306,33 +301,33 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
               alert="urgent"
             />
           </dl>
-        )}
-      </Tile>
-      <Tile
-        name="changeRecords"
-        title={t("changeRecords.title")}
-        screen={t("changeRecords.screen")}
-        href={tool("change-records")}
-        unavailable={isUnavailable(view.change_records)}
-      >
-        {!isUnavailable(view.change_records) && <ChangeRecords records={view.change_records} />}
-      </Tile>
-      <Tile
-        name="dataHealth"
-        title={t("dataHealth.title")}
-        screen={t("dataHealth.screen")}
-        href={tool("imports")}
-        unavailable={isUnavailable(view.data_health) || isUnavailable(view.links)}
-        wide
-      >
-        {!isUnavailable(view.data_health) && !isUnavailable(view.links) && (
+        </Tile>
+      )}
+      {!isUnavailable(view.change_records) && (
+        <Tile
+          name="changeRecords"
+          title={t("changeRecords.title")}
+          screen={t("changeRecords.screen")}
+          href={tool("change-records")}
+        >
+          <ChangeRecords records={view.change_records} />
+        </Tile>
+      )}
+      {!isUnavailable(view.data_health) && !isUnavailable(view.links) && (
+        <Tile
+          name="dataHealth"
+          title={t("dataHealth.title")}
+          screen={t("dataHealth.screen")}
+          href={tool("imports")}
+          wide
+        >
           <DataHealth
             sources={view.data_health}
             links={view.links}
             linksHref={`${tool("imports")}?tab=links`}
           />
-        )}
-      </Tile>
+        </Tile>
+      )}
     </div>
   );
 }

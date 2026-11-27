@@ -7,14 +7,14 @@ import { Link } from "@/i18n/navigation";
 
 /**
  * One tile of the project dashboard: its title, the link to the screen behind it, and its
- * content; or "Not in your licence" (and no link) when the block's module is not licensed.
+ * content. A block the reader may not see (not licensed, or not permitted) has no tile at all:
+ * the dashboard leaves it out.
  */
 export function Tile({
   name,
   title,
   href,
   screen,
-  unavailable = false,
   wide = false,
   children,
 }: {
@@ -23,7 +23,6 @@ export function Tile({
   href: string;
   /** The screen's name, for the link ("View Schedule"). */
   screen: string;
-  unavailable?: boolean;
   /** Spans both columns (the finish trend's chart, the data health table). */
   wide?: boolean;
   children?: React.ReactNode;
@@ -43,31 +42,19 @@ export function Tile({
         <h3 id={titleId} className="font-display text-base font-medium">
           {title}
         </h3>
-        {!unavailable && (
-          <Link
-            data-testid="tile-link"
-            href={href}
-            className="text-sm font-medium text-lapis underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-lapis"
-          >
-            {t("view", { screen })}{" "}
-            <span aria-hidden="true" className="inline-block rtl:-scale-x-100">
-              →
-            </span>
-          </Link>
-        )}
+        <Link
+          data-testid="tile-link"
+          href={href}
+          className="text-sm font-medium text-lapis underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-lapis"
+        >
+          {t("view", { screen })}{" "}
+          <span aria-hidden="true" className="inline-block rtl:-scale-x-100">
+            →
+          </span>
+        </Link>
       </header>
-      {unavailable ? <NotLicensed /> : children}
+      {children}
     </section>
-  );
-}
-
-/** "Not in your licence", for a tile or a card's figures. */
-export function NotLicensed({ testId }: { testId?: string }) {
-  const t = useTranslations("overview");
-  return (
-    <p data-testid={testId} className="text-sm text-muted">
-      {t("notLicensed")}
-    </p>
   );
 }
 

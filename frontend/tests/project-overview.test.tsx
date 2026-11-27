@@ -388,6 +388,16 @@ describe("project overview: the tiles", () => {
       .filter((a) => a.querySelector("[data-testid=tile-figure]") || a.getAttribute("href")?.startsWith("/projects/p1/"))
       .map((a) => a.getAttribute("href"));
     expect(tiles).toEqual(["/projects/p1/contract", "/projects/p1/deadlines"]);
+    // the details hold no pmo block and say nothing of the licence
+    const details = screen.getByRole("heading", { name: "Details" }).closest("section")!;
+    expect(
+      within(details)
+        .getAllByTestId("overview-tile")
+        .map((t) => t.dataset.tile),
+    ).toEqual(["deadlines", "watching"]);
+    expect(within(details).queryByTestId("finish-trend")).toBeNull();
+    expect(within(details).queryByTestId("earned-value")).toBeNull();
+    expect(screen.queryByText("Not in your licence")).toBeNull();
   });
 });
 
@@ -405,6 +415,37 @@ describe("project overview: the details", () => {
     // the tiles come first
     const tile = tileFor("Schedule");
     expect(tile.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("gives a viewer SPI alone in the details: no money, CPI, BAC or cost block", async () => {
+    renderPage(
+      overview({
+        cost: NP,
+        earned_value: {
+          ...EV,
+          pv: null,
+          ev: null,
+          ac: null,
+          cpi: null,
+          cpi_reason: null,
+          bac: null,
+          bac_source: null,
+          lines_left_out: {},
+        },
+      }),
+    );
+    await hero();
+    const details = screen.getByRole("heading", { name: "Details" }).closest("section")!;
+    expect(within(details).getByTestId("ev-spi")).toHaveTextContent("0.91");
+    for (const id of ["ev-pv", "ev-ev", "ev-ac", "ev-cpi", "ev-bac", "cost-budget"]) {
+      expect(within(details).queryByTestId(id)).toBeNull();
+    }
+    expect(
+      within(details)
+        .getAllByTestId("overview-tile")
+        .map((t) => t.dataset.tile),
+    ).not.toContain("cost");
+    expect(screen.queryByText("Not in your licence")).toBeNull();
   });
 
   it("has exactly one <h1>", async () => {
