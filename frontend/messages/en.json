@@ -195,6 +195,9 @@
       }
     }
   },
+  "listDetail": {
+    "noMatches": "Nothing in this list matches your search."
+  },
   "documents": {
     "title": "Contracts",
     "upload": "Upload document",
@@ -219,6 +222,7 @@
     },
     "pageCount": "{count, plural, one {# page} other {# pages}}",
     "back": "All contracts",
+    "find": "Find a document",
     "openExisting": "Open the existing document",
     "errors": {
       "generic": "Something went wrong. Try again.",

@@ -1,8 +1,11 @@
 "use client";
 
+import { FileText } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 
-import { Link } from "@/i18n/navigation";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ListCard } from "@/components/ui/ListCard";
+import { matchesSearch } from "@/components/ui/ListSearch";
 import type { DocumentView } from "@/lib/api";
 
 const KINDS = ["contract", "tender", "correspondence", "other"];
@@ -16,61 +19,65 @@ export function ScannedTag() {
   );
 }
 
-export function DocumentList({ documents }: { documents: DocumentView[] }) {
+/** The document's type in words (an unknown type as the API wrote it). */
+export function useKindText(): (kind: string) => string {
   const t = useTranslations("documents");
+  return (kind) => (KINDS.includes(kind) ? t(`kinds.${kind}`) : kind);
+}
+
+/**
+ * The documents as selectable cards, in the API's order: title, then type, pages and upload
+ * date, with the Scanned tag on scanned ones. `search` keeps the cards whose words match.
+ */
+export function DocumentList({
+  documents,
+  selectedId,
+  search,
+}: {
+  documents: DocumentView[];
+  selectedId?: string | null;
+  search: string;
+}) {
+  const t = useTranslations("documents");
+  const tl = useTranslations("listDetail");
   const format = useFormatter();
+  const kindText = useKindText();
 
   if (documents.length === 0) {
-    return (
-      <div className="max-w-xl overflow-hidden rounded-sm bg-surface">
-        <div className="p-8">
-          <h2 className="font-display text-2xl font-medium">{t("empty.title")}</h2>
-          <p className="mt-2 text-muted">{t("empty.body")}</p>
-        </div>
-      </div>
-    );
+    return <EmptyState title={t("empty.title")} body={t("empty.body")} />;
   }
 
+  const shown = documents.filter((d) =>
+    matchesSearch(search, d.title, kindText(d.kind), d.has_text_layer ? null : t("scanned")),
+  );
+  if (shown.length === 0) return <p className="text-sm text-muted">{tl("noMatches")}</p>;
+
   return (
-    <div className="overflow-x-auto rounded-sm bg-surface">
-      <table className="w-full text-start">
-        <thead>
-          <tr className="border-b border-line text-sm text-muted">
-            {(["title", "kind", "pages", "uploaded"] as const).map((c) => (
-              <th key={c} scope="col" className="px-4 py-3 text-start font-medium">
-                {t(`columns.${c}`)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {documents.map((d) => (
-            <tr key={d.id} className="border-b border-line last:border-b-0">
-              <td className="px-4 py-3">
-                <Link
-                  href={`/documents/${d.id}`}
-                  dir="auto"
-                  className="font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-lapis"
-                >
-                  {d.title}
-                </Link>
-                {!d.has_text_layer && (
-                  <span className="ms-2">
-                    <ScannedTag />
-                  </span>
-                )}
-              </td>
-              <td className="px-4 py-3">
-                {KINDS.includes(d.kind) ? t(`kinds.${d.kind}`) : d.kind}
-              </td>
-              <td className="px-4 py-3 tabular-nums">{format.number(d.page_count)}</td>
-              <td className="px-4 py-3">
-                {format.dateTime(new Date(d.uploaded_at), { dateStyle: "medium" })}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul className="flex flex-col gap-2" data-testid="document-list">
+      {shown.map((d) => (
+        <ListCard
+          key={d.id}
+          href={`/documents/${d.id}`}
+          selected={d.id === selectedId}
+          leading={
+            <span
+              aria-hidden="true"
+              className="flex size-9 items-center justify-center rounded-[var(--radius-ctl)] bg-tint-lapis text-on-lapis"
+            >
+              <FileText className="size-4" />
+            </span>
+          }
+          title={d.title}
+          sub={
+            <>
+              {kindText(d.kind)} ·{" "}
+              <span className="tabular-nums">{t("pageCount", { count: d.page_count })}</span> ·{" "}
+              {format.dateTime(new Date(d.uploaded_at), { dateStyle: "medium" })}
+            </>
+          }
+          trailing={d.has_text_layer ? null : <ScannedTag />}
+        />
+      ))}
+    </ul>
   );
 }

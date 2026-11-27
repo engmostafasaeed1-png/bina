@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { Suspense } from "react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { AskPanel } from "@/components/documents/AskPanel";
 import { CitationList } from "@/components/documents/CitationList";
@@ -290,46 +290,68 @@ describe("api client", () => {
   });
 });
 
+const docs = [
+  {
+    id: "1",
+    title: "Main contract",
+    kind: "contract",
+    page_count: 12,
+    has_text_layer: true,
+    size_bytes: 10,
+    uploaded_at: "2026-11-01T10:00:00Z",
+  },
+  {
+    id: "2",
+    title: "Scan",
+    kind: "tender",
+    page_count: 3,
+    has_text_layer: false,
+    size_bytes: 10,
+    uploaded_at: "2026-11-02T10:00:00Z",
+  },
+];
+
 describe("document list", () => {
-  const docs = [
-    {
-      id: "1",
-      title: "Main contract",
-      kind: "contract",
-      page_count: 12,
-      has_text_layer: true,
-      size_bytes: 10,
-      uploaded_at: "2026-11-01T10:00:00Z",
-    },
-    {
-      id: "2",
-      title: "Scan",
-      kind: "contract",
-      page_count: 3,
-      has_text_layer: false,
-      size_bytes: 10,
-      uploaded_at: "2026-11-02T10:00:00Z",
-    },
-  ];
-
-  it("renders a table with a Scanned tag only on scanned documents", () => {
-    wrap(<DocumentList documents={docs} />);
-    expect(screen.getByRole("link", { name: "Main contract" })).toHaveAttribute(
-      "href",
-      "/documents/1",
-    );
+  it("renders selectable cards with a Scanned tag only on scanned documents", () => {
+    wrap(<DocumentList documents={docs} selectedId="1" search="" />);
+    const cards = screen.getAllByRole("link");
+    expect(cards.map((c) => c.getAttribute("href"))).toEqual(["/documents/1", "/documents/2"]);
+    expect(cards[0]).toHaveAttribute("aria-current", "true");
+    expect(cards[1]).not.toHaveAttribute("aria-current");
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getAllByText("Scanned")).toHaveLength(1);
-    expect(screen.getAllByRole("columnheader")).toHaveLength(4);
-  });
-
-  it("renders the empty state", () => {
-    wrap(<DocumentList documents={[]} />);
-    expect(screen.getByText("Upload your first contract")).toBeInTheDocument();
+    expect(within(cards[1]).getByText("Scanned")).toBeInTheDocument();
+    // what the table's columns said: type, pages and upload date
+    expect(cards[0]).toHaveTextContent("Contract");
+    expect(cards[0]).toHaveTextContent("12 pages");
+    expect(cards[0]).toHaveTextContent("Nov 1, 2026");
+    expect(cards[1]).toHaveTextContent("Tender");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
+  it("filters the cards by the words they show", () => {
+    const { rerender } = wrap(<DocumentList documents={docs} search="TENDER" />);
+    expect(screen.getAllByRole("link").map((c) => c.getAttribute("href"))).toEqual([
+      "/documents/2",
+    ]);
+    rerender(
+      <NextIntlClientProvider locale="en" messages={en}>
+        {withEntitlements(<DocumentList documents={docs} search="nothing like it" />)}
+      </NextIntlClientProvider>,
+    );
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
+    expect(screen.getByText(en.listDetail.noMatches)).toBeInTheDocument();
+  });
+
+  it("renders the empty state", () => {
+    wrap(<DocumentList documents={[]} search="" />);
+    expect(screen.getByRole("heading", { name: "Upload your first contract" })).toBeInTheDocument();
+    expect(screen.getByText(en.documents.empty.body)).toBeInTheDocument();
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+  });
+
   it("renders the empty state in Arabic", () => {
-    wrap(<DocumentList documents={[]} />, "ar");
+    wrap(<DocumentList documents={[]} search="" />, "ar");
     expect(screen.getByText("ارفع أول عقد")).toBeInTheDocument();
   });
 });
@@ -391,6 +413,13 @@ describe("expired session", () => {
 
 describe("documents page", () => {
   const empty = "Upload your first contract";
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  const params = (id: string) =>
+    Object.assign(Promise.resolve({ id }), { status: "fulfilled", value: { id } });
+  const mockDetail = () =>
+    vi
+      .spyOn(api, "getDocument")
+      .mockImplementation(async (id) => docs.find((d) => d.id === id) ?? docs[0]);
 
   it.each([
     ["401", new ApiError(401, null, "session_expired")],
@@ -402,11 +431,85 @@ describe("documents page", () => {
     expect(screen.queryByText(empty)).not.toBeInTheDocument();
   });
 
-  it("shows the empty state for an empty list", async () => {
+  it("shows the empty state for an empty list, with the upload still there", async () => {
+    // a contracts manager may upload (an unsigned JWT: the UI only reads the payload)
+    const part = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, "");
+    const token = `${part({ alg: "none" })}.${part({ realm_access: { roles: ["contracts_manager"] } })}.sig`;
+    vi.mocked(getAccessToken).mockImplementation(async () => token);
+    onTestFinished(() => {
+      vi.mocked(getAccessToken).mockImplementation(async () => "test-token");
+    });
     vi.spyOn(api, "listDocuments").mockResolvedValue([]);
+    const get = vi.spyOn(api, "getDocument");
     wrap(<DocumentsPage />);
-    expect(await screen.findByText(empty)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: empty })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: en.documents.upload })).toBeInTheDocument();
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("lists the documents as cards in the labelled region, the first one shown beside them", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue(docs);
+    const get = mockDetail();
+    wrap(<DocumentsPage />);
+    const region = await screen.findByRole("region", { name: en.documents.title });
+    const cards = within(region).getAllByRole("link");
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toHaveAttribute("aria-current", "true");
+    // choosing another card goes to its address
+    expect(cards[1]).toHaveAttribute("href", "/documents/2");
+    expect(cards[1]).not.toHaveAttribute("aria-current");
+    // the detail: what the document page showed, title, pages and the ask panel
+    expect(await screen.findByRole("heading", { level: 2, name: "Main contract" })).toBeVisible();
+    expect(screen.getAllByText("12 pages")).toHaveLength(2); // card and header
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(en.documents.title);
+    expect(screen.getByRole("button", { name: en.ask.submit })).toBeInTheDocument();
+    await settle();
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith("1");
+  });
+
+  it("the search box filters the cards", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue(docs);
+    mockDetail();
+    wrap(<DocumentsPage />);
+    const region = await screen.findByRole("region", { name: en.documents.title });
+    await userEvent.type(
+      within(region).getByRole("searchbox", { name: en.documents.find }),
+      "main",
+    );
+    expect(within(region).getAllByRole("link").map((c) => c.getAttribute("href"))).toEqual([
+      "/documents/1",
+    ]);
+  });
+
+  it("a document's address shows the list and that document together", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue(docs);
+    const get = mockDetail();
+    wrap(
+      <Suspense fallback={null}>
+        <DocumentPage params={params("2")} />
+      </Suspense>,
+    );
+    const region = await screen.findByRole("region", { name: en.documents.title });
+    await waitFor(() =>
+      expect(within(region).getByRole("link", { current: true })).toHaveAttribute(
+        "href",
+        "/documents/2",
+      ),
+    );
+    expect(await screen.findByRole("heading", { level: 2, name: "Scan" })).toBeVisible();
+    expect(screen.getAllByText("3 pages")).toHaveLength(2); // card and header
+    expect(screen.getAllByText("Scanned")).toHaveLength(2); // card and header
+    expect(screen.getByRole("link", { name: en.documents.back })).toHaveAttribute(
+      "href",
+      "/documents",
+    );
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    await settle();
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith("2");
   });
 });
 
@@ -498,6 +601,7 @@ describe("pages fetch once", () => {
   });
 
   it("the detail page loads the document exactly once", async () => {
+    vi.spyOn(api, "listDocuments").mockResolvedValue([]);
     const get = vi.spyOn(api, "getDocument").mockResolvedValue({
       id: "d1",
       title: "Main contract",

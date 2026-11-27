@@ -195,6 +195,9 @@
       }
     }
   },
+  "listDetail": {
+    "noMatches": "لا شيء في هذه القائمة يطابق بحثك."
+  },
   "documents": {
     "title": "العقود",
     "upload": "رفع مستند",
@@ -219,6 +222,7 @@
     },
     "pageCount": "{count, plural, zero {# صفحة} one {صفحة واحدة} two {صفحتان} few {# صفحات} many {# صفحة} other {# صفحة}}",
     "back": "كل العقود",
+    "find": "ابحث عن مستند",
     "openExisting": "افتح المستند الموجود",
     "errors": {
       "generic": "حدث خطأ. حاول مرة أخرى.",
