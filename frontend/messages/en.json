@@ -475,7 +475,6 @@
     "title": "Letters",
     "open": "Letters",
     "loading": "Loading letters…",
-    "backToProject": "Back to the project",
     "backToLetters": "All letters of the project",
     "empty": "No letters uploaded yet.",
     "notFound": "This letter was not found.",
@@ -1886,7 +1885,6 @@
       "evening": "Good evening",
       "named": "{greeting}, {name}"
     },
-    "sub": "{date} · {hijri} · {projects}",
     "projectCount": "{count, plural, one {# project} other {# projects}}",
     "view": {
       "label": "View",

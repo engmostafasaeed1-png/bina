@@ -904,26 +904,3 @@ export const LETTER_FAILURE_CODES = [
   "interrupted",
   "register_not_confirmed",
 ] as const;
-
-// --- The project shown in the top bar -----------------------------------------------------
-
-const PROJECT_KEY = "bina.projectId";
-export const PROJECT_EVENT = "bina:project";
-
-/** Remembers the project being worked on, so the top-bar switcher can show it. */
-export function rememberProject(projectId: string): void {
-  try {
-    window.localStorage.setItem(PROJECT_KEY, projectId);
-  } catch {
-    // storage blocked: the switcher just shows no current project
-  }
-  window.dispatchEvent(new CustomEvent(PROJECT_EVENT, { detail: projectId }));
-}
-
-export function rememberedProject(): string | null {
-  try {
-    return window.localStorage.getItem(PROJECT_KEY);
-  } catch {
-    return null;
-  }
-}

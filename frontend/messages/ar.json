@@ -475,7 +475,6 @@
     "title": "الخطابات",
     "open": "الخطابات",
     "loading": "جارٍ تحميل الخطابات…",
-    "backToProject": "العودة إلى المشروع",
     "backToLetters": "كل خطابات المشروع",
     "empty": "لم يُرفع أي خطاب بعد.",
     "notFound": "لم يُعثر على هذا الخطاب.",
@@ -1886,7 +1885,6 @@
       "evening": "مساء الخير",
       "named": "{greeting}، {name}"
     },
-    "sub": "{date} · {hijri} · {projects}",
     "projectCount": "{count, plural, zero {# مشاريع} one {# مشروع} two {# مشروعان} few {# مشاريع} many {# مشروعًا} other {# مشروع}}",
     "view": {
       "label": "العرض",

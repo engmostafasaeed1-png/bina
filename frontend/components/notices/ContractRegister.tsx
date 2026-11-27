@@ -24,7 +24,6 @@ import { ApiError, QUESTION_ERROR_CODES } from "@/lib/api";
 import { isLicenceCode } from "@/lib/entitlements";
 import {
   noticesApi,
-  rememberProject,
   useNoticeError,
   type ContractView,
   type DutyView,
@@ -88,11 +87,6 @@ export function ContractRegister({ id, embedded = false }: { id: string; embedde
       cancelled = true;
     };
   }, [id, toNotice, t]);
-
-  const projectId = contract?.project_id;
-  useEffect(() => {
-    if (projectId) rememberProject(projectId);
-  }, [projectId]);
 
   const reading = view?.register?.status === "reading";
   useEffect(() => {

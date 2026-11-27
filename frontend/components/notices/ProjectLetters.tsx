@@ -22,7 +22,6 @@ import { ApiError } from "@/lib/api";
 import { formatDualTimestamp } from "@/lib/hijri";
 import {
   noticesApi,
-  rememberProject,
   useEventError,
   type ClockView,
   type ContractView,
@@ -95,10 +94,6 @@ export function ProjectLetters({ id }: { id: string }) {
       cancelled = true;
     };
   }, [id, toNotice]);
-
-  useEffect(() => {
-    if (project) rememberProject(project.id);
-  }, [project]);
 
   const reloadLetters = useCallback(async () => {
     try {

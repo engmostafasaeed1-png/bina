@@ -23,7 +23,6 @@ import {
   LETTER_FAILURE_CODES,
   LETTER_RUNNING,
   noticesApi,
-  rememberProject,
   useEventError,
   type ClockView,
   type EventView,
@@ -75,11 +74,6 @@ export default function LetterPage({ params }: { params: Promise<{ id: string }>
   useEffect(() => {
     void load();
   }, [load]);
-
-  const projectId = letter?.project_id;
-  useEffect(() => {
-    if (projectId) rememberProject(projectId);
-  }, [projectId]);
 
   const running = !!letter && LETTER_RUNNING.includes(letter.reading_status);
   useEffect(() => {

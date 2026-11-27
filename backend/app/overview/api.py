@@ -1,4 +1,4 @@
-"""The Overview API: the admin's portfolio strip and one project's dashboard (spec section 7.2).
+"""The Overview API: the portfolio table and one project's dashboard (spec section 7.2).
 
 Read-only, and computed from the tables and functions the other screens already use, so every
 figure is the one the screen behind it shows:
@@ -18,8 +18,8 @@ figure is the one the screen behind it shows:
 
 Every reader role may read it (spec 6.3, which supersedes ruling F37 for these two reads): the
 route needs ``admin`` or one of ``CAN_READ``. A user who is only a ``viewer`` does not see cost:
-the cost block and the card's CPI are ``{"unavailable": "not_permitted"}``, and the earned value
-comes back without its money figures (budget, planned and earned value, actual cost, CPI).
+the cost block and the table row's CPI are ``{"unavailable": "not_permitted"}``, and the earned
+value comes back without its money figures (budget, planned and earned value, actual cost, CPI).
 
 The licence gate is "pmo or notices" (ruling F22), which ``module_guard`` cannot express: the
 handler loads the entitlements, answers 403 ``module_not_licensed`` when neither module is
@@ -101,19 +101,6 @@ def _without_cost(ev: EvResult) -> EvResult:
         pv=None,
         lines_left_out={},
     )
-
-
-class PortfolioCard(BaseModel):
-    project_id: uuid.UUID
-    name: str
-    contract_role: str
-    forecast_finish: datetime | None | Unavailable  # the latest update's finish
-    finish_moved_days: int | None | Unavailable  # against the update before it
-    spi: Decimal | None | Unavailable
-    cpi: Decimal | None | Unavailable
-    ours_due_14d: int | Unavailable  # our running deadlines due in 0 to 14 days
-    theirs_late: int | Unavailable  # their notices received after the period ended
-    links_to_review: int | Unavailable  # links proposed and not yet decided
 
 
 class Waiting(BaseModel):
@@ -294,9 +281,8 @@ async def _clock_counts(session: AsyncSession, on: date) -> dict[uuid.UUID, _Clo
         counts = found.setdefault(project_of[clock.contract_id], _ClockCounts())
         if _is_ours(duty):
             days_left = _our_running_days_left(clock, on)
-            if days_left is None:
+            if days_left is None or clock.due_date is None:  # no due date: no days left either
                 continue
-            assert clock.due_date is not None  # days_left is None without a due date
             counts.earliest_due = min(clock.due_date, counts.earliest_due or clock.due_date)
             if days_left < 0:
                 counts.deadlines.overdue += 1
@@ -488,48 +474,6 @@ async def _today(session: AsyncSession, tenant_id: uuid.UUID) -> date:
 
 
 # --- the routes ----------------------------------------------------------------------------
-
-
-@router.get("/overview/portfolio")
-async def get_portfolio(
-    request: Request, user: Annotated[CurrentUser, Depends(READERS)]
-) -> list[PortfolioCard]:
-    """One card per project of the company, newest project first."""
-    readable = await _readable_modules(user, request)
-    pmo, notices = "pmo" in readable, "notices_claims" in readable
-    cost_visible = sees_cost(user)
-    async with tenant_session(user.tenant_id) as session:
-        projects = (
-            (await session.execute(select(Project).order_by(Project.created_at.desc())))
-            .scalars()
-            .all()
-        )
-        clock_counts = await _clock_counts(session, await _today(session, user.tenant_id))
-        cards = []
-        for project in projects:
-            counts = clock_counts.get(project.id, _ClockCounts())
-            card = PortfolioCard(
-                project_id=project.id,
-                name=project.name,
-                contract_role=project.contract_role,
-                forecast_finish=NOT_LICENSED,
-                finish_moved_days=NOT_LICENSED,
-                spi=NOT_LICENSED,
-                cpi=NOT_LICENSED,
-                ours_due_14d=counts.deadlines.d14 if notices else NOT_LICENSED,
-                theirs_late=counts.watching.late if notices else NOT_LICENSED,
-                links_to_review=NOT_LICENSED,
-            )
-            if pmo:
-                updates = await list_updates(session, project.id)
-                ev = await earned_value(session, project.id)
-                card.forecast_finish = updates[-1].finish_date if updates else None
-                card.finish_moved_days = updates[-1].finish_change_days if updates else None
-                card.spi = ev.spi
-                card.cpi = ev.cpi if cost_visible else NOT_PERMITTED
-                card.links_to_review = (await _link_counts(session, project.id)).proposed
-            cards.append(card)
-        return cards
 
 
 def _row_order(row: PortfolioRow) -> tuple[bool, date, bool, Decimal, str]:

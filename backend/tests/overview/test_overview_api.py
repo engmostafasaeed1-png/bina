@@ -47,6 +47,8 @@ USERS = DemoUsers(admin="ov-admin-sub", planner="ov-planner-sub", viewer="ov-vie
 _DEMO_COLUMNS = ("demo_tenant_id", "demo_seed_day", "demo_seed", "platform_tenant_id", "updated_by")
 NOT_LICENSED = {"unavailable": "not_licensed"}
 NOT_PERMITTED = {"unavailable": "not_permitted"}
+TABLE = "/overview/portfolio/table"
+
 PMO_BLOCKS = (
     "finish_trend",
     "baseline_finish",
@@ -204,7 +206,7 @@ async def test_overview_refused_without_a_company_role(
 ) -> None:
     tenant = own_tenants[0]
     project_id = await _project(tenant)
-    refused = await client.get("/overview/portfolio", headers=_bearer(tenant))
+    refused = await client.get(TABLE, headers=_bearer(tenant))
     assert refused.status_code == 403
     assert refused.json()["code"] == "forbidden"
     refused = await client.get(f"/projects/{project_id}/overview", headers=_bearer(tenant))
@@ -218,7 +220,7 @@ async def test_portfolio_readable_by_each_reader(
     tenant = own_tenants[0]
     await _project(tenant)
     for role in ("contracts_manager", "project_user", "viewer"):
-        response = await client.get("/overview/portfolio", headers=_bearer(tenant, role))
+        response = await client.get(TABLE, headers=_bearer(tenant, role))
         assert response.status_code == 200, role
         assert len(response.json()) == 1
 
@@ -234,26 +236,9 @@ async def test_project_overview_readable_by_viewer(
     assert response.status_code == 200
 
 
-async def test_portfolio_admin_card_and_project_blocks(
-    client: httpx.AsyncClient, own_tenants: list[uuid.UUID]
-) -> None:
+async def test_new_project_blocks(client: httpx.AsyncClient, own_tenants: list[uuid.UUID]) -> None:
     tenant = own_tenants[0]
     project_id = await _project(tenant)
-    response = await client.get("/overview/portfolio", headers=_bearer(tenant, "admin"))
-    assert response.status_code == 200
-    (card,) = response.json()
-    assert card == {
-        "project_id": str(project_id),
-        "name": "Tower",
-        "contract_role": "contractor",
-        "forecast_finish": None,
-        "finish_moved_days": None,
-        "spi": None,
-        "cpi": None,
-        "ours_due_14d": 0,
-        "theirs_late": 0,
-        "links_to_review": 0,
-    }
     project = await client.get(f"/projects/{project_id}/overview", headers=_bearer(tenant, "admin"))
     assert project.status_code == 200
     body = project.json()
@@ -426,21 +411,15 @@ async def test_project_overview_blocks_from_seeded_data(
     assert dev["watching"] == dev_theirs
     assert dev_theirs["late"] >= 1
 
-    # The portfolio strip: one card per project, its figures the same as the dashboards'.
-    portfolio = (await client.get("/overview/portfolio", headers=admin)).json()
-    cards = {c["project_id"]: c for c in portfolio}
-    assert set(cards) == {str(contractor), str(developer)}
-    card = cards[str(contractor)]
-    assert card["contract_role"] == "contractor"
-    assert card["forecast_finish"] == trend[-1]["finish_date"]
-    updates = await client.get(f"/projects/{contractor}/pmo/schedule/updates", headers=admin)
-    assert card["finish_moved_days"] == updates.json()[-1]["finish_change_days"]
-    assert (card["spi"], card["cpi"]) == (ev["spi"], ev["cpi"])
-    assert card["ours_due_14d"] == ours["d14"]
-    assert card["theirs_late"] == theirs["late"]
-    assert card["links_to_review"] == links["proposed"]
-    assert cards[str(developer)]["contract_role"] == "employer"
-    assert cards[str(developer)]["theirs_late"] == dev_theirs["late"]
+    # The portfolio table: one row per project, its figures the same as the dashboards'.
+    rows = {r["project_id"]: r for r in (await client.get(TABLE, headers=admin)).json()}
+    assert set(rows) == {str(contractor), str(developer)}
+    row = rows[str(contractor)]
+    assert row["contract_role"] == "contractor"
+    assert (row["spi"], row["cpi"]) == (ev["spi"], ev["cpi"])
+    assert row["theirs_received"] == theirs["received"]
+    assert rows[str(developer)]["contract_role"] == "employer"
+    assert rows[str(developer)]["theirs_received"] == dev_theirs["received"]
 
 
 async def test_viewer_gets_no_cost(
@@ -468,14 +447,10 @@ async def test_viewer_gets_no_cost(
         assert ev[kept] == by_admin["earned_value"][kept], kept
     assert ev["spi"] == by_admin["earned_value"]["spi"] is not None
 
-    cards = {
-        c["project_id"]: c for c in (await client.get("/overview/portfolio", headers=viewer)).json()
-    }
-    assert cards[str(contractor)]["cpi"] == NOT_PERMITTED
-    admin_cards = {
-        c["project_id"]: c for c in (await client.get("/overview/portfolio", headers=admin)).json()
-    }
-    assert cards[str(contractor)]["spi"] == admin_cards[str(contractor)]["spi"]
+    rows = {r["project_id"]: r for r in (await client.get(TABLE, headers=viewer)).json()}
+    assert rows[str(contractor)]["cpi"] == NOT_PERMITTED
+    admin_rows = {r["project_id"]: r for r in (await client.get(TABLE, headers=admin)).json()}
+    assert rows[str(contractor)]["spi"] == admin_rows[str(contractor)]["spi"]
 
 
 async def test_project_user_gets_cost(
@@ -491,13 +466,9 @@ async def test_project_user_gets_cost(
     by_user = (await client.get(url, headers=user)).json()
     assert by_user["cost"] == by_admin["cost"] != NOT_PERMITTED
     assert by_user["earned_value"] == by_admin["earned_value"]
-    admin_cards = {
-        c["project_id"]: c for c in (await client.get("/overview/portfolio", headers=admin)).json()
-    }
-    user_cards = {
-        c["project_id"]: c for c in (await client.get("/overview/portfolio", headers=user)).json()
-    }
-    assert user_cards[str(contractor)]["cpi"] == admin_cards[str(contractor)]["cpi"]
+    admin_rows = {r["project_id"]: r for r in (await client.get(TABLE, headers=admin)).json()}
+    user_rows = {r["project_id"]: r for r in (await client.get(TABLE, headers=user)).json()}
+    assert user_rows[str(contractor)]["cpi"] == admin_rows[str(contractor)]["cpi"]
 
 
 async def test_unlicensed_module_block_marked(
@@ -512,22 +483,22 @@ async def test_unlicensed_module_block_marked(
     for block in PMO_BLOCKS:
         assert body[block] == NOT_LICENSED, block
     assert body["deadlines"] == {"overdue": 0, "d7": 0, "d14": 0, "d30": 0}
-    (card,) = (await client.get("/overview/portfolio", headers=admin)).json()
-    for field in ("forecast_finish", "finish_moved_days", "spi", "cpi", "links_to_review"):
-        assert card[field] == NOT_LICENSED, field
-    assert card["ours_due_14d"] == 0 and card["theirs_late"] == 0
+    (row,) = (await client.get(TABLE, headers=admin)).json()
+    for field in ("spi", "cpi", "days_late", "has_schedule"):
+        assert row[field] == NOT_LICENSED, field
+    assert row["theirs_received"] == 0
 
     monkeypatch.setattr(state, "load_entitlements", _only("pmo"))
     body = (await client.get(f"/projects/{project_id}/overview", headers=admin)).json()
     for block in NOTICES_BLOCKS:
         assert body[block] == NOT_LICENSED, block
     assert body["links"] == {"proposed": 0, "confirmed": 0}
-    (card,) = (await client.get("/overview/portfolio", headers=admin)).json()
-    assert card["ours_due_14d"] == NOT_LICENSED and card["theirs_late"] == NOT_LICENSED
-    assert card["links_to_review"] == 0
+    (row,) = (await client.get(TABLE, headers=admin)).json()
+    assert row["theirs_received"] == NOT_LICENSED
+    assert row["spi"] is None and row["has_schedule"] is False
 
     monkeypatch.setattr(state, "load_entitlements", _only("tender_analysis"))
-    for url in ("/overview/portfolio", f"/projects/{project_id}/overview"):
+    for url in (TABLE, f"/projects/{project_id}/overview"):
         refused = await client.get(url, headers=admin)
         assert refused.status_code == 403, url
         assert refused.json()["code"] == "module_not_licensed"
@@ -538,8 +509,8 @@ async def test_tenant_isolation(client: httpx.AsyncClient, own_tenants: list[uui
     theirs = await _project(first, "Theirs")
     mine = await _project(second, "Mine")
 
-    portfolio = (await client.get("/overview/portfolio", headers=_bearer(second, "admin"))).json()
-    assert [c["project_id"] for c in portfolio] == [str(mine)]
+    rows = (await client.get(TABLE, headers=_bearer(second, "admin"))).json()
+    assert [r["project_id"] for r in rows] == [str(mine)]
     other = await client.get(f"/projects/{theirs}/overview", headers=_bearer(second, "admin"))
     assert other.status_code == 404
     assert other.json()["code"] == "project_not_found"
@@ -549,7 +520,7 @@ async def test_late_notice_received_long_ago_still_counts(
     demo_company: uuid.UUID, client: httpx.AsyncClient, owner_engine: AsyncEngine
 ) -> None:
     """A late notice of theirs received 40 days ago has left the Deadlines list (its last 28
-    days) but still counts on the dashboard and the card (ruling T7-R1)."""
+    days) but still counts on the dashboard and the portfolio table (ruling T7-R1)."""
     tenant = demo_company
     admin = _bearer(tenant, "admin", sub=USERS.admin)
     developer = (await _project_ids(owner_engine, tenant))["employer"]
@@ -569,9 +540,9 @@ async def test_late_notice_received_long_ago_still_counts(
         assert not listed & {str(i) for i in ids}
         after = (await client.get(f"/projects/{developer}/overview", headers=admin)).json()
         assert after["watching"] == before["watching"]
-        cards = (await client.get("/overview/portfolio", headers=admin)).json()
-        (card,) = [c for c in cards if c["project_id"] == str(developer)]
-        assert card["theirs_late"] == before["watching"]["late"]
+        table = (await client.get(TABLE, headers=admin)).json()
+        (row,) = [r for r in table if r["project_id"] == str(developer)]
+        assert row["theirs_received"] == before["watching"]["received"]
         # The Deadlines list filtered by the project shows them all, so the counts match
         # (ruling T8-R1).
         filtered = await client.get(f"/deadlines?project_id={developer}", headers=admin)

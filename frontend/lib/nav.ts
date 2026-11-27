@@ -32,7 +32,6 @@ export type NavItem = {
   active: boolean;
   /** A name for the shell to map to an icon. */
   icon: string;
-  badge?: number;
 };
 
 const ITEMS: readonly {

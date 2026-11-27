@@ -22,7 +22,6 @@ import {
   GOVERNING_LANGUAGES,
   GOVERNING_LAWS,
   noticesApi,
-  rememberProject,
   useNoticeError,
   type ContractIn,
   type ContractView,
@@ -158,10 +157,6 @@ export function ProjectDocuments({ id }: { id: string }) {
       cancelled = true;
     };
   }, [id, toNotice]);
-
-  useEffect(() => {
-    if (project) rememberProject(project.id);
-  }, [project]);
 
   const columns: Column<ContractView>[] = [
     {

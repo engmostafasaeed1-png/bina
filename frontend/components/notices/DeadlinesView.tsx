@@ -349,7 +349,6 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
                 key={detailId}
                 id={detailId}
                 ownerNames={ownerNames}
-                remember={chosen !== null}
                 refresh={refresh}
                 onChanged={() => void load()}
                 onFollowOns={onDetailFollowOns}

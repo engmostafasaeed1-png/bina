@@ -44,15 +44,6 @@ function MenuLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
     >
       <NavIcon name={item.icon} className="shrink-0" />
       <span className={collapsed ? "md:hidden" : undefined}>{item.label}</span>
-      {item.badge !== undefined && item.badge > 0 && (
-        <span
-          className={`ms-auto min-w-[22px] rounded-full bg-on-red px-1.5 text-center text-[11px] font-semibold text-white tabular-nums ${
-            collapsed ? "md:hidden" : ""
-          }`}
-        >
-          {item.badge}
-        </span>
-      )}
     </NavLink>
   );
 }

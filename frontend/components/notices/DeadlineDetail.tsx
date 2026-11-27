@@ -13,7 +13,6 @@ import { ApiError } from "@/lib/api";
 import {
   isTheirs,
   noticesApi,
-  rememberProject,
   useClockError,
   type ClockDetail,
   type ContractView,
@@ -42,11 +41,6 @@ const STATUS_TONE: Record<ClockDetail["status"], Tone> = {
 type Props = {
   id: string;
   ownerNames: Record<string, string>;
-  /**
-   * The clock was opened (its own address or a chosen card): its project becomes the one being
-   * worked on. Not for the list's first clock shown by default.
-   */
-  remember?: boolean;
   /** The clock changed (an action): the list beside it reloads. */
   onChanged?: () => void;
   /**
@@ -64,7 +58,6 @@ type Props = {
 export function DeadlineDetail({
   id,
   ownerNames,
-  remember = false,
   onChanged,
   onFollowOns,
   onFollowOnConfirmed,
@@ -122,7 +115,6 @@ export function DeadlineDetail({
         if (cancelled) return;
         setContract(c);
         setContractError(null);
-        if (remember) rememberProject(c.project_id);
       })
       .catch((err: unknown) => !cancelled && setContractError(toNotice(err)));
     noticesApi
@@ -144,7 +136,7 @@ export function DeadlineDetail({
     return () => {
       cancelled = true;
     };
-  }, [contractId, dutyId, eventId, toNotice, remember]);
+  }, [contractId, dutyId, eventId, toNotice]);
 
   const changed = () => {
     void load(); // the history too
