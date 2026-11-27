@@ -186,3 +186,36 @@ Describe 'Get-FirewallRule' {
         $rule.Action | Should Be 'Allow'
     }
 }
+
+Describe 'Get-SetupOptions' {
+    It 'reads a non-interactive run: flags plus a secrets file, passwords never in the arguments' {
+        $file = Join-Path ([IO.Path]::GetTempPath()) ("smoke-" + [guid]::NewGuid().ToString('N') + '.env')
+        try {
+            [IO.File]::WriteAllText($file, "# test\nOWNER_PASSWORD=owner-pass-1\nDEMO_PASSWORD=demo-pass-1\n".Replace('\n', "`n"))
+            $o = Get-SetupOptions @('--non-interactive', '--address', 'localhost', '--owner-email', 'owner@manara.test', '--secrets-file', $file)
+            $o.NonInteractive | Should Be $true
+            $o.Address | Should Be 'localhost'
+            $o.OwnerEmail | Should Be 'owner@manara.test'
+            $o.OwnerPassword | Should Be 'owner-pass-1'
+            $o.DemoPassword | Should Be 'demo-pass-1'
+        } finally { Remove-Item $file -ErrorAction SilentlyContinue }
+    }
+
+    It 'is interactive when no flag is given' {
+        (Get-SetupOptions @()).NonInteractive | Should Be $false
+    }
+
+    It 'refuses a non-interactive run with a missing piece' {
+        { Get-SetupOptions @('--non-interactive', '--address', 'localhost') } | Should Throw
+        { Get-SetupOptions @('--non-interactive', '--address', 'bad address', '--owner-email', 'a@b.co', '--secrets-file', 'x') } | Should Throw
+        { Get-SetupOptions @('--bogus') } | Should Throw
+    }
+
+    It 'refuses short passwords in the secrets file' {
+        $file = Join-Path ([IO.Path]::GetTempPath()) ("smoke-" + [guid]::NewGuid().ToString('N') + '.env')
+        try {
+            [IO.File]::WriteAllText($file, "OWNER_PASSWORD=short`nDEMO_PASSWORD=demo-pass-1`n")
+            { Get-SetupOptions @('--non-interactive', '--address', 'localhost', '--owner-email', 'a@b.co', '--secrets-file', $file) } | Should Throw
+        } finally { Remove-Item $file -ErrorAction SilentlyContinue }
+    }
+}

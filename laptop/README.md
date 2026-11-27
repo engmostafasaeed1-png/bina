@@ -29,7 +29,8 @@ stack in the repo root is never touched). Only Caddy's port 443 is published.
 - the address customers type: by default `<this computer's name>.local` (mDNS), or the laptop's IP;
 - your email and password (the platform owner's account: AI settings and the companies
   console, no company access);
-- one password for the three demo users `demo-admin`, `demo-planner` and `demo-viewer`.
+- one password for the three demo users. They sign in with their emails: `demo-admin@manara.local`,
+  `demo-planner@manara.local` and `demo-viewer@manara.local`.
 
 It then generates `laptop\.env.local` (all secrets: database, Keycloak, S3, the client
 secrets and the key that encrypts the stored AI key), builds the images, creates the
@@ -57,7 +58,9 @@ powershell -ExecutionPolicy Bypass -File laptop\manara.ps1 demo seed
 | `owner create --email E`, `demo-users` | the same CLI |
 
 Passwords are asked for at a prompt (or read from stdin with `--password-stdin`). They are
-never command-line arguments.
+never command-line arguments. `setup --non-interactive --address A --owner-email E --secrets-file F`
+(F holds `OWNER_PASSWORD=` and `DEMO_PASSWORD=` lines) runs without prompts, for scripts and the
+smoke test (`SMOKE.md`); it never touches the firewall.
 
 ## Customer devices
 

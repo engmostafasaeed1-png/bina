@@ -189,6 +189,34 @@ function Set-Address($EnvLocal, [string]$Address, [string]$CaddyTemplate) {
     }
 }
 
+function Get-SetupOptions([string[]]$Arguments) {
+    <# setup flags. --non-interactive (for the smoke test and scripts) takes --address, --owner-email
+       and --secrets-file (lines OWNER_PASSWORD= and DEMO_PASSWORD=), so no password is typed or put
+       in a command line. It never touches the Windows firewall. #>
+    $o = @{ NonInteractive = $false; Address = ''; OwnerEmail = ''; OwnerPassword = ''; DemoPassword = '' }
+    $secretsFile = ''
+    if ($null -eq $Arguments) { $Arguments = @() }
+    for ($i = 0; $i -lt $Arguments.Count; $i++) {
+        switch ($Arguments[$i]) {
+            '--non-interactive' { $o.NonInteractive = $true }
+            '--address' { $i++; $o.Address = [string]$Arguments[$i] }
+            '--owner-email' { $i++; $o.OwnerEmail = [string]$Arguments[$i] }
+            '--secrets-file' { $i++; $secretsFile = [string]$Arguments[$i] }
+            default { throw "Unknown setup option: $($Arguments[$i])" }
+        }
+    }
+    if (-not $o.NonInteractive) { return $o }
+    if (-not (Test-ManaraAddress $o.Address)) { throw '--non-interactive needs --address (a host name or IPv4 address).' }
+    if ($o.OwnerEmail -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { throw '--non-interactive needs --owner-email.' }
+    if (-not $secretsFile -or -not (Test-Path $secretsFile)) { throw '--non-interactive needs --secrets-file with OWNER_PASSWORD and DEMO_PASSWORD.' }
+    $values = ConvertFrom-EnvText ([System.IO.File]::ReadAllText($secretsFile))
+    $o.OwnerPassword = [string]$values['OWNER_PASSWORD']
+    $o.DemoPassword = [string]$values['DEMO_PASSWORD']
+    if ($o.OwnerPassword.Length -lt 10) { throw 'OWNER_PASSWORD in the secrets file needs at least 10 characters.' }
+    if ($o.DemoPassword.Length -lt 8) { throw 'DEMO_PASSWORD in the secrets file needs at least 8 characters.' }
+    return $o
+}
+
 function Get-FirewallRule {
     <# The only system change the kit makes, and only after asking: HTTPS from Private networks. #>
     return @{
@@ -418,7 +446,8 @@ function Add-FirewallRule {
 
 # --- Commands -----------------------------------------------------------------------------------
 
-function Invoke-Setup {
+function Invoke-Setup([string[]]$Arguments) {
+    $options = Get-SetupOptions $Arguments
     Initialize-DockerPath
     $existing = Test-Path $script:EnvFile
     if ($existing) {
@@ -428,6 +457,13 @@ function Invoke-Setup {
     } else {
         $default = "$($env:COMPUTERNAME.ToLowerInvariant()).local"
     }
+    if ($options.NonInteractive) {
+        $address = $options.Address
+        $makeAccounts = $true
+        $ownerEmail = $options.OwnerEmail
+        $ownerPassword = $options.OwnerPassword
+        $demoPassword = $options.DemoPassword
+    } else {
     Write-Host "The address customers type, e.g. $default (this laptop over mDNS) or its IP."
     $address = Read-Value 'Laptop address' $default
     while (-not (Test-ManaraAddress $address)) { $address = Read-Value 'A host name or IPv4 address, please' $default }
@@ -438,6 +474,7 @@ function Invoke-Setup {
         while ($ownerEmail -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { $ownerEmail = Read-Value 'An email address, please' '' }
         $ownerPassword = Read-Secret "The owner's password" 10
         $demoPassword = Read-Secret 'One password for the demo users (demo-admin, demo-planner, demo-viewer)' 8
+    }
     }
 
     if ($existing) {
@@ -460,7 +497,7 @@ function Invoke-Setup {
         Write-Host 'Creating the demo users...'
         Invoke-Platform @('demo-users', '--out', $script:DemoUsersFile, '--password-stdin') $demoPassword
     }
-    Add-FirewallRule
+    if (-not $options.NonInteractive) { Add-FirewallRule }
     Show-Status
     Write-Host 'Next: manara.ps1 demo seed (the demo company).'
 }
@@ -602,7 +639,7 @@ function Invoke-Manara([string]$Name, [string[]]$Rest) {
     if ($null -eq $Rest) { $Rest = @() }
     try {
         switch ($Name) {
-            'setup' { Invoke-Setup }
+            'setup' { Invoke-Setup $Rest }
             'up' { Invoke-Up $Rest }
             'down' { Initialize-DockerPath; Read-EnvLocal | Out-Null; Invoke-Compose down }
             'status' { Show-Status }

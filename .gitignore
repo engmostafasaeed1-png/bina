@@ -17,3 +17,4 @@ backend/evals/notices/**/*.pdf
 /laptop/.state/
 /laptop/.env.local
 /laptop/backups/
+/laptop/tests/.smoke.env

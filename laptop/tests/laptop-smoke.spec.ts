@@ -1,0 +1,98 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import { expect, test, type Page } from "@playwright/test";
+
+// End-to-end smoke of the laptop stack. The demo users sign in with their emails (demo-admin@manara.local). Passwords come from laptop/tests/.smoke.env (git-ignored,
+// never printed): OWNER_EMAIL, OWNER_PASSWORD, DEMO_PASSWORD.
+function smokeEnv(): Record<string, string> {
+  const file = path.join(__dirname, ".smoke.env");
+  const values: Record<string, string> = {};
+  for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+    const i = line.indexOf("=");
+    if (i > 0 && !line.trim().startsWith("#")) values[line.slice(0, i).trim()] = line.slice(i + 1);
+  }
+  return values;
+}
+const env = smokeEnv();
+
+/** A real sign-in through Keycloak under /auth, starting from a portal page. */
+async function signIn(page: Page, username: string, password: string, start = "/en/overview") {
+  await page.goto(start);
+  await page.waitForURL(/\/auth\/realms\/manara\//);
+  await page.locator("#username").fill(username);
+  await page.locator("#password").fill(password);
+  await page.locator("#kc-login").click();
+  await page.waitForURL((url) => !url.pathname.startsWith("/auth/") && !url.pathname.includes("/auth/callback"));
+}
+
+test("demo-admin: overview, notices and the preview banner", async ({ page }) => {
+  await signIn(page, "demo-admin@manara.local", env.DEMO_PASSWORD);
+  // The sign-in went through Keycloak under /auth (the realm page was reached) and came back.
+  expect(new URL(page.url()).pathname).toBe("/en/overview");
+
+  const overview = page.getByTestId("overview");
+  await expect(overview.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+
+  // The portfolio strip: one card per project.
+  await expect(page.getByTestId("portfolio-card").first()).toBeVisible();
+  expect(await page.getByTestId("portfolio-card").count()).toBeGreaterThanOrEqual(1);
+
+  // The contractor project has the schedule and cost data (the developer view has none yet).
+  await page.getByRole("button", { name: /Package C2/ }).click();
+  await expect(page.getByRole("region", { name: /Dashboard of Package C2/ })).toBeVisible();
+
+  // The project dashboard: 8 tiles, a finish trend with at least 2 points, SPI and CPI numbers.
+  await expect(page.getByTestId("overview-tile")).toHaveCount(8);
+  await expect(page.getByTestId("finish-trend")).toBeVisible();
+  expect(await page.getByTestId("trend-point").count()).toBeGreaterThanOrEqual(2);
+  await expect(page.getByTestId("ev-spi")).toHaveText(/\d/);
+  await expect(page.getByTestId("ev-cpi")).toHaveText(/\d/);
+
+  // Notices: "Watching the other side" with a late notice.
+  await page.goto("/en/notices");
+  const watching = page.getByTestId("watching");
+  await expect(watching.getByRole("heading", { name: "Watching the other side" })).toBeVisible();
+  await expect(watching).toContainText(/days? after the period ended|Received after the period ended/);
+
+  // The preview banner, and exactly one while the preview is framed inside the app.
+  await page.goto("/en/preview");
+  const banner = page.getByTestId("preview-banner");
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText("Preview of features in development");
+  const frame = page.frameLocator("iframe");
+  await expect(frame.locator("body.framed")).toBeAttached();
+  await expect(frame.locator("#banner")).toBeHidden();
+  await expect(frame.locator("#langBtn")).toBeHidden();
+  const visibleBanners = await page.evaluate(() => {
+    const shown = (el: Element) => {
+      const s = getComputedStyle(el);
+      return s.display !== "none" && s.visibility !== "hidden";
+    };
+    const outer = [...document.querySelectorAll('[data-testid="preview-banner"]')].filter(shown).length;
+    return outer;
+  });
+  expect(visibleBanners).toBe(1);
+});
+
+test("owner: platform menu, AI settings shows No key, test without a key", async ({ page }) => {
+  await signIn(page, env.OWNER_EMAIL, env.OWNER_PASSWORD, "/en/platform/ai");
+  await expect(page.getByRole("heading", { name: "AI settings", level: 1 })).toBeVisible();
+  await expect(page.getByTestId("ai-status")).toHaveText("No key");
+  // The platform menu is in the navigation.
+  await expect(page.getByRole("link", { name: "AI settings" }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Companies" }).first()).toBeVisible();
+  // Testing the connection without a key says so, plainly.
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText("No key is saved.").first()).toBeVisible();
+});
+
+test("demo-viewer: no overview tiles and no platform menu", async ({ page }) => {
+  await signIn(page, "demo-viewer@manara.local", env.DEMO_PASSWORD);
+  // Signed in (the portal shell is up) before looking for what must be absent.
+  await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByTestId("overview-tile")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "AI settings" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Companies" })).toHaveCount(0);
+});
