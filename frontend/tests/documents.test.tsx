@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { Suspense } from "react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
+import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { AskPanel } from "@/components/documents/AskPanel";
@@ -65,6 +66,7 @@ const view = (over: Partial<QuestionView>): QuestionView => ({
 afterEach(() => {
   vi.restoreAllMocks();
   window.sessionStorage.clear();
+  if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
 });
 
 describe("citation chips", () => {
@@ -481,9 +483,70 @@ describe("documents page", () => {
       within(region).getByRole("searchbox", { name: en.documents.find }),
       "main",
     );
+    // the cards carry the search, so it survives choosing one
     expect(within(region).getAllByRole("link").map((c) => c.getAttribute("href"))).toEqual([
-      "/documents/1",
+      "/documents/1?q=main",
     ]);
+  });
+
+  it("the search lives in the address: cards and the way back keep it", async () => {
+    window.history.replaceState(null, "", "/documents?q=main");
+    onTestFinished(() => window.history.replaceState(null, "", "/"));
+    vi.spyOn(api, "listDocuments").mockResolvedValue(docs);
+    mockDetail();
+    wrap(
+      <SearchParamsContext.Provider value={new URLSearchParams("q=main") as never}>
+        <Suspense fallback={null}>
+          <DocumentPage params={params("1")} />
+        </Suspense>
+      </SearchParamsContext.Provider>,
+    );
+    const region = await screen.findByRole("region", { name: en.documents.title });
+    await waitFor(() =>
+      expect(within(region).getAllByRole("link").map((c) => c.getAttribute("href"))).toEqual([
+        "/documents/1?q=main",
+      ]),
+    );
+    expect(within(region).getByRole("searchbox", { name: en.documents.find })).toHaveValue("main");
+    expect(screen.getByRole("link", { name: en.documents.back })).toHaveAttribute(
+      "href",
+      "/documents?q=main",
+    );
+    // typing writes the address
+    await userEvent.clear(within(region).getByRole("searchbox", { name: en.documents.find }));
+    await userEvent.type(within(region).getByRole("searchbox", { name: en.documents.find }), "scan");
+    expect(window.location.search).toBe("?q=scan");
+  });
+
+  it("announces loading beside the skeleton", async () => {
+    vi.spyOn(api, "listDocuments").mockReturnValue(new Promise(() => {}));
+    wrap(<DocumentsPage />);
+    expect(await screen.findByRole("status")).toHaveTextContent(en.documents.loading);
+  });
+
+  it("a failed reload keeps the list under the notice", async () => {
+    const part = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, "");
+    const token = `${part({ alg: "none" })}.${part({ realm_access: { roles: ["contracts_manager"] } })}.sig`;
+    vi.mocked(getAccessToken).mockImplementation(async () => token);
+    onTestFinished(() => {
+      vi.mocked(getAccessToken).mockImplementation(async () => "test-token");
+    });
+    vi.spyOn(api, "listDocuments")
+      .mockResolvedValueOnce(docs)
+      .mockRejectedValue(new ApiError(500, null));
+    vi.spyOn(api, "uploadDocument").mockResolvedValue(docs[0]);
+    mockDetail();
+    wrap(<DocumentsPage />);
+    const region = await screen.findByRole("region", { name: en.documents.title });
+    await screen.findByRole("button", { name: en.documents.upload });
+    fireEvent.change(document.querySelector("input[type=file]")!, {
+      target: { files: [new File(["x"], "plan.pdf", { type: "application/pdf" })] },
+    });
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(region).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: en.documents.title })).getAllByRole("link"),
+    ).toHaveLength(2);
   });
 
   it("a document's address shows the list and that document together", async () => {

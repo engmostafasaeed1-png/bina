@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 
 import { DocumentDetail } from "@/components/documents/DocumentDetail";
 import { DocumentList } from "@/components/documents/DocumentList";
@@ -15,18 +15,30 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { SkeletonCards } from "@/components/ui/Skeleton";
 import { Link } from "@/i18n/navigation";
 import { api, type DocumentView } from "@/lib/api";
+import { useQueryState } from "@/lib/useQueryState";
 
 /**
  * The documents beside the chosen one (`selectedId`, from the document's address), or beside the
- * first one on the list's address (wide screens only: narrow ones show the list alone).
+ * first one on the list's address (wide screens only: narrow ones show the list alone). The
+ * search is in the query (`?q=`), which the cards and the way back carry, so choosing a document
+ * keeps it. The boundary lets the page render statically without the query.
  */
-export function DocumentsView({ selectedId }: { selectedId?: string }) {
+export function DocumentsView(props: { selectedId?: string }) {
+  return (
+    <Suspense fallback={<SkeletonCards />}>
+      <Documents {...props} />
+    </Suspense>
+  );
+}
+
+function Documents({ selectedId }: { selectedId?: string }) {
   const t = useTranslations("documents");
   const toNotice = useErrorNotice();
   const { upload } = useCoreAccess();
   const [documents, setDocuments] = useState<DocumentView[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
-  const [search, setSearch] = useState("");
+  const { values, set, query } = useQueryState(["q"] as const);
+  const search = values.q ?? "";
 
   const load = useCallback(async () => {
     try {
@@ -61,26 +73,35 @@ export function DocumentsView({ selectedId }: { selectedId?: string }) {
         </p>
       )}
       {emptyList && <DocumentList documents={[]} search="" />}
-      {!emptyList && (selectedId || !error) && (
+      {/* A failed reload keeps the list last loaded, under the notice. */}
+      {!emptyList && (selectedId || documents !== null || !error) && (
         <MasterDetail
           listLabel={t("title")}
           narrow={selectedId ? "detail" : "list"}
           back={
-            <Link href="/documents" className="text-sm underline-offset-2 hover:underline">
+            <Link href={`/documents${query}`} className="text-sm underline-offset-2 hover:underline">
               {t("back")}
             </Link>
           }
           list={
             <>
-              <ListSearch label={t("find")} value={search} onChange={setSearch} />
+              <ListSearch label={t("find")} value={search} onChange={(q) => set({ q })} />
               {documents === null ? (
-                !error && <SkeletonCards />
+                !error && (
+                  <>
+                    <p role="status" className="sr-only">
+                      {t("loading")}
+                    </p>
+                    <SkeletonCards />
+                  </>
+                )
               ) : (
                 <DocumentList
                   documents={documents}
                   selectedId={detailId}
                   selectedWide={!selectedId}
                   search={search}
+                  query={query}
                 />
               )}
             </>

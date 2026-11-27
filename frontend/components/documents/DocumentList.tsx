@@ -34,12 +34,15 @@ export function DocumentList({
   selectedId,
   selectedWide = false,
   search,
+  query = "",
 }: {
   documents: DocumentView[];
   selectedId?: string | null;
   /** The selection is the default first one, shown beside the list on wide screens only. */
   selectedWide?: boolean;
   search: string;
+  /** The list's query (`?q=…`), kept by each card's link. */
+  query?: string;
 }) {
   const t = useTranslations("documents");
   const tl = useTranslations("listDetail");
@@ -60,7 +63,7 @@ export function DocumentList({
       {shown.map((d) => (
         <ListCard
           key={d.id}
-          href={`/documents/${d.id}`}
+          href={`/documents/${d.id}${query}`}
           selected={d.id === selectedId && (selectedWide ? "wide" : true)}
           leading={
             <span
