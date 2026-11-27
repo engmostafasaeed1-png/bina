@@ -16,8 +16,8 @@ import { projectHref } from "@/lib/nav";
 /**
  * Contract & letters: Documents (the project's contracts and their documents), Register (the
  * contract's duties) and Letters, chosen by `?tab=documents|register|letters` (Documents by
- * default). The register and the letters keep their own addresses too (`contracts/[id]/register`,
- * `letters/[id]`).
+ * default); `?contract=<id>` chooses the Register tab's contract. The register and the letters
+ * keep their own addresses too (`contracts/[id]/register`, `letters/[id]`).
  */
 export default function ContractPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -42,7 +42,8 @@ function ContractTabs({ projectId }: { projectId: string }) {
         ] as const)
       : []),
   ] as const;
-  const current = pickTab(tabs, useSearchParams()?.get("tab"));
+  const search = useSearchParams();
+  const current = pickTab(tabs, search?.get("tab"));
   return (
     <div className="space-y-6">
       <ToolHeader tool="contract" />
@@ -53,7 +54,9 @@ function ContractTabs({ projectId }: { projectId: string }) {
         current={current}
       />
       {current === "documents" && <ProjectDocuments id={projectId} />}
-      {current === "register" && <ProjectRegisterTab projectId={projectId} />}
+      {current === "register" && (
+        <ProjectRegisterTab projectId={projectId} initialContract={search?.get("contract")} />
+      )}
       {current === "letters" && <ProjectLetters id={projectId} />}
     </div>
   );

@@ -7,6 +7,7 @@ import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
+import { registerHref } from "@/lib/nav";
 import {
   noticesApi,
   useEventError,
@@ -131,7 +132,7 @@ export function LetterUpload({ projectId, contracts, onUploaded }: Props) {
               <>
                 {" "}
                 <Link
-                  href={`/contracts/${error.registerOf}/register`}
+                  href={registerHref(projectId, error.registerOf)}
                   className="font-medium underline underline-offset-2"
                 >
                   {t("openRegister")}

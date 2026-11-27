@@ -20,6 +20,11 @@ export function projectHref(id: string, tool: ProjectTool): string {
   return `/projects/${encodeURIComponent(id)}/${tool}`;
 }
 
+/** The project's Contract screen, Register tab, with this contract chosen. */
+export function registerHref(projectId: string, contractId: string): string {
+  return `${projectHref(projectId, "contract")}?tab=register&contract=${encodeURIComponent(contractId)}`;
+}
+
 export type NavItem = {
   key: string;
   label: string;

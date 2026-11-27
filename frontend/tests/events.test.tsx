@@ -569,7 +569,7 @@ describe("letter upload", () => {
     expect(alert).toHaveTextContent(en.letters.errors.register_not_confirmed);
     expect(
       within(alert).getByRole("link", { name: en.letters.upload.openRegister }),
-    ).toHaveAttribute("href", "/contracts/c1/register");
+    ).toHaveAttribute("href", "/projects/p1/contract?tab=register&contract=c1");
   });
 
   it.each([

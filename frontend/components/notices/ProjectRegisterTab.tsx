@@ -14,14 +14,22 @@ import { noticesApi, useNoticeError, type ContractView } from "@/lib/notices-api
 
 /**
  * The Register tab of the Contract screen: the register of the project's contract. With more
- * than one contract a picker chooses which (the main contract first); with none, a sentence.
+ * than one contract a picker chooses which (the main contract first, or `initialContract` when
+ * it is one of the project's, as `?contract=` asks); with none, a sentence.
  */
-export function ProjectRegisterTab({ projectId }: { projectId: string }) {
+export function ProjectRegisterTab({
+  projectId,
+  initialContract = null,
+}: {
+  projectId: string;
+  /** The contract to show first (from the address); ignored when not one of the project's. */
+  initialContract?: string | null;
+}) {
   const t = useTranslations("contract");
   const toNotice = useNoticeError();
   const pickerId = useId();
   const [contracts, setContracts] = useState<ContractView[] | null>(null);
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(initialContract);
   const [error, setError] = useState<ErrorNotice | null>(null);
 
   useEffect(() => {

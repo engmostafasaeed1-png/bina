@@ -209,6 +209,39 @@ describe("Contract screen", () => {
     expect(noticesApi.getRegister).toHaveBeenCalledWith("c2");
   });
 
+  it("Register starts on the contract the address names, and the picker still works", async () => {
+    mockContractApi([
+      contract({ id: "c2", title: "Fit-out", is_main: false }),
+      contract({ id: "c1", title: "Main works" }),
+    ]);
+    const user = userEvent.setup();
+    wrap(<ContractPage params={params({ id: "p1" })} />, "tab=register&contract=c2");
+    const picker = await screen.findByLabelText(en.contract.picker);
+    expect(await screen.findByRole("heading", { name: "Fit-out" })).toBeVisible();
+    expect(picker).toHaveValue("c2");
+    expect(noticesApi.getRegister).toHaveBeenCalledWith("c2");
+    await user.selectOptions(picker, "c1");
+    expect(await screen.findByRole("heading", { name: "Main works" })).toBeVisible();
+  });
+
+  it("Register falls back to the main contract when the address names another project's", async () => {
+    mockContractApi([
+      contract({ id: "c2", title: "Fit-out", is_main: false }),
+      contract({ id: "c1", title: "Main works" }),
+    ]);
+    wrap(<ContractPage params={params({ id: "p1" })} />, "tab=register&contract=elsewhere");
+    expect(await screen.findByRole("heading", { name: "Main works" })).toBeVisible();
+    expect(await screen.findByLabelText(en.contract.picker)).toHaveValue("c1");
+  });
+
+  it("Documents links each contract to its register on the Contract screen", async () => {
+    mockContractApi([contract({ id: "c1", title: "Main works" })]);
+    wrap(<ContractPage params={params({ id: "p1" })} />, "tab=documents");
+    expect(
+      await screen.findByRole("link", { name: en.projects.contracts.openRegister }),
+    ).toHaveAttribute("href", "/projects/p1/contract?tab=register&contract=c1");
+  });
+
   it("Register says so when the project has no contract", async () => {
     mockContractApi([]);
     wrap(<ContractPage params={params({ id: "p1" })} />, "tab=register");

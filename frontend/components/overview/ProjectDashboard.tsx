@@ -190,8 +190,8 @@ function DataHealth({
 export function ProjectDashboard({ view }: { view: ProjectOverview }) {
   const t = useTranslations("overview.tiles");
   const tool = (name: Parameters<typeof projectHref>[1]) => projectHref(view.project_id, name);
-  // The Deadlines list kept to this project, with every notice received (ruling T8-R1)
-  const deadlinesHref = `/notices?project=${encodeURIComponent(view.project_id)}`;
+  // The project's Deadlines screen (the Deadlines list kept to this project, ruling T8-R1)
+  const deadlinesHref = tool("deadlines");
   const trend: TrendPoint[] | null = isUnavailable(view.finish_trend)
     ? null
     : view.finish_trend.map((p, i) => ({

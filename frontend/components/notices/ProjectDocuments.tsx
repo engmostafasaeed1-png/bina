@@ -16,6 +16,7 @@ import { Pill } from "@/components/ui/Pill";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
+import { registerHref } from "@/lib/nav";
 import {
   CONTRACT_FORMS,
   GOVERNING_LANGUAGES,
@@ -199,7 +200,7 @@ export function ProjectDocuments({ id }: { id: string }) {
       header: t("contracts.columns.register"),
       cell: (c) => (
         <Link
-          href={`/contracts/${c.id}/register`}
+          href={registerHref(id, c.id)}
           className="inline-flex min-h-11 items-center text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
         >
           {t("contracts.openRegister")}

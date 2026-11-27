@@ -383,8 +383,10 @@ describe("project overview: the tiles", () => {
       "Contract and letters",
       "Details",
     ]);
+    // the tool tiles, not the Details tiles' "View …" links
     const tiles = screen
       .getAllByRole("link")
+      .filter((a) => a.dataset.testid !== "tile-link")
       .filter((a) => a.querySelector("[data-testid=tile-figure]") || a.getAttribute("href")?.startsWith("/projects/p1/"))
       .map((a) => a.getAttribute("href"));
     expect(tiles).toEqual(["/projects/p1/contract", "/projects/p1/deadlines"]);
