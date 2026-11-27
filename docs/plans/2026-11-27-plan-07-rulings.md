@@ -8,7 +8,7 @@ The owner reviews this list and reverses anything they disagree with.
 
 | # | Question | Where it stands today |
 |---|---|---|
-| O1 | Should read-only viewers be able to open the Cost tool? | They can. Cost is hidden from viewers on Portfolio and project Overview only. The Cost tool and its data calls allowed viewers before this work and still do. |
+| O1 | Should read-only viewers be able to open the Cost tool? | **Decided 2026-11-27: no.** The Cost tool is hidden from viewers and the cost data calls refuse them (403, logged). They keep schedule figures; the earned-value call gives them SPI without money. Import column-mapping previews, which can hold raw cost rows, go only to people who may upload. |
 | O2 | Should `/contracts/[id]/register` and `/notices?project=` redirect to project addresses? | They keep working without a redirect. In-app links already use the project addresses. |
 | O3 | Dark mode | Colour values exist; nothing in the app switches it on, as before this work. |
 
