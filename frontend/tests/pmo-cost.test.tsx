@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import PmoCostPage from "@/app/[locale]/(portal)/projects/[id]/cost/page";
 import { EarnedValuePanel } from "@/components/pmo/EarnedValuePanel";
 import { LeftOutNotice } from "@/components/pmo/LeftOutNotice";
+import { EntitlementsProvider } from "@/components/licence/EntitlementsProvider";
+import * as entitlementsApi from "@/lib/entitlements";
 import type { Entitlements } from "@/lib/entitlements";
 import { formatDual } from "@/lib/hijri";
 import {
@@ -198,6 +200,22 @@ describe("PMO cost: who sees it", () => {
     wrap(<PmoCostPage params={params({ id: "p1" })} />, "en", null);
     expect(await screen.findByRole("status")).toHaveTextContent(en.pmo.cost.loading);
     expect(screen.queryByRole("alert")).toBeNull();
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
+  });
+
+  it("says why when the entitlements cannot be read, with no cost request", async () => {
+    const calls = spies();
+    vi.spyOn(entitlementsApi, "fetchEntitlements").mockRejectedValue(new Error("down"));
+    render(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <EntitlementsProvider>
+          <PmoCostPage params={params({ id: "p1" })} />
+        </EntitlementsProvider>
+      </NextIntlClientProvider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.documents.errors.generic);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     for (const call of calls) expect(call).not.toHaveBeenCalled();
   });
 

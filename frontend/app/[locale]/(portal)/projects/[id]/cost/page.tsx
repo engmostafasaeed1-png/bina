@@ -27,13 +27,14 @@ import { seesCost } from "@/lib/entitlements";
 /**
  * The project's cost by element (labels by our contract role), the lines left out of the
  * totals, an element's lines, and earned value. A reader who sees no cost (a viewer) gets the
- * no-permission notice and no cost request; while the entitlements load, nothing is asked.
+ * no-permission notice and no cost request; while the entitlements load, nothing is asked, and
+ * when they cannot be read the page says why instead of loading forever.
  */
 export default function PmoCostPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params);
   const t = useTranslations("pmo.cost");
   const tErrors = useTranslations("documents.errors");
-  const { data: ent } = useEntitlements();
+  const { data: ent, error: entError } = useEntitlements();
   const allowed = seesCost(ent);
   const refused = ent !== null && !allowed;
   const toNotice = usePmoErrorNotice();
@@ -74,6 +75,14 @@ export default function PmoCostPage({ params }: { params: Promise<{ id: string }
     : project === null || projectError
       ? "contractor"
       : undefined;
+  if (ent === null && entError) {
+    return (
+      <div className="space-y-6">
+        <ToolHeader tool="cost" />
+        <Notice notice={toNotice(entError)} />
+      </div>
+    );
+  }
   if (refused) {
     return (
       <div className="space-y-6">

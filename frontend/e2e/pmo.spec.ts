@@ -339,9 +339,18 @@ test("vic (viewer) sees every screen but Cost, and no upload or confirm button",
 
     // cost is not shown to a viewer: the no-permission notice, no figures
     await page.goto(pmo(mainId, "cost"));
-    await expect(page.getByRole("alert")).toHaveText("You don't have permission to do this.");
+    await expect(
+      page.getByRole("alert").filter({ hasText: "You don't have permission to do this." }),
+    ).toBeVisible();
     await expect(page.getByTestId("cost-row")).toHaveCount(0);
     await expect(page.getByTestId("earned-value")).toHaveCount(0);
+
+    // ...but keeps the schedule figures: SPI on the Overview's banner, with no CPI beside it
+    await page.goto(pmo(mainId, "overview"));
+    const banner = page.getByRole("heading", { level: 1 }).locator("xpath=ancestor::section[1]");
+    await expect(banner.getByText("Schedule (SPI)")).toBeVisible();
+    await expect(banner.getByText("Cost (CPI)")).toHaveCount(0);
+    await expect(page.locator('a[href*="/cost"]')).toHaveCount(0);
 
     await page.goto(pmo(mainId, "links"));
     await expect(page.getByRole("tablist").first()).toBeVisible();
