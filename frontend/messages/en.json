@@ -271,6 +271,8 @@
     "openAtPage": "Open {title}, p. {page}"
   },
   "projects": {
+    "tableCaption": "Projects with their code, our role and the date created",
+    "count": "{count, plural, one {# project} other {# projects}}",
     "title": "Projects",
     "loading": "Loading projects…",
     "columns": {

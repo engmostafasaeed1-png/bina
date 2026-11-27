@@ -271,6 +271,8 @@
     "openAtPage": "افتح {title}، ص {page}"
   },
   "projects": {
+    "tableCaption": "المشاريع مع رمز كل مشروع ودورنا فيه وتاريخ إنشائه",
+    "count": "{count, plural, one {مشروع واحد} two {مشروعان} few {# مشاريع} many {# مشروعًا} other {# مشروع}}",
     "title": "المشاريع",
     "loading": "جارٍ تحميل المشاريع…",
     "columns": {
