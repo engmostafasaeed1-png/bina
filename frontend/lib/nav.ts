@@ -33,6 +33,7 @@ const ITEMS: readonly {
   { key: "notices", href: "/notices", enabled: true, module: "notices_claims" },
   { key: "quotes", href: "/quotes", enabled: false, module: "quote_levelling" },
   { key: "pmo", href: "/pmo", enabled: true, module: "pmo" },
+  { key: "preview", href: "/preview", enabled: true, adminOnly: true },
   { key: "admin", href: "/admin/licence", enabled: true, adminOnly: true },
   { key: "platformAi", href: "/platform/ai", enabled: true, platform: true },
   { key: "platformCompanies", href: "/platform/companies", enabled: true, platform: true },

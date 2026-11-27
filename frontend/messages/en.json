@@ -11,6 +11,7 @@
     "quotes": "Quotes",
     "pmo": "PMO",
     "soon": "Soon",
+    "preview": "Coming next",
     "admin": "Licence & seats",
     "platformAi": "AI settings",
     "platformCompanies": "Companies",
@@ -27,6 +28,11 @@
     "allProjects": "All projects",
     "chooseProject": "Choose a project",
     "noProjects": "No projects yet"
+  },
+  "preview": {
+    "title": "Coming next",
+    "banner": "Preview of features in development, on sample data. Not your project's figures.",
+    "frameTitle": "Preview of analytics, predictions and models, on sample data"
   },
   "comingSoon": {
     "title": "Coming soon",
