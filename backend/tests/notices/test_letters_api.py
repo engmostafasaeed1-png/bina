@@ -113,8 +113,10 @@ async def read_job(
     seeded: SeededContract,
     letter_id: str,
     *records: Any,
+    over: dict[str, Any] | None = None,
 ) -> None:
-    """Run the queued read_letter job of ``letter_id`` with scripted records."""
+    """Run the queued read_letter job of ``letter_id`` with scripted records (and result
+    fields ``over``)."""
     async with owner_engine.connect() as conn:
         job_id = (
             await conn.execute(
@@ -132,6 +134,7 @@ async def read_job(
                 model="fake-model",
                 input_tokens=1,
                 output_tokens=1,
+                **(over or {}),
             )
         }
     )
@@ -674,3 +677,30 @@ async def test_stored_pdf_is_removed_when_filing_fails(
             )
         ).one()
     assert tuple(counts) == (0, 0)
+
+
+async def test_letter_view_shows_where_the_reading_came_from(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = register_tenants[0]
+    seeded, _ = await confirmed_contract(owner_engine, store, tenant)
+    r = await upload(client, seeded)
+    assert r.status_code == 202, r.text
+    letter_id = r.json()["letter_id"]
+    doc_id = uuid.UUID(r.json()["document_id"])
+    await read_job(
+        owner_engine,
+        store,
+        seeded,
+        letter_id,
+        letter_record(doc_id, cited_text=LETTER_WORDS, what=WHAT),
+        over={"provider": "Local model", "verification": "quotes"},
+    )
+    got = await client.get(f"/letters/{letter_id}", headers=auth(tenant, "viewer"))
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert body["reading_status"] == "done"
+    assert (body["ai_provider"], body["ai_verification"]) == ("Local model", "quotes")

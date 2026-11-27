@@ -2,6 +2,7 @@
 
 import asyncio
 import uuid
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -480,3 +481,23 @@ async def test_standard_only_ignored_when_gc_present(
 
     [duty] = await duty_rows(owner_engine, register_id)
     assert duty.standard_only is False  # the GC is attached, so the duty is not checklist-only
+
+
+async def test_register_records_where_the_reading_came_from(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    seeded = await seed_contract(owner_engine, store, register_tenants[0])
+    done = replace(result(record(seeded)), provider="Local model", verification="quotes")
+    register_id = await run(
+        seeded, store, owner_engine, FakeBackend(extract_script={"notice_register": done})
+    )
+    reg = await register_row(owner_engine, register_id)
+    assert (reg.status, reg.ai_provider, reg.ai_verification) == ("ready", "Local model", "quotes")
+
+    # A failed reading names no provider, even when the router tried one.
+    failed = replace(result(status="error", code="answer_not_verified"), provider="Local model")
+    register_id = await run(
+        seeded, store, owner_engine, FakeBackend(extract_script={"notice_register": failed})
+    )
+    reg = await register_row(owner_engine, register_id)
+    assert (reg.status, reg.ai_provider, reg.ai_verification) == ("failed", None, None)

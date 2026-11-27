@@ -632,6 +632,10 @@ async def _store(
         if draft is None or draft.status != "generating":
             return  # removed, or finished by another run meanwhile
         draft.model = result.model
+        # Where it came from, only when the provider produced a result: never on a failure.
+        done = result.status == "done"
+        draft.ai_provider = result.provider if done else None
+        draft.ai_verification = result.verification if done else None
         code: str | None = None
         mapped: list[tuple[str, dict[str, Any]]] = []
         fields: dict[str, str | None] | None = None

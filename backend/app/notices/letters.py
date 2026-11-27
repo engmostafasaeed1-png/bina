@@ -533,6 +533,10 @@ async def _store(job: ClaimedJob, loaded: LetterInput, result: ExtractResult) ->
         if letter is None:
             return  # removed meanwhile
         letter.model = result.model
+        # Where it came from, only when the provider produced a result: never on a failure.
+        done = result.status == "done"
+        letter.ai_provider = result.provider if done else None
+        letter.ai_verification = result.verification if done else None
         if result.status != "done":
             letter.reading_status = "failed"
             letter.error_code = (

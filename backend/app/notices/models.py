@@ -41,6 +41,9 @@ class Register(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # The project's contract role when this version was read (migration 0029).
     read_for_role: Mapped[str] = mapped_column(Text, server_default=text("'contractor'"))
+    # Where the reading came from (migration 0032), as on ``Question``.
+    ai_provider: Mapped[str | None] = mapped_column(Text)
+    ai_verification: Mapped[str | None] = mapped_column(Text)
 
 
 class NoticeDuty(Base):
@@ -264,6 +267,9 @@ class LetterDraft(Base):
     )
     model: Mapped[str | None] = mapped_column(Text)
     error_code: Mapped[str | None] = mapped_column(Text)
+    # Where the draft came from (migration 0032), as on ``Question``.
+    ai_provider: Mapped[str | None] = mapped_column(Text)
+    ai_verification: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

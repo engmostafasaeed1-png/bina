@@ -571,6 +571,10 @@ async def _store(job: ClaimedJob, loaded: RegisterInput, result: ExtractResult) 
         if register is None or register.status != "reading":
             return  # another run finished it, or it was removed meanwhile
         register.model = result.model
+        # Where it came from, only when the provider produced a result: never on a failure.
+        done = result.status == "done"
+        register.ai_provider = result.provider if done else None
+        register.ai_verification = result.verification if done else None
         if result.status != "done":
             register.status = "failed"
             register.error_code = (

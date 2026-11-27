@@ -29,7 +29,7 @@ def auth(tenant: uuid.UUID, *roles: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {make_token(tenant, list(roles))}"}
 
 
-def result(*records: Any) -> ExtractResult:
+def result(*records: Any, **over: Any) -> ExtractResult:
     return ExtractResult(
         status="done",
         records=list(records),
@@ -37,6 +37,7 @@ def result(*records: Any) -> ExtractResult:
         model="fake-model",
         input_tokens=1,
         output_tokens=1,
+        **over,
     )
 
 
@@ -46,8 +47,10 @@ async def extract_via_api(
     store: ObjectStore,
     owner_engine: AsyncEngine,
     *records: Any,
+    over: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """POST the register, run its job with the scripted records, return the GET body."""
+    """POST the register, run its job with the scripted records (and result fields ``over``),
+    return the GET body."""
     tenant = seeded.tenant_id
     r = await client.post(
         f"/contracts/{seeded.contract_id}/register", headers=auth(tenant, "contracts_manager")
@@ -62,7 +65,7 @@ async def extract_via_api(
         ref_id=register_id,
         attempts=1,
     )
-    backend = FakeBackend(extract_script={"notice_register": result(*records)})
+    backend = FakeBackend(extract_script={"notice_register": result(*records, **(over or {}))})
     await extract_register(
         job,
         WorkerContext(
@@ -472,3 +475,25 @@ async def test_concurrent_rejects_on_one_register_both_reach_unmatched(
     got = await client.get(f"/contracts/{seeded.contract_id}/register", headers=headers)
     gaps = {i["key"] for i in got.json()["unmatched_checklist"]}
     assert {"f17_claim_notice", "f17_extension_of_time"} <= gaps
+
+
+async def test_register_read_shows_where_it_came_from(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    seeded = await seed_contract(owner_engine, store, register_tenants[0])
+    body = await extract_via_api(
+        client,
+        seeded,
+        store,
+        owner_engine,
+        record(seeded),
+        over={"provider": "Local model", "verification": "quotes"},
+    )
+    assert body["register"]["status"] == "ready"
+    assert (body["register"]["ai_provider"], body["register"]["ai_verification"]) == (
+        "Local model",
+        "quotes",
+    )

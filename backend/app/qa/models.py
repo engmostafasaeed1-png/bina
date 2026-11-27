@@ -32,3 +32,7 @@ class Question(Base):
     model: Mapped[str | None] = mapped_column(Text)
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
+    # Where the answer came from (migration 0032): the provider's display name and how its
+    # citations were checked (native or quotes). Null on failed results and older rows.
+    ai_provider: Mapped[str | None] = mapped_column(Text)
+    ai_verification: Mapped[str | None] = mapped_column(Text)
