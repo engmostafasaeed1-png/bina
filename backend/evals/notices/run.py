@@ -803,9 +803,10 @@ async def provider_run(args: argparse.Namespace, cases: CaseSet, font: Path) -> 
         "events_hit": e.hits,
         "due_dates_checked": totals.due_checked,
         "due_dates_correct": totals.due_correct,
-        "default_set": args.cases_dir.resolve() == DEFAULT_CASES_DIR,
         **providers.usage_figures(provider, backend),
     }
+    if args.cases_dir.resolve() != DEFAULT_CASES_DIR:
+        return providers.not_recorded_custom_set(passed)
     # The score is the lower of recall and precision: the run passes only when both reach theirs.
     score = min(
         Decimal(d.correct) / d.expected,
@@ -846,6 +847,13 @@ async def main(argv: list[str] | None = None, backend: ModelBackend | None = Non
     if args.provider is not None and args.backend is not None:
         print("error: --provider and --backend cannot be used together", file=sys.stderr)
         return 2
+    if args.provider is not None:
+        refused = providers.lowered_marks(
+            min_recall=args.min_recall, min_precision=args.min_precision
+        )
+        if refused is not None:
+            print(f"error: {refused}", file=sys.stderr)
+            return 2
     font = resolve_font(args.font)
 
     try:

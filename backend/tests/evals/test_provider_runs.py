@@ -38,7 +38,7 @@ from app.ai.types import (
 )
 from app.config import get_settings
 from app.db import get_engine
-from app.notices import register
+from app.notices import letters, register
 from app.platform.models import AiProvider
 from app.platform.secrets import encrypt
 from evals import providers
@@ -121,11 +121,6 @@ async def _results(owner_engine: AsyncEngine, name: str) -> list[Any]:
                 )
             ).all()
         )
-
-
-async def _count_all(owner_engine: AsyncEngine) -> int:
-    async with owner_engine.connect() as conn:
-        return int((await conn.execute(text("select count(*) from ai_eval_results"))).scalar_one())
 
 
 async def _gate(name: str, job: Any) -> bool:
@@ -372,10 +367,70 @@ async def test_a_stdin_that_is_not_a_terminal_counts_as_no(
     assert await _results(owner_engine, name) == []
 
 
-async def test_backend_fake_stores_nothing(owner_engine: AsyncEngine) -> None:
-    before = await _count_all(owner_engine)
+async def test_backend_fake_stores_nothing(
+    owner_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = await _provider(owner_engine)
+    called: list[object] = []
+
+    async def record_result(*args: object) -> None:
+        called.append(args)
+
+    monkeypatch.setattr(providers, "record_result", record_result)
     assert await questions_run.main(["--backend", "fake"]) == 0
-    assert await _count_all(owner_engine) == before
+    assert called == []
+    assert await _results(owner_engine, name) == []
+
+
+@pytest.mark.parametrize("mark", ["0.9", "0.5", "0.9499"])
+async def test_a_questions_mark_below_the_standard_is_refused(
+    owner_engine: AsyncEngine,
+    install: Callable[[Any], dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+    mark: str,
+) -> None:
+    name = await _provider(owner_engine)
+    seen = install(Stub(questions_run.OracleBackend(_questions())))
+
+    assert await questions_run.main(["--provider", name, "--yes", "--min-pass", mark]) == 2
+
+    assert seen["built"] == 0
+    assert await _results(owner_engine, name) == []
+    err = capsys.readouterr().err
+    assert len(err.strip().splitlines()) == 1 and "--min-pass" in err
+
+
+async def test_a_higher_mark_is_allowed_and_stored(
+    owner_engine: AsyncEngine, install: Callable[[Any], dict[str, Any]]
+) -> None:
+    name = await _provider(owner_engine)
+    install(Stub(WrongOn(_questions(), 0)))
+
+    assert await questions_run.main(["--provider", name, "--yes", "--min-pass", "1.0"]) == 0
+
+    [row] = await _results(owner_engine, name)
+    assert row.passed is True and row.detail["min_pass"] == 1.0
+
+
+async def test_a_questions_run_on_a_custom_set_stores_nothing(
+    owner_engine: AsyncEngine,
+    install: Callable[[Any], dict[str, Any]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = await _provider(owner_engine)
+    custom = tmp_path / "cases.yaml"
+    shutil.copy(questions_run.DEFAULT_CASES, custom)  # the same cases, but not the bundled file
+    stub = Stub(questions_run.OracleBackend(_questions()))
+    install(stub)
+
+    assert await questions_run.main(["--provider", name, "--yes", "--cases", str(custom)]) == 0
+
+    assert stub.calls == 10
+    assert await _results(owner_engine, name) == []
+    out = capsys.readouterr().out
+    assert "pass rate: 10/10" in out
+    assert providers.NOT_RECORDED_CUSTOM_SET in out
 
 
 async def test_an_unknown_provider_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
@@ -459,6 +514,32 @@ def _contract_dir(tmp_path: Path) -> Path:
     return folder
 
 
+class SetOracle:
+    """Answers the whole bundled notices set from its own cases (each contract by its
+    documents' titles, each letter by its title), plus ``extra`` invented duties on the first
+    contract read."""
+
+    def __init__(self, cases: Any, extra: int = 0) -> None:
+        self.cases = cases
+        self.extra = extra
+
+    async def extract(self, req: ExtractRequest) -> ExtractResult:
+        titles = {d.title for d in req.documents}
+        if req.task == letters.TASK:
+            [case] = [c for c in self.cases.letters if c.letter.title in titles]
+            return await notices_run.oracle_letter(case, req.documents[0]).extract(req)
+        [contract] = [c for c in self.cases.contracts if {d.title for d in c.documents} == titles]
+        result = await RegisterOracle(contract, self.extra).extract(req)
+        self.extra = 0
+        return result
+
+    async def ask(self, req: AskRequest) -> AskResult:
+        raise NotImplementedError
+
+    async def match(self, req: MatchRequest) -> MatchResult:
+        raise NotImplementedError
+
+
 class RegisterOracle:
     """Answers the register with the case's duties, plus ``extra`` invented ones."""
 
@@ -496,7 +577,47 @@ class RegisterOracle:
 
 
 async def test_a_passing_notices_run_records_reading_which_covers_drafting(
-    owner_engine: AsyncEngine, install: Callable[[Any], dict[str, Any]], tmp_path: Path
+    owner_engine: AsyncEngine, install: Callable[[Any], dict[str, Any]]
+) -> None:
+    name = await _provider(owner_engine)
+    cases = notices_run.load_cases(NOTICES_CASES)
+    install(Stub(SetOracle(cases)))
+
+    assert await notices_run.main(["--provider", name, "--yes"]) == 0
+
+    [row] = await _results(owner_engine, name)
+    assert (row.job, row.passed, row.prompt_version) == ("reading", True, QV_PROMPT_VERSION)
+    assert row.detail["duty_recall"] == 1.0 and row.detail["duty_precision"] == 1.0
+    assert row.detail["duties_expected"] == sum(len(c.duties) for c in cases.contracts)
+    assert row.detail["letter_cases"] == len(cases.letters) and row.detail["errors"] == 0
+    _no_secrets(json.dumps(row.detail))
+    assert await _gate(name, "reading")
+    assert await _gate(name, "drafting")
+
+
+async def test_the_notices_run_fails_on_precision_even_with_full_recall(
+    owner_engine: AsyncEngine, install: Callable[[Any], dict[str, Any]]
+) -> None:
+    name = await _provider(owner_engine)
+    cases = notices_run.load_cases(NOTICES_CASES)
+    # 25 duties and 3 invented: precision 25/28 = 0.89, at most 0.90 and under the 0.95 mark
+    install(Stub(SetOracle(cases, extra=3)))
+
+    assert await notices_run.main(["--provider", name, "--yes"]) == 1
+
+    [row] = await _results(owner_engine, name)
+    assert row.passed is False
+    assert row.detail["duty_recall"] == 1.0
+    assert row.detail["duty_precision"] <= 0.90
+    assert row.detail["min_precision"] == 0.95
+    assert not await _gate(name, "drafting")
+
+
+async def test_a_notices_run_on_a_custom_set_stores_nothing(
+    owner_engine: AsyncEngine,
+    install: Callable[[Any], dict[str, Any]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     name = await _provider(owner_engine)
     folder = _contract_dir(tmp_path)
@@ -505,32 +626,30 @@ async def test_a_passing_notices_run_records_reading_which_covers_drafting(
 
     assert await notices_run.main(["--provider", name, "--yes", "--cases-dir", str(folder)]) == 0
 
-    [row] = await _results(owner_engine, name)
-    assert (row.job, row.passed, row.prompt_version) == ("reading", True, QV_PROMPT_VERSION)
-    assert row.detail["duty_recall"] == 1.0 and row.detail["duty_precision"] == 1.0
-    assert row.detail["duties_expected"] == len(case.duties)
-    _no_secrets(json.dumps(row.detail))
-    assert await _gate(name, "reading")
-    assert await _gate(name, "drafting")
+    assert await _results(owner_engine, name) == []
+    out = capsys.readouterr().out
+    assert "duty recall: 13/13" in out
+    assert providers.NOT_RECORDED_CUSTOM_SET in out
 
 
-async def test_the_notices_run_fails_on_precision_even_with_full_recall(
-    owner_engine: AsyncEngine, install: Callable[[Any], dict[str, Any]], tmp_path: Path
+@pytest.mark.parametrize(
+    "flags", [["--min-recall", "0.9"], ["--min-precision", "0.5"], ["--min-recall", "0.94"]]
+)
+async def test_a_notices_mark_below_the_standard_is_refused(
+    owner_engine: AsyncEngine,
+    install: Callable[[Any], dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+    flags: list[str],
 ) -> None:
     name = await _provider(owner_engine)
-    folder = _contract_dir(tmp_path)
-    case = notices_run.load_cases(folder).contracts[0]
-    # 13 duties and 2 invented: precision 13/15 = 0.87, under the 0.95 mark (0.90 or less)
-    install(Stub(RegisterOracle(case, extra=2)))
+    seen = install(Stub(SetOracle(notices_run.load_cases(NOTICES_CASES))))
 
-    assert await notices_run.main(["--provider", name, "--yes", "--cases-dir", str(folder)]) == 1
+    assert await notices_run.main(["--provider", name, "--yes", *flags]) == 2
 
-    [row] = await _results(owner_engine, name)
-    assert row.passed is False
-    assert row.detail["duty_recall"] == 1.0
-    assert row.detail["duty_precision"] <= 0.90
-    assert row.detail["min_precision"] == 0.95
-    assert not await _gate(name, "drafting")
+    assert seen["built"] == 0
+    assert await _results(owner_engine, name) == []
+    err = capsys.readouterr().err
+    assert len(err.strip().splitlines()) == 1 and flags[0] in err
 
 
 async def test_the_notices_fake_run_now_checks_precision_too(tmp_path: Path) -> None:
@@ -545,19 +664,15 @@ async def test_the_notices_fake_run_now_checks_precision_too(tmp_path: Path) -> 
 # --- the links run ------------------------------------------------------------------------
 
 
-async def test_a_links_run_records_the_figures_as_a_pass(
-    owner_engine: AsyncEngine,
-    install: Callable[[Any], dict[str, Any]],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    name = await _provider(owner_engine)
+class Matcher:
+    async def match(self, req: MatchRequest) -> MatchResult:
+        return MatchResult("done", [], "m-eval-1", 0, 0)
 
-    class Matcher:
-        async def match(self, req: MatchRequest) -> MatchResult:
-            return MatchResult("done", [], "m-eval-1", 0, 0)
 
-    stub = Stub(Matcher(), tokens=(500, 50))
-    install(stub)
+@pytest.fixture
+def links_eval(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``run_eval`` stubbed: one model call, fixed link figures (``test_pmo_eval`` covers the
+    real one)."""
 
     async def run_eval(
         backend_name: str, selected: Any, backend: ModelBackend | None = None
@@ -573,6 +688,15 @@ async def test_a_links_run_records_the_figures_as_a_pass(
 
     monkeypatch.setattr(pmo_run, "run_eval", run_eval)
 
+
+@pytest.mark.usefixtures("links_eval")
+async def test_a_links_run_records_the_figures_as_a_pass(
+    owner_engine: AsyncEngine, install: Callable[[Any], dict[str, Any]]
+) -> None:
+    name = await _provider(owner_engine)
+    stub = Stub(Matcher(), tokens=(500, 50))
+    install(stub)
+
     assert await pmo_run.main(["--provider", name, "--yes"]) == 0
 
     [row] = await _results(owner_engine, name)
@@ -580,3 +704,19 @@ async def test_a_links_run_records_the_figures_as_a_pass(
     assert row.detail["links_expected"] == 4 and row.detail["links_correct"] == 3
     assert row.detail["input_tokens"] == 500
     assert stub.closed
+
+
+@pytest.mark.usefixtures("links_eval")
+async def test_a_links_run_with_the_owners_cases_stores_nothing(
+    owner_engine: AsyncEngine,
+    install: Callable[[Any], dict[str, Any]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = await _provider(owner_engine)
+    install(Stub(Matcher()))
+
+    assert await pmo_run.main(["--provider", name, "--yes", "--cases-dir", str(tmp_path)]) == 0
+
+    assert await _results(owner_engine, name) == []
+    assert providers.NOT_RECORDED_CUSTOM_SET in capsys.readouterr().out

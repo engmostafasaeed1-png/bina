@@ -49,6 +49,11 @@ longer documents cost more.
   (`invalid_provider_address`) or a key that cannot be used exits 2 before anything is sent.
 - `--provider` and `--backend` cannot be combined (exit 2). `--backend fake|claude` works as
   before and records nothing.
+- A stored pass always means the standard bar. With `--provider`, a `--min-pass`,
+  `--min-recall` or `--min-precision` below 0.95 is refused before anything runs (exit 2); a
+  higher mark is allowed and stored with the result. A run on a custom set (`--cases` or
+  `--cases-dir` other than the bundled set, or the owner's PMO cases) prints its figures, says
+  `not recorded: custom set` and stores nothing; its exit code follows the marks.
 - A finished run stores one row in `ai_eval_results`: the provider's model (as read at the
   start; if the model changes or the provider is removed during the run, nothing is stored and
   the exit is 1), the job, the score, passed or not, the prompt version (`QV_PROMPT_VERSION`)
@@ -56,7 +61,7 @@ longer documents cost more.
   passed on the provider's present model and prompt version, so changing the model or the prompt
   needs a new run.
 - `detail` holds figures only, never text: case counts, passes, errors, rates, the thresholds
-  used, `default_set` (the bundled cases were run), the calls, failed calls, input and output
+  used, the calls, failed calls, input and output
   tokens and their estimated cost (`usd_estimate`) at the provider's prices. Notices also store
   duty, event and due-date counts; links store per kind and basis `expected`, `found`, `correct`.
 - A case whose call fails (an error answer or an exception, reported by its type only) counts as

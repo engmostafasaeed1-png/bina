@@ -17,6 +17,11 @@ only (counts, rates, thresholds, tokens, the estimated cost): ``check_figures`` 
 text. A run that stops before every case ran stores nothing. A call that raises is counted as
 a failure and reported by the exception's type only: its message may quote the key, the
 address or a document.
+
+A stored pass always means the standard bar: with ``--provider`` a mark below
+``STANDARD_MIN`` (0.95) is refused before anything runs (exit 2), a higher one is allowed, and a
+run on a custom set (not the bundled one) prints its figures and stores nothing
+(``not recorded: custom set``; the exit code follows the marks).
 """
 
 import sys
@@ -47,11 +52,15 @@ __all__ = [
     "MeteredBackend",
     "ProviderCallFailed",
     "ProviderRunError",
+    "NOT_RECORDED_CUSTOM_SET",
+    "STANDARD_MIN",
     "check_figures",
     "close_backend",
     "confirm_run",
     "estimate_run_usd",
     "finish_run",
+    "lowered_marks",
+    "not_recorded_custom_set",
     "open_run",
     "provider_backend",
     "record_result",
@@ -60,6 +69,28 @@ __all__ = [
 
 OPENAI_COMPATIBLE: Final = "openai_compatible"
 _SCORE_PLACES: Final = Decimal("0.0001")
+# The standard bar a stored pass means. With --provider a mark may be raised, never lowered.
+STANDARD_MIN: Final = 0.95
+NOT_RECORDED_CUSTOM_SET: Final = "not recorded: custom set"
+
+
+def lowered_marks(**marks: float) -> str | None:
+    """A one-line refusal when any mark is below the standard bar, else None. ``marks`` are
+    the option names (``min_pass=...``) and their values."""
+    low = [f"--{n.replace('_', '-')} {v}" for n, v in marks.items() if v < STANDARD_MIN]
+    if not low:
+        return None
+    return (
+        f"{', '.join(low)} is below the standard bar {STANDARD_MIN} "
+        "(with --provider a mark can be raised, not lowered)"
+    )
+
+
+def not_recorded_custom_set(passed: bool) -> int:
+    """A provider run on a custom set: its figures were printed; nothing is stored."""
+    print(NOT_RECORDED_CUSTOM_SET)
+    return 0 if passed else 1
+
 
 R = TypeVar("R", AskResult, ExtractResult, MatchResult)
 

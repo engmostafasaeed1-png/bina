@@ -700,9 +700,10 @@ def link_figures(result: EvalResult) -> dict[str, Any]:
     }
 
 
-async def provider_run(name: str, selected: CaseSet, yes: bool) -> int:
+async def provider_run(name: str, selected: CaseSet, yes: bool, *, default_set: bool = True) -> int:
     """The proposal job with one provider's model; stores the ``links`` result (no pass mark:
-    passed unless a model call failed)."""
+    passed unless a model call failed). With the owner's cases (``--cases-dir``) the figures
+    are printed and nothing is stored."""
     calls = len(selected.cases) * ESTIMATED_MATCH_CALLS_PER_PROJECT
     opened = await providers.open_run(
         name,
@@ -722,7 +723,10 @@ async def provider_run(name: str, selected: CaseSet, yes: bool) -> int:
     detail = {**link_figures(result), **providers.usage_figures(provider, backend)}
     expected, correct = detail["links_expected"], detail["links_correct"]
     score = Decimal(correct) / expected if expected else Decimal(0)
-    return await providers.finish_run(provider, "links", score, backend.failures == 0, detail)
+    passed = backend.failures == 0
+    if not default_set:
+        return providers.not_recorded_custom_set(passed)
+    return await providers.finish_run(provider, "links", score, passed, detail)
 
 
 async def main(argv: list[str] | None = None) -> int:
@@ -754,7 +758,9 @@ async def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(prefix="bina-pmo-eval-") as tmp:
             selected = build_case_set(synthetic_project(SEED, Path(tmp)), args.cases_dir)
             if args.provider is not None:
-                return await provider_run(args.provider, selected, args.yes)
+                return await provider_run(
+                    args.provider, selected, args.yes, default_set=args.cases_dir is None
+                )
             if backend_name == "fake":
                 print(f"*** {FAKE_BANNER} ***\n")
             result = await run_eval(backend_name, selected)

@@ -185,8 +185,8 @@ async def run_all(cases: list[Case], backend: ModelBackend) -> tuple[int, int]:
 async def provider_run(
     name: str, cases: list[Case], min_pass: float, yes: bool, *, default_set: bool = True
 ) -> int:
-    """The set against one provider; stores the ``questions`` result. ``default_set``: the
-    bundled cases were run (recorded in the result, not checked by the gate)."""
+    """The set against one provider; stores the ``questions`` result, but only when the bundled
+    cases were run (``default_set``): a custom set prints its figures and stores nothing."""
     opened = await providers.open_run(
         name,
         cases=len(cases),
@@ -210,9 +210,10 @@ async def provider_run(
         "errors": errors,
         "pass_rate": round(rate, 4),
         "min_pass": min_pass,
-        "default_set": default_set,
         **providers.usage_figures(provider, backend),
     }
+    if not default_set:
+        return providers.not_recorded_custom_set(ok)
     score = Decimal(passed) / len(cases)
     return await providers.finish_run(provider, "questions", score, ok, detail)
 
@@ -240,6 +241,11 @@ async def main(argv: list[str] | None = None, backend: ModelBackend | None = Non
     if args.provider is not None and args.backend is not None:
         print("error: --provider and --backend cannot be used together", file=sys.stderr)
         return 2
+    if args.provider is not None:
+        refused = providers.lowered_marks(min_pass=args.min_pass)
+        if refused is not None:
+            print(f"error: {refused}", file=sys.stderr)
+            return 2
     backend_name = args.backend or "fake"
 
     try:
