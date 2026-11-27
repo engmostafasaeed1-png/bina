@@ -31,7 +31,7 @@ PASS. `laptop-smoke.spec.ts` 4/4, and the five carried checks all hold (below).
    `SMOKE_ADDRESS` overrides the address (default `localhost`). The config sets
    `ignoreHTTPSErrors` because Caddy's internal CA is not in the test browser's trust store; no
    other config does.
-4. Optional, the provisioning probe: `powershell -ExecutionPolicy Bypass -File laptop	ests\probe-provisioning.ps1`.
+4. Optional, the provisioning probe: `powershell -ExecutionPolicy Bypass -File laptop\tests\probe-provisioning.ps1`.
 5. `laptop\manara.ps1 down` when done (the volumes stay).
 
 ## What the spec checks (https://localhost)
@@ -58,7 +58,7 @@ PASS. `laptop-smoke.spec.ts` 4/4, and the five carried checks all hold (below).
 3. **One preview banner when framed.** The app's banner (`data-testid=preview-banner`) is
    visible; inside the iframe `body.framed` is set, and its own `#banner` and `#langBtn` are
    `display: none`. Exactly one banner is visible.
-4. **`manara-provisioning` (with `view-realm`) cannot escalate.** `laptop	ests\probe-provisioning.ps1`
+4. **`manara-provisioning` (with `view-realm`) cannot escalate.** `laptop\tests\probe-provisioning.ps1`
    runs `probe_provisioning.py` in the cli container against a throwaway user (deleted afterwards).
    The ps1 reads every role id as the realm's master admin (this client cannot list roles) and
    the probe tries to grant **every** `realm-management` client role and **every** realm role,
