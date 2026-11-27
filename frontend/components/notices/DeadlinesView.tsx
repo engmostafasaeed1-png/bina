@@ -2,15 +2,24 @@
 
 import { useLocale, useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { SeatNotice } from "@/components/licence/SeatNotice";
 import { useNoticesAccess } from "@/components/licence/useAccess";
-import { DeadlineList } from "@/components/notices/DeadlineList";
+import { DeadlineDetail } from "@/components/notices/DeadlineDetail";
+import { byDueDate, DeadlineList, useDeadlineWords } from "@/components/notices/DeadlineList";
 import { Alert } from "@/components/notices/EventReview";
 import { FollowOnProposals } from "@/components/notices/FollowOnProposals";
+import { PmoProjectContext } from "@/components/pmo/usePmoProject";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ListSearch, matchesSearch } from "@/components/ui/ListSearch";
+import { MasterDetail } from "@/components/ui/MasterDetail";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { SkeletonCards } from "@/components/ui/Skeleton";
+import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
+import { projectHref } from "@/lib/nav";
 import {
   isTheirs,
   noticesApi,
@@ -19,38 +28,55 @@ import {
   type DeadlineView,
 } from "@/lib/notices-api";
 
+type Props = {
+  /** A project's own Deadlines screen: that project's list whatever the query says. */
+  fixedProjectId?: string;
+  /** The clock of the address (`/notices/[id]`), shown beside the list. */
+  selectedId?: string;
+};
+
 /**
  * Deadlines (the home screen): our running clocks, the other side's periods we watch (with
- * their notices received lately), and proposed follow-ons to confirm. `?project=<id>` keeps
- * one project's, with every notice of theirs received on it, behind a chip that clears it.
- * The filter follows the address (`useSearchParams`), also when only the query changes (the
- * menu's Deadlines item, back and forward), which keeps the page mounted. The boundary lets
- * the page render statically without the query.
+ * their notices received lately), and proposed follow-ons to confirm, beside the chosen clock.
+ * `?project=<id>` keeps one project's, with every notice of theirs received on it, behind a chip
+ * that clears it. The filter follows the address (`useSearchParams`), also when only the query
+ * changes (the menu's Deadlines item, back and forward), which keeps the page mounted. The
+ * boundary lets the page render statically without the query.
  *
  * `fixedProjectId` (a project's own Deadlines screen) keeps that project's list whatever the
- * query says, and leaves out the chip: the project's header already names it.
+ * query says, and leaves out the chip: the page's header names the project. There a card selects
+ * its clock with `?clock=<id>`, keeping the user in the project; elsewhere it opens
+ * `/notices/[id]`. With no clock chosen, wide screens show the list's first clock beside it and
+ * narrow ones the list alone.
  */
-export function DeadlinesView({ fixedProjectId }: { fixedProjectId?: string }) {
+export function DeadlinesView(props: Props) {
   const t = useTranslations("deadlines");
   return (
     <Suspense fallback={<p className="text-muted">{t("loading")}</p>}>
-      <Deadlines fixedProjectId={fixedProjectId} />
+      <Deadlines {...props} />
     </Suspense>
   );
 }
 
-function Deadlines({ fixedProjectId }: { fixedProjectId?: string }) {
+function Deadlines({ fixedProjectId, selectedId }: Props) {
   const t = useTranslations("deadlines");
+  const tc = useTranslations("clock");
+  const tl = useTranslations("listDetail");
   const toNotice = useClockError();
   const { decide } = useNoticesAccess();
   const ownerNames = useOwnerNames();
+  const words = useDeadlineWords();
   const [deadlines, setDeadlines] = useState<DeadlineView[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
+  const [search, setSearch] = useState("");
   const locale = useLocale();
   // Said here, not on the card: the reload moves a confirmed card out of its group.
   const [note, setNote] = useState<string | null>(null);
-  const queryProject = useSearchParams()?.get("project") || null;
+  const query = useSearchParams();
+  const queryProject = query?.get("project") || null;
   const projectId = fixedProjectId ?? queryProject;
+  const chosen = selectedId ?? (fixedProjectId ? query?.get("clock") || null : null);
+  const fixedProjectName = useContext(PmoProjectContext)?.project?.name;
   const [projectName, setProjectName] = useState<string | null>(null);
   // The address names a project the company does not have (the list answered 404).
   const [projectMissing, setProjectMissing] = useState(false);
@@ -111,118 +137,189 @@ function Deadlines({ fixedProjectId }: { fixedProjectId?: string }) {
 
   const proposed = deadlines?.filter((d) => d.status === "proposed") ?? [];
   const placed = deadlines?.filter((d) => d.status !== "proposed") ?? [];
-  const ours = placed.filter((d) => !isTheirs(d));
+  const ours = byDueDate(placed.filter((d) => !isTheirs(d)));
   // The other side's periods: running ones first, then their notices received lately.
-  const watching = placed.filter((d) => isTheirs(d) && d.status !== "received");
+  const watching = byDueDate(placed.filter((d) => isTheirs(d) && d.status !== "received"));
   const received = placed.filter((d) => isTheirs(d) && d.status === "received");
+  const first = ours[0] ?? watching[0] ?? received[0] ?? null;
+  const detailId = chosen ?? first?.id ?? null;
+
+  const found = (clocks: DeadlineView[]) =>
+    clocks.filter((c) => matchesSearch(search, ...words(c, ownerNames[c.owner_user_id])));
+  const shownOurs = found(ours);
+  const shownWatching = found(watching);
+  const shownReceived = found(received);
+  const nothingFound =
+    search.trim() !== "" && shownOurs.length + shownWatching.length + shownReceived.length === 0;
+
+  // Selection keeps the user where they are: in the project, or on the filtered list.
+  const keep = queryProject && !fixedProjectId ? `?project=${encodeURIComponent(queryProject)}` : "";
+  const listHref = fixedProjectId ? projectHref(fixedProjectId, "deadlines") : `/notices${keep}`;
+  const hrefFor = (id: string) =>
+    fixedProjectId
+      ? `${listHref}?clock=${encodeURIComponent(id)}`
+      : `/notices/${encodeURIComponent(id)}${keep}`;
+  const list = { ownerNames, selectedId: detailId, hrefFor };
+  const emptyList = deadlines !== null && placed.length === 0 && !chosen;
 
   return (
-    <section className="space-y-6">
+    <section>
       <SeatNotice module="notices_claims" />
-      <header className="space-y-1">
-        <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
-        <p className="text-sm text-muted">{t("intro")}</p>
-      </header>
-      {projectId && projectMissing && (
-        <p
-          role="alert"
-          data-testid="project-not-found"
-          className="flex flex-wrap items-center gap-3 rounded-sm border-s-4 border-s-coral bg-surface p-2 text-sm"
-        >
-          {t("projectNotFound")}
-          {!fixedProjectId && (
+      <PageHeader title={t("title")} sub={fixedProjectId ? fixedProjectName : t("intro")} />
+      <div className="mb-4 space-y-3 empty:hidden">
+        {fixedProjectId && <p className="text-sm text-muted">{t("intro")}</p>}
+        {projectId && projectMissing && (
+          <p
+            role="alert"
+            data-testid="project-not-found"
+            className="flex flex-wrap items-center gap-3 rounded-sm border-s-4 border-s-coral bg-surface p-2 text-sm"
+          >
+            {t("projectNotFound")}
+            {!fixedProjectId && (
+              <button
+                type="button"
+                onClick={clearProject}
+                className="min-h-11 rounded-sm border border-line px-3 py-1 hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis"
+              >
+                {t("clearProject")}
+              </button>
+            )}
+          </p>
+        )}
+        {projectId && !fixedProjectId && !projectMissing && (
+          <p
+            data-testid="project-filter"
+            className="inline-flex items-center gap-2 rounded-sm border border-line bg-surface py-1 ps-3 pe-1 text-sm font-medium"
+          >
+            <span dir="auto">{t("project", { name: listedName ?? projectName ?? "…" })}</span>
             <button
               type="button"
+              aria-label={t("clearProject")}
+              title={t("clearProject")}
               onClick={clearProject}
-              className="rounded-sm border border-line px-3 py-1 hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis"
+              className="min-h-11 min-w-11 rounded-sm px-2 text-muted hover:bg-page hover:text-text focus-visible:outline-2 focus-visible:outline-lapis"
             >
-              {t("clearProject")}
+              <span aria-hidden="true">×</span>
             </button>
-          )}
-        </p>
-      )}
-      {projectId && !fixedProjectId && !projectMissing && (
-        <p
-          data-testid="project-filter"
-          className="inline-flex items-center gap-2 rounded-sm border border-line bg-surface py-1 ps-3 pe-1 text-sm font-medium"
-        >
-          <span dir="auto">{t("project", { name: listedName ?? projectName ?? "…" })}</span>
-          <button
-            type="button"
-            aria-label={t("clearProject")}
-            title={t("clearProject")}
-            onClick={clearProject}
-            className="rounded-sm px-2 text-muted hover:bg-page hover:text-text focus-visible:outline-2 focus-visible:outline-lapis"
-          >
-            <span aria-hidden="true">×</span>
-          </button>
-        </p>
-      )}
-      {error && <Alert notice={error} />}
-      {note && (
-        <p role="status" data-testid="confirmed-note" className="text-sm font-medium text-on-green">
-          {note}
-        </p>
-      )}
-      {!error && !projectMissing && deadlines === null && (
-        <p className="text-muted">{t("loading")}</p>
-      )}
-      {deadlines && (
-        <>
-          <FollowOnProposals
-            clocks={proposed}
-            canDecide={decide}
-            ownerNames={ownerNames}
-            onConfirmed={(clock) => {
-              setNote(
-                t("confirmed", {
-                  date: (locale === "ar" ? clock.due_dual_ar : clock.due_dual_en) ?? "",
-                }),
-              );
-              void load();
-            }}
-          />
-          <section aria-labelledby="our-deadlines" className="space-y-3">
-            <h2 id="our-deadlines" className="font-display text-lg font-medium">
-              {t("ours")}
-            </h2>
-            {ours.length === 0 ? (
-              <p className="text-muted">{t("empty")}</p>
-            ) : (
-              <DeadlineList clocks={ours} ownerNames={ownerNames} />
-            )}
-          </section>
-          {/* Hidden when there is nothing to watch, e.g. a contractor's deadlines only. */}
-          {watching.length + received.length > 0 && (
-            <section
-              aria-labelledby="watching-deadlines"
-              className="space-y-3"
-              data-testid="watching"
-            >
-              <header className="space-y-1">
-                <h2 id="watching-deadlines" className="font-display text-lg font-medium">
-                  {t("theirs")}
-                </h2>
-                <p className="text-sm text-muted">{t("theirsHint")}</p>
-              </header>
-              {watching.length > 0 && (
-                <DeadlineList clocks={watching} ownerNames={ownerNames} testId="watching-list" />
-              )}
-              {received.length > 0 && (
+          </p>
+        )}
+        {error && <Alert notice={error} />}
+        {note && (
+          <p role="status" data-testid="confirmed-note" className="text-sm font-medium text-on-green">
+            {note}
+          </p>
+        )}
+        {deadlines && (
+          // On a clock's address, narrow screens show the clock alone.
+          <div className={chosen ? "hidden lg:block" : ""}>
+            <FollowOnProposals
+              clocks={proposed}
+              canDecide={decide}
+              ownerNames={ownerNames}
+              onConfirmed={(clock) => {
+                setNote(
+                  t("confirmed", {
+                    date: (locale === "ar" ? clock.due_dual_ar : clock.due_dual_en) ?? "",
+                  }),
+                );
+                void load();
+              }}
+            />
+          </div>
+        )}
+      </div>
+
+      {emptyList && <EmptyState title={t("empty")} />}
+      {!emptyList && (chosen || (!error && !projectMissing)) && (
+        <MasterDetail
+          listLabel={t("title")}
+          narrow={chosen ? "detail" : "list"}
+          back={
+            <Link href={listHref} className="text-sm underline-offset-2 hover:underline">
+              {tc("backToDeadlines")}
+            </Link>
+          }
+          list={
+            <>
+              <ListSearch label={t("find")} value={search} onChange={setSearch} />
+              {deadlines === null ? (
+                !error &&
+                !projectMissing && (
+                  <>
+                    <p role="status" className="sr-only">
+                      {t("loading")}
+                    </p>
+                    <SkeletonCards />
+                  </>
+                )
+              ) : (
                 <>
-                  <h3 className="font-medium">{t("theirsReceived")}</h3>
-                  {projectId && <p className="text-sm text-muted">{t("allReceivedOnProject")}</p>}
-                  <DeadlineList
-                    clocks={received}
-                    ownerNames={ownerNames}
-                    keepOrder
-                    testId="received-list"
-                  />
+                  {nothingFound && <p className="text-sm text-muted">{tl("noMatches")}</p>}
+                  {(search.trim() === "" || shownOurs.length > 0) && (
+                    <section aria-labelledby="our-deadlines" className="space-y-2">
+                      <h2 id="our-deadlines" className="font-display text-lg font-medium">
+                        {t("ours")}
+                      </h2>
+                      {ours.length === 0 ? (
+                        <p className="text-sm text-muted">{t("empty")}</p>
+                      ) : (
+                        <DeadlineList clocks={shownOurs} keepOrder {...list} />
+                      )}
+                    </section>
+                  )}
+                  {/* Hidden when there is nothing to watch, e.g. a contractor's deadlines only. */}
+                  {shownWatching.length + shownReceived.length > 0 && (
+                    <section
+                      aria-labelledby="watching-deadlines"
+                      className="mt-2 space-y-2"
+                      data-testid="watching"
+                    >
+                      <header className="space-y-1">
+                        <h2 id="watching-deadlines" className="font-display text-lg font-medium">
+                          {t("theirs")}
+                        </h2>
+                        <p className="text-sm text-muted">{t("theirsHint")}</p>
+                      </header>
+                      {shownWatching.length > 0 && (
+                        <DeadlineList
+                          clocks={shownWatching}
+                          keepOrder
+                          testId="watching-list"
+                          {...list}
+                        />
+                      )}
+                      {shownReceived.length > 0 && (
+                        <>
+                          <h3 className="font-medium">{t("theirsReceived")}</h3>
+                          {projectId && (
+                            <p className="text-sm text-muted">{t("allReceivedOnProject")}</p>
+                          )}
+                          <DeadlineList
+                            clocks={shownReceived}
+                            keepOrder
+                            testId="received-list"
+                            {...list}
+                          />
+                        </>
+                      )}
+                    </section>
+                  )}
                 </>
               )}
-            </section>
-          )}
-        </>
+            </>
+          }
+          detail={
+            detailId ? (
+              <DeadlineDetail
+                key={detailId}
+                id={detailId}
+                ownerNames={ownerNames}
+                remember={chosen !== null}
+                onChanged={chosen ? () => void load() : undefined}
+              />
+            ) : null
+          }
+        />
       )}
     </section>
   );

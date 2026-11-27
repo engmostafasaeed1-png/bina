@@ -66,8 +66,7 @@ const PAGES: { name: string; tool: keyof typeof en.nav.tools; page: () => React.
     page: () => <ImportPage params={params({ id: "p1", importId: "i1" })} />,
   },
   { name: "Settings", tool: "settings", page: () => <SettingsPage params={P} /> },
-  // its list has its own title, shared with the company-wide Deadlines screen
-  { name: "Deadlines", tool: "deadlines", page: () => <DeadlinesPage params={P} />, ownTitle: true },
+  { name: "Deadlines", tool: "deadlines", page: () => <DeadlinesPage params={P} /> },
 ];
 
 afterEach(() => vi.restoreAllMocks());

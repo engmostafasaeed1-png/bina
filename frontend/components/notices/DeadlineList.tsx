@@ -1,7 +1,9 @@
 "use client";
 
+import { Inbox } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 
+import { ListCard } from "@/components/ui/ListCard";
 import { Link } from "@/i18n/navigation";
 import { isTheirs, type DeadlineView, type Urgency } from "@/lib/notices-api";
 
@@ -206,25 +208,186 @@ export function byDueDate<T extends { due_date: string | null }>(rows: T[]): T[]
   );
 }
 
+/** The words a deadline's card shows, for the search above the list. */
+export function useDeadlineWords(): (
+  clock: DeadlineView,
+  ownerName?: string,
+) => (string | null | undefined)[] {
+  const t = useTranslations("deadlines");
+  const locale = useLocale();
+  const daysText = useDaysLeftText();
+  return (clock, ownerName) => {
+    const theirs = isTheirs(clock);
+    return [
+      clock.title,
+      t("clause", { clause: clock.clause_ref }),
+      clock.project_name,
+      ownerName,
+      locale === "ar" ? clock.due_dual_ar : clock.due_dual_en,
+      clock.urgency
+        ? theirs && clock.urgency === "overdue"
+          ? t("periodEnded")
+          : t(`urgency.${clock.urgency}`)
+        : null,
+      clock.days_left !== null ? daysText(clock.days_left, theirs) : null,
+    ];
+  };
+}
+
+/**
+ * The days-left badge leading a card: the count in the urgency's tones (the words follow on the
+ * card, so the badge itself is not read out). A received notice of theirs shows an inbox.
+ */
+function DaysBadge({ clock }: { clock: DeadlineView }) {
+  const tone = clock.urgency
+    ? URGENCY[clock.urgency].className
+    : "border-line bg-surface text-muted";
+  return (
+    <span
+      aria-hidden="true"
+      data-testid="days-badge"
+      className={`flex size-11 flex-none items-center justify-center rounded-[var(--radius-ctl)] border text-sm font-semibold tabular-nums ${tone}`}
+    >
+      {clock.days_left !== null ? (
+        Math.abs(clock.days_left)
+      ) : clock.status === "received" ? (
+        <Inbox className="size-4" />
+      ) : (
+        "—"
+      )}
+    </span>
+  );
+}
+
+type ListCardProps = {
+  clock: DeadlineView;
+  ownerName?: string;
+  href: string;
+  selected: boolean;
+};
+
+/**
+ * One deadline as a selectable card: the days-left badge (with the hazard edge when urgent),
+ * the title, clause and due date, the urgency in words and the days left, the project and owner,
+ * when their notice came, and the warnings. The stored calculation is on the clock's General tab.
+ */
+export function DeadlineListCard({ clock, ownerName, href, selected }: ListCardProps) {
+  const t = useTranslations("deadlines");
+  const locale = useLocale();
+  const dual = useDualDate();
+  const daysText = useDaysLeftText();
+  const theirs = isTheirs(clock);
+  // The hazard edge says "act now": the other side's period never gets it.
+  const hazard = !theirs && hasHazardEdge(clock.days_left);
+  const due = locale === "ar" ? clock.due_dual_ar : clock.due_dual_en;
+  const receivedOn = clock.status === "received" ? (clock.received_on ?? null) : null;
+  return (
+    <ListCard
+      testId={`deadline-${clock.id}`}
+      href={href}
+      selected={selected}
+      borderClass={clock.urgency === "overdue" ? "border-coral" : "border-line"}
+      leading={
+        <>
+          {hazard && (
+            <span
+              aria-hidden="true"
+              data-testid="hazard-edge"
+              className="absolute inset-y-0 start-0 w-2"
+              style={{ backgroundImage: HAZARD }}
+            />
+          )}
+          <DaysBadge clock={clock} />
+        </>
+      }
+      title={clock.title}
+      sub={
+        <span className="tabular-nums">
+          {t("clause", { clause: clock.clause_ref })}
+          <span aria-hidden="true"> · </span>
+          {due ? t("due", { date: due }) : t("noStart")}
+        </span>
+      }
+    >
+      <div className="mt-1 flex flex-col gap-1 text-xs">
+        {(clock.urgency || clock.days_left !== null) && (
+          <span className="flex flex-wrap items-center gap-2">
+            {clock.urgency && <UrgencyBadge urgency={clock.urgency} theirs={theirs} />}
+            {clock.days_left !== null && (
+              <span
+                data-testid="days-left"
+                className={`font-medium tabular-nums ${clock.days_left < 0 ? "text-on-red" : ""}`}
+              >
+                {daysText(clock.days_left, theirs)}
+              </span>
+            )}
+          </span>
+        )}
+        {receivedOn && (
+          <div className="space-y-0.5">
+            <span className="block tabular-nums">
+              {t("receivedOn", { date: dual(receivedOn) ?? receivedOn })}
+            </span>
+            <LatenessNote lateBy={clock.late_by_days} />
+          </div>
+        )}
+        {(clock.project_name || ownerName) && (
+          <span className="text-muted">
+            {clock.project_name && (
+              <span data-testid="project-name">{t("project", { name: clock.project_name })}</span>
+            )}
+            {clock.project_name && ownerName && <span aria-hidden="true"> · </span>}
+            {ownerName && <span>{t("owner", { name: ownerName })}</span>}
+          </span>
+        )}
+        {clock.falls_on_non_working_day && (
+          <span data-testid="non-working-day" className="font-medium">
+            <span aria-hidden="true">⚠ </span>
+            {t("nonWorkingDay")}
+          </span>
+        )}
+        {(clock.failed_reminders ?? 0) > 0 && (
+          <span data-testid="reminder-failed" className="font-medium text-on-red">
+            <span aria-hidden="true">✉✕ </span>
+            {t("reminderFailed", { count: clock.failed_reminders ?? 0 })}
+          </span>
+        )}
+      </div>
+    </ListCard>
+  );
+}
+
 type ListProps = {
   clocks: DeadlineView[];
   ownerNames: Record<string, string>;
   /** Keep the API's order (received notices come newest first) instead of the due date's. */
   keepOrder?: boolean;
   testId?: string;
+  /** The clock shown beside the list. */
+  selectedId: string | null;
+  /** A card's link: the clock's address, or its selection on a project's Deadlines. */
+  hrefFor: (id: string) => string;
 };
 
-/** Deadlines, soonest due first unless `keepOrder`. */
+/** Deadlines as selectable cards, soonest due first unless `keepOrder`. */
 export function DeadlineList({
   clocks,
   ownerNames,
   keepOrder = false,
   testId = "deadline-list",
+  selectedId,
+  hrefFor,
 }: ListProps) {
   return (
-    <ul className="space-y-3" data-testid={testId}>
+    <ul className="flex flex-col gap-2" data-testid={testId}>
       {(keepOrder ? clocks : byDueDate(clocks)).map((c) => (
-        <DeadlineCard key={c.id} clock={c} ownerName={ownerNames[c.owner_user_id]} />
+        <DeadlineListCard
+          key={c.id}
+          clock={c}
+          ownerName={ownerNames[c.owner_user_id]}
+          href={hrefFor(c.id)}
+          selected={c.id === selectedId}
+        />
       ))}
     </ul>
   );

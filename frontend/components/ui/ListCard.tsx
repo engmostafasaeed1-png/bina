@@ -40,13 +40,13 @@ export function ListCard({
         }`}
       >
         {leading ? <span className="flex flex-none items-center">{leading}</span> : null}
-        <span className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1">
           <span dir="auto" title={title} className="block truncate font-medium">
             {title}
           </span>
-          {sub ? <span className="block text-xs text-muted">{sub}</span> : null}
+          {sub ? <div className="text-xs text-muted">{sub}</div> : null}
           {children}
-        </span>
+        </div>
         {trailing ? <span className="flex flex-none items-center">{trailing}</span> : null}
       </Link>
     </li>
