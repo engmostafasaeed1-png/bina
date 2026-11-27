@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { use, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { useEntitlements } from "@/components/licence/EntitlementsProvider";
 import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { CostTable, ElementLines } from "@/components/pmo/CostTable";
 import { DualDate } from "@/components/pmo/DualDate";
@@ -21,14 +22,20 @@ import {
   type CostElementsView,
   type EarnedValue,
 } from "@/lib/pmo-api";
+import { seesCost } from "@/lib/entitlements";
 
 /**
  * The project's cost by element (labels by our contract role), the lines left out of the
- * totals, an element's lines, and earned value.
+ * totals, an element's lines, and earned value. A reader who sees no cost (a viewer) gets the
+ * no-permission notice and no cost request; while the entitlements load, nothing is asked.
  */
 export default function PmoCostPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params);
   const t = useTranslations("pmo.cost");
+  const tErrors = useTranslations("documents.errors");
+  const { data: ent } = useEntitlements();
+  const allowed = seesCost(ent);
+  const refused = ent !== null && !allowed;
   const toNotice = usePmoErrorNotice();
   const { project, error: projectError } = useCurrentPmoProject(projectId);
   const [view, setView] = useState<CostElementsView | null>(null);
@@ -38,6 +45,7 @@ export default function PmoCostPage({ params }: { params: Promise<{ id: string }
   const [error, setError] = useState<ErrorNotice | null>(null);
 
   useEffect(() => {
+    if (!allowed) return;
     let cancelled = false;
     pmoApi
       .listCostElements(projectId, offset)
@@ -46,9 +54,10 @@ export default function PmoCostPage({ params }: { params: Promise<{ id: string }
     return () => {
       cancelled = true;
     };
-  }, [projectId, offset, toNotice]);
+  }, [allowed, projectId, offset, toNotice]);
 
   useEffect(() => {
+    if (!allowed) return;
     let cancelled = false;
     pmoApi
       .getEarnedValue(projectId)
@@ -57,7 +66,7 @@ export default function PmoCostPage({ params }: { params: Promise<{ id: string }
     return () => {
       cancelled = true;
     };
-  }, [projectId, toNotice]);
+  }, [allowed, projectId, toNotice]);
 
   // the default role's words when the project cannot be read (the layout says why)
   const role = project
@@ -65,6 +74,14 @@ export default function PmoCostPage({ params }: { params: Promise<{ id: string }
     : project === null || projectError
       ? "contractor"
       : undefined;
+  if (refused) {
+    return (
+      <div className="space-y-6">
+        <ToolHeader tool="cost" />
+        <Notice notice={{ text: tErrors("codes.forbidden"), signInAgain: false }} />
+      </div>
+    );
+  }
   return (
     <div className="space-y-6">
       <ToolHeader tool="cost" />

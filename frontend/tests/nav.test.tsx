@@ -165,6 +165,25 @@ describe("project tools", () => {
     expect(projectFromPath("/projects/%E0%A4%A/cost")).toBeNull();
   });
 
+  it("leaves out the cost tool for a reader who sees no cost (a viewer), and while loading", () => {
+    const viewer = entitlements({ sees_cost: false });
+    const keys = buildProjectTools(t, "p1", "overview", viewer).map((i) => i.key);
+    expect(keys).not.toContain("cost");
+    expect(keys).toEqual([
+      "overview",
+      "schedule",
+      "change-records",
+      "correspondence",
+      "contract",
+      "deadlines",
+      "imports",
+      "settings",
+    ]);
+    expect(buildProjectTools(t, "p1", "overview", null).map((i) => i.key)).not.toContain("cost");
+    expect(switchProjectHref("p2", "cost", viewer)).toBe("/projects/p2/overview");
+    expect(switchProjectHref("p2", "schedule", viewer)).toBe("/projects/p2/schedule");
+  });
+
   it("switches to the same tool when licensed, else to the overview", () => {
     expect(switchProjectHref("p2", "cost", entitlements())).toBe("/projects/p2/cost");
     expect(switchProjectHref("p2", "cost", noticesOnly)).toBe("/projects/p2/overview");

@@ -9,7 +9,7 @@ import type { EarnedValue } from "@/lib/pmo-api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
-import { entitlements } from "./helpers/entitlements";
+import { entitlements, withEntitlements } from "./helpers/entitlements";
 
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
@@ -29,7 +29,7 @@ type Locale = "en" | "ar";
 function renderDashboard(view: ProjectOverview, locale: Locale = "en") {
   return render(
     <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
-      <ProjectDashboard view={view} />
+      {withEntitlements(<ProjectDashboard view={view} />)}
     </NextIntlClientProvider>,
   );
 }

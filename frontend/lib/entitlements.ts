@@ -34,6 +34,8 @@ export type Entitlements = {
   is_admin: boolean;
   /** The platform owner: the menu shows only the platform console (ruling F23). */
   is_platform_owner: boolean;
+  /** Cost figures (budget, actual cost, earned-value money) are shown: false for a viewer. */
+  sees_cost: boolean;
   modules: ModuleEntitlement[];
 };
 
@@ -57,6 +59,11 @@ export function fetchEntitlements(): Promise<Entitlements> {
 
 function moduleOf(ent: Entitlements | null, module: ModuleKey): ModuleEntitlement | undefined {
   return ent?.modules.find((m) => m.key === module);
+}
+
+/** Cost figures may be shown to this user; false while the entitlements load. */
+export function seesCost(ent: Entitlements | null): boolean {
+  return ent?.sees_cost === true;
 }
 
 /** The module's existing data may be read (licensed, or dropped but kept readable). */

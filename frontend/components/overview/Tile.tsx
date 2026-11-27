@@ -9,7 +9,8 @@ import { Link } from "@/i18n/navigation";
 /**
  * One tile of the project dashboard: its title, the link to the screen behind it, and its
  * content. A block the reader may not see (not licensed, or not permitted) has no tile at all:
- * the dashboard leaves it out.
+ * the dashboard leaves it out. With no `href` (the screen behind it is not open to the reader,
+ * as Cost for a viewer) the tile has no link.
  */
 export function Tile({
   name,
@@ -21,7 +22,7 @@ export function Tile({
 }: {
   name: string;
   title: string;
-  href: string;
+  href?: string;
   /** The screen's name, for the link ("View Schedule"). */
   screen: string;
   /** Spans both columns (the finish trend's chart, the data health table). */
@@ -44,16 +45,18 @@ export function Tile({
         <h3 id={titleId} className="font-display text-base font-medium">
           {title}
         </h3>
-        <Link
-          data-testid="tile-link"
-          href={href}
-          className="text-sm font-medium text-lapis underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-lapis"
-        >
-          {t("view", { screen })}{" "}
-          <span aria-hidden="true" className="inline-block rtl:-scale-x-100">
-            →
-          </span>
-        </Link>
+        {href && (
+          <Link
+            data-testid="tile-link"
+            href={href}
+            className="text-sm font-medium text-lapis underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-lapis"
+          >
+            {t("view", { screen })}{" "}
+            <span aria-hidden="true" className="inline-block rtl:-scale-x-100">
+              →
+            </span>
+          </Link>
+        )}
       </header>
       {children}
     </Card>

@@ -2,6 +2,7 @@
 
 import { useTranslations } from "next-intl";
 
+import { useEntitlements } from "@/components/licence/EntitlementsProvider";
 import { useCostLabel } from "@/components/pmo/CostTable";
 import { DualDate } from "@/components/pmo/DualDate";
 import { EarnedValuePanel } from "@/components/pmo/EarnedValuePanel";
@@ -11,7 +12,7 @@ import { Money } from "@/components/pmo/Money";
 import { usePmoText } from "@/components/pmo/reasonText";
 import { cell } from "@/components/pmo/ui";
 import { Link } from "@/i18n/navigation";
-import { projectHref } from "@/lib/nav";
+import { projectHref, toolShown } from "@/lib/nav";
 import {
   isUnavailable,
   type ChangeRecordCounts,
@@ -190,6 +191,9 @@ function DataHealth({
 export function ProjectDashboard({ view }: { view: ProjectOverview }) {
   const t = useTranslations("overview.tiles");
   const tool = (name: Parameters<typeof projectHref>[1]) => projectHref(view.project_id, name);
+  // The Cost screen and its figures only for a reader who sees cost (not while loading).
+  const costTool = toolShown("cost", useEntitlements().data);
+  const cost = costTool && !isUnavailable(view.cost) ? view.cost : null;
   // The project's Deadlines screen (the Deadlines list kept to this project, ruling T8-R1)
   const deadlinesHref = tool("deadlines");
   const trend: TrendPoint[] | null = isUnavailable(view.finish_trend)
@@ -203,7 +207,7 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
         baseline_finish_date:
           i === 0 && !isUnavailable(view.baseline_finish) ? view.baseline_finish : null,
       }));
-  const currency = isUnavailable(view.cost) ? null : view.cost.currency;
+  const currency = cost ? cost.currency : null;
   const deadlines = view.deadlines;
   const watching = view.watching;
   const mail = view.correspondence;
@@ -230,19 +234,19 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
           name="earnedValue"
           title={t("earnedValue.title")}
           screen={t("earnedValue.screen")}
-          href={tool("cost")}
+          href={costTool ? tool("cost") : undefined}
         >
           <EarnedValuePanel
             ev={view.earned_value}
             currency={currency}
             hideTitle
-            noCost={isUnavailable(view.cost)}
+            noCost={cost === null}
           />
         </Tile>
       )}
-      {!isUnavailable(view.cost) && (
+      {cost && (
         <Tile name="cost" title={t("cost.title")} screen={t("cost.screen")} href={tool("cost")}>
-          <CostFigures cost={view.cost} role={view.contract_role} />
+          <CostFigures cost={cost} role={view.contract_role} />
         </Tile>
       )}
       {!isUnavailable(deadlines) && (

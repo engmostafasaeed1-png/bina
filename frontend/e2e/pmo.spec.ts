@@ -314,7 +314,7 @@ test("screenshots of Imports, Schedule, Correspondence, Cost and Links in EN and
   }
 });
 
-test("vic (viewer) sees every screen and no upload or confirm button", async ({ browser }) => {
+test("vic (viewer) sees every screen but Cost, and no upload or confirm button", async ({ browser }) => {
   test.setTimeout(180_000);
   const vic = await signIn(browser, "vic");
   const { page } = vic;
@@ -337,9 +337,11 @@ test("vic (viewer) sees every screen and no upload or confirm button", async ({ 
     await page.goto(pmo(mainId, "change-records"));
     await expect(page.getByTestId("change-row").first()).toBeVisible();
 
+    // cost is not shown to a viewer: the no-permission notice, no figures
     await page.goto(pmo(mainId, "cost"));
-    await expect(page.getByTestId("cost-row").first()).toBeVisible();
-    await expect(page.getByTestId("ev-bac")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveText("You don't have permission to do this.");
+    await expect(page.getByTestId("cost-row")).toHaveCount(0);
+    await expect(page.getByTestId("earned-value")).toHaveCount(0);
 
     await page.goto(pmo(mainId, "links"));
     await expect(page.getByRole("tablist").first()).toBeVisible();

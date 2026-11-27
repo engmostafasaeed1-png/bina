@@ -21,6 +21,7 @@ export function entitlements(
     dev_licence: false,
     is_admin: false,
     is_platform_owner: false,
+    sees_cost: true,
     modules: MODULE_KEYS.map((key) => ({
       key,
       licensed: true,
@@ -34,6 +35,9 @@ export function entitlements(
 }
 
 export const FULL_LICENCE = entitlements();
+
+/** A viewer on the full licence: every module readable, no cost figures. */
+export const VIEWER = entitlements({ sees_cost: false });
 
 /** Wraps a render in a provider that already holds the entitlements (no fetch). */
 export function withEntitlements(ui: React.ReactElement, ent: Entitlements = FULL_LICENCE) {

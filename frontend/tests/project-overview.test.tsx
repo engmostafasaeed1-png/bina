@@ -12,7 +12,7 @@ import { pushRecent } from "@/lib/recent-projects";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
-import { entitlements, withEntitlements } from "./helpers/entitlements";
+import { entitlements, VIEWER, withEntitlements } from "./helpers/entitlements";
 import { SCHEDULE_CASES } from "./helpers/schedule-cases";
 
 vi.mock("@/i18n/navigation", () => ({
@@ -450,6 +450,48 @@ describe("project overview: the details", () => {
         .map((t) => t.dataset.tile),
     ).not.toContain("cost");
     expect(screen.queryByText("Not in your licence")).toBeNull();
+  });
+
+  it("gives a viewer no link to the Cost screen anywhere, and no money even if one came", async () => {
+    // what the API sends a viewer: no cost block, earned value without its money
+    renderPage(
+      overview({
+        cost: NP,
+        earned_value: {
+          ...EV,
+          pv: null,
+          ev: null,
+          ac: null,
+          cpi: null,
+          cpi_reason: null,
+          bac: null,
+          bac_source: null,
+          lines_left_out: {},
+        },
+      }),
+      { ent: VIEWER },
+    );
+    const h = await hero();
+    expect(within(h).queryByText("Cost (CPI)")).toBeNull();
+    expect(figure(h, "Schedule (SPI)")).toBe("0.91");
+    const hrefs = screen.getAllByRole("link").map((a) => a.getAttribute("href") ?? "");
+    expect(hrefs.filter((href) => href.includes("/cost"))).toEqual([]);
+    expect(hrefs).toContain("/projects/p1/schedule");
+    expect(screen.queryByRole("link", { name: /^Cost/ })).toBeNull();
+    const details = screen.getByRole("heading", { name: "Details" }).closest("section")!;
+    expect(within(details).getByTestId("ev-spi")).toHaveTextContent("0.91");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  it("shows a viewer no earned-value money even when a full block arrives", async () => {
+    renderPage(overview(), { ent: VIEWER });
+    await hero();
+    const details = screen.getByRole("heading", { name: "Details" }).closest("section")!;
+    expect(within(details).getByTestId("ev-spi")).toHaveTextContent("0.91");
+    for (const id of ["ev-pv", "ev-ev", "ev-ac", "ev-cpi", "ev-bac", "cost-budget"]) {
+      expect(within(details).queryByTestId(id)).toBeNull();
+    }
+    expect(screen.queryAllByRole("link").filter((a) => a.getAttribute("href")?.includes("/cost"))).toEqual([]);
   });
 
   it("has exactly one <h1>", async () => {

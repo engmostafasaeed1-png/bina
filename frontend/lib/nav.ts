@@ -1,4 +1,4 @@
-import { isReadable, type Entitlements, type ModuleKey } from "@/lib/entitlements";
+import { isReadable, seesCost, type Entitlements, type ModuleKey } from "@/lib/entitlements";
 import type { PmoProjectView } from "@/lib/pmo-api";
 
 /** The tools of one project, each at `/[locale]/projects/[id]/<tool>`. */
@@ -86,11 +86,14 @@ export function buildNavItems(
   }));
 }
 
-/** `module`: the licence module the tool belongs to; none means Core (always shown). */
-const TOOLS: Record<ProjectTool, { icon: string; module?: ModuleKey }> = {
+/**
+ * `module`: the licence module the tool belongs to; none means Core (always shown).
+ * `cost`: shown only to a user who sees cost figures (not a viewer; not while loading).
+ */
+const TOOLS: Record<ProjectTool, { icon: string; module?: ModuleKey; cost?: boolean }> = {
   overview: { icon: "layout" },
   schedule: { icon: "calendar", module: "pmo" },
-  cost: { icon: "coins", module: "pmo" },
+  cost: { icon: "coins", module: "pmo", cost: true },
   "change-records": { icon: "swap", module: "pmo" },
   correspondence: { icon: "mail", module: "pmo" },
   contract: { icon: "book" },
@@ -99,8 +102,10 @@ const TOOLS: Record<ProjectTool, { icon: string; module?: ModuleKey }> = {
   settings: { icon: "gear", module: "pmo" },
 };
 
-function toolShown(tool: ProjectTool, ent: Entitlements | null): boolean {
-  const licenceModule = TOOLS[tool].module;
+/** The project tool is shown to this user (its module readable; Cost only if they see cost). */
+export function toolShown(tool: ProjectTool, ent: Entitlements | null): boolean {
+  const { module: licenceModule, cost } = TOOLS[tool];
+  if (cost && !seesCost(ent)) return false;
   return !licenceModule || isReadable(ent, licenceModule);
 }
 

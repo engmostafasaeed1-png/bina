@@ -10,7 +10,7 @@ import { pmoApi, type PmoProjectView } from "@/lib/pmo-api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
-import { entitlements, withEntitlements } from "./helpers/entitlements";
+import { entitlements, VIEWER, withEntitlements } from "./helpers/entitlements";
 
 const nav = vi.hoisted(() => ({
   pathname: "/documents",
@@ -337,6 +337,23 @@ describe("jump to", () => {
     expect(nav.push).toHaveBeenCalledWith("/projects/p1/cost");
     expect(jumpBox()).toHaveValue("");
     expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("gives a viewer no Cost in the side menu or the jump box", async () => {
+    const user = userEvent.setup();
+    renderShell({ pathname: "/projects/p1/overview", ent: VIEWER });
+    await projectsLoaded();
+    expect(within(menu()).queryByRole("link", { name: "Cost" })).toBeNull();
+    expect(within(menu()).getByRole("link", { name: "Schedule" })).toBeInTheDocument();
+    await user.click(jumpBox());
+    await user.keyboard("co");
+    const options = within(screen.getByRole("listbox")).getAllByRole("option");
+    // (no "Coming next": that screen is the admins')
+    expect(options.map((o) => o.textContent)).toEqual([
+      "Change records",
+      "Correspondence",
+      "Contract & letters",
+    ]);
   });
 
   it("clicking a result goes to its address", async () => {
