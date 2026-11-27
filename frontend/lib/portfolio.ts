@@ -169,3 +169,23 @@ export function attentionItems(rows: readonly PortfolioRow[], limit = 5): Attent
     .map((row): AttentionItem => ({ kind: "over", row }));
   return [...behind, ...over].slice(0, limit);
 }
+
+export type ScheduleStatus = {
+  tone: "red" | "amber" | "green" | null;
+  wordsKey: "late" | "behindPlan" | "slightlyBehind" | "onTime" | null;
+  days?: number;
+};
+
+/**
+ * The words and tint of a Schedule (SPI) cell: the days late when known and positive, else
+ * what the index says; "on time" only for a healthy index with a known `days_late` of 0 or less.
+ */
+export function scheduleStatus(r: PortfolioRow): ScheduleStatus {
+  const late = daysLateOf(r);
+  const index = indexTone(indexString(r.spi));
+  if (late !== null && late > 0) return { tone: "red", wordsKey: "late", days: late };
+  if (index === "red") return { tone: "red", wordsKey: "behindPlan" };
+  if (index === "amber") return { tone: "amber", wordsKey: "slightlyBehind" };
+  if (late !== null) return { tone: "green", wordsKey: "onTime" };
+  return { tone: null, wordsKey: null };
+}

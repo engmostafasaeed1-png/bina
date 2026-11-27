@@ -74,9 +74,11 @@ export function WaitingList({
                 >
                   <span
                     data-testid="waiting-badge"
+                    aria-hidden="true"
+                    dir="ltr"
                     className={`flex size-11 flex-none items-center justify-center rounded-full text-xs font-semibold tabular-nums ${BADGE[dayTone(days)]}`}
                   >
-                    {days === null ? t("noDate") : t("badge", { days })}
+                    {days === null ? t("noDate") : t("badge", { days: Math.abs(days) })}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2 font-medium group-hover:text-lapis">

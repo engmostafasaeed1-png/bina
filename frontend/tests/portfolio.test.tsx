@@ -192,7 +192,10 @@ describe("Portfolio KPI cards", () => {
     expect(within(group).getByText("Waiting on you")).toBeInTheDocument();
     expect(within(table()).queryByRole("columnheader", { name: /Cost/ })).toBeNull();
     expect(within(table()).getByRole("columnheader", { name: /Schedule/ })).toBeInTheDocument();
-    expect(screen.queryByText("Villas Phase 2 " + DOT + " over budget")).toBeNull();
+    expect(group.children).toHaveLength(3);
+    expect(screen.queryByTestId("attention-over")).toBeNull();
+    expect(screen.queryByText(/CPI|over budget/i)).toBeNull();
+    expect(screen.queryByText(/0\.94/)).toBeNull();
   });
 
   it("a notices-only company has no schedule or cost column and no schedule or cost card", async () => {
@@ -240,6 +243,21 @@ describe("Portfolio table", () => {
     expect(within(empty).getByText("No cost data")).toBeInTheDocument();
     expect(empty.textContent).not.toMatch(/\b0(\.0+)?\b/);
     expect(empty.textContent).not.toContain("NaN");
+  });
+
+  it("tints and words the schedule cell by days late and index", async () => {
+    renderPage([
+      row({ project_id: "s1", name: "S1", spi: "0.80", days_late: null }),
+      row({ project_id: "s2", name: "S2", spi: "0.97", days_late: -3 }),
+      row({ project_id: "s3", name: "S3", spi: "1.02", days_late: 0 }),
+      row({ project_id: "s4", name: "S4", spi: "1.02", days_late: null }),
+    ]);
+    await screen.findByRole("table");
+    const pill = (text: string) => within(table()).getByText(text);
+    expect(pill(`0.80 ${DOT} behind plan`).className).toContain("bg-tint-red");
+    expect(pill(`0.97 ${DOT} slightly behind plan`).className).toContain("bg-tint-amber");
+    expect(pill(`1.02 ${DOT} on time`).className).toContain("bg-tint-green");
+    expect(within(table()).getByText("1.02")).toBeInTheDocument();
   });
 
   it("says what is waiting in words, or Nothing", async () => {
@@ -290,7 +308,7 @@ describe("Waiting on you", () => {
     expect(lines[1]).toHaveTextContent(`1 deadline ${DOT} Due in 3 days`);
     expect(lines[2]).toHaveTextContent(`1 change record to review ${DOT} Due in 9 days`);
     const badges = screen.getAllByTestId("waiting-badge");
-    expect(badges.map((b) => b.textContent)).toEqual(["-2d", "3d", "9d"]);
+    expect(badges.map((b) => b.textContent)).toEqual(["2d", "3d", "9d"]);
     expect(badges[0].className).toContain("bg-tint-red");
     expect(badges[1].className).toContain("bg-tint-red");
     expect(badges[2].className).toContain("bg-tint-amber");

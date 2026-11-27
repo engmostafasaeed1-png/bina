@@ -1885,7 +1885,9 @@
       "late": "{index} · {days, plural, one {# day} other {# days}} late",
       "onTime": "{index} · on time",
       "overBudget": "{index} · over budget",
-      "nothing": "Nothing"
+      "nothing": "Nothing",
+      "behindPlan": "{index} · behind plan",
+      "slightlyBehind": "{index} · slightly behind plan"
     }
   }
 }

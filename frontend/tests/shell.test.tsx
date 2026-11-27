@@ -112,6 +112,16 @@ describe("side menu", () => {
     expect(current[0]).toHaveAttribute("href", "/documents");
   });
 
+  it("marks no item current on the home address while the project list loads", async () => {
+    listProjects.mockReturnValue(new Promise(() => {}));
+    renderShell({ pathname: "/" });
+    await screen.findByRole("navigation", { name: en.nav.label });
+    const current = within(menu())
+      .getAllByRole("link")
+      .filter((a) => a.getAttribute("aria-current") === "page");
+    expect(current).toHaveLength(0);
+  });
+
   it("renders the labels in Arabic with dir rtl", async () => {
     renderShell({ locale: "ar" });
     expect(screen.getByTestId("frame")).toHaveAttribute("dir", "rtl");

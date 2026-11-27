@@ -38,7 +38,7 @@ export function useShellNav(): ShellNav {
   const owner = ent?.is_platform_owner === true;
   const at = owner ? null : projectFromPath(pathname);
   const home = homeFor(ent, list) === "portfolio" ? "portfolio" : "deadlines";
-  const items = buildNavItems((k) => t(k), at ? undefined : activeKeyForPath(pathname, home), ent);
+  const items = buildNavItems((k) => t(k), at || (list === null && (pathname === "/" || pathname === "")) ? undefined : activeKeyForPath(pathname, home), ent);
   const projects = list ?? [];
   const project = at && {
     ...at,

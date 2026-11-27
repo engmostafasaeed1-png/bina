@@ -11,10 +11,10 @@ import { Link } from "@/i18n/navigation";
 import { isUnavailable, type PortfolioRow } from "@/lib/overview-api";
 import {
   cpiOf,
-  daysLateOf,
   daysUntil,
   dayTone,
   filterRows,
+  scheduleStatus,
   indexString,
   indexText,
   isOverBudget,
@@ -73,18 +73,13 @@ export function ProjectsTable({
     }
     const tone = indexTone(indexString(r.spi));
     const index = indexText(r.spi);
-    const late = daysLateOf(r);
-    let figure: React.ReactNode = index;
-    if (late !== null) {
-      figure =
-        late > 0 ? (
-          <Pill tone="red">{t("late", { index, days: late })}</Pill>
-        ) : (
-          <Pill tone={tone === "red" ? "red" : tone === "amber" ? "amber" : "green"}>
-            {t("onTime", { index })}
-          </Pill>
-        );
-    }
+    const status = scheduleStatus(r);
+    const figure: React.ReactNode =
+      status.tone && status.wordsKey ? (
+        <Pill tone={status.tone}>{t(status.wordsKey, { index, days: status.days ?? 0 })}</Pill>
+      ) : (
+        index
+      );
     return (
       <span className="inline-flex items-center tabular-nums">
         <Bar index={spi} tone={tone} />

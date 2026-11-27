@@ -7,6 +7,7 @@ import {
   filterRows,
   kpiFigures,
   needsAttention,
+  scheduleStatus,
   shownColumns,
   waitingLines,
   waitingParts,
@@ -209,5 +210,20 @@ describe("attentionItems", () => {
     ]);
     expect(attentionItems(rows, 2)).toHaveLength(2);
     expect(attentionItems([row()])).toEqual([]);
+  });
+});
+
+describe("scheduleStatus", () => {
+  const status = (spi: string, days_late: number | null) =>
+    scheduleStatus(row({ spi, days_late }));
+  it.each([
+    ["0.80", null, { tone: "red", wordsKey: "behindPlan" }],
+    ["0.80", 0, { tone: "red", wordsKey: "behindPlan" }],
+    ["0.97", -3, { tone: "amber", wordsKey: "slightlyBehind" }],
+    ["1.02", 0, { tone: "green", wordsKey: "onTime" }],
+    ["1.02", null, { tone: null, wordsKey: null }],
+    ["0.91", 45, { tone: "red", wordsKey: "late", days: 45 }],
+  ] as const)("spi %s, days_late %s", (spi, late, expected) => {
+    expect(status(spi, late)).toEqual(expected);
   });
 });

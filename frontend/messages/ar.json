@@ -1840,7 +1840,7 @@
       "sub": "مرتّبة حسب أقرب موعد نهائي في العقد.",
       "empty": "لا شيء بانتظارك.",
       "showAll": "عرض الكل",
-      "badge": "{days}ي",
+      "badge": "{days} يوم",
       "noDate": "–",
       "overdueBy": "{days, plural, zero {متأخر بمقدار # يوم} one {متأخر بمقدار # يوم} two {متأخر بمقدار # يومان} few {متأخر بمقدار # أيام} many {متأخر بمقدار # يومًا} other {متأخر بمقدار # يوم}}",
       "dueToday": "يستحق اليوم",
@@ -1885,7 +1885,9 @@
       "late": "{index} · متأخر {days, plural, zero {# يوم} one {# يوم} two {# يومان} few {# أيام} many {# يومًا} other {# يوم}}",
       "onTime": "{index} · في الموعد",
       "overBudget": "{index} · تجاوز الميزانية",
-      "nothing": "لا شيء"
+      "nothing": "لا شيء",
+      "behindPlan": "{index} · متأخر عن الخطة",
+      "slightlyBehind": "{index} · متأخر قليلًا عن الخطة"
     }
   }
 }
