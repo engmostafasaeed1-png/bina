@@ -3,15 +3,15 @@
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { ListCard } from "@/components/ui/ListCard";
+import { matchesSearch } from "@/components/ui/ListSearch";
 import {
   BP_CATEGORIES,
   type ChangeRecordFilters as Filters,
   type ChangeRecordView,
 } from "@/lib/pmo-api";
 
-import { DualDate } from "./DualDate";
-import { Money } from "./Money";
-import { cell, field, primary } from "./ui";
+import { field, primary } from "./ui";
 
 const EMPTY: Filters = {};
 
@@ -106,70 +106,49 @@ export function ChangeRecordFilters({
   );
 }
 
-/** One page of the project's Unifier records; amounts in the record's currency. */
-export function ChangeRecordList({ records }: { records: readonly ChangeRecordView[] }) {
-  const t = useTranslations("pmo.changes");
+/** "CO-001 · Extra rebar at core": the record's reference and title. */
+export function changeRecordName(r: ChangeRecordView): string {
+  return `${r.record_number} · ${r.title}`;
+}
+
+/**
+ * One page of the project's Unifier records as selectable cards, in the API's order: reference
+ * and title, then status and category in words. `search` keeps the cards whose words match;
+ * `hrefFor` is the record's selection on the same page.
+ */
+export function ChangeRecordList({
+  records,
+  selectedId,
+  search,
+  hrefFor,
+}: {
+  records: readonly ChangeRecordView[];
+  selectedId: string | null;
+  search: string;
+  hrefFor: (id: string) => string;
+}) {
+  const tl = useTranslations("listDetail");
   const tc = useTranslations("pmo.bpCategories");
-  const columns = [
-    "number",
-    "bpType",
-    "category",
-    "title",
-    "status",
-    "created",
-    "due",
-    "amount",
-    "approved",
-  ] as const;
-  if (records.length === 0) return <p className="text-muted">{t("empty")}</p>;
+  const shown = records.filter((r) =>
+    matchesSearch(search, r.record_number, r.title, r.status_raw, r.bp_type, tc(r.category)),
+  );
+  if (shown.length === 0) return <p className="text-sm text-muted">{tl("noMatches")}</p>;
   return (
-    <div className="overflow-x-auto rounded-sm bg-surface">
-      <table className="w-full text-start text-sm">
-        <thead>
-          <tr className="border-b border-line text-muted">
-            {columns.map((c) => (
-              <th key={c} scope="col" className={`${cell} font-medium`}>
-                {t(`columns.${c}`)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {records.map((r) => (
-            <tr
-              key={r.id}
-              data-testid="change-row"
-              className="border-b border-line last:border-b-0"
-            >
-              <td className={`${cell} tabular-nums`} dir="auto">
-                {r.record_number}
-              </td>
-              <td className={cell} dir="auto">
-                {r.bp_type}
-              </td>
-              <td className={cell}>{tc(r.category)}</td>
-              <td className={cell} dir="auto">
-                {r.title}
-              </td>
-              <td className={cell} dir="auto">
-                {r.status_raw}
-              </td>
-              <td className={cell}>
-                <DualDate value={r.created_on} />
-              </td>
-              <td className={cell}>
-                <DualDate value={r.due_on} />
-              </td>
-              <td className={cell}>
-                <Money amount={r.amount} currency={r.currency} />
-              </td>
-              <td className={cell}>
-                <Money amount={r.approved_amount} currency={r.currency} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul className="flex flex-col gap-2" data-testid="change-list">
+      {shown.map((r) => (
+        <ListCard
+          key={r.id}
+          testId="change-row"
+          href={hrefFor(r.id)}
+          selected={r.id === selectedId}
+          title={changeRecordName(r)}
+          sub={
+            <>
+              <bdi>{r.status_raw}</bdi> · {tc(r.category)}
+            </>
+          }
+        />
+      ))}
+    </ul>
   );
 }

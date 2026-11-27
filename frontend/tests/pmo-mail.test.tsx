@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
+import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import PmoChangeRecordsPage from "@/app/[locale]/(portal)/projects/[id]/change-records/page";
@@ -327,6 +328,10 @@ describe("PMO correspondence", () => {
   });
 });
 
+/** The value beside a field's label in a detail's field list. */
+const value = (scope: HTMLElement, label: string) =>
+  within(scope).getByText(label).nextElementSibling as HTMLElement;
+
 const record = (over: Partial<ChangeRecordView> = {}): ChangeRecordView => ({
   id: "r1",
   project_id: "p1",
@@ -375,15 +380,95 @@ describe("PMO change records", () => {
       total: 2,
     });
     wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />, "ar");
-    const rows = await screen.findAllByTestId("change-row");
+    const region = await screen.findByRole("region", { name: ar.pmo.changes.title });
+    const cards = within(region).getAllByRole("listitem");
     const money = (v: number) =>
       new Intl.NumberFormat("ar-u-nu-latn", { style: "currency", currency: "SAR" }).format(v);
-    const cells = within(rows[0]).getAllByRole("cell");
-    expect(cells[7].textContent).toBe(money(125000.5));
-    expect(cells[8].textContent).toBe(money(120000));
-    expect(rows[0]).toHaveTextContent(ar.pmo.bpCategories.change_order);
-    expect(rows[1]).toHaveTextContent(ar.pmo.bpCategories.variation);
-    expect(rows[0]).toHaveTextContent(formatDual("2027-02-01", "ar"));
+    expect(cards[0]).toHaveTextContent(ar.pmo.bpCategories.change_order);
+    expect(cards[1]).toHaveTextContent(ar.pmo.bpCategories.variation);
+    // the first record's fields beside the list, as the table's columns showed them
+    const detail = screen.getByTestId("change-record-detail");
+    const c = ar.pmo.changes.columns;
+    expect(value(detail, c.amount).textContent).toBe(money(125000.5));
+    expect(value(detail, c.approved).textContent).toBe(money(120000));
+    expect(value(detail, c.created)).toHaveTextContent(formatDual("2027-02-01", "ar"));
+    expect(detail).toHaveTextContent(ar.pmo.bpCategories.change_order);
+  });
+
+  it("lists the records as cards, the first one's fields beside them", async () => {
+    const list = vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+      items: [record(), record({ id: "r2", record_number: "V-7", title: "Slab", status_raw: "Open" })],
+      total: 2,
+    });
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    const region = await screen.findByRole("region", { name: en.pmo.changes.title });
+    const cards = within(region).getAllByRole("link");
+    expect(cards[0]).toHaveTextContent("CO-001 · Extra rebar at core");
+    expect(cards[0]).toHaveTextContent("Approved");
+    expect(cards[0]).toHaveAttribute("aria-current", "true");
+    expect(cards[1]).not.toHaveAttribute("aria-current");
+    // choosing another card selects it on the same page
+    expect(cards[1]).toHaveAttribute("href", "/projects/p1/change-records?record=r2");
+
+    const detail = screen.getByTestId("change-record-detail");
+    expect(within(detail).getByRole("heading", { level: 2 })).toHaveTextContent(
+      "CO-001 · Extra rebar at core",
+    );
+    const c = en.pmo.changes.columns;
+    for (const label of [c.bpType, c.created, c.due, c.amount, c.approved]) {
+      expect(within(detail).getByText(label)).toBeInTheDocument();
+    }
+    expect(value(detail, c.bpType)).toHaveTextContent("Change Order");
+    expect(value(detail, c.due)).toHaveTextContent(formatDual("2027-02-15", "en"));
+    expect(detail).toHaveTextContent("Approved");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("?record= selects that record and shows the way back to the list", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+      items: [record(), record({ id: "r2", record_number: "V-7", title: "Slab" })],
+      total: 2,
+    });
+    render(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <SearchParamsContext.Provider value={new URLSearchParams("record=r2") as never}>
+          {withEntitlements(<PmoChangeRecordsPage params={params({ id: "p1" })} />)}
+        </SearchParamsContext.Provider>
+      </NextIntlClientProvider>,
+    );
+    const region = await screen.findByRole("region", { name: en.pmo.changes.title });
+    expect(within(region).getByRole("link", { current: true })).toHaveTextContent("V-7 · Slab");
+    expect(
+      within(screen.getByTestId("change-record-detail")).getByRole("heading", { level: 2 }),
+    ).toHaveTextContent("V-7 · Slab");
+    expect(screen.getByRole("link", { name: en.pmo.changes.backToList })).toHaveAttribute(
+      "href",
+      "/projects/p1/change-records",
+    );
+  });
+
+  it("the search box filters the cards", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+      items: [record(), record({ id: "r2", record_number: "V-7", title: "Slab" })],
+      total: 2,
+    });
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    const region = await screen.findByRole("region", { name: en.pmo.changes.title });
+    await userEvent.type(
+      within(region).getByRole("searchbox", { name: en.pmo.changes.find }),
+      "v-7",
+    );
+    expect(within(region).getAllByRole("link").map((a) => a.textContent)).toEqual([
+      expect.stringContaining("V-7"),
+    ]);
+  });
+
+  it("an empty list shows the empty state", async () => {
+    stubEmptyPages();
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    expect(await screen.findByRole("heading", { name: en.pmo.changes.empty })).toBeInTheDocument();
+    expect(screen.queryByTestId("change-record-detail")).toBeNull();
   });
 
   it("pages through the records", async () => {

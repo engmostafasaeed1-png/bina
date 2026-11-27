@@ -7,3 +7,16 @@ export function Skeleton({ lines = 1, className = "" }: { lines?: number; classN
     </div>
   );
 }
+
+/** Cards standing in for a list's cards while it loads. */
+export function SkeletonCards({ count = 3 }: { count?: number }) {
+  return (
+    <div aria-hidden="true" data-testid="skeleton-cards" className="flex flex-col gap-2">
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="rounded-[var(--radius-ctl)] border border-line bg-surface p-3">
+          <Skeleton lines={2} />
+        </div>
+      ))}
+    </div>
+  );
+}

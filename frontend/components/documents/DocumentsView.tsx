@@ -9,11 +9,10 @@ import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import { UploadButton } from "@/components/documents/UploadButton";
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { useCoreAccess } from "@/components/licence/useAccess";
-import { Card } from "@/components/ui/Card";
 import { ListSearch } from "@/components/ui/ListSearch";
 import { MasterDetail } from "@/components/ui/MasterDetail";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { SkeletonCards } from "@/components/ui/Skeleton";
 import { Link } from "@/i18n/navigation";
 import { api, type DocumentView } from "@/lib/api";
 
@@ -75,7 +74,7 @@ export function DocumentsView({ selectedId }: { selectedId?: string }) {
             <>
               <ListSearch label={t("find")} value={search} onChange={setSearch} />
               {documents === null ? (
-                !error && <ListSkeleton />
+                !error && <SkeletonCards />
               ) : (
                 <DocumentList documents={documents} selectedId={detailId} search={search} />
               )}
@@ -85,18 +84,5 @@ export function DocumentsView({ selectedId }: { selectedId?: string }) {
         />
       )}
     </section>
-  );
-}
-
-/** Cards standing in for the list while it loads. */
-export function ListSkeleton() {
-  return (
-    <div className="flex flex-col gap-2">
-      {[0, 1, 2].map((i) => (
-        <Card key={i} className="p-3">
-          <Skeleton lines={2} />
-        </Card>
-      ))}
-    </div>
   );
 }

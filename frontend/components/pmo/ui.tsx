@@ -41,7 +41,7 @@ export function Pager({
   const t = useTranslations("pmo.pager");
   if (total <= pageSize && offset === 0) return null;
   const button =
-    "rounded-sm border border-line px-3 py-1 text-sm focus-visible:outline-2 focus-visible:outline-lapis disabled:opacity-50";
+    "min-h-11 rounded-sm border border-line px-3 py-1 text-sm focus-visible:outline-2 focus-visible:outline-lapis disabled:opacity-50";
   return (
     <nav aria-label={t("label")} className="flex items-center gap-3 text-sm">
       <button

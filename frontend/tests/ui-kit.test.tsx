@@ -15,7 +15,7 @@ import { MasterDetail } from "@/components/ui/MasterDetail";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pill } from "@/components/ui/Pill";
 import { Segmented } from "@/components/ui/Segmented";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { Skeleton, SkeletonCards } from "@/components/ui/Skeleton";
 import { ToolTile } from "@/components/ui/ToolTile";
 
 vi.mock("@/i18n/navigation", () => ({
@@ -281,6 +281,15 @@ describe("Skeleton", () => {
     const root = container.firstChild as HTMLElement;
     expect(root).toHaveAttribute("aria-hidden", "true");
     expect(root.children).toHaveLength(3);
+  });
+});
+
+describe("SkeletonCards", () => {
+  it("stands in for the requested number of cards, hidden from assistive tech", () => {
+    render(<SkeletonCards count={2} />);
+    const root = screen.getByTestId("skeleton-cards");
+    expect(root).toHaveAttribute("aria-hidden", "true");
+    expect(root.children).toHaveLength(2);
   });
 });
 
