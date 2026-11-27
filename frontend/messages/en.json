@@ -640,6 +640,7 @@
     "find": "Find a deadline",
     "empty": "No running deadlines. A clock starts when a contracts manager confirms an event.",
     "needsConfirmation": "Needs confirmation",
+    "needConfirmationCount": "{count, plural, one {# needs confirmation} other {# need confirmation}}",
     "needsConfirmationHint": "Follow-on clocks proposed when a notice was marked sent. None of them runs until a contracts manager confirms it.",
     "urgency": {
       "overdue": "Overdue",

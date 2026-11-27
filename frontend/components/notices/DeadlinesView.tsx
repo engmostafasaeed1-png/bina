@@ -25,8 +25,10 @@ import {
   noticesApi,
   useClockError,
   useOwnerNames,
+  type ClockDetail,
   type DeadlineView,
 } from "@/lib/notices-api";
+import { useQueryState, withQuery } from "@/lib/useQueryState";
 
 type Props = {
   /** A project's own Deadlines screen: that project's list whatever the query says. */
@@ -68,7 +70,9 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
   const words = useDeadlineWords();
   const [deadlines, setDeadlines] = useState<DeadlineView[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
-  const [search, setSearch] = useState("");
+  // The search is in the address (`?q=`), so choosing a card keeps it.
+  const { values: searchValues, set: setSearchValues } = useQueryState(["q"] as const);
+  const search = searchValues.q ?? "";
   const locale = useLocale();
   // Said here, not on the card: the reload moves a confirmed card out of its group.
   const [note, setNote] = useState<string | null>(null);
@@ -132,7 +136,8 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
 
   // Next syncs a replaced address into useSearchParams, so the filter clears from it.
   const clearProject = () => {
-    window.history.replaceState(null, "", window.location.pathname);
+    const { pathname, search: current } = window.location;
+    window.history.replaceState(null, "", `${pathname}${withQuery(current, { project: null })}`);
   };
 
   const proposed = deadlines?.filter((d) => d.status === "proposed") ?? [];
@@ -142,7 +147,28 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
   const watching = byDueDate(placed.filter((d) => isTheirs(d) && d.status !== "received"));
   const received = placed.filter((d) => isTheirs(d) && d.status === "received");
   const first = ours[0] ?? watching[0] ?? received[0] ?? null;
-  const detailId = chosen ?? first?.id ?? null;
+  // The default clock is pinned once found: a reload (which may reorder the list after an
+  // action) never swaps the clock being worked on for another one. A new filter starts over.
+  const [pinned, setPinned] = useState<{ projectId: string | null; id: string } | null>(null);
+  const pinnedId = pinned && pinned.projectId === projectId ? pinned.id : null;
+  const firstId = first?.id ?? null;
+  useEffect(() => {
+    if (!chosen && !pinnedId && firstId) setPinned({ projectId, id: firstId });
+  }, [chosen, pinnedId, firstId, projectId]);
+  const detailId = chosen ?? pinnedId ?? firstId;
+
+  // Follow-ons the open clock offers to confirm show there only, not also in the group.
+  const [detailFollowOns, setDetailFollowOns] = useState<string[]>([]);
+  const groupProposals = proposed.filter((c) => !detailFollowOns.includes(c.id));
+  // An action in the group on the open clock's family reloads the open clock.
+  const [refresh, setRefresh] = useState(0);
+  const onDetailFollowOns = useCallback((ids: string[]) => setDetailFollowOns(ids), []);
+  const sayConfirmed = (clock: ClockDetail) =>
+    setNote(
+      t("confirmed", {
+        date: (locale === "ar" ? clock.due_dual_ar : clock.due_dual_en) ?? "",
+      }),
+    );
 
   const found = (clocks: DeadlineView[]) =>
     clocks.filter((c) => matchesSearch(search, ...words(c, ownerNames[c.owner_user_id])));
@@ -152,12 +178,15 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
   const nothingFound =
     search.trim() !== "" && shownOurs.length + shownWatching.length + shownReceived.length === 0;
 
-  // Selection keeps the user where they are: in the project, or on the filtered list.
-  const keep = queryProject && !fixedProjectId ? `?project=${encodeURIComponent(queryProject)}` : "";
-  const listHref = fixedProjectId ? projectHref(fixedProjectId, "deadlines") : `/notices${keep}`;
+  // Selection keeps the user where they are: in the project, or on the filtered list, with the
+  // search they typed.
+  const keep = withQuery("", { project: fixedProjectId ? null : queryProject, q: search });
+  const listHref = fixedProjectId
+    ? `${projectHref(fixedProjectId, "deadlines")}${keep}`
+    : `/notices${keep}`;
   const hrefFor = (id: string) =>
     fixedProjectId
-      ? `${listHref}?clock=${encodeURIComponent(id)}`
+      ? `${projectHref(fixedProjectId, "deadlines")}${withQuery(keep, { clock: id })}`
       : `/notices/${encodeURIComponent(id)}${keep}`;
   const list = { ownerNames, selectedId: detailId, selectedWide: !chosen, hrefFor };
   const emptyList = deadlines !== null && placed.length === 0 && !chosen;
@@ -209,28 +238,27 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
             {note}
           </p>
         )}
-        {deadlines && (
-          // On a clock's address, narrow screens show the clock alone.
-          <div className={chosen ? "hidden lg:block" : ""}>
+        {deadlines && groupProposals.length > 0 && (
+          <NeedsConfirmation collapsed={chosen !== null} count={groupProposals.length}>
             <FollowOnProposals
-              clocks={proposed}
+              clocks={groupProposals}
               canDecide={decide}
               ownerNames={ownerNames}
               onConfirmed={(clock) => {
-                setNote(
-                  t("confirmed", {
-                    date: (locale === "ar" ? clock.due_dual_ar : clock.due_dual_en) ?? "",
-                  }),
-                );
+                sayConfirmed(clock);
                 void load();
+                if (detailId && (clock.id === detailId || clock.parent_clock_id === detailId)) {
+                  setRefresh((n) => n + 1);
+                }
               }}
             />
-          </div>
+          </NeedsConfirmation>
         )}
       </div>
 
       {emptyList && <EmptyState title={t("empty")} />}
-      {!emptyList && (chosen || (!error && !projectMissing)) && (
+      {/* A failed reload keeps the list last loaded, under the notice. */}
+      {!emptyList && (chosen || deadlines !== null || (!error && !projectMissing)) && (
         <MasterDetail
           listLabel={t("title")}
           narrow={chosen ? "detail" : "list"}
@@ -241,7 +269,11 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
           }
           list={
             <>
-              <ListSearch label={t("find")} value={search} onChange={setSearch} />
+              <ListSearch
+                label={t("find")}
+                value={search}
+                onChange={(q) => setSearchValues({ q })}
+              />
               {deadlines === null ? (
                 !error &&
                 !projectMissing && (
@@ -315,12 +347,43 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
                 id={detailId}
                 ownerNames={ownerNames}
                 remember={chosen !== null}
-                onChanged={chosen ? () => void load() : undefined}
+                refresh={refresh}
+                onChanged={() => void load()}
+                onFollowOns={onDetailFollowOns}
+                onFollowOnConfirmed={(clock) => {
+                  sayConfirmed(clock);
+                  void load();
+                }}
               />
             ) : null
           }
         />
       )}
     </section>
+  );
+}
+
+/**
+ * The Needs confirmation group: open on the list's address; on a clock's address a closed
+ * disclosure ("2 need confirmation"), so a deep link lands on its clock.
+ */
+function NeedsConfirmation({
+  collapsed,
+  count,
+  children,
+}: {
+  collapsed: boolean;
+  count: number;
+  children: React.ReactNode;
+}) {
+  const t = useTranslations("deadlines");
+  if (!collapsed) return <>{children}</>;
+  return (
+    <details data-testid="needs-confirmation-disclosure" className="rounded-sm border border-line bg-surface">
+      <summary className="flex min-h-11 cursor-pointer items-center px-3 font-medium focus-visible:outline-2 focus-visible:outline-lapis">
+        {t("needConfirmationCount", { count })}
+      </summary>
+      <div className="p-3">{children}</div>
+    </details>
   );
 }

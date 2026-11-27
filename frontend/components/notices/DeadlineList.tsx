@@ -4,6 +4,7 @@ import { Inbox } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 
 import { ListCard } from "@/components/ui/ListCard";
+import { Pill } from "@/components/ui/Pill";
 import { Link } from "@/i18n/navigation";
 import { isTheirs, type DeadlineView, type Urgency } from "@/lib/notices-api";
 
@@ -105,6 +106,85 @@ type SummaryProps = {
   ownerName?: string;
 };
 
+// --- The lines a deadline shows, shared by the summary card and the list's selectable card ---
+
+/** The hazard edge on the inline-start side: it says "act now" (ours, due within 7 days). */
+export function HazardEdge({ clock }: { clock: DeadlineView }) {
+  // The other side's period never gets it.
+  if (isTheirs(clock) || !hasHazardEdge(clock.days_left)) return null;
+  return (
+    <span
+      aria-hidden="true"
+      data-testid="hazard-edge"
+      className="absolute inset-y-0 start-0 w-2"
+      style={{ backgroundImage: HAZARD }}
+    />
+  );
+}
+
+/** The urgency badge and the days left in words (the parent lays them out on one line). */
+export function UrgencyAndDaysLeft({ clock }: { clock: DeadlineView }) {
+  const daysText = useDaysLeftText();
+  const theirs = isTheirs(clock);
+  return (
+    <>
+      {clock.urgency && <UrgencyBadge urgency={clock.urgency} theirs={theirs} />}
+      {clock.days_left !== null && (
+        <span
+          data-testid="days-left"
+          className={`text-sm font-medium tabular-nums ${clock.days_left < 0 ? "text-on-red" : ""}`}
+        >
+          {daysText(clock.days_left, theirs)}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** A received notice of theirs: when it came, and how that compares with their period. */
+export function ReceivedLines({ clock }: { clock: DeadlineView }) {
+  const t = useTranslations("deadlines");
+  const dual = useDualDate();
+  const receivedOn = clock.status === "received" ? (clock.received_on ?? null) : null;
+  if (!receivedOn) return null;
+  return (
+    <>
+      <p className="text-sm tabular-nums">
+        {t("receivedOn", { date: dual(receivedOn) ?? receivedOn })}
+      </p>
+      <LatenessNote lateBy={clock.late_by_days} />
+    </>
+  );
+}
+
+export function ProjectLine({ clock }: { clock: DeadlineView }) {
+  const t = useTranslations("deadlines");
+  if (!clock.project_name) return null;
+  return (
+    <p data-testid="project-name" className="text-xs text-muted">
+      {t("project", { name: clock.project_name })}
+    </p>
+  );
+}
+
+export function OwnerLine({ name }: { name?: string }) {
+  const t = useTranslations("deadlines");
+  if (!name) return null;
+  return <p className="text-xs text-muted">{t("owner", { name })}</p>;
+}
+
+/** The due date falls on a non-working day: in words with an icon. */
+export function NonWorkingDayWarning({ clock }: { clock: DeadlineView }) {
+  const t = useTranslations("deadlines");
+  if (!clock.falls_on_non_working_day) return null;
+  return (
+    <p data-testid="non-working-day" className="text-sm font-medium">
+      <span aria-hidden="true">⚠ </span>
+      {t("nonWorkingDay")}
+    </p>
+  );
+}
+
 /**
  * What every deadline shows: clause and title, urgency in colour, words and icon, days left,
  * the due date in both calendars, the stored calculation and the non-working-day warning. A
@@ -114,11 +194,7 @@ type SummaryProps = {
 export function DeadlineSummary({ clock, ownerName }: SummaryProps) {
   const t = useTranslations("deadlines");
   const locale = useLocale();
-  const dual = useDualDate();
-  const daysText = useDaysLeftText();
-  const theirs = isTheirs(clock);
   const due = locale === "ar" ? clock.due_dual_ar : clock.due_dual_en;
-  const receivedOn = clock.status === "received" ? (clock.received_on ?? null) : null;
   return (
     <div className="space-y-1">
       <p className="flex flex-wrap items-center gap-2">
@@ -130,41 +206,17 @@ export function DeadlineSummary({ clock, ownerName }: SummaryProps) {
           <span aria-hidden="true"> · </span>
           <bdi>{clock.title}</bdi>
         </Link>
-        {clock.urgency && <UrgencyBadge urgency={clock.urgency} theirs={theirs} />}
-        {clock.days_left !== null && (
-          <span
-            data-testid="days-left"
-            className={`text-sm font-medium tabular-nums ${clock.days_left < 0 ? "text-on-red" : ""}`}
-          >
-            {daysText(clock.days_left, theirs)}
-          </span>
-        )}
+        <UrgencyAndDaysLeft clock={clock} />
       </p>
-      {clock.project_name && (
-        <p data-testid="project-name" className="text-xs text-muted">
-          {t("project", { name: clock.project_name })}
-        </p>
-      )}
-      {receivedOn && (
-        <>
-          <p className="text-sm tabular-nums">
-            {t("receivedOn", { date: dual(receivedOn) ?? receivedOn })}
-          </p>
-          <LatenessNote lateBy={clock.late_by_days} />
-        </>
-      )}
+      <ProjectLine clock={clock} />
+      <ReceivedLines clock={clock} />
       <p className="text-sm tabular-nums">{due ? t("due", { date: due }) : t("noStart")}</p>
       <p className="text-xs text-muted">
         {locale === "ar" ? clock.explanation_ar : clock.explanation_en}
       </p>
-      {clock.falls_on_non_working_day && (
-        <p data-testid="non-working-day" className="text-sm font-medium">
-          <span aria-hidden="true">⚠ </span>
-          {t("nonWorkingDay")}
-        </p>
-      )}
+      <NonWorkingDayWarning clock={clock} />
       <ReminderFailedWarning count={clock.failed_reminders} />
-      {ownerName && <p className="text-xs text-muted">{t("owner", { name: ownerName })}</p>}
+      <OwnerLine name={ownerName} />
     </div>
   );
 }
@@ -173,7 +225,6 @@ type CardProps = SummaryProps & { children?: React.ReactNode };
 
 /** One deadline card, with the hazard edge on its inline-start side when it is urgent. */
 export function DeadlineCard({ clock, ownerName, children }: CardProps) {
-  // The hazard edge says "act now": the other side's period never gets it.
   const hazard = !isTheirs(clock) && hasHazardEdge(clock.days_left);
   return (
     <li
@@ -182,14 +233,7 @@ export function DeadlineCard({ clock, ownerName, children }: CardProps) {
         clock.urgency === "overdue" ? "border-coral" : "border-line"
       } ${hazard ? "ps-6" : ""}`}
     >
-      {hazard && (
-        <span
-          aria-hidden="true"
-          data-testid="hazard-edge"
-          className="absolute inset-y-0 start-0 w-2"
-          style={{ backgroundImage: HAZARD }}
-        />
-      )}
+      <HazardEdge clock={clock} />
       <DeadlineSummary clock={clock} ownerName={ownerName} />
       {children}
     </li>
@@ -266,21 +310,21 @@ type ListCardProps = {
   selected: boolean | "wide";
 };
 
+/** A clock that no longer counts down says so in words (sent, withdrawn). */
+const SHOWN_STATUSES: readonly DeadlineView["status"][] = ["sent", "withdrawn"];
+
 /**
  * One deadline as a selectable card: the days-left badge (with the hazard edge when urgent),
- * the title, clause and due date, the urgency in words and the days left, the project and owner,
- * when their notice came, and the warnings. The stored calculation is on the clock's General tab.
+ * the title, clause and due date, then the lines every deadline shows (urgency and days left,
+ * when their notice came, project, owner and the warnings). The stored calculation is on the
+ * clock's General tab.
  */
 export function DeadlineListCard({ clock, ownerName, href, selected }: ListCardProps) {
   const t = useTranslations("deadlines");
+  const tc = useTranslations("clock.statuses");
   const locale = useLocale();
-  const dual = useDualDate();
-  const daysText = useDaysLeftText();
-  const theirs = isTheirs(clock);
-  // The hazard edge says "act now": the other side's period never gets it.
-  const hazard = !theirs && hasHazardEdge(clock.days_left);
   const due = locale === "ar" ? clock.due_dual_ar : clock.due_dual_en;
-  const receivedOn = clock.status === "received" ? (clock.received_on ?? null) : null;
+  const counting = clock.urgency !== null || clock.days_left !== null;
   return (
     <ListCard
       testId={`deadline-${clock.id}`}
@@ -289,14 +333,7 @@ export function DeadlineListCard({ clock, ownerName, href, selected }: ListCardP
       borderClass={clock.urgency === "overdue" ? "border-coral" : "border-line"}
       leading={
         <>
-          {hazard && (
-            <span
-              aria-hidden="true"
-              data-testid="hazard-edge"
-              className="absolute inset-y-0 start-0 w-2"
-              style={{ backgroundImage: HAZARD }}
-            />
-          )}
+          <HazardEdge clock={clock} />
           <DaysBadge clock={clock} />
         </>
       }
@@ -310,48 +347,23 @@ export function DeadlineListCard({ clock, ownerName, href, selected }: ListCardP
       }
     >
       <div className="mt-1 flex flex-col gap-1 text-xs">
-        {(clock.urgency || clock.days_left !== null) && (
-          <span className="flex flex-wrap items-center gap-2">
-            {clock.urgency && <UrgencyBadge urgency={clock.urgency} theirs={theirs} />}
-            {clock.days_left !== null && (
-              <span
-                data-testid="days-left"
-                className={`font-medium tabular-nums ${clock.days_left < 0 ? "text-on-red" : ""}`}
-              >
-                {daysText(clock.days_left, theirs)}
+        {(counting || SHOWN_STATUSES.includes(clock.status)) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {SHOWN_STATUSES.includes(clock.status) && (
+              <span data-testid="card-status">
+                <Pill tone={clock.status === "sent" ? "green" : "grey"}>
+                  {tc(clock.status)}
+                </Pill>
               </span>
             )}
-          </span>
-        )}
-        {receivedOn && (
-          <div className="space-y-0.5">
-            <span className="block tabular-nums">
-              {t("receivedOn", { date: dual(receivedOn) ?? receivedOn })}
-            </span>
-            <LatenessNote lateBy={clock.late_by_days} />
+            <UrgencyAndDaysLeft clock={clock} />
           </div>
         )}
-        {(clock.project_name || ownerName) && (
-          <span className="text-muted">
-            {clock.project_name && (
-              <span data-testid="project-name">{t("project", { name: clock.project_name })}</span>
-            )}
-            {clock.project_name && ownerName && <span aria-hidden="true"> · </span>}
-            {ownerName && <span>{t("owner", { name: ownerName })}</span>}
-          </span>
-        )}
-        {clock.falls_on_non_working_day && (
-          <span data-testid="non-working-day" className="font-medium">
-            <span aria-hidden="true">⚠ </span>
-            {t("nonWorkingDay")}
-          </span>
-        )}
-        {(clock.failed_reminders ?? 0) > 0 && (
-          <span data-testid="reminder-failed" className="font-medium text-on-red">
-            <span aria-hidden="true">✉✕ </span>
-            {t("reminderFailed", { count: clock.failed_reminders ?? 0 })}
-          </span>
-        )}
+        <ReceivedLines clock={clock} />
+        <ProjectLine clock={clock} />
+        <OwnerLine name={ownerName} />
+        <NonWorkingDayWarning clock={clock} />
+        <ReminderFailedWarning count={clock.failed_reminders} />
       </div>
     </ListCard>
   );

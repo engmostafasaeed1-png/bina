@@ -47,12 +47,29 @@ type Props = {
    * worked on. Not for the list's first clock shown by default.
    */
   remember?: boolean;
-  /** The clock changed (an action): the list beside it may reload. */
+  /** The clock changed (an action): the list beside it reloads. */
   onChanged?: () => void;
+  /**
+   * The follow-ons this detail now offers to confirm (after mark sent or their notice recorded):
+   * the list's Needs confirmation group leaves them out, so each shows in one place.
+   */
+  onFollowOns?: (ids: string[]) => void;
+  /** A follow-on was confirmed here. */
+  onFollowOnConfirmed?: (clock: ClockDetail) => void;
+  /** Changes when an action elsewhere on the screen concerns this clock: it reloads. */
+  refresh?: number;
 };
 
 /** One clock: its duty, event, calculation, evidence, letter draft and history. */
-export function DeadlineDetail({ id, ownerNames, remember = false, onChanged }: Props) {
+export function DeadlineDetail({
+  id,
+  ownerNames,
+  remember = false,
+  onChanged,
+  onFollowOns,
+  onFollowOnConfirmed,
+  refresh = 0,
+}: Props) {
   const t = useTranslations("clock");
   const tm = useTranslations("clock.markSent");
   const tr = useTranslations("clock.received");
@@ -81,7 +98,14 @@ export function DeadlineDetail({ id, ownerNames, remember = false, onChanged }: 
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refresh]);
+
+  // The follow-ons offered here, for the list beside it; none once this clock is left.
+  const followOnIds = (sent?.follow_ons ?? []).map((c) => c.id).join(",");
+  useEffect(() => {
+    onFollowOns?.(followOnIds ? followOnIds.split(",") : []);
+  }, [followOnIds, onFollowOns]);
+  useEffect(() => () => onFollowOns?.([]), [onFollowOns]);
 
   // The contract (project, letter language), the duty and the event: read once per clock.
   const contractId = clock?.contract_id;
@@ -214,7 +238,8 @@ export function DeadlineDetail({ id, ownerNames, remember = false, onChanged }: 
             clocks={sent.follow_ons}
             canDecide={decide}
             ownerNames={ownerNames}
-            onConfirmed={() => {}}
+            headingLevel={3}
+            onConfirmed={(confirmed) => onFollowOnConfirmed?.(confirmed)}
           />
         </Card>
       )}
