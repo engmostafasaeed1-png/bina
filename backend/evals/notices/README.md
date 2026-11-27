@@ -10,7 +10,8 @@ uharfbuzz for Arabic text shaping):
 
 Options: `--cases-dir DIR` (default `evals/notices/cases`), `--font PATH` (Arabic font for
 `build:` text; else `BINA_EVAL_FONT`, else `fonts/IBMPlexSansArabic-Regular.ttf`). Exit code 1
-when duty recall is below `--min-recall` (default 0.95, the spec's target), 2 on a case or
+when duty recall is below `--min-recall` (default 0.95, the spec's target) or duty precision
+below `--min-precision` (default 0.95), 2 on a case or
 configuration error, and 2 when no duty was scored (no verified case, or every contract case
 skipped or empty) unless `--allow-empty` is given.
 

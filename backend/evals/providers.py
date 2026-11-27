@@ -1,0 +1,300 @@
+"""Accuracy runs against one configured AI provider, and the results the accuracy gate reads.
+
+``--provider <name>`` on ``evals.run``, ``evals.notices.run`` and ``evals.pmo.run`` runs the
+set against that provider's own connector, directly: no routing, no fallback, no spend cap,
+no ``ai_usage`` rows. A provider that is switched off can be evaluated (that is how it earns
+a pass before it is switched on). An ``openai_compatible`` provider's address is checked
+first; a refused one is never built nor sent to.
+
+Before anything is sent, the provider's name, kind, model, prices, the number of cases and an
+estimated cost are printed, and ``Continue? [y/N]`` is asked; stdin that is not a terminal
+counts as "no" unless ``--yes`` was given. Never the key or the address.
+
+A completed run stores one ``ai_eval_results`` row: the provider's model as read at the start
+(the row must still have that model when the result is stored, or nothing is stored), the job,
+the score, whether it passed, ``QV_PROMPT_VERSION`` and ``detail``. ``detail`` holds figures
+only (counts, rates, thresholds, tokens, the estimated cost): ``check_figures`` refuses any
+text. A run that stops before every case ran stores nothing. A call that raises is counted as
+a failure and reported by the exception's type only: its message may quote the key, the
+address or a document.
+"""
+
+import sys
+from collections.abc import Awaitable, Mapping
+from decimal import Decimal
+from typing import Any, Final, TextIO, TypeVar
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.addresses import check_address
+from app.ai.jobs import QV_PROMPT_VERSION, Job
+from app.ai.pricing import estimate_usd
+from app.ai.router import ProviderClients, ProviderUnusable, build_backend
+from app.ai.types import (
+    AskRequest,
+    AskResult,
+    ExtractRequest,
+    ExtractResult,
+    MatchRequest,
+    MatchResult,
+    ModelBackend,
+)
+from app.db import get_engine
+from app.platform.models import AiEvalResult, AiProvider
+
+__all__ = [
+    "MeteredBackend",
+    "ProviderCallFailed",
+    "ProviderRunError",
+    "check_figures",
+    "close_backend",
+    "confirm_run",
+    "estimate_run_usd",
+    "finish_run",
+    "open_run",
+    "provider_backend",
+    "record_result",
+    "usage_figures",
+]
+
+OPENAI_COMPATIBLE: Final = "openai_compatible"
+_SCORE_PLACES: Final = Decimal("0.0001")
+
+R = TypeVar("R", AskResult, ExtractResult, MatchResult)
+
+
+class ProviderRunError(Exception):
+    """A provider run that cannot go ahead or cannot be stored; a one-line, printable message
+    that never carries the key or the address."""
+
+
+class ProviderCallFailed(Exception):
+    """A provider call raised. Carries the exception's type name only."""
+
+
+# --- the provider and its backend ---------------------------------------------------------
+
+
+async def _load_provider(name: str) -> AiProvider:
+    async with AsyncSession(get_engine(), expire_on_commit=False) as session, session.begin():
+        provider = (
+            await session.execute(select(AiProvider).where(AiProvider.name == name))
+        ).scalar_one_or_none()
+    if provider is None:
+        raise ProviderRunError(f"no AI provider named {name!r}")
+    return provider
+
+
+def _build(provider: AiProvider, api_key: str | None) -> ModelBackend:
+    # Looked up when called, so a test can replace ``build_backend`` with a stub.
+    return build_backend(provider, api_key)
+
+
+async def provider_backend(name: str) -> tuple[AiProvider, ModelBackend]:
+    """The provider named ``name`` and its own connector: direct, no routing, no cap."""
+    provider = await _load_provider(name)
+    if provider.kind == OPENAI_COMPATIBLE:
+        code = check_address(provider.base_url or "")
+        if code is not None:
+            raise ProviderRunError(f"provider {name!r} cannot be called: {code}")
+    try:
+        backend = await ProviderClients(build=_build).backend_for(provider)
+    except ProviderUnusable as exc:
+        raise ProviderRunError(f"provider {name!r} cannot be called: {exc.code}") from None
+    return provider, backend
+
+
+async def close_backend(backend: object) -> None:
+    close = getattr(backend, "aclose", None)
+    if close is not None:
+        await close()
+
+
+class MeteredBackend:
+    """A provider's backend that adds up the tokens of every call and counts the failures (a
+    call that raised or answered ``error``). A call that raises is re-raised as
+    ``ProviderCallFailed`` with the exception's type name only."""
+
+    def __init__(self, inner: ModelBackend) -> None:
+        self.inner = inner
+        self.calls = 0
+        self.failures = 0
+        self.input_tokens = 0
+        self.output_tokens = 0
+
+    async def _call(self, call: Awaitable[R]) -> R:
+        self.calls += 1
+        try:
+            result = await call
+        except Exception as exc:  # its message may quote the key, the address or a document
+            self.failures += 1
+            raise ProviderCallFailed(type(exc).__name__) from None
+        self.input_tokens += result.input_tokens
+        self.output_tokens += result.output_tokens
+        if result.status == "error":
+            self.failures += 1
+        return result
+
+    async def ask(self, req: AskRequest) -> AskResult:
+        return await self._call(self.inner.ask(req))
+
+    async def extract(self, req: ExtractRequest) -> ExtractResult:
+        return await self._call(self.inner.extract(req))
+
+    async def match(self, req: MatchRequest) -> MatchResult:
+        return await self._call(self.inner.match(req))
+
+    async def aclose(self) -> None:
+        await close_backend(self.inner)
+
+
+# --- cost and confirmation ----------------------------------------------------------------
+
+
+def estimate_run_usd(provider: AiProvider, input_tokens: int, output_tokens: int) -> Decimal:
+    """What ``input_tokens`` and ``output_tokens`` cost at the provider's own prices."""
+    return estimate_usd(provider.price_in_usd, provider.price_out_usd, input_tokens, output_tokens)
+
+
+def _usd(value: Decimal) -> str:
+    return f"{value.normalize():f}"
+
+
+def confirm_run(
+    provider: AiProvider,
+    *,
+    cases: int,
+    input_tokens: int,
+    output_tokens: int,
+    yes: bool,
+    stdin: TextIO | None = None,
+) -> bool:
+    """Print what the run will use and what it may cost, then ask. Never the key or address."""
+    cost = estimate_run_usd(provider, input_tokens, output_tokens).quantize(Decimal("0.01"))
+    print(f"provider: {provider.name} (kind {provider.kind})")
+    print(f"model: {provider.model}")
+    print(
+        f"prices: {_usd(provider.price_in_usd)} USD per million input tokens, "
+        f"{_usd(provider.price_out_usd)} USD per million output tokens"
+    )
+    print(f"cases: {cases}")
+    print(
+        f"cost estimate: about {input_tokens:,} input and {output_tokens:,} output tokens, "
+        f"about {cost} USD (an estimate: the run can cost more)"
+    )
+    if yes:
+        return True
+    stream = stdin if stdin is not None else sys.stdin
+    if stream is None or not stream.isatty():
+        print("stdin is not a terminal: pass --yes to run. Nothing was run.")
+        return False
+    print("Continue? [y/N] ", end="", flush=True)
+    if stream.readline().strip().lower() in ("y", "yes"):
+        return True
+    print("Nothing was run.")
+    return False
+
+
+async def open_run(
+    name: str, *, cases: int, input_tokens: int, output_tokens: int, yes: bool
+) -> tuple[AiProvider, MeteredBackend] | int:
+    """The provider and its metered backend, once confirmed; else the exit code (2: the
+    provider cannot be used, 1: not confirmed)."""
+    try:
+        provider, backend = await provider_backend(name)
+    except ProviderRunError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    try:
+        confirmed = confirm_run(
+            provider, cases=cases, input_tokens=input_tokens, output_tokens=output_tokens, yes=yes
+        )
+    except BaseException:
+        await close_backend(backend)
+        raise
+    if not confirmed:
+        await close_backend(backend)
+        return 1
+    return provider, MeteredBackend(backend)
+
+
+# --- the stored result --------------------------------------------------------------------
+
+
+def check_figures(detail: Mapping[str, Any]) -> None:
+    """Refuse a ``detail`` holding anything but figures: numbers, booleans, None, and nested
+    mappings of them (keys are labels). No text, so no document, question, answer, key or
+    address can be stored."""
+    for key, value in detail.items():
+        if not isinstance(key, str):
+            raise ValueError("detail keys must be labels")
+        if isinstance(value, Mapping):
+            check_figures(value)
+        elif value is not None and not isinstance(value, int | float | bool):
+            raise ValueError(f"detail {key!r} is not a figure")
+
+
+def usage_figures(provider: AiProvider, backend: MeteredBackend) -> dict[str, Any]:
+    """The tokens the run used and their estimated cost at the provider's prices."""
+    usd = estimate_run_usd(provider, backend.input_tokens, backend.output_tokens)
+    return {
+        "calls": backend.calls,
+        "failed_calls": backend.failures,
+        "input_tokens": backend.input_tokens,
+        "output_tokens": backend.output_tokens,
+        "usd_estimate": float(usd),
+    }
+
+
+async def record_result(
+    provider: AiProvider, job: Job, score: Decimal, passed: bool, detail: dict[str, Any]
+) -> None:
+    """Store one result for ``provider`` on ``job``, with the model it was run on and the
+    present prompt version. Nothing is stored when the provider was removed or its model
+    changed since the run started."""
+    check_figures(detail)
+    async with AsyncSession(get_engine()) as session, session.begin():
+        model = (
+            await session.execute(
+                select(AiProvider.model)
+                .where(AiProvider.id == provider.id)
+                .with_for_update(read=True)
+            )
+        ).scalar_one_or_none()
+        if model != provider.model:
+            raise ProviderRunError(
+                "the provider was removed or its model changed during the run; nothing was recorded"
+            )
+        session.add(
+            AiEvalResult(
+                provider_id=provider.id,
+                model=provider.model,
+                job=job,
+                prompt_version=QV_PROMPT_VERSION,
+                score=score.quantize(_SCORE_PLACES),
+                passed=passed,
+                detail=detail,
+            )
+        )
+
+
+async def finish_run(
+    provider: AiProvider, job: Job, score: Decimal, passed: bool, detail: dict[str, Any]
+) -> int:
+    """Store the result and say so; the exit code: 0 on a pass, 1 on a fail or when nothing
+    could be stored."""
+    try:
+        await record_result(provider, job, score, passed, detail)
+    except ProviderRunError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        await get_engine().dispose()
+    verdict = "PASSED" if passed else "FAILED"
+    print(
+        f"recorded: provider {provider.name}, model {provider.model}, job {job}, "
+        f"score {score.quantize(_SCORE_PLACES)}, {verdict} "
+        f"(prompt version {QV_PROMPT_VERSION})"
+    )
+    return 0 if passed else 1

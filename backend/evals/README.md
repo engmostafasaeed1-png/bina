@@ -25,6 +25,51 @@ It verifies the harness plumbing (loading cases and PDFs, building requests, sco
 not model quality. CI runs `--backend fake --min-pass 1.0`. Numeric `must_contain` items match on
 digit boundaries ("28" does not match inside "128").
 
+## Running a set against a configured provider (the accuracy gate)
+
+A provider that is not Claude may answer the cited jobs (questions, reading, drafting) only after
+it has passed the matching set. That pass is stored by these commands, run from `backend/` with
+the platform database configured:
+
+    uv run python -m evals.run         --provider "<name>"   # job questions: pass rate >= --min-pass (0.95)
+    uv run python -m evals.notices.run --provider "<name>"   # job reading: duty recall >= --min-recall (0.95)
+                                                             #   and duty precision >= --min-precision (0.95)
+    BINA_EVAL_DB_OK=1 uv run python -m evals.pmo.run --provider "<name>"   # job links: figures only
+
+**Cost warning: every `--provider` run sends the whole set to that provider, and costs what the
+provider charges.** Before anything is sent the command prints the provider's name, kind, model,
+both prices, the number of cases and a rough cost estimate, then asks `Continue? [y/N]`. Only `y`
+runs; when stdin is not a terminal the answer is "no" (nothing runs, exit 1) unless `--yes` is
+given. The key and the address are never printed. The estimate assumes a short document per case:
+longer documents cost more.
+
+- The provider's own connector is called directly: no routing, no fallback, no spend cap, no
+  usage rows for any company. A provider that is switched off can be evaluated: that is how it
+  earns its pass before it is switched on. An unknown name, a refused address
+  (`invalid_provider_address`) or a key that cannot be used exits 2 before anything is sent.
+- `--provider` and `--backend` cannot be combined (exit 2). `--backend fake|claude` works as
+  before and records nothing.
+- A finished run stores one row in `ai_eval_results`: the provider's model (as read at the
+  start; if the model changes or the provider is removed during the run, nothing is stored and
+  the exit is 1), the job, the score, passed or not, the prompt version (`QV_PROMPT_VERSION`)
+  and `detail`. The router reads the latest row per provider and job: it counts only when it
+  passed on the provider's present model and prompt version, so changing the model or the prompt
+  needs a new run.
+- `detail` holds figures only, never text: case counts, passes, errors, rates, the thresholds
+  used, `default_set` (the bundled cases were run), the calls, failed calls, input and output
+  tokens and their estimated cost (`usd_estimate`) at the provider's prices. Notices also store
+  duty, event and due-date counts; links store per kind and basis `expected`, `found`, `correct`.
+- A case whose call fails (an error answer or an exception, reported by its type only) counts as
+  failed. A run that stops before every case ran (interrupted, crashed) stores nothing. For
+  notices, a skipped case (for example no Arabic font) or no duty scored stores nothing (exit 2),
+  and any failed case fails the run.
+- The notices run stores `reading` only: drafting is gated on the reading result. The links run
+  stores `passed = true` unless a model call failed; its exit code is then that of the stored
+  result. A `claude` provider can be run too; the result is stored, though Claude is never
+  gated.
+- The score is the pass rate (questions), the lower of duty recall and precision (notices) and
+  link recall over every kind (links).
+
 ## Live pass rate
 
 | Date | Model | Cases | Pass rate | Wall time |

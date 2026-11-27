@@ -1,6 +1,7 @@
 """PMO evaluation CLI:
 
     uv run python -m evals.pmo.run --backend fake|claude [--cases-dir PATH]
+    uv run python -m evals.pmo.run --provider <name> [--yes] [--cases-dir PATH]
 
 Builds the synthetic project (``evals.pmo.synth.synthetic_project``) in a temporary directory and
 imports each file through the product's own import path (the stored file, the ``pmo_import`` job,
@@ -16,6 +17,11 @@ It prints each import's counts against the truth table, and the precision and re
 links per kind and basis. Exit 1 only when an import's counts (or the number of schedule updates)
 differ from the truth table, or an import does not end ``done``. Link scores are reported, not
 gated (spec: the links are checked by a person). Exit 2 for a configuration error.
+
+``--provider`` runs the whole proposal job with one configured provider's ``match`` (as
+``claude`` does) and stores a ``links`` result (see ``evals.providers``): the measured figures
+in its detail, with no pass mark. It is stored as passed unless a model call failed. The exit
+code is then that of the stored result, not of the import counts (they are printed as usual).
 
 ``--cases-dir`` adds the owner's own samples (kept outside git, for example in
 ``D:\\dev\\bina-private-evals\\pmo\\``). Each ``*.yaml`` file there is one project:
@@ -42,6 +48,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, get_args
 
@@ -66,6 +73,7 @@ from app.projects.models import ContractRole, Project
 from app.worker import queue
 from app.worker.handlers import HANDLERS, WorkerContext
 from app.worker.queue import ClaimedJob, JobKind
+from evals import providers
 from evals.pmo.synth import (
     ExpectedLink,
     SynthCase,
@@ -81,6 +89,10 @@ EVAL_BUCKET = "bina-eval-documents"
 OPT_IN_ENV = "BINA_EVAL_DB_OK"
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "db")  # "db": the Compose service
 SEED = 1
+# A rough size for the cost estimate shown before a provider run: one match call per link
+# kind per project (a large project makes many more).
+ESTIMATED_MATCH_CALLS_PER_PROJECT = 3
+ESTIMATED_TOKENS_PER_MATCH = (6_000, 1_500)
 MAX_MAPPING_ROUNDS = 3  # a file is read, mapped, read again: more means something is wrong
 SOURCE_KINDS = ("p6_xer", "p6_xml", "aconex", "unifier", "erp")
 ALL_BASES = "all"
@@ -666,25 +678,86 @@ def print_result(result: EvalResult, selected: CaseSet) -> None:
     print(f"\nimports matching the truth table: {matched}/{len(result.imports)}")
 
 
+def link_figures(result: EvalResult) -> dict[str, Any]:
+    """The measured figures of a run, for a stored result: counts and rates only."""
+    per_kind = [s for s in result.links if s.basis == ALL_BASES]
+    expected = sum(s.expected for s in per_kind)
+    found = sum(s.found for s in per_kind)
+    correct = sum(s.correct for s in per_kind)
+    return {
+        "imports": len(result.imports),
+        "imports_matching": sum(i.matches for i in result.imports),
+        "counts_match": result.counts_match,
+        "links_expected": expected,
+        "links_found": found,
+        "links_correct": correct,
+        "link_recall": round(correct / expected, 4) if expected else None,
+        "link_precision": round(correct / found, 4) if found else None,
+        "links": {
+            f"{s.kind}:{s.basis}": {"expected": s.expected, "found": s.found, "correct": s.correct}
+            for s in result.links
+        },
+    }
+
+
+async def provider_run(name: str, selected: CaseSet, yes: bool) -> int:
+    """The proposal job with one provider's model; stores the ``links`` result (no pass mark:
+    passed unless a model call failed)."""
+    calls = len(selected.cases) * ESTIMATED_MATCH_CALLS_PER_PROJECT
+    opened = await providers.open_run(
+        name,
+        cases=len(selected.cases),
+        input_tokens=calls * ESTIMATED_TOKENS_PER_MATCH[0],
+        output_tokens=calls * ESTIMATED_TOKENS_PER_MATCH[1],
+        yes=yes,
+    )
+    if isinstance(opened, int):
+        return opened
+    provider, backend = opened
+    try:
+        result = await run_eval("claude", selected, backend=backend)
+    finally:
+        await backend.aclose()
+    print_result(result, selected)
+    detail = {**link_figures(result), **providers.usage_figures(provider, backend)}
+    expected, correct = detail["links_expected"], detail["links_correct"]
+    score = Decimal(correct) / expected if expected else Decimal(0)
+    return await providers.finish_run(provider, "links", score, backend.failures == 0, detail)
+
+
 async def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="evals.pmo.run")
     parser.add_argument(
         "--backend",
         choices=["fake", "claude"],
-        default="fake",
-        help="fake: link rules only, checks the plumbing and the import counts; "
-        "claude: the proposal job too (the model's match), measures link accuracy.",
+        default=None,
+        help="fake (the default): link rules only, checks the plumbing and the import counts; "
+        "claude: the proposal job too (the model's match), measures link accuracy. "
+        "Records nothing.",
     )
+    parser.add_argument(
+        "--provider",
+        default=None,
+        help="the name of a configured AI provider: the proposal job with its model (it costs "
+        "what the provider charges); records the links result",
+    )
+    parser.add_argument("--yes", action="store_true", help="with --provider: do not ask")
     parser.add_argument("--cases-dir", type=Path, default=None, help="the owner's own case files")
     args = parser.parse_args(argv)
+    if args.provider is not None and args.backend is not None:
+        print("error: --provider and --backend cannot be used together", file=sys.stderr)
+        return 2
+    backend_name = args.backend or "fake"
     try:
-        if args.backend == "claude":
+        if backend_name == "claude":
             _backend("claude")  # fail early without a key
         with tempfile.TemporaryDirectory(prefix="bina-pmo-eval-") as tmp:
             selected = build_case_set(synthetic_project(SEED, Path(tmp)), args.cases_dir)
-            if args.backend == "fake":
+            if args.provider is not None:
+                return await provider_run(args.provider, selected, args.yes)
+            if backend_name == "fake":
                 print(f"*** {FAKE_BANNER} ***\n")
-            result = await run_eval(args.backend, selected)
+            result = await run_eval(backend_name, selected)
     except CaseError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

@@ -1,7 +1,8 @@
 """Notices accuracy evaluation CLI.
 
     uv run python -m evals.notices.run --backend fake|claude [--min-recall 0.95]
-        [--cases-dir DIR] [--font PATH] [--allow-empty]
+        [--min-precision 0.95] [--cases-dir DIR] [--font PATH] [--allow-empty]
+    uv run python -m evals.notices.run --provider <name> [--yes] [...]
 
 Reads every ``*.yaml`` case file under ``--cases-dir`` (default: the synthetic set in
 ``evals/notices/cases``). A file without ``verified_by`` is a draft answer key: it is reported
@@ -12,8 +13,13 @@ with the same model timeout); letters are read against the contract case's expec
 if a person had confirmed them. A contract case may say which side we are (``contract_role``,
 default ``contractor``); its expected duties say whose they are (``owed_by``: ``us`` by default,
 or ``other_side``) and its letters are read from the same side. Exit 1 when duty recall is
-below ``--min-recall``; 2 on a case or configuration error, or when no duty was scored
-(unless ``--allow-empty``).
+below ``--min-recall`` or duty precision below ``--min-precision``; 2 on a case or
+configuration error, or when no duty was scored (unless ``--allow-empty``).
+
+``--provider`` runs the set against one configured provider and stores the result (job
+``reading``, which also gates ``drafting``) that the router's accuracy gate reads; see
+``evals.providers``. It passes when duty recall and precision both reach their marks and no
+case failed with an error. When a case was skipped or no duty was scored, nothing is stored.
 """
 
 import argparse
@@ -23,6 +29,7 @@ import sys
 import uuid
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast, get_args
 
@@ -39,6 +46,7 @@ from app.notices.checklists import FORM_FAMILY, DutyKind
 from app.notices.models import NoticeDuty
 from app.notices.sides import OwedBy, PartyLabel
 from app.projects.models import ContractRole
+from evals import providers
 from evals.notices.build_pdfs import ArabicUnavailableError, render_pdf, resolve_font
 from evals.notices.scoring import (
     Duty,
@@ -53,6 +61,10 @@ from evals.notices.scoring import (
 DEFAULT_CASES_DIR = Path(__file__).resolve().parent / "cases"
 FAKE_BANNER = "Plumbing check with a scripted backend — not a measure of model accuracy."
 UNVERIFIED = "unverified — skipped"
+
+# A rough size of one read for the cost estimate shown before a provider run.
+ESTIMATED_TOKENS_PER_CONTRACT = (40_000, 6_000)
+ESTIMATED_TOKENS_PER_LETTER = (10_000, 1_500)
 
 ROLES = register.ROLE_ORDER
 FORMS = (*FORM_FAMILY, "other")
@@ -571,6 +583,7 @@ class Totals:
     due_checked: int = 0
     due_correct: int = 0
     due_failures: list[str] = field(default_factory=list)
+    errors: int = 0  # cases whose read raised or did not finish
 
     def add_duties(self, s: DutyScore) -> None:
         self.duties.expected += s.expected
@@ -626,6 +639,7 @@ async def _run_contract(
         found = [as_duty(d) for d in read.duties]
         note = f"  ({read.uncited} uncited, {read.invalid} invalid dropped)"
     except Exception as exc:  # a backend failure fails the case; the run continues
+        totals.errors += 1
         found, note = [], f"  FAIL (error: {type(exc).__name__}: {exc})"
     score = score_duties(expected, found)
     totals.add_duties(score)
@@ -649,12 +663,13 @@ async def _run_letter(
     backend: ModelBackend | None,
     font: Path,
     totals: Totals,
-) -> None:
+) -> bool:
+    """Score one letter case; False when it was skipped."""
     try:
         data = pdf_bytes(case.letter, font)
     except ArabicUnavailableError as exc:
         print(f"{case.id:<30}skipped: {exc}")
-        return
+        return False
     document = SourceDocument(uuid.uuid4(), case.letter.title, data)
     try:
         found = await read_letter(
@@ -665,6 +680,7 @@ async def _run_letter(
         )
         note = ""
     except Exception as exc:  # a backend failure fails the case; the run continues
+        totals.errors += 1
         found, note = [], f"  FAIL (error: {type(exc).__name__}: {exc})"
     score = score_events([e.event for e in case.events], [event for event, _ in found])
     totals.add_events(score)
@@ -685,6 +701,117 @@ async def _run_letter(
         if id(want.event) not in hit:
             w = want.event
             print(f"    missed {w.duty_clause_ref} {w.kind} [{w.owed_by}] on {w.event_date}")
+    return True
+
+
+async def run_all(cases: CaseSet, live: ModelBackend | None, font: Path, totals: Totals) -> int:
+    """Run and print every verified case (the oracle when ``live`` is None); the number of
+    cases skipped (letters against an unverified contract case are drafts, not skipped)."""
+    skipped = 0
+    print(
+        f"{'contract case':<30}{'expected':>9}{'found':>7}{'correct':>9}"
+        f"{'wrong period':>14}{'recall':>9}{'precision':>11}"
+    )
+    ran: dict[str, ContractCase] = {}
+    for contract in cases.contracts:
+        if await _run_contract(contract, live, font, totals):
+            ran[contract.id] = contract
+        else:
+            skipped += 1
+    if cases.letters:
+        print(
+            f"\n{'letter case':<30}{'lang':<6}{'expected':>9}{'found':>7}"
+            f"{'hits':>6}{'extra':>7}{'recall':>9}"
+        )
+    for letter in cases.letters:
+        if letter.contract_case not in ran:
+            draft = letter.contract_case in cases.unverified_ids
+            why = "is unverified (no verified_by)" if draft else "was skipped"
+            print(f"{letter.id:<30}skipped: contract case {letter.contract_case} {why}")
+            skipped += not draft
+            continue
+        if not await _run_letter(letter, ran[letter.contract_case], live, font, totals):
+            skipped += 1
+    return skipped
+
+
+def _rates(totals: Totals) -> tuple[float, float]:
+    """Duty recall and precision. Nothing found against expected duties is precision 0."""
+    d = totals.duties
+    recall = d.correct / d.expected if d.expected else 1.0
+    precision = d.correct / d.found if d.found else (1.0 if d.expected == 0 else 0.0)
+    return recall, precision
+
+
+def _print_totals(totals: Totals, min_recall: float, min_precision: float) -> None:
+    for failure in totals.due_failures:
+        print(f"due date wrong: {failure}")
+    d, e = totals.duties, totals.events
+    print(f"\nduty recall: {_pct(d.correct, d.expected)} (min {min_recall:.0%})")
+    print(f"duty precision: {_pct(d.correct, d.found)} (min {min_precision:.0%})")
+    print(f"event recall: {_pct(e.hits, e.expected)} (extra events: {e.extra})")
+    print(f"due dates correct: {_pct(totals.due_correct, totals.due_checked)}")
+
+
+async def provider_run(args: argparse.Namespace, cases: CaseSet, font: Path) -> int:
+    """The set against one provider; stores the ``reading`` result."""
+    if not cases.contracts:
+        print("error: no verified cases to score; nothing was run", file=sys.stderr)
+        return 2
+    n_contracts, n_letters = len(cases.contracts), len(cases.letters)
+    opened = await providers.open_run(
+        args.provider,
+        cases=n_contracts + n_letters,
+        input_tokens=n_contracts * ESTIMATED_TOKENS_PER_CONTRACT[0]
+        + n_letters * ESTIMATED_TOKENS_PER_LETTER[0],
+        output_tokens=n_contracts * ESTIMATED_TOKENS_PER_CONTRACT[1]
+        + n_letters * ESTIMATED_TOKENS_PER_LETTER[1],
+        yes=args.yes,
+    )
+    if isinstance(opened, int):
+        return opened
+    provider, backend = opened
+    totals = Totals()
+    try:
+        skipped = await run_all(cases, backend, font, totals)
+    finally:
+        await backend.aclose()
+    _print_totals(totals, args.min_recall, args.min_precision)
+    d, e = totals.duties, totals.events
+    if skipped or d.expected == 0:
+        print(
+            f"error: {skipped} case(s) skipped, {d.expected} duties scored: not a full run; "
+            "nothing was recorded",
+            file=sys.stderr,
+        )
+        return 2
+    recall, precision = _rates(totals)
+    passed = recall >= args.min_recall and precision >= args.min_precision and totals.errors == 0
+    detail = {
+        "contract_cases": n_contracts,
+        "letter_cases": n_letters,
+        "errors": totals.errors,
+        "duties_expected": d.expected,
+        "duties_found": d.found,
+        "duties_correct": d.correct,
+        "duty_recall": round(recall, 4),
+        "duty_precision": round(precision, 4),
+        "min_recall": args.min_recall,
+        "min_precision": args.min_precision,
+        "events_expected": e.expected,
+        "events_found": e.found,
+        "events_hit": e.hits,
+        "due_dates_checked": totals.due_checked,
+        "due_dates_correct": totals.due_correct,
+        "default_set": args.cases_dir.resolve() == DEFAULT_CASES_DIR,
+        **providers.usage_figures(provider, backend),
+    }
+    # The score is the lower of recall and precision: the run passes only when both reach theirs.
+    score = min(
+        Decimal(d.correct) / d.expected,
+        Decimal(d.correct) / d.found if d.found else Decimal(0),
+    )
+    return await providers.finish_run(provider, "reading", score, passed, detail)
 
 
 async def main(argv: list[str] | None = None, backend: ModelBackend | None = None) -> int:
@@ -692,32 +819,47 @@ async def main(argv: list[str] | None = None, backend: ModelBackend | None = Non
     parser.add_argument(
         "--backend",
         choices=["fake", "claude"],
-        default="fake",
-        help="fake: oracle backend scripted from the cases; verifies harness plumbing "
-        "(cases, PDFs, requests, record mapping, scoring, exit codes), NOT model quality. "
-        "claude: live API, measures accuracy.",
+        default=None,
+        help="fake (the default): oracle backend scripted from the cases; verifies harness "
+        "plumbing (cases, PDFs, requests, record mapping, scoring, exit codes), NOT model "
+        "quality. claude: live API, measures accuracy. Records nothing.",
     )
+    parser.add_argument(
+        "--provider",
+        default=None,
+        help="the name of a configured AI provider: runs the set against it (it costs what "
+        "the provider charges) and records the reading result the accuracy gate reads",
+    )
+    parser.add_argument("--yes", action="store_true", help="with --provider: do not ask")
     parser.add_argument("--min-recall", type=float, default=0.95)
+    parser.add_argument("--min-precision", type=float, default=0.95)
     parser.add_argument(
         "--allow-empty",
         action="store_true",
-        help="exit 0 even when no duty is scored (default: exit 2)",
+        help="exit 0 even when no duty is scored (default: exit 2; never with --provider)",
     )
     parser.add_argument("--cases-dir", type=Path, default=DEFAULT_CASES_DIR)
     parser.add_argument(
         "--font", type=Path, default=None, help="Arabic font for build: text (or BINA_EVAL_FONT)"
     )
     args = parser.parse_args(argv)
+    if args.provider is not None and args.backend is not None:
+        print("error: --provider and --backend cannot be used together", file=sys.stderr)
+        return 2
     font = resolve_font(args.font)
 
     try:
         cases = load_cases(args.cases_dir)
-        live = backend or (claude_backend() if args.backend == "claude" else None)
+        live = None
+        if args.provider is None:
+            live = backend or (claude_backend() if args.backend == "claude" else None)
     except CaseError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     for path in cases.unverified:
         print(f"{UNVERIFIED}: {path} (no verified_by)")
+    if args.provider is not None:
+        return await provider_run(args, cases, font)
     if not cases.contracts and not args.allow_empty:
         print(
             "error: no verified cases to score (pass --allow-empty to accept that)",
@@ -729,50 +871,22 @@ async def main(argv: list[str] | None = None, backend: ModelBackend | None = Non
 
     totals = Totals()
     try:
-        print(
-            f"{'contract case':<30}{'expected':>9}{'found':>7}{'correct':>9}"
-            f"{'wrong period':>14}{'recall':>9}{'precision':>11}"
-        )
-        ran: dict[str, ContractCase] = {}
-        for contract in cases.contracts:
-            if await _run_contract(contract, live, font, totals):
-                ran[contract.id] = contract
-        if cases.letters:
-            print(
-                f"\n{'letter case':<30}{'lang':<6}{'expected':>9}{'found':>7}"
-                f"{'hits':>6}{'extra':>7}{'recall':>9}"
-            )
-        for letter in cases.letters:
-            if letter.contract_case not in ran:
-                why = (
-                    "is unverified (no verified_by)"
-                    if letter.contract_case in cases.unverified_ids
-                    else "was skipped"
-                )
-                print(f"{letter.id:<30}skipped: contract case {letter.contract_case} {why}")
-                continue
-            await _run_letter(letter, ran[letter.contract_case], live, font, totals)
+        await run_all(cases, live, font, totals)
     finally:
         close = getattr(live, "aclose", None)
         if close is not None:
             await close()
 
-    for failure in totals.due_failures:
-        print(f"due date wrong: {failure}")
-    d, e = totals.duties, totals.events
-    recall = d.correct / d.expected if d.expected else 1.0
-    print(f"\nduty recall: {_pct(d.correct, d.expected)} (min {args.min_recall:.0%})")
-    print(f"duty precision: {_pct(d.correct, d.found)}")
-    print(f"event recall: {_pct(e.hits, e.expected)} (extra events: {e.extra})")
-    print(f"due dates correct: {_pct(totals.due_correct, totals.due_checked)}")
-    if d.expected == 0 and not args.allow_empty:
+    _print_totals(totals, args.min_recall, args.min_precision)
+    if totals.duties.expected == 0 and not args.allow_empty:
         print(
             "error: no duty was scored (every contract case was skipped or has no expected "
             "duties); pass --allow-empty to accept that",
             file=sys.stderr,
         )
         return 2
-    return 0 if recall >= args.min_recall else 1
+    recall, precision = _rates(totals)
+    return 0 if recall >= args.min_recall and precision >= args.min_precision else 1
 
 
 if __name__ == "__main__":
