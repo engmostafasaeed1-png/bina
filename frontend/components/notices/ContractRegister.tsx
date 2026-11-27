@@ -42,6 +42,8 @@ function Alert({ notice }: { notice: ErrorNotice }) {
 export function ContractRegister({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const t = useTranslations("register");
   const tp = useTranslations("projects");
+  // Embedded in the Contract screen, whose own title is the page's <h1>
+  const Title = embedded ? "h2" : "h1";
   const tPmo = useTranslations("pmo");
   const tAsk = useTranslations("ask");
   const tCodes = useTranslations("documents.errors.codes");
@@ -145,9 +147,9 @@ export function ContractRegister({ id, embedded = false }: { id: string; embedde
         <>
           <header className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h1 dir="auto" className="font-display text-2xl font-medium">
+              <Title dir="auto" className="font-display text-2xl font-medium">
                 {contract.title}
-              </h1>
+              </Title>
               <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
                 <span>{t("title")}</span>
                 <span aria-hidden="true">·</span>

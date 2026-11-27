@@ -8,6 +8,7 @@ import { ProjectDocuments } from "@/components/notices/ProjectDocuments";
 import { ProjectLetters } from "@/components/notices/ProjectLetters";
 import { ProjectRegisterTab } from "@/components/notices/ProjectRegisterTab";
 import { useEntitlements } from "@/components/licence/EntitlementsProvider";
+import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { pickTab, QueryTabs } from "@/components/pmo/QueryTabs";
 import { isReadable } from "@/lib/entitlements";
 import { projectHref } from "@/lib/nav";
@@ -44,6 +45,7 @@ function ContractTabs({ projectId }: { projectId: string }) {
   const current = pickTab(tabs, useSearchParams()?.get("tab"));
   return (
     <div className="space-y-4">
+      <ToolHeader tool="contract" />
       <QueryTabs
         label={t("label")}
         basePath={projectHref(projectId, "contract")}

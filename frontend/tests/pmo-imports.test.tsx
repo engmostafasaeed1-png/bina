@@ -253,7 +253,7 @@ describe("PMO settings and contract role", () => {
     ).toBeInTheDocument();
   });
 
-  it("the project header shows the new role after a save", async () => {
+  it("the settings page shares the layout's project, and a saved role shows in it", async () => {
     signedInAs("contracts_manager");
     vi.spyOn(pmoApi, "listProjects").mockResolvedValue([project()]);
     vi.spyOn(pmoApi, "getPmoSettings").mockResolvedValue(settings());
@@ -270,15 +270,16 @@ describe("PMO settings and contract role", () => {
       </Suspense>,
       "ar",
     );
-    const header = await screen.findByRole("banner");
-    expect(header).toHaveTextContent("المقاول");
-    await user.click(
-      await screen.findByRole("radio", { name: "استشاري إدارة المشروع أو المهندس عن المطوّر" }),
-    );
+    const agent = await screen.findByRole("radio", {
+      name: "استشاري إدارة المشروع أو المهندس عن المطوّر",
+    });
+    expect(await screen.findByRole("radio", { name: "المقاول" })).toBeChecked();
+    // the page's title is the tool's name, with the project's name under it
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(ar.nav.tools.settings);
+    await user.click(agent);
     await user.click(screen.getByRole("button", { name: ar.pmo.settings.role.save }));
-    await waitFor(() =>
-      expect(header).toHaveTextContent("استشاري إدارة المشروع أو المهندس عن المطوّر"),
-    );
+    await waitFor(() => expect(agent).toBeChecked());
+    await waitFor(() => expect(pmoApi.setContractRole).toHaveBeenCalledWith("p1", "employer_agent"));
     expect(pmoApi.listProjects).toHaveBeenCalledTimes(1); // the page uses the layout's project
   });
 

@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { use, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { DualDate } from "@/components/pmo/DualDate";
 import { MailOrgs, ReplyOverdue } from "@/components/pmo/MailList";
 import { MailThread } from "@/components/pmo/MailThread";
@@ -74,6 +75,7 @@ export default function PmoMailPage({
 
   return (
     <div className="space-y-4">
+      <ToolHeader tool="correspondence" />
       <Link
         href={projectHref(projectId, "correspondence")}
         className="text-sm underline-offset-2 hover:underline"

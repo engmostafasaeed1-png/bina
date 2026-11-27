@@ -62,6 +62,73 @@
     "title": "قريباً",
     "body": "هذا القسم غير متاح بعد. العقود هي الوحدة الأولى."
   },
+  "projectOverview": {
+    "roles": {
+      "employer": "مطوّر",
+      "employer_agent": "إدارة المشروع",
+      "contractor": "مقاول"
+    },
+    "status": {
+      "behind": "متأخر عن الجدول {days, plural, zero {# يوم} one {# يوم} two {# يومان} few {# أيام} many {# يومًا} other {# يوم}}",
+      "onSchedule": "وفق الجدول"
+    },
+    "figures": {
+      "spi": "الجدول (SPI)",
+      "cpi": "التكلفة (CPI)",
+      "theirs": "إشعارات الطرف الآخر",
+      "waiting": "بانتظارك"
+    },
+    "none": "–",
+    "groups": {
+      "controls": {
+        "title": "ضبط المشروع",
+        "sub": "كيف يسير العمل مقارنة بالخطة"
+      },
+      "contract": {
+        "title": "العقد والخطابات",
+        "sub": "ما يتطلبه العقد وما جرى تبادله"
+      },
+      "data": {
+        "title": "البيانات والإعدادات",
+        "sub": "مصدر الأرقام وكيفية إعداد هذا المشروع"
+      }
+    },
+    "tools": {
+      "schedule": "الخط الأساس مقابل آخر تحديث، مع المسار الحرج.",
+      "cost": "الميزانية والتكلفة الفعلية والقيمة المكتسبة.",
+      "change-records": "أوامر التغيير وأثرها على الوقت والتكلفة.",
+      "contract": "المستندات وسجل البنود والخطابات.",
+      "correspondence": "الخطابات الواردة والصادرة وحالة الرد.",
+      "deadlines": "كل مهلة إشعار ومتى تنتهي.",
+      "imports": "رفع الملفات المصدّرة ومراجعة ما قُرئ منها.",
+      "settings": "دورنا في هذا العقد وكيفية قراءة المشروع."
+    },
+    "figure": {
+      "sep": " · ",
+      "spi": "SPI {value}",
+      "cpi": "CPI {value}",
+      "late": "متأخر {count, plural, zero {# يوم} one {# يوم} two {# يومان} few {# أيام} many {# يومًا} other {# يوم}}",
+      "onTime": "في الموعد",
+      "noSchedule": "لم يُستورد أي جدول زمني",
+      "noCost": "لا توجد بيانات تكلفة",
+      "open": "{count, plural, other {مفتوحة: #}}",
+      "approved": "{count, plural, other {معتمدة: #}}",
+      "noChanges": "لا توجد سجلات تغيير",
+      "awaiting": "{count, plural, other {بانتظار الرد: #}}",
+      "mailOverdue": "{count, plural, other {متأخرة: #}}",
+      "nothingWaiting": "لا شيء بانتظار الرد",
+      "overdue": "{count, plural, other {متأخرة: #}}",
+      "due7": "{count, plural, other {تستحق خلال 7 أيام: #}}",
+      "due14": "{count, plural, other {تستحق خلال 14 يومًا: #}}",
+      "due30": "{count, plural, other {تستحق خلال 30 يومًا: #}}",
+      "nothingDue": "لا شيء مستحق خلال 30 يومًا",
+      "lastImport": "آخر استيراد {date}",
+      "neverImported": "لم يُستورد شيء بعد",
+      "role": "الدور: {role}"
+    },
+    "details": "التفاصيل",
+    "loading": "جارٍ تحميل المشروع…"
+  },
   "overview": {
     "notLicensed": "غير مشمول في ترخيصك",
     "view": "عرض {screen}",
@@ -217,7 +284,6 @@
       "cancel": "إلغاء",
       "saving": "جارٍ الحفظ…"
     },
-    "back": "كل المشاريع",
     "notFound": "لم يُعثر على هذا المشروع.",
     "contracts": {
       "title": "العقود",
@@ -1014,19 +1080,6 @@
       "contractor": "المقاول",
       "employer": "المطور (صاحب العمل)",
       "employer_agent": "استشاري إدارة المشروع أو المهندس عن المطوّر"
-    },
-    "tabs": {
-      "label": "أقسام المشروع",
-      "schedule": "الجدول الزمني",
-      "correspondence": "المراسلات",
-      "changeRecords": "سجلات التغيير",
-      "cost": "التكلفة",
-      "imports": "عمليات الاستيراد",
-      "links": "الروابط",
-      "settings": "الإعدادات",
-      "overview": "نظرة عامة",
-      "contract": "العقد والخطابات",
-      "deadlines": "المواعيد النهائية"
     },
     "back": "كل المشاريع",
     "loading": "جارٍ التحميل…",

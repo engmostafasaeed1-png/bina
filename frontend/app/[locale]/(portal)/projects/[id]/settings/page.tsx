@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { use, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { PmoSettingsForm } from "@/components/pmo/PmoSettingsForm";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
@@ -30,14 +31,21 @@ export default function PmoSettingsPage({ params }: { params: Promise<{ id: stri
   }, [projectId, toNotice]);
 
   const shown = error ?? projectError;
-  if (shown) return <Notice notice={shown} />;
-  if (!project || !settings) return <p className="text-muted">{t("loading")}</p>;
   return (
-    <PmoSettingsForm
-      project={project}
-      settings={settings}
-      onProjectSaved={setProject}
-      onSettingsSaved={setSettings}
-    />
+    <div className="space-y-4">
+      <ToolHeader tool="settings" />
+      {shown ? (
+        <Notice notice={shown} />
+      ) : !project || !settings ? (
+        <p className="text-muted">{t("loading")}</p>
+      ) : (
+        <PmoSettingsForm
+          project={project}
+          settings={settings}
+          onProjectSaved={setProject}
+          onSettingsSaved={setSettings}
+        />
+      )}
+    </div>
   );
 }

@@ -62,6 +62,73 @@
     "title": "Coming soon",
     "body": "This area is not available yet. Contracts is the first module."
   },
+  "projectOverview": {
+    "roles": {
+      "employer": "Developer",
+      "employer_agent": "PMC",
+      "contractor": "Contractor"
+    },
+    "status": {
+      "behind": "{days, plural, one {# day behind schedule} other {# days behind schedule}}",
+      "onSchedule": "On schedule"
+    },
+    "figures": {
+      "spi": "Schedule (SPI)",
+      "cpi": "Cost (CPI)",
+      "theirs": "Other side’s notices",
+      "waiting": "Waiting on you"
+    },
+    "none": "–",
+    "groups": {
+      "controls": {
+        "title": "Project controls",
+        "sub": "How the work is going against the plan"
+      },
+      "contract": {
+        "title": "Contract and letters",
+        "sub": "What the contract requires and what has been said"
+      },
+      "data": {
+        "title": "Data and settings",
+        "sub": "Where the figures come from and how this project is set up"
+      }
+    },
+    "tools": {
+      "schedule": "Baseline against the latest update, with the critical path.",
+      "cost": "Budget, actual cost and earned value.",
+      "change-records": "Variations and their time and cost effect.",
+      "contract": "Documents, the clause register and letters.",
+      "correspondence": "Incoming and outgoing letters with reply status.",
+      "deadlines": "Every notice period and when it runs out.",
+      "imports": "Upload exports and review what was read.",
+      "settings": "Our role on this contract and how the project is read."
+    },
+    "figure": {
+      "sep": " · ",
+      "spi": "SPI {value}",
+      "cpi": "CPI {value}",
+      "late": "{count, plural, one {# day late} other {# days late}}",
+      "onTime": "on time",
+      "noSchedule": "No schedule imported",
+      "noCost": "No cost data",
+      "open": "{count, plural, other {# open}}",
+      "approved": "{count, plural, other {# approved}}",
+      "noChanges": "No change records",
+      "awaiting": "{count, plural, other {# waiting for a reply}}",
+      "mailOverdue": "{count, plural, other {# overdue}}",
+      "nothingWaiting": "Nothing waiting",
+      "overdue": "{count, plural, other {# overdue}}",
+      "due7": "{count, plural, other {# due in 7 days}}",
+      "due14": "{count, plural, other {# due in 14 days}}",
+      "due30": "{count, plural, other {# due in 30 days}}",
+      "nothingDue": "Nothing due in 30 days",
+      "lastImport": "Last import {date}",
+      "neverImported": "Nothing imported yet",
+      "role": "Role: {role}"
+    },
+    "details": "Details",
+    "loading": "Loading the project…"
+  },
   "overview": {
     "notLicensed": "Not in your licence",
     "view": "View {screen}",
@@ -217,7 +284,6 @@
       "cancel": "Cancel",
       "saving": "Saving…"
     },
-    "back": "All projects",
     "notFound": "This project was not found.",
     "contracts": {
       "title": "Contracts",
@@ -1014,19 +1080,6 @@
       "contractor": "Contractor",
       "employer": "Developer (employer)",
       "employer_agent": "PMC or Engineer for the developer"
-    },
-    "tabs": {
-      "label": "Project sections",
-      "schedule": "Schedule",
-      "correspondence": "Correspondence",
-      "changeRecords": "Change records",
-      "cost": "Cost",
-      "imports": "Imports",
-      "links": "Links",
-      "settings": "Settings",
-      "overview": "Overview",
-      "contract": "Contract & letters",
-      "deadlines": "Deadlines"
     },
     "back": "All PMO projects",
     "loading": "Loading…",

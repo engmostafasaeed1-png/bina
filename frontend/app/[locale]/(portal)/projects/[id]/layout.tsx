@@ -1,14 +1,17 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { use } from "react";
+import { use, useEffect } from "react";
 
-import { PmoTabs } from "@/components/pmo/PmoTabs";
 import { Notice } from "@/components/pmo/ui";
 import { PmoProjectContext, usePmoProject } from "@/components/pmo/usePmoProject";
-import { Link } from "@/i18n/navigation";
+import { pushRecent } from "@/lib/recent-projects";
 
-/** One project: its name, our role, and the tool tabs above the tool. */
+/**
+ * One project's tools. The side menu names the project's tools and the Overview's tiles lead to
+ * them, so the layout adds no header of its own (each tool's page title does); it loads the
+ * project for them, notes it among the recent projects, and says so when it is not found.
+ */
 export default function ProjectLayout({
   params,
   children,
@@ -18,32 +21,18 @@ export default function ProjectLayout({
 }) {
   const { id: projectId } = use(params);
   const t = useTranslations("pmo");
-  const tp = useTranslations("projects");
   const state = usePmoProject(projectId);
   const { project, error } = state;
+  const exists = Boolean(project);
+
+  useEffect(() => {
+    if (exists) pushRecent(projectId);
+  }, [exists, projectId]);
 
   return (
     <section className="space-y-4">
-      <Link href="/projects" className="text-sm underline-offset-2 hover:underline">
-        {tp("back")}
-      </Link>
       {error && <Notice notice={error} />}
       {project === null && <Notice notice={{ text: t("notFound"), signInAgain: false }} />}
-      {project && (
-        <header>
-          <h1 dir="auto" className="font-display text-2xl font-medium">
-            {project.name}
-          </h1>
-          <p className="mt-1 text-sm text-muted">
-            <span dir="auto" className="tabular-nums">
-              {project.code}
-            </span>
-            {" · "}
-            {t(`roles.${project.contract_role}`)}
-          </p>
-        </header>
-      )}
-      <PmoTabs projectId={projectId} />
       {project !== null && (
         <PmoProjectContext.Provider value={state}>
           <div>{children}</div>

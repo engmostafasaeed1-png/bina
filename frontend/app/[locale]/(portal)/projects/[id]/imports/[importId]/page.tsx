@@ -5,6 +5,7 @@ import { use, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { usePmoAccess } from "@/components/licence/useAccess";
+import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { ImportReport } from "@/components/pmo/ImportReport";
 import { MappingEditor } from "@/components/pmo/MappingEditor";
 import { usePmoErrorNotice, usePmoText } from "@/components/pmo/reasonText";
@@ -94,6 +95,7 @@ export default function PmoImportPage({
 
   return (
     <div className="space-y-4">
+      <ToolHeader tool="imports" />
       <Link
         href={projectHref(projectId, "imports")}
         className="text-sm underline-offset-2 hover:underline"

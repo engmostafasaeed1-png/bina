@@ -6,6 +6,7 @@ import { Suspense, use, useCallback, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { usePmoAccess } from "@/components/licence/useAccess";
+import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { ImportHistory } from "@/components/pmo/ImportHistory";
 import { ImportUpload } from "@/components/pmo/ImportUpload";
 import { LinksPanel } from "@/components/pmo/LinksPanel";
@@ -39,6 +40,7 @@ function ImportsAndLinks({ projectId }: { projectId: string }) {
   const current = pickTab(tabs, useSearchParams()?.get("tab"));
   return (
     <div className="space-y-4">
+      <ToolHeader tool="imports" />
       <QueryTabs
         label={t("importsTabs.label")}
         basePath={projectHref(projectId, "imports")}

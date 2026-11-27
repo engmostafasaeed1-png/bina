@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { use, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { CostTable, ElementLines } from "@/components/pmo/CostTable";
 import { DualDate } from "@/components/pmo/DualDate";
 import { EarnedValuePanel } from "@/components/pmo/EarnedValuePanel";
@@ -64,6 +65,7 @@ export default function PmoCostPage({ params }: { params: Promise<{ id: string }
       : undefined;
   return (
     <section className="space-y-3">
+      <ToolHeader tool="cost" />
       <h2 className="font-display text-lg font-medium">{t("title")}</h2>
       {error && <Notice notice={error} />}
       {(view === null || !role) && !error && <p className="text-muted">{t("loading")}</p>}

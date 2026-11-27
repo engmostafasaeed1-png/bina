@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ContractPage from "@/app/[locale]/(portal)/projects/[id]/contract/page";
 import ProjectOverviewPage from "@/app/[locale]/(portal)/projects/[id]/overview/page";
-import { PmoTabs } from "@/components/pmo/PmoTabs";
 import RegisterPage from "@/app/[locale]/(portal)/contracts/[id]/register/page";
 import { PROJECT_TOOLS, projectHref } from "@/lib/nav";
 import { noticesApi, type ContractView } from "@/lib/notices-api";
@@ -122,6 +121,22 @@ describe("Contract screen", () => {
     expect(await screen.findByRole("heading", { name: en.projects.contracts.title })).toBeVisible();
   });
 
+  it("shows one <h1> on every tab: the screen's title, the tabs' own headings are h2", async () => {
+    mockContractApi([contract()]);
+    for (const tab of ["documents", "register", "letters"]) {
+      const { unmount } = wrap(<ContractPage params={params({ id: "p1" })} />, `tab=${tab}`);
+      // the tab's own heading has arrived
+      await screen.findByRole("heading", {
+        name: { documents: en.projects.contracts.title, register: "Main works", letters: en.letters.title }[
+          tab
+        ]!,
+      });
+      const h1 = screen.getAllByRole("heading", { level: 1 });
+      expect(h1.map((h) => h.textContent), tab).toEqual([en.nav.tools.contract]);
+      unmount();
+    }
+  });
+
   it("opens the tab the address names; an unknown one falls back to Documents", async () => {
     mockContractApi([contract()]);
     const { unmount } = wrap(<ContractPage params={params({ id: "p1" })} />, "tab=letters");
@@ -173,54 +188,6 @@ describe("Contract screen", () => {
       ar.contract.tabs.register,
       ar.contract.tabs.letters,
     ]);
-  });
-});
-
-describe("project tabs", () => {
-  const links = () => screen.getAllByRole("link").map((a) => a.getAttribute("href"));
-
-  it("shows every tool to a company with PMO and Notices, at the new addresses", () => {
-    wrap(<PmoTabs projectId="p1" />);
-    expect(links()).toEqual([
-      "/projects/p1/overview",
-      "/projects/p1/schedule",
-      "/projects/p1/correspondence",
-      "/projects/p1/change-records",
-      "/projects/p1/cost",
-      "/projects/p1/contract",
-      "/projects/p1/deadlines",
-      "/projects/p1/imports",
-      "/projects/p1/settings",
-    ]);
-    expect(screen.getByRole("link", { name: "Contract & letters" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-  });
-
-  it("leaves out the PMO tools when the company cannot read PMO", () => {
-    wrap(
-      <PmoTabs projectId="p1" />,
-      "",
-      "en",
-      entitlements({}, { pmo: { licensed: false, readable: false } }),
-    );
-    expect(links()).toEqual([
-      "/projects/p1/overview",
-      "/projects/p1/contract",
-      "/projects/p1/deadlines",
-    ]);
-  });
-
-  it("leaves out Deadlines when the company cannot read Notices", () => {
-    wrap(
-      <PmoTabs projectId="p1" />,
-      "",
-      "en",
-      entitlements({}, { notices_claims: { licensed: false, readable: false } }),
-    );
-    expect(links()).not.toContain("/projects/p1/deadlines");
-    expect(links()).toContain("/projects/p1/overview");
   });
 });
 

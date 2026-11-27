@@ -5,6 +5,7 @@ import { use, useCallback, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { usePmoAccess } from "@/components/licence/useAccess";
+import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { CriticalPath } from "@/components/pmo/CriticalPath";
 import { FinishTrend } from "@/components/pmo/FinishTrend";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
@@ -74,6 +75,7 @@ export default function PmoSchedulePage({ params }: { params: Promise<{ id: stri
 
   return (
     <div className="space-y-6">
+      <ToolHeader tool="schedule" />
       <section className="space-y-3">
         <h2 className="font-display text-lg font-medium">{t("title")}</h2>
         {error && <Notice notice={error} />}

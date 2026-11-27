@@ -27,6 +27,13 @@ describe("PMO navigation", () => {
     expect(toolKeys(null)).toEqual(["overview", "contract"]);
   });
 
+  it("shows Deadlines only when notices_claims is readable, and Overview and Contract always", () => {
+    expect(toolKeys(entitlements())).toContain("deadlines");
+    const off = toolKeys(entitlements({}, { notices_claims: { licensed: false, readable: false } }));
+    expect(off).not.toContain("deadlines");
+    expect(off).toEqual(expect.arrayContaining(["overview", "contract", ...PMO_TOOLS]));
+  });
+
   it("has no PMO or ERP company item, and PMO is not a coming-soon slug", () => {
     const keys = buildNavItems(t, undefined, entitlements()).map((i) => i.key);
     expect(keys).not.toContain("erp");

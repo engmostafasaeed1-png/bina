@@ -125,7 +125,7 @@ export function ProjectLetters({ id }: { id: string }) {
       {project && letters && (
         <>
           <header>
-            <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
+            <h2 className="font-display text-2xl font-medium">{t("title")}</h2>
             <p dir="auto" className="mt-1 text-muted">
               {project.name}
             </p>

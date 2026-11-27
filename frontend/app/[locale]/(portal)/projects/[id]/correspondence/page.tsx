@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { use, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { MailFilters } from "@/components/pmo/MailFilters";
 import { MailList } from "@/components/pmo/MailList";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
@@ -44,6 +45,7 @@ export default function PmoCorrespondencePage({ params }: { params: Promise<{ id
 
   return (
     <section className="space-y-3">
+      <ToolHeader tool="correspondence" />
       <h2 className="font-display text-lg font-medium">{t("title")}</h2>
       <MailFilters
         onApply={(f) => {
