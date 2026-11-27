@@ -3,7 +3,6 @@
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { useEntitlements } from "@/components/licence/EntitlementsProvider";
 import { LicenceHistory } from "@/components/licence/LicenceHistory";
@@ -11,6 +10,10 @@ import { LicenceSummary } from "@/components/licence/LicenceSummary";
 import { LicenceUpload, type UploadOutcome } from "@/components/licence/LicenceUpload";
 import { SeatUsageTable } from "@/components/licence/SeatUsageTable";
 import { SeatUserList } from "@/components/licence/SeatUserList";
+import { Notice } from "@/components/pmo/ui";
+import { Card } from "@/components/ui/Card";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { ApiError } from "@/lib/api";
 import {
   assignSeat,
@@ -25,8 +28,6 @@ import {
   type SeatsView,
   type SeatUser,
 } from "@/lib/licence-api";
-
-const alertClass = "rounded-sm border-s-4 border-s-coral bg-surface p-4";
 
 /** Admin → Licence & seats: the licence in force, seats in use, people, upload and history. */
 export default function LicencePage() {
@@ -100,21 +101,19 @@ export default function LicencePage() {
 
   return (
     <section className="max-w-4xl space-y-6">
-      <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
-      {!loaded && <p className="text-sm text-muted">{t("loading")}</p>}
+      <PageHeader title={t("title")} />
+      {!loaded && (
+        <Card className="p-6">
+          <p className="sr-only">{t("loading")}</p>
+          <Skeleton lines={5} />
+        </Card>
+      )}
       {loadErrors.map((e) => (
-        <p key={e.text} role="alert" dir="auto" className={alertClass}>
-          {e.text}
-          {e.signInAgain && <SignInAgainButton />}
-        </p>
+        <Notice key={e.text} notice={e} />
       ))}
       {licence && <LicenceSummary licence={licence} />}
       {seats && <SeatUsageTable seats={seats} />}
-      {seatError && (
-        <p role="alert" dir="auto" className={alertClass}>
-          {seatError.text}
-        </p>
-      )}
+      {seatError && <Notice notice={{ ...seatError, signInAgain: false }} />}
       {seats && <SeatUserList seats={seats} busy={busy} onToggle={onToggle} />}
       {licence && <LicenceUpload busy={uploading} outcome={outcome} onFile={onFile} />}
       {licence && <LicenceHistory history={licence.history} />}

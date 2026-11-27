@@ -102,6 +102,47 @@ describe("platform console", () => {
     expect(getAi).not.toHaveBeenCalled();
   });
 
+  it("each console page has exactly one h1", async () => {
+    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings());
+    vi.spyOn(platformApi, "listCompanies").mockResolvedValue([
+      {
+        name: "Al Noor",
+        tenant_id: "t-noor",
+        users: 3,
+        projects: 2,
+        licence_ends_on: null,
+        label: "",
+      },
+    ]);
+    vi.spyOn(platformApi, "listProfiles").mockResolvedValue([]);
+    for (const page of [
+      <PlatformAiPage key="a" />,
+      <PlatformCompaniesPage key="c" />,
+      <ImportCheckPage key="i" />,
+    ]) {
+      const { unmount } = wrap(page);
+      await screen.findAllByRole("heading", { level: 1 });
+      await waitFor(() => expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1));
+      unmount();
+    }
+  });
+
+  it("the companies table carries a caption", async () => {
+    vi.spyOn(platformApi, "listCompanies").mockResolvedValue([
+      {
+        name: "Al Noor",
+        tenant_id: "t-noor",
+        users: 3,
+        projects: 2,
+        licence_ends_on: null,
+        label: "",
+      },
+    ]);
+    wrap(<PlatformCompaniesPage />);
+    const table = await screen.findByRole("table", { name: en.platform.companies.tableCaption });
+    expect(table.querySelector("caption")).not.toBeNull();
+  });
+
   it("key field never shows saved key", async () => {
     vi.spyOn(platformApi, "getAi").mockResolvedValue(settings());
     const put = vi

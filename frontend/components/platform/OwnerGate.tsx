@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { useEntitlements } from "@/components/licence/EntitlementsProvider";
+import { Button } from "@/components/ui/Button";
 
 /**
  * Renders the platform console only for the platform owner. Anyone else gets one sentence and
@@ -31,16 +32,15 @@ export function CopyCommand({ command }: { command: string }) {
   };
   return (
     <span className="flex flex-wrap items-center gap-2">
-      <code dir="ltr" className="rounded-sm bg-page px-2 py-1 font-mono text-xs break-all">
+      <code
+        dir="ltr"
+        className="rounded-[var(--radius-ctl)] bg-surface-2 px-2 py-1 font-mono text-xs break-all"
+      >
         {command}
       </code>
-      <button
-        type="button"
-        onClick={() => void copy()}
-        className="rounded-sm border border-line px-2 py-0.5 text-xs hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis"
-      >
+      <Button kind="ghost" onClick={() => void copy()} className="text-sm">
         {copied ? t("copied") : t("copy")}
-      </button>
+      </Button>
     </span>
   );
 }

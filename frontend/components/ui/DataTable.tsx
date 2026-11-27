@@ -36,8 +36,8 @@ export function DataTable<Row>({
   rowKey: (row: Row) => string;
   rowHref?: (row: Row) => string;
   caption: string;
-  /** A `data-testid` for every body row. */
-  rowTestId?: string;
+  /** A `data-testid` for every body row, or one made from the row. */
+  rowTestId?: string | ((row: Row) => string);
   /** Rows for a `<tfoot>` (totals), built with `TD_CLASS` / `TFOOT_ROW_CLASS`. */
   footer?: ReactNode;
 }) {
@@ -48,11 +48,7 @@ export function DataTable<Row>({
         <thead>
           <tr>
             {columns.map((c) => (
-              <th
-                key={c.key}
-                scope="col"
-                className={`${TH_CLASS} ${alignClass(c.align)}`}
-              >
+              <th key={c.key} scope="col" className={`${TH_CLASS} ${alignClass(c.align)}`}>
                 {c.header}
               </th>
             ))}
@@ -60,9 +56,16 @@ export function DataTable<Row>({
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={rowKey(row)} data-testid={rowTestId} className={TR_CLASS}>
+            <tr
+              key={rowKey(row)}
+              data-testid={typeof rowTestId === "function" ? rowTestId(row) : rowTestId}
+              className={TR_CLASS}
+            >
               {columns.map((c, i) => (
-                <td key={c.key} className={`${TD_CLASS} ${alignClass(c.align)} ${c.cellClass ?? ""}`}>
+                <td
+                  key={c.key}
+                  className={`${TD_CLASS} ${alignClass(c.align)} ${c.cellClass ?? ""}`}
+                >
                   {i === 0 && rowHref ? (
                     <Link
                       href={rowHref(row)}

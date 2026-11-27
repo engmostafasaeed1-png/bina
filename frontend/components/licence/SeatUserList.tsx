@@ -2,6 +2,9 @@
 
 import { useTranslations } from "next-intl";
 
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { DataTable, type Column } from "@/components/ui/DataTable";
 import type { SeatKey, SeatsView, SeatUser } from "@/lib/licence-api";
 
 type Props = {
@@ -24,76 +27,60 @@ export function SeatUserList({ seats, busy, onToggle }: Props) {
     return [...all, ...user.seats.filter((k) => !all.includes(k))];
   }
 
-  return (
-    <section
-      data-testid="seat-users"
-      aria-labelledby="seat-users-title"
-      className="space-y-3 rounded-sm bg-surface p-6"
-    >
-      <h2 id="seat-users-title" className="font-display text-lg font-medium">
-        {t("users.title")}
-      </h2>
-      {seats.users.length === 0 ? (
-        <p className="text-sm text-muted">{t("users.empty")}</p>
-      ) : (
-        <table className="w-full text-start">
-          <thead>
-            <tr>
-              {(["name", "email", "roles", "seats"] as const).map((c) => (
-                <th key={c} scope="col" className="py-2 text-start font-medium">
-                  {t(`users.${c}`)}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {seats.users.map((user) => (
-              <tr
-                key={user.user_id}
-                data-testid={`seat-user-${user.user_id}`}
-                className="border-t border-line align-top"
+  const columns: Column<SeatUser>[] = [
+    { key: "name", header: t("users.name"), cell: (user) => <span dir="auto">{user.name}</span> },
+    { key: "email", header: t("users.email"), cell: (user) => <span dir="ltr">{user.email}</span> },
+    { key: "roles", header: t("users.roles"), cell: (user) => user.roles.join(", ") },
+    {
+      key: "seats",
+      header: t("users.seats"),
+      cell: (user) => (
+        <div className="space-y-1">
+          {!user.in_directory ? (
+            <p className="text-sm text-muted">{t("notInDirectory")}</p>
+          ) : (
+            !user.needs_seat && <p className="text-sm text-muted">{t("viewerNoSeat")}</p>
+          )}
+          {keysFor(user).map((key) => {
+            const held = user.seats.includes(key);
+            const blocked = !held && (overBy.get(key) ?? 0) > 0;
+            return (
+              <Button
+                key={key}
+                kind="ghost"
+                role="switch"
+                aria-checked={held}
+                aria-label={t("seatToggle", { name: user.name, module: keyName(key) })}
+                disabled={busy || blocked}
+                onClick={() => onToggle(user, key, !held)}
+                className="w-full justify-start text-sm"
               >
-                <td className="py-2" dir="auto">
-                  {user.name}
-                </td>
-                <td className="py-2" dir="ltr">
-                  {user.email}
-                </td>
-                <td className="py-2">{user.roles.join(", ")}</td>
-                <td className="space-y-1 py-2">
-                  {!user.in_directory ? (
-                    <p className="text-sm text-muted">{t("notInDirectory")}</p>
-                  ) : (
-                    !user.needs_seat && <p className="text-sm text-muted">{t("viewerNoSeat")}</p>
-                  )}
-                  {keysFor(user).map((key) => {
-                    const held = user.seats.includes(key);
-                    const blocked = !held && (overBy.get(key) ?? 0) > 0;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        role="switch"
-                        aria-checked={held}
-                        aria-label={t("seatToggle", {
-                          name: user.name,
-                          module: keyName(key),
-                        })}
-                        disabled={busy || blocked}
-                        onClick={() => onToggle(user, key, !held)}
-                        className="flex items-center gap-2 rounded-sm border border-line px-3 py-1 text-sm disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
-                      >
-                        <span aria-hidden="true">{held ? "☑" : "☐"}</span>
-                        <span>{keyName(key)}</span>
-                      </button>
-                    );
-                  })}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                <span aria-hidden="true">{held ? "☑" : "☐"}</span>
+                <span>{keyName(key)}</span>
+              </Button>
+            );
+          })}
+        </div>
+      ),
+    },
+  ];
+  return (
+    <Card data-testid="seat-users" aria-labelledby="seat-users-title" className="overflow-hidden">
+      <div className="p-6 pb-3">
+        <h2 id="seat-users-title" className="font-display text-lg font-semibold">
+          {t("users.title")}
+        </h2>
+        {seats.users.length === 0 && <p className="mt-3 text-sm text-muted">{t("users.empty")}</p>}
+      </div>
+      {seats.users.length > 0 && (
+        <DataTable
+          caption={t("users.title")}
+          columns={columns}
+          rows={seats.users}
+          rowKey={(user) => user.user_id}
+          rowTestId={(user) => `seat-user-${user.user_id}`}
+        />
       )}
-    </section>
+    </Card>
   );
 }

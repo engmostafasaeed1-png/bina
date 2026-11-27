@@ -1808,6 +1808,7 @@
       "unknownCode": "error code {code}"
     },
     "companies": {
+      "tableCaption": "Companies of this installation with their users, projects and licence",
       "title": "Companies",
       "intro": "Every company on this installation. This list is read-only: companies are created and wiped only from the command line on this laptop.",
       "loading": "Loading the companies…",

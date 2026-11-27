@@ -2,7 +2,17 @@
 
 import { useLocale, useTranslations } from "next-intl";
 
+import { Card } from "@/components/ui/Card";
+import { Pill } from "@/components/ui/Pill";
+import type { Tone } from "@/lib/status";
 import { licenceDate, type LicenceStatusView, type LicenceView } from "@/lib/licence-api";
+
+const STATUS_TONE: Record<LicenceStatusView["status"], Tone> = {
+  none: "grey",
+  active: "green",
+  grace: "amber",
+  read_only: "red",
+};
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -22,16 +32,16 @@ export function LicenceSummary({ licence }: { licence: LicenceStatusView }) {
     t.has(`${group}.${key}`) ? t(`${group}.${key}`) : key;
 
   return (
-    <section
+    <Card
       data-testid="licence-summary"
       aria-labelledby="licence-summary-title"
-      className="space-y-4 rounded-sm bg-surface p-6"
+      className="space-y-4 p-6"
     >
-      <h2 id="licence-summary-title" className="font-display text-lg font-medium">
+      <h2 id="licence-summary-title" className="font-display text-lg font-semibold">
         {t("summary.title")}
       </h2>
-      <p className="text-sm font-medium">
-        {t(`status.${licence.status}`)}
+      <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+        <Pill tone={STATUS_TONE[licence.status]}>{t(`status.${licence.status}`)}</Pill>
         {licence.status === "active" && licence.days_left !== null && (
           <> · {t("summary.daysLeft", { n: licence.days_left })}</>
         )}
@@ -67,6 +77,6 @@ export function LicenceSummary({ licence }: { licence: LicenceStatusView }) {
           </p>
         </div>
       ))}
-    </section>
+    </Card>
   );
 }

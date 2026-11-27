@@ -5,7 +5,13 @@ import { useCallback, useEffect, useState } from "react";
 
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { OwnerGate } from "@/components/platform/OwnerGate";
-import { field, Notice, primary } from "@/components/pmo/ui";
+import { Notice } from "@/components/pmo/ui";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Field } from "@/components/ui/Field";
+import { NOTICE } from "@/components/ui/notice";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { ApiError } from "@/lib/api";
 import {
   AI_CODES,
@@ -16,8 +22,6 @@ import {
   type AiTestResult,
 } from "@/lib/platform-api";
 
-const secondary =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:opacity-50";
 const KNOWN: readonly string[] = AI_CODES;
 
 /** AI settings of the platform: model, key (write-only), on/off, the monthly cap and a test. */
@@ -67,38 +71,42 @@ function AiSettingsScreen() {
 
   return (
     <section dir={locale === "ar" ? "rtl" : "ltr"} className="max-w-3xl space-y-6">
-      <header className="space-y-1">
-        <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
-        <p className="text-muted">{t("intro")}</p>
-      </header>
-      <p className="rounded-sm border-s-4 border-s-lapis bg-surface p-3 text-sm">{t("demoNote")}</p>
+      <PageHeader title={t("title")} sub={t("intro")} />
+      <p className={NOTICE.info}>{t("demoNote")}</p>
       {loadError && <Notice notice={loadError} />}
-      {!settings && !loadError && <p className="text-muted">{t("loading")}</p>}
+      {!settings && !loadError && (
+        <Card className="p-4">
+          <p className="sr-only">{t("loading")}</p>
+          <Skeleton lines={4} />
+        </Card>
+      )}
       {settings && (
         <>
-          <dl className="grid gap-x-6 gap-y-2 rounded-sm bg-surface p-4 text-sm sm:grid-cols-[auto_1fr]">
-            <dt className="text-muted">{t("status")}</dt>
-            <dd>
-              <span data-testid="ai-status" className="font-medium">
-                {t(`statuses.${settings.status}`)}
-              </span>
-              <span className="block text-muted">{t(`statusHelp.${settings.status}`)}</span>
-            </dd>
-            <dt className="text-muted">{t("spend")}</dt>
-            <dd>
-              <span className="tabular-nums">
-                {t("spendOf", {
-                  spend: money(settings.month_spend_usd),
-                  cap: money(settings.monthly_cap_usd),
-                })}
-              </span>
-              <span className="block text-muted">{t("spendNote")}</span>
-            </dd>
-            <dt className="text-muted">{t("key")}</dt>
-            <dd dir="ltr" className="text-start">
-              {settings.key_masked ? t("keySaved", { masked: settings.key_masked }) : t("noKey")}
-            </dd>
-          </dl>
+          <Card className="p-4">
+            <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
+              <dt className="text-muted">{t("status")}</dt>
+              <dd>
+                <span data-testid="ai-status" className="font-medium">
+                  {t(`statuses.${settings.status}`)}
+                </span>
+                <span className="block text-muted">{t(`statusHelp.${settings.status}`)}</span>
+              </dd>
+              <dt className="text-muted">{t("spend")}</dt>
+              <dd>
+                <span className="tabular-nums">
+                  {t("spendOf", {
+                    spend: money(settings.month_spend_usd),
+                    cap: money(settings.monthly_cap_usd),
+                  })}
+                </span>
+                <span className="block text-muted">{t("spendNote")}</span>
+              </dd>
+              <dt className="text-muted">{t("key")}</dt>
+              <dd dir="ltr" className="text-start">
+                {settings.key_masked ? t("keySaved", { masked: settings.key_masked }) : t("noKey")}
+              </dd>
+            </dl>
+          </Card>
           <KeyPanel settings={settings} onSaved={setSettings} failure={failure} />
           <SettingsForm settings={settings} onSaved={setSettings} failure={failure} />
           <ConnectionTest codeText={codeText} failure={failure} />
@@ -137,19 +145,19 @@ function KeyPanel({ settings, onSaved, failure }: PanelProps) {
   };
 
   return (
-    <section aria-labelledby="ai-key" className="space-y-3 rounded-sm bg-surface p-4">
-      <h2 id="ai-key" className="font-display text-lg font-medium">
+    <Card aria-labelledby="ai-key" className="space-y-3 p-4">
+      <h2 id="ai-key" className="font-display text-lg font-semibold">
         {t("key")}
       </h2>
       {mode === "idle" && (
         <p className="flex flex-wrap gap-2">
-          <button type="button" className={secondary} onClick={() => setMode("replace")}>
+          <Button kind="ghost" onClick={() => setMode("replace")}>
             {settings.key_set ? t("replaceKey") : t("addKey")}
-          </button>
+          </Button>
           {settings.key_set && (
-            <button type="button" className={secondary} onClick={() => setMode("remove")}>
+            <Button kind="ghost" onClick={() => setMode("remove")}>
               {t("removeKey")}
-            </button>
+            </Button>
           )}
         </p>
       )}
@@ -161,33 +169,29 @@ function KeyPanel({ settings, onSaved, failure }: PanelProps) {
             if (key.trim()) void send({ api_key: key.trim() });
           }}
         >
-          <label className="block space-y-1 text-sm">
-            <span className="block font-medium">{t("newKey")}</span>
-            <input
-              type="password"
-              dir="ltr"
-              autoComplete="off"
-              spellCheck={false}
-              className={`${field} w-full`}
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-            />
-          </label>
-          <p className="text-sm text-muted">{t("newKeyHint")}</p>
+          <Field
+            type="password"
+            label={t("newKey")}
+            hint={t("newKeyHint")}
+            dir="ltr"
+            autoComplete="off"
+            spellCheck={false}
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+          />
           <p className="flex flex-wrap gap-2">
-            <button type="submit" className={primary} disabled={busy || !key.trim()}>
+            <Button kind="brass" type="submit" disabled={busy || !key.trim()}>
               {t("saveKey")}
-            </button>
-            <button
-              type="button"
-              className={secondary}
+            </Button>
+            <Button
+              kind="ghost"
               onClick={() => {
                 setKey("");
                 setMode("idle");
               }}
             >
               {t("cancel")}
-            </button>
+            </Button>
           </p>
         </form>
       )}
@@ -195,22 +199,17 @@ function KeyPanel({ settings, onSaved, failure }: PanelProps) {
         <div className="space-y-2">
           <p className="text-sm">{t("removeConfirm")}</p>
           <p className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={primary}
-              disabled={busy}
-              onClick={() => void send({ api_key: REMOVE_KEY })}
-            >
+            <Button kind="dark" disabled={busy} onClick={() => void send({ api_key: REMOVE_KEY })}>
               {t("removeKeyConfirm")}
-            </button>
-            <button type="button" className={secondary} onClick={() => setMode("idle")}>
+            </Button>
+            <Button kind="ghost" onClick={() => setMode("idle")}>
               {t("cancel")}
-            </button>
+            </Button>
           </p>
         </div>
       )}
       {error && <Notice notice={error} />}
-    </section>
+    </Card>
   );
 }
 
@@ -253,22 +252,22 @@ function SettingsForm({ settings, onSaved, failure }: PanelProps) {
   };
 
   return (
-    <form
-      aria-labelledby="ai-settings"
-      className="space-y-3 rounded-sm bg-surface p-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-    >
-      <h2 id="ai-settings" className="font-display text-lg font-medium">
-        {t("provider")}
-      </h2>
-      <label className="block space-y-1 text-sm">
-        <span className="block font-medium">{t("model")}</span>
-        <select
+    <Card className="p-4">
+      <form
+        aria-labelledby="ai-settings"
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <h2 id="ai-settings" className="font-display text-lg font-semibold">
+          {t("provider")}
+        </h2>
+        <Field
+          as="select"
+          label={t("model")}
           dir="ltr"
-          className={field}
           value={model}
           onChange={(e) => {
             setModel(e.target.value);
@@ -280,46 +279,44 @@ function SettingsForm({ settings, onSaved, failure }: PanelProps) {
               {m}
             </option>
           ))}
-        </select>
-      </label>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(e) => {
-            setEnabled(e.target.checked);
-            setSaved(false);
-          }}
-        />
-        <span className="font-medium">{t("enabled")}</span>
-      </label>
-      <label className="block space-y-1 text-sm">
-        <span className="block font-medium">{t("cap")}</span>
-        <input
+        </Field>
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="size-5"
+            checked={enabled}
+            onChange={(e) => {
+              setEnabled(e.target.checked);
+              setSaved(false);
+            }}
+          />
+          <span className="font-medium">{t("enabled")}</span>
+        </label>
+        <Field
           type="number"
+          label={t("cap")}
           min={0}
           step="0.01"
           dir="ltr"
-          className={field}
           value={cap}
           onChange={(e) => {
             setCap(e.target.value);
             setSaved(false);
           }}
         />
-      </label>
-      <p className="flex flex-wrap items-center gap-3">
-        <button type="submit" className={primary} disabled={busy}>
-          {busy ? t("saving") : t("save")}
-        </button>
-        {saved && (
-          <span role="status" className="text-sm">
-            {t("saved")}
-          </span>
-        )}
-      </p>
-      {error && <Notice notice={error} />}
-    </form>
+        <p className="flex flex-wrap items-center gap-3">
+          <Button kind="brass" type="submit" disabled={busy}>
+            {busy ? t("saving") : t("save")}
+          </Button>
+          {saved && (
+            <span role="status" className="text-sm">
+              {t("saved")}
+            </span>
+          )}
+        </p>
+        {error && <Notice notice={error} />}
+      </form>
+    </Card>
   );
 }
 
@@ -350,19 +347,19 @@ function ConnectionTest({
   };
 
   return (
-    <section className="space-y-2">
-      <button type="button" className={secondary} disabled={busy} onClick={() => void run()}>
+    <Card className="space-y-2 p-4">
+      <Button kind="ghost" disabled={busy} onClick={() => void run()}>
         {t("test")}
-      </button>
+      </Button>
       {busy && <p className="text-sm text-muted">{t("testing")}</p>}
       {result && (
-        <p role="status" className="rounded-sm bg-surface p-2 text-sm">
+        <p role="status" className={result.ok ? NOTICE.ok : NOTICE.warn}>
           {result.ok
             ? t("testOk")
             : t("testFailed", { reason: codeText(result.code ?? "api_error") })}
         </p>
       )}
       {error && <Notice notice={error} />}
-    </section>
+    </Card>
   );
 }

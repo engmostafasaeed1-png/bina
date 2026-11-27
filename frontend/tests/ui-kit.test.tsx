@@ -604,3 +604,19 @@ describe("Field ref", () => {
     expect(ref.current).toBe(screen.getByLabelText("File"));
   });
 });
+
+describe("DataTable row test ids", () => {
+  it("makes a test id from the row", () => {
+    render(
+      <DataTable
+        caption="Rows"
+        columns={[{ key: "n", header: "N", cell: (r: { n: string }) => r.n }]}
+        rows={[{ n: "a" }, { n: "b" }]}
+        rowKey={(r) => r.n}
+        rowTestId={(r) => `row-${r.n}`}
+      />,
+    );
+    expect(screen.getByTestId("row-a")).toBeInTheDocument();
+    expect(screen.getByTestId("row-b")).toBeInTheDocument();
+  });
+});
