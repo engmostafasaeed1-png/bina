@@ -868,7 +868,7 @@ describe("helpers and strings", () => {
 
   it("letters belong to Contracts", async () => {
     const { activeKeyForPath } = await import("@/lib/nav");
-    expect(activeKeyForPath("/letters/l1")).toBe("contracts");
-    expect(activeKeyForPath("/projects/p1/contract")).toBe("contracts");
+    expect(activeKeyForPath("/letters/l1")).toBe("documents");
+    expect(activeKeyForPath("/projects/p1/contract")).toBe("projects");
   });
 });

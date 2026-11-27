@@ -978,21 +978,18 @@ describe("strings and navigation", () => {
   it("enables the notices menu item; the home screen and clocks belong to it", async () => {
     const { activeKeyForPath, buildNavItems, COMING_SOON_SLUGS } = await import("@/lib/nav");
     const notices = buildNavItems((k) => k, undefined, FULL_LICENCE).find(
-      (i) => i.key === "notices",
+      (i) => i.key === "deadlines",
     );
-    expect(notices).toMatchObject({ enabled: true, href: "/notices" });
+    expect(notices).toMatchObject({ href: "/notices" });
     expect(COMING_SOON_SLUGS).not.toContain("notices");
-    // The Overview item (Soon for non-admins) no longer points at the home screen.
+    // The Portfolio item does not point at the home screen.
     expect(
-      buildNavItems((k) => k, undefined, FULL_LICENCE).find((i) => i.key === "overview"),
-    ).toMatchObject({
-      enabled: false,
-      href: "/portfolio",
-    });
-    expect(COMING_SOON_SLUGS).not.toContain("overview"); // its own page (admins only)
-    expect(activeKeyForPath("/")).toBe("notices");
-    expect(activeKeyForPath("/notices")).toBe("notices");
-    expect(activeKeyForPath("/notices/k1")).toBe("notices");
+      buildNavItems((k) => k, undefined, FULL_LICENCE).find((i) => i.key === "portfolio"),
+    ).toMatchObject({ href: "/portfolio" });
+    expect(COMING_SOON_SLUGS).not.toContain("overview"); // its own page
+    expect(activeKeyForPath("/")).toBe("deadlines");
+    expect(activeKeyForPath("/notices")).toBe("deadlines");
+    expect(activeKeyForPath("/notices/k1")).toBe("deadlines");
   });
 });
 

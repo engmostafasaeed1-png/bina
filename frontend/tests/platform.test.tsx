@@ -68,7 +68,7 @@ afterEach(() => {
   replace.mockClear();
 });
 
-const navT = (key: string) => (en.nav as Record<string, string>)[key] ?? key;
+const navT = (key: string) => (en.nav as unknown as Record<string, string>)[key] ?? key;
 const navKeys = (ent: Parameters<typeof buildNavItems>[2]) =>
   buildNavItems(navT, undefined, ent).map((i) => i.key);
 
@@ -78,10 +78,10 @@ describe("platform console", () => {
     // The owner sees the console and nothing that would answer 403.
     expect(navKeys(OWNER)).toEqual(platform);
     const items = buildNavItems(navT, "platformAi", OWNER);
-    expect(items.map((i) => [i.href, i.enabled])).toEqual([
-      ["/platform/ai", true],
-      ["/platform/companies", true],
-      ["/platform/import-check", true],
+    expect(items.map((i) => [i.href, i.icon])).toEqual([
+      ["/platform/ai", "settings"],
+      ["/platform/companies", "settings"],
+      ["/platform/import-check", "settings"],
     ]);
     // A company admin never sees it.
     for (const ent of [entitlements({ is_admin: true }), entitlements(), null]) {

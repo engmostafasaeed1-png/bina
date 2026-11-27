@@ -13,7 +13,7 @@ import { entitlements, withEntitlements } from "./helpers/entitlements";
 
 const FILE = join(process.cwd(), "public", "preview", "index.html");
 const html = () => readFileSync(FILE, "utf8");
-const navT = (key: string) => (en.nav as Record<string, string>)[key] ?? key;
+const navT = (key: string) => (en.nav as unknown as Record<string, string>)[key] ?? key;
 
 const BANNER_EN = "Preview of features in development, on sample data. Not your project's figures.";
 
@@ -65,7 +65,7 @@ describe("Coming next preview", () => {
       "preview",
     );
     expect(buildNavItems(navT, undefined, entitlements({ is_admin: true }))).toContainEqual(
-      expect.objectContaining({ key: "preview", href: "/preview", enabled: true }),
+      expect.objectContaining({ key: "preview", href: "/preview" }),
     );
     expect(en.nav.preview).toBe("Coming next");
     expect(ar.nav.preview).toBeTruthy();

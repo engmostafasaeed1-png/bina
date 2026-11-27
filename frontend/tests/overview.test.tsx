@@ -396,18 +396,16 @@ describe("Overview screen", () => {
 });
 
 describe("Overview navigation", () => {
-  const t = (key: string) => (en.nav as Record<string, string>)[key] ?? key;
-  const overviewItem = (isAdmin: boolean) =>
+  const t = (key: string) => (en.nav as unknown as Record<string, string>)[key] ?? key;
+  const portfolioItem = (isAdmin: boolean) =>
     buildNavItems(t, undefined, entitlements({ is_admin: isAdmin })).find(
-      (i) => i.key === "overview",
+      (i) => i.key === "portfolio",
     );
 
-  it("is open for admins and Soon for everyone else", () => {
-    expect(overviewItem(true)).toMatchObject({ href: "/portfolio", enabled: true });
-    expect(overviewItem(false)).toMatchObject({ href: "/portfolio", enabled: false });
-    expect(buildNavItems(t, undefined, null).find((i) => i.key === "overview")?.enabled).toBe(
-      false,
-    );
+  it("is in the menu for every company user", () => {
+    expect(portfolioItem(true)).toMatchObject({ href: "/portfolio", label: "Portfolio" });
+    expect(portfolioItem(false)).toMatchObject({ href: "/portfolio" });
+    expect(buildNavItems(t, undefined, null).find((i) => i.key === "portfolio")).toBeDefined();
   });
 
   it("is no longer a coming-soon slug (its own page serves it)", () => {

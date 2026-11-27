@@ -4,18 +4,27 @@
   },
   "nav": {
     "label": "التنقل الرئيسي",
-    "overview": "نظرة عامة",
-    "tenders": "المناقصات",
+    "portfolio": "المحفظة",
+    "projects": "المشاريع",
+    "deadlines": "المواعيد النهائية",
+    "documents": "المستندات",
     "contracts": "العقود",
-    "notices": "الإشعارات والمطالبات",
-    "quotes": "العروض",
-    "pmo": "مكتب إدارة المشاريع",
-    "soon": "قريباً",
     "preview": "ما هو قادم",
     "admin": "الترخيص والمقاعد",
     "platformAi": "إعدادات الذكاء الاصطناعي",
     "platformCompanies": "الشركات",
-    "platformImportCheck": "فحص الاستيراد"
+    "platformImportCheck": "فحص الاستيراد",
+    "tools": {
+      "overview": "نظرة عامة",
+      "schedule": "الجدول الزمني",
+      "cost": "التكلفة",
+      "change-records": "سجلات التغيير",
+      "correspondence": "المراسلات",
+      "contract": "العقد والخطابات",
+      "deadlines": "المواعيد النهائية",
+      "imports": "عمليات الاستيراد",
+      "settings": "الإعدادات"
+    }
   },
   "topbar": {
     "switcher": "الشركة والمشروع",

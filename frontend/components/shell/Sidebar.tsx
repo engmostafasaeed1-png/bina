@@ -1,9 +1,9 @@
 import { Link } from "@/i18n/navigation";
 import type { NavItem } from "@/lib/nav";
 
-type Props = { items: NavItem[]; label: string; soonLabel?: string };
+type Props = { items: NavItem[]; label: string };
 
-export function Sidebar({ items, label, soonLabel }: Props) {
+export function Sidebar({ items, label }: Props) {
   return (
     <nav aria-label={label} className="w-60 shrink-0 bg-ink py-4 text-white">
       <ul className="flex flex-col gap-1">
@@ -19,11 +19,6 @@ export function Sidebar({ items, label, soonLabel }: Props) {
               }`}
             >
               <span>{item.label}</span>
-              {!item.enabled && soonLabel ? (
-                <span className="rounded-sm border border-white/40 px-1.5 text-xs text-white/70">
-                  {soonLabel}
-                </span>
-              ) : null}
             </Link>
           </li>
         ))}

@@ -21,7 +21,7 @@ vi.mock("@/i18n/navigation", () => ({
 
 function renderSidebar(locale: "en" | "ar", activeKey?: string) {
   const messages = locale === "ar" ? ar : en;
-  const t = (key: string) => (messages.nav as Record<string, string>)[key] ?? key;
+  const t = (key: string) => (messages.nav as unknown as Record<string, string>)[key] ?? key;
   return render(
     <NextIntlClientProvider locale={locale} messages={messages}>
       <div lang={locale} dir={localeDirection(locale)} data-testid="frame">
@@ -36,12 +36,10 @@ describe("portal shell", () => {
     renderSidebar("ar");
     expect(screen.getByTestId("frame")).toHaveAttribute("dir", "rtl");
     for (const label of [
-      "نظرة عامة",
-      "المناقصات",
-      "العقود",
-      "الإشعارات والمطالبات",
-      "العروض",
-      "مكتب إدارة المشاريع",
+      "المحفظة",
+      "المشاريع",
+      "المواعيد النهائية",
+      "المستندات",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
@@ -50,32 +48,26 @@ describe("portal shell", () => {
   it("renders sidebar labels in English with dir ltr", () => {
     renderSidebar("en");
     expect(screen.getByTestId("frame")).toHaveAttribute("dir", "ltr");
-    for (const label of [
-      "Overview",
-      "Tenders",
-      "Contracts",
-      "Notices and claims",
-      "Quotes",
-      "PMO",
-    ]) {
+    for (const label of ["Portfolio", "Projects", "Deadlines", "Documents"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
   });
 
   it("active item has lapis border class", () => {
-    renderSidebar("en", "contracts");
-    const active = screen.getByRole("link", { name: /Contracts/ });
+    renderSidebar("en", "documents");
+    const active = screen.getByRole("link", { name: /Documents/ });
     expect(active).toHaveAttribute("aria-current", "page");
     expect(active.className).toContain("border-s-[3px]");
     expect(active.className).toContain("border-s-lapis");
-    const inactive = screen.getByRole("link", { name: /Tenders/ });
+    const inactive = screen.getByRole("link", { name: /Projects/ });
     expect(inactive).not.toHaveAttribute("aria-current");
     expect(inactive.className).not.toContain("border-s-lapis");
   });
 
-  it("only contracts links to the documents screen", () => {
+  it("links each item to its screen", () => {
     renderSidebar("en");
-    expect(screen.getByRole("link", { name: /Contracts/ })).toHaveAttribute("href", "/documents");
-    expect(screen.getByRole("link", { name: /Tenders/ })).toHaveAttribute("href", "/tenders");
+    expect(screen.getByRole("link", { name: /Documents/ })).toHaveAttribute("href", "/documents");
+    expect(screen.getByRole("link", { name: /Portfolio/ })).toHaveAttribute("href", "/portfolio");
+    expect(screen.getByRole("link", { name: /Deadlines/ })).toHaveAttribute("href", "/notices");
   });
 });

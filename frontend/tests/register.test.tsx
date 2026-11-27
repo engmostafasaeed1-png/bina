@@ -577,11 +577,11 @@ describe("localised strings", () => {
 });
 
 describe("navigation", () => {
-  it("shows projects and registers under Contracts", async () => {
+  it("shows projects under Projects and registers under Documents", async () => {
     const { activeKeyForPath } = await import("@/lib/nav");
-    expect(activeKeyForPath("/projects")).toBe("contracts");
-    expect(activeKeyForPath("/projects/p1")).toBe("contracts");
-    expect(activeKeyForPath("/contracts/c1/register")).toBe("contracts");
+    expect(activeKeyForPath("/projects")).toBe("projects");
+    expect(activeKeyForPath("/projects/p1")).toBe("projects");
+    expect(activeKeyForPath("/contracts/c1/register")).toBe("documents");
     expect(activeKeyForPath("/projectsx")).toBeUndefined();
   });
 });

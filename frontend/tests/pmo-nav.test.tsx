@@ -1,45 +1,48 @@
 import { describe, expect, it } from "vitest";
 
-import { activeKeyForPath, buildNavItems, COMING_SOON_SLUGS } from "@/lib/nav";
+import { buildNavItems, buildProjectTools, COMING_SOON_SLUGS } from "@/lib/nav";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
 import { entitlements } from "./helpers/entitlements";
 
-const t = (key: string) => (en.nav as Record<string, string>)[key] ?? key;
-const pmoItem = (ent: Parameters<typeof buildNavItems>[2]) =>
-  buildNavItems(t, undefined, ent).find((i) => i.key === "pmo");
+const t = (key: string) =>
+  (key
+    .split(".")
+    .reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en.nav) as
+    string | undefined) ?? key;
+const toolKeys = (ent: Parameters<typeof buildNavItems>[2]) =>
+  buildProjectTools(t, "p1", "overview", ent).map((i) => i.key);
+const PMO_TOOLS = ["schedule", "cost", "change-records", "correspondence", "imports", "settings"];
 
 describe("PMO navigation", () => {
-  it("nav shows PMO only when pmo readable", () => {
-    expect(pmoItem(entitlements())).toMatchObject({
-      href: "/projects",
-      enabled: true,
-      label: "PMO",
-    });
-    expect(
-      pmoItem(entitlements({}, { pmo: { licensed: false, readable: false } })),
-    ).toBeUndefined();
+  it("shows the PMO tools only when pmo is readable", () => {
+    expect(toolKeys(entitlements())).toEqual(expect.arrayContaining(PMO_TOOLS));
+    const off = toolKeys(entitlements({}, { pmo: { licensed: false, readable: false } }));
+    for (const tool of PMO_TOOLS) expect(off).not.toContain(tool);
     // Dropped from the licence but its data kept readable: still shown.
-    expect(pmoItem(entitlements({}, { pmo: { licensed: false, readable: true } }))).toBeDefined();
-    expect(pmoItem(null)).toBeUndefined();
+    expect(toolKeys(entitlements({}, { pmo: { licensed: false, readable: true } }))).toContain(
+      "cost",
+    );
+    expect(toolKeys(null)).toEqual(["overview", "contract"]);
   });
 
-  it("replaces the ERP coming-soon item", () => {
-    expect(buildNavItems(t, undefined, entitlements()).map((i) => i.key)).not.toContain("erp");
+  it("has no PMO or ERP company item, and PMO is not a coming-soon slug", () => {
+    const keys = buildNavItems(t, undefined, entitlements()).map((i) => i.key);
+    expect(keys).not.toContain("erp");
+    expect(keys).not.toContain("pmo");
     expect(COMING_SOON_SLUGS).not.toContain("erp");
     expect(COMING_SOON_SLUGS).not.toContain("pmo");
     expect("erp" in en.nav).toBe(false);
     expect("erp" in ar.nav).toBe(false);
   });
 
-  it("labels PMO in both languages and marks it active under /pmo", () => {
-    expect(en.nav.pmo).toBe("PMO");
-    expect(ar.nav.pmo).toBe("مكتب إدارة المشاريع");
-    expect(activeKeyForPath("/pmo")).toBe("pmo");
-    expect(activeKeyForPath("/pmo/p1/imports")).toBe("pmo");
-    // every /projects address is one item (Contracts, which comes first), never two
-    expect(activeKeyForPath("/projects")).toBe("contracts");
-    expect(activeKeyForPath("/projects/p1/imports")).toBe("contracts");
+  it("labels every project tool in both languages", () => {
+    for (const messages of [en, ar]) {
+      for (const tool of buildProjectTools((k) => k, "p1", "overview", entitlements())) {
+        const key = tool.key as keyof typeof en.nav.tools;
+        expect(messages.nav.tools[key]).toBeTruthy();
+      }
+    }
   });
 });

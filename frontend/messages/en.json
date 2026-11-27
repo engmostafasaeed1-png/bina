@@ -4,18 +4,27 @@
   },
   "nav": {
     "label": "Main navigation",
-    "overview": "Overview",
-    "tenders": "Tenders",
+    "portfolio": "Portfolio",
+    "projects": "Projects",
+    "deadlines": "Deadlines",
+    "documents": "Documents",
     "contracts": "Contracts",
-    "notices": "Notices and claims",
-    "quotes": "Quotes",
-    "pmo": "PMO",
-    "soon": "Soon",
     "preview": "Coming next",
     "admin": "Licence & seats",
     "platformAi": "AI settings",
     "platformCompanies": "Companies",
-    "platformImportCheck": "Import check"
+    "platformImportCheck": "Import check",
+    "tools": {
+      "overview": "Overview",
+      "schedule": "Schedule",
+      "cost": "Cost",
+      "change-records": "Change records",
+      "correspondence": "Correspondence",
+      "contract": "Contract & letters",
+      "deadlines": "Deadlines",
+      "imports": "Imports",
+      "settings": "Settings"
+    }
   },
   "topbar": {
     "switcher": "Company and project",

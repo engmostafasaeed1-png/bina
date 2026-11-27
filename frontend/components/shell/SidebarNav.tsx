@@ -16,7 +16,6 @@ export function SidebarNav() {
     <Sidebar
       items={buildNavItems((k) => t(k), activeKeyForPath(pathname), ent)}
       label={t("label")}
-      soonLabel={t("soon")}
     />
   );
 }
