@@ -3,6 +3,7 @@
 import { Inbox } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 
+import { Card } from "@/components/ui/Card";
 import { ListCard } from "@/components/ui/ListCard";
 import { Pill } from "@/components/ui/Pill";
 import { Link } from "@/i18n/navigation";
@@ -39,7 +40,7 @@ export function UrgencyBadge({ urgency, theirs = false }: BadgeProps) {
     <span
       data-testid="urgency"
       data-urgency={urgency}
-      className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-xs font-medium ${className}`}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium ${className}`}
     >
       <span aria-hidden="true">{icon}</span>
       {theirs && urgency === "overdue" ? t("periodEnded") : t(`urgency.${urgency}`)}
@@ -227,16 +228,17 @@ type CardProps = SummaryProps & { children?: React.ReactNode };
 export function DeadlineCard({ clock, ownerName, children }: CardProps) {
   const hazard = !isTheirs(clock) && hasHazardEdge(clock.days_left);
   return (
-    <li
+    <Card
+      as="li"
       data-testid={`deadline-${clock.id}`}
-      className={`relative overflow-hidden rounded-sm border bg-surface p-4 ${
-        clock.urgency === "overdue" ? "border-coral" : "border-line"
-      } ${hazard ? "ps-6" : ""}`}
+      className={`relative overflow-hidden p-4 ${clock.urgency === "overdue" ? "border-coral!" : ""} ${
+        hazard ? "ps-6" : ""
+      }`}
     >
       <HazardEdge clock={clock} />
       <DeadlineSummary clock={clock} ownerName={ownerName} />
       {children}
-    </li>
+    </Card>
   );
 }
 

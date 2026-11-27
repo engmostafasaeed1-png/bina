@@ -9,6 +9,7 @@ import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Card } from "@/components/ui/Card";
 import { DetailHeader } from "@/components/ui/DetailHeader";
+import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { api, type DocumentView } from "@/lib/api";
@@ -34,7 +35,7 @@ export function DocumentDetail({ id }: { id: string }) {
 
   if (error) {
     return (
-      <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-coral bg-surface p-4">
+      <p role="alert" dir="auto" className={NOTICE.error}>
         {error.text}
         {error.signInAgain && <SignInAgainButton />}
       </p>

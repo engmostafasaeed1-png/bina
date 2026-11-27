@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { buttonClass } from "@/components/ui/Button";
 import { ApiError } from "@/lib/api";
 import { noticesApi, useEventError, type DirectoryUser } from "@/lib/notices-api";
 
@@ -60,11 +61,7 @@ export function OwnerPicker({ id, value, onChange, onAvailable, className }: Pro
       <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-on-red">
         <span>{problem.text}</span>
         {problem.signInAgain && <SignInAgainButton />}
-        <button
-          type="button"
-          onClick={retry}
-          className="rounded-sm border border-line px-2 py-0.5 text-xs text-text hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis"
-        >
+        <button type="button" onClick={retry} className={buttonClass("ghost", "text-xs")}>
           {t("retry")}
         </button>
       </p>

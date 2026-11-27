@@ -3,6 +3,8 @@
 import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 
+import { buttonClass } from "@/components/ui/Button";
+import { NOTICE } from "@/components/ui/notice";
 import { Link } from "@/i18n/navigation";
 import { api, ApiError, type DocumentSummary } from "@/lib/api";
 
@@ -59,16 +61,12 @@ export function UploadButton({ onUploaded }: { onUploaded: (doc: DocumentSummary
         type="button"
         disabled={busy}
         onClick={() => inputRef.current?.click()}
-        className="min-h-11 rounded-sm bg-lapis px-4 py-2 font-medium text-white disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+        className={buttonClass("brass")}
       >
         {busy ? t("uploading") : t("upload")}
       </button>
       {error && (
-        <p
-          role="alert"
-          dir="auto"
-          className="max-w-sm rounded-sm border-s-4 border-s-coral bg-surface p-3"
-        >
+        <p role="alert" dir="auto" className={`max-w-sm ${NOTICE.error}`}>
           {error.text}
           {error.signInAgain && <SignInAgainButton />}
           {error.existingId && (

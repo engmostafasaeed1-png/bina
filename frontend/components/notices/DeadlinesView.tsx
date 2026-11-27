@@ -12,9 +12,12 @@ import { byDueDate, DeadlineList, useDeadlineWords } from "@/components/notices/
 import { Alert } from "@/components/notices/EventReview";
 import { FollowOnProposals } from "@/components/notices/FollowOnProposals";
 import { PmoProjectContext } from "@/components/pmo/usePmoProject";
+import { buttonClass } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ListSearch, matchesSearch } from "@/components/ui/ListSearch";
 import { MasterDetail } from "@/components/ui/MasterDetail";
+import { NOTICE } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SkeletonCards } from "@/components/ui/Skeleton";
 import { Link } from "@/i18n/navigation";
@@ -201,14 +204,14 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
           <p
             role="alert"
             data-testid="project-not-found"
-            className="flex flex-wrap items-center gap-3 rounded-sm border-s-4 border-s-coral bg-surface p-2 text-sm"
+            className={`flex flex-wrap items-center gap-3 ${NOTICE.error}`}
           >
             {t("projectNotFound")}
             {!fixedProjectId && (
               <button
                 type="button"
                 onClick={clearProject}
-                className="min-h-11 rounded-sm border border-line px-3 py-1 hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis"
+                className={buttonClass("ghost")}
               >
                 {t("clearProject")}
               </button>
@@ -218,7 +221,7 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
         {projectId && !fixedProjectId && !projectMissing && (
           <p
             data-testid="project-filter"
-            className="inline-flex items-center gap-2 rounded-sm border border-line bg-surface py-1 ps-3 pe-1 text-sm font-medium"
+            className="inline-flex items-center gap-2 rounded-full border border-line bg-surface py-1 ps-3 pe-1 text-sm font-medium"
           >
             <span dir="auto">{t("project", { name: listedName ?? projectName ?? "…" })}</span>
             <button
@@ -226,7 +229,7 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
               aria-label={t("clearProject")}
               title={t("clearProject")}
               onClick={clearProject}
-              className="min-h-11 min-w-11 rounded-sm px-2 text-muted hover:bg-page hover:text-text focus-visible:outline-2 focus-visible:outline-lapis"
+              className="min-h-11 min-w-11 rounded-full px-2 text-muted hover:bg-page hover:text-text focus-visible:outline-2 focus-visible:outline-lapis"
             >
               <span aria-hidden="true">×</span>
             </button>
@@ -379,11 +382,11 @@ function NeedsConfirmation({
   const t = useTranslations("deadlines");
   if (!collapsed) return <>{children}</>;
   return (
-    <details data-testid="needs-confirmation-disclosure" className="rounded-sm border border-line bg-surface">
+    <Card as="details" data-testid="needs-confirmation-disclosure">
       <summary className="flex min-h-11 cursor-pointer items-center px-3 font-medium focus-visible:outline-2 focus-visible:outline-lapis">
         {t("needConfirmationCount", { count })}
       </summary>
       <div className="p-3">{children}</div>
-    </details>
+    </Card>
   );
 }

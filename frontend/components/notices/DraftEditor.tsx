@@ -5,6 +5,9 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { CitationList } from "@/components/documents/CitationList";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { Card } from "@/components/ui/Card";
+import { NOTICE } from "@/components/ui/notice";
+import { Pill } from "@/components/ui/Pill";
 import { isLicenceCode } from "@/lib/entitlements";
 import {
   DRAFT_FAILURE_CODES,
@@ -18,7 +21,7 @@ import {
 } from "@/lib/notices-api";
 
 import { useZonedTimestamp } from "./ClockTabs";
-import { Alert, field, primary, secondary } from "./EventReview";
+import { Alert, field, fieldTextarea, primary, secondary } from "./EventReview";
 
 /** Poll the drafts every 3 s while one is being drafted, for at most 15 minutes. */
 const POLL_MS = 3000;
@@ -208,7 +211,7 @@ function VersionList({
               type="button"
               aria-current={d.id === current?.id ? "true" : undefined}
               onClick={() => onSelect(d.id)}
-              className="w-full rounded-sm border border-line px-2 py-1 text-start text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis aria-[current]:border-ink aria-[current]:bg-page"
+              className="min-h-11 w-full rounded-[var(--radius-ctl)] border border-line px-3 py-1 text-start text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis aria-[current]:border-ink aria-[current]:bg-page"
             >
               <span className="block font-medium">
                 {t("version", { version: d.version, language: t(`languages.${d.language}`) })}
@@ -242,14 +245,14 @@ function DraftPanel({ draft, clock, gaveUp, onCheckAgain, onSaved }: PanelProps)
 
   if (draft.status === "generating") {
     return gaveUp ? (
-      <p role="status" className="flex flex-wrap items-center gap-3 rounded-sm bg-page p-4">
+      <p role="status" className={`flex flex-wrap items-center gap-3 ${NOTICE.info}`}>
         <span>{t("stillGenerating")}</span>
         <button type="button" className={secondary} onClick={onCheckAgain}>
           {t("checkAgain")}
         </button>
       </p>
     ) : (
-      <p role="status" className="rounded-sm bg-page p-4 text-muted">
+      <p role="status" className={NOTICE.info}>
         {t("generating")}
       </p>
     );
@@ -284,19 +287,14 @@ function DraftPanel({ draft, clock, gaveUp, onCheckAgain, onSaved }: PanelProps)
 
   const sent = draft.sent || clock.status === "sent";
   return (
-    <article className="space-y-3 rounded-sm border border-line bg-surface p-4" dir="auto">
+    <Card as="article" className="space-y-3 p-4" dir="auto">
       <p className="flex flex-wrap items-center gap-2">
         {sent ? (
-          <span className="rounded-sm border border-green px-1.5 py-0.5 text-xs font-medium text-on-green">
-            {t("markedSent")}
-          </span>
+          <Pill tone="green">{t("markedSent")}</Pill>
         ) : (
-          <span
-            data-testid="draft-not-sent"
-            className="rounded-sm border border-on-red bg-on-red px-1.5 py-0.5 text-xs font-medium text-white"
-          >
+          <Pill tone="red" data-testid="draft-not-sent">
             {t("notSent")}
-          </span>
+          </Pill>
         )}
       </p>
       <dl className="space-y-2 text-sm">
@@ -333,7 +331,7 @@ function DraftPanel({ draft, clock, gaveUp, onCheckAgain, onSaved }: PanelProps)
         </a>
       </div>
       {downloadError && <Alert notice={downloadError} />}
-    </article>
+    </Card>
   );
 }
 
@@ -402,7 +400,7 @@ function DraftEditForm({
             value={value}
             onChange={(e) => set(e.target.value)}
             aria-invalid={!value.trim()}
-            className={field}
+            className={fieldTextarea}
           />
         </div>
       ))}

@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useId, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { Card } from "@/components/ui/Card";
 import {
   isTheirs,
   noticesApi,
@@ -14,7 +15,7 @@ import {
   type SentView,
 } from "@/lib/notices-api";
 
-import { Alert, field, primary, secondary, useDualDate } from "./EventReview";
+import { Alert, field, fieldTextarea, primary, secondary, useDualDate } from "./EventReview";
 import { ConfirmFollowOn } from "./FollowOnProposals";
 import { localToday, MarkSentDialog } from "./MarkSentDialog";
 
@@ -228,7 +229,7 @@ function WithdrawForm({ clock, onCancel, onDone }: FormProps & { onDone: () => v
         value={reason}
         onChange={(e) => setReason(e.target.value)}
         aria-invalid={!trimmed}
-        className={field}
+        className={fieldTextarea}
       />
       {!trimmed && <p className="text-xs text-muted">{t("reasonRequired")}</p>}
       {error && <Alert notice={error} />}
@@ -285,9 +286,10 @@ function RecordReceivedDialog({
   const ready = receivedOn !== "" && !future && !busy;
 
   return (
-    <form
+    <Card
+      as="form"
       aria-labelledby={`${formId}-legend`}
-      className="flex max-w-xl flex-col gap-3 rounded-sm border border-line bg-surface p-4"
+      className="flex max-w-xl flex-col gap-3 p-4"
       onSubmit={(e) => {
         e.preventDefault();
         if (!ready) return;
@@ -354,7 +356,7 @@ function RecordReceivedDialog({
           {ta("cancel")}
         </button>
       </div>
-    </form>
+    </Card>
   );
 }
 
@@ -420,7 +422,7 @@ function EditStartForm({
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             aria-invalid={!trimmed}
-            className={field}
+            className={fieldTextarea}
           />
           {!trimmed && <p className="text-xs text-muted">{t("reasonRequired")}</p>}
         </div>

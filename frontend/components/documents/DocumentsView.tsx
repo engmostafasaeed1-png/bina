@@ -11,6 +11,7 @@ import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErro
 import { useCoreAccess } from "@/components/licence/useAccess";
 import { ListSearch } from "@/components/ui/ListSearch";
 import { MasterDetail } from "@/components/ui/MasterDetail";
+import { NOTICE } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SkeletonCards } from "@/components/ui/Skeleton";
 import { Link } from "@/i18n/navigation";
@@ -66,7 +67,7 @@ function Documents({ selectedId }: { selectedId?: string }) {
         <p
           role="alert"
           dir="auto"
-          className="mb-4 rounded-sm border-s-4 border-s-coral bg-surface p-4"
+          className={`mb-4 ${NOTICE.error}`}
         >
           {error.text}
           {error.signInAgain && <SignInAgainButton />}

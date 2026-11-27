@@ -6,17 +6,14 @@ import { useFormatter, useTranslations } from "next-intl";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ListCard } from "@/components/ui/ListCard";
 import { matchesSearch } from "@/components/ui/ListSearch";
+import { Pill } from "@/components/ui/Pill";
 import type { DocumentView } from "@/lib/api";
 
 const KINDS = ["contract", "tender", "correspondence", "other"];
 
 export function ScannedTag() {
   const t = useTranslations("documents");
-  return (
-    <span className="rounded-sm border border-line px-2 py-0.5 text-xs text-muted">
-      {t("scanned")}
-    </span>
-  );
+  return <Pill tone="grey">{t("scanned")}</Pill>;
 }
 
 /** The document's type in words (an unknown type as the API wrote it). */

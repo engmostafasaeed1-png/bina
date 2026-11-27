@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useId, useState } from "react";
 
 import { CitationList } from "@/components/documents/CitationList";
+import { Card } from "@/components/ui/Card";
 import { Link } from "@/i18n/navigation";
 import { formatDualDateTimeInZone } from "@/lib/hijri";
 import {
@@ -451,7 +452,7 @@ function AuditRow({
     ? t(`outcomes.${row.outcome}`)
     : row.outcome;
   return (
-    <li className="rounded-sm border border-line bg-surface p-2 text-sm">
+    <Card as="li" className="p-2 text-sm">
       <p className="flex flex-wrap gap-x-3">
         <span className="font-medium">
           {action && KNOWN_ACTIONS.includes(action) ? t(`actions.${action}`) : row.action}
@@ -486,6 +487,6 @@ function AuditRow({
           {t("reason")}: <bdi>{reason}</bdi>
         </p>
       )}
-    </li>
+    </Card>
   );
 }

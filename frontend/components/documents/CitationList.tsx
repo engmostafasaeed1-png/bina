@@ -37,7 +37,7 @@ export function CitationList({ citations, startNumber = 1, openAtPage = false }:
               aria-expanded={open === i}
               aria-controls={open === i ? `${baseId}-${i}` : undefined}
               onClick={() => setOpen(open === i ? null : i)}
-              className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1 text-sm text-text hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis aria-expanded:border-ink aria-expanded:bg-page"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-[var(--radius-ctl)] border border-line bg-surface px-3 py-1 text-sm text-text hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis aria-expanded:border-ink aria-expanded:bg-page"
             >
               <span className="font-medium tabular-nums">{startNumber + i}</span>
               <span>{pageLabel(c)}</span>
