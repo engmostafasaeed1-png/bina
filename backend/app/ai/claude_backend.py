@@ -321,6 +321,7 @@ class ClaudeBackend:
             model=message.model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            verification="native",
         )
 
     async def extract(self, req: ExtractRequest) -> ExtractResult:
@@ -361,7 +362,15 @@ class ClaudeBackend:
                 records.append(ExtractedRecord(fields=fields, citations=citations))
             else:
                 uncited += 1
-        return ExtractResult("done", records, uncited, message.model, input_tokens, output_tokens)
+        return ExtractResult(
+            "done",
+            records,
+            uncited,
+            message.model,
+            input_tokens,
+            output_tokens,
+            verification="native",
+        )
 
     async def match(self, req: MatchRequest) -> MatchResult:
         """Pair items of two lists; text only, so no documents and no citations."""

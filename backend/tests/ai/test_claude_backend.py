@@ -117,6 +117,7 @@ async def test_maps_page_citations(stub: type[_StubClient]) -> None:
     req = _request()
     result = await ClaudeBackend(api_key="k").ask(req)
     assert result.status == "answered"
+    assert result.verification == "native"
     assert (result.model, result.input_tokens, result.output_tokens) == ("claude-opus-5-5", 11, 7)
     assert [p.text for p in result.parts] == ["The period is ", "365 days.", "See also."]
     assert result.parts[0].citations == []

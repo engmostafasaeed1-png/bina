@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.addresses import INVALID_ADDRESS, check_address
 from app.ai.claude_backend import ClaudeBackend
 from app.ai.jobs import QV_PROMPT_VERSION
+from app.ai.openai_backend import OpenAICompatibleBackend
 from app.platform.ai_common import (
     CLEAR_KEY,
     INVALID_API_KEY,
@@ -44,6 +45,8 @@ _OTHER_KEY_MIN, _OTHER_KEY_MAX = 1, 512
 # A key shorter than this shows none of its characters: its last four would be most of it.
 _LAST4_MIN_KEY = 16
 _MASK_OTHER = "…"
+# A ping sends no document, so the context size it is built with is never used.
+_PING_CONTEXT_TOKENS = 1000
 
 Price = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=6)]
 Tokens = Annotated[int, Field(ge=1000, le=100_000_000)]
@@ -387,8 +390,21 @@ async def test_provider(body: ProviderTestIn, user: Owner) -> AiTestResult | JSO
         finally:
             await backend.aclose()
         return AiTestResult(ok=code is None, code=code)
-    # openai_compatible: no request is made until OpenAICompatibleBackend.ping exists (Task 4).
-    return AiTestResult(ok=False, code="not_implemented")
+    # openai_compatible. The address was checked when stored or typed; it is checked again here,
+    # just before the key is sent to it, in case a stored one was changed in the database.
+    if base_url is None or check_address(base_url) is not None:
+        return AiTestResult(ok=False, code=INVALID_ADDRESS)
+    provider = OpenAICompatibleBackend(
+        base_url=base_url.rstrip("/"),
+        api_key=api_key,
+        model=model,
+        context_tokens=_PING_CONTEXT_TOKENS,
+    )
+    try:
+        code = await provider.ping()
+    finally:
+        await provider.aclose()
+    return AiTestResult(ok=code is None, code=code)
 
 
 @router.put("/{provider_id}", response_model=ProviderView)

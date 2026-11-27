@@ -103,6 +103,7 @@ async def test_records_parsed_with_their_citations(stub: type[_StubClient]) -> N
     req = _request()
     result = await ClaudeBackend(api_key="k").extract(req)
     assert result.status == "done"
+    assert (result.verification, result.retryable) == ("native", False)
     assert (result.model, result.input_tokens, result.output_tokens) == ("claude-opus-5-5", 120, 80)
     assert result.uncited_count == 1
     first, second = result.records

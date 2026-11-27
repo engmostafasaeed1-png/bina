@@ -1,5 +1,7 @@
 """AI providers API: owner only, write-only keys, address and confirmation rules."""
 
+import functools
+import json
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from decimal import Decimal
@@ -16,11 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app import auth
 from app.ai.jobs import QV_PROMPT_VERSION
+from app.ai.openai_backend import OpenAICompatibleBackend
 from app.config import get_settings
 from app.main import create_app
 from app.platform import ai_providers_api, secrets
 from app.platform.models import AiProvider
 from app.platform.secrets import decrypt, encrypt
+from tests.ai.stub_provider import StubProvider, chat, status
 from tests.jwt_helpers import AUDIENCE, ISSUER, JWKS, make_token
 
 pytestmark = pytest.mark.usefixtures("app_engine_reset", "oidc_and_secrets", "cleanup")
@@ -603,21 +607,83 @@ async def test_test_route_unknown_id_and_mixed_body(client: AsyncClient) -> None
     assert (r.status_code, r.json()["code"]) == (422, "invalid_request")
 
 
-async def test_test_route_openai_compatible_is_a_placeholder(client: AsyncClient) -> None:
-    # completed in Task 4: until OpenAICompatibleBackend.ping exists the route answers
-    # not_implemented and makes no request at all.
+@pytest.fixture
+def provider_stub(monkeypatch: pytest.MonkeyPatch) -> StubProvider:
+    """The route's OpenAI-compatible backend, wired to a stub provider (no network)."""
+    stub = StubProvider(chat("p"))
+    monkeypatch.setattr(
+        ai_providers_api,
+        "OpenAICompatibleBackend",
+        functools.partial(OpenAICompatibleBackend, transport=stub.transport()),
+    )
+    return stub
+
+
+async def test_test_route_openai_compatible_stored_and_draft(
+    client: AsyncClient, provider_stub: StubProvider
+) -> None:
     made = await _make(client)
-    for body in (
-        {"id": made["id"]},
-        {"kind": "openai_compatible", "base_url": URL, "model": "m", "api_key": LOCAL_KEY},
-    ):
-        r = await client.post(TEST_URL, json=body, headers=owner())
-        assert r.status_code == 200
-        assert r.json() == {"ok": False, "code": "not_implemented"}
-        assert LOCAL_KEY not in r.text
+    r = await client.post(TEST_URL, json={"id": made["id"]}, headers=owner())
+    assert (r.status_code, r.json()) == (200, {"ok": True, "code": None})
+    (request,) = provider_stub.requests
+    assert str(request.url) == f"{URL}/chat/completions"
+    assert request.headers["authorization"] == f"Bearer {LOCAL_KEY}"
+    assert json.loads(request.content)["model"] == "llama-3"
+
+    # a draft with a typed key, and one with none (a local model)
+    provider_stub.replies = [status(401, f'{{"error": "bad key {OTHER_KEY}"}}')]
+    draft = {"kind": "openai_compatible", "base_url": URL + "/", "model": "m", "api_key": OTHER_KEY}
+    r = await client.post(TEST_URL, json=draft, headers=owner())
+    assert r.json() == {"ok": False, "code": "authentication_error"}
+    assert OTHER_KEY not in r.text and LOCAL_KEY not in r.text
+    last = provider_stub.requests[-1]
+    assert str(last.url) == f"{URL}/chat/completions"
+    assert last.headers["authorization"] == f"Bearer {OTHER_KEY}"
+    provider_stub.replies = [chat("p")]
+    keyless = {"kind": "openai_compatible", "base_url": URL, "model": "m"}
+    r = await client.post(TEST_URL, json=keyless, headers=owner())
+    assert r.json() == {"ok": True, "code": None}
+    assert "authorization" not in provider_stub.requests[-1].headers
+
+
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [
+        (status(500, "internal"), "api_error"),
+        (status(302, headers={"location": "https://elsewhere.test/"}), "unexpected_response"),
+        (httpx.ConnectError("no route"), "connection_error"),
+    ],
+)
+async def test_test_route_openai_compatible_failures_give_only_a_type(
+    client: AsyncClient, provider_stub: StubProvider, reply: Any, code: str
+) -> None:
+    provider_stub.replies = [reply]
+    made = await _make(client)
+    r = await client.post(TEST_URL, json={"id": made["id"]}, headers=owner())
+    assert r.json() == {"ok": False, "code": code}
+    assert len(provider_stub.requests) == 1  # a redirect is never followed
+
+
+async def test_test_route_refuses_a_bad_address_without_a_request(
+    client: AsyncClient, provider_stub: StubProvider, owner_engine: AsyncEngine
+) -> None:
     refused = {"kind": "openai_compatible", "base_url": "http://8.8.8.8/v1", "model": "m"}
     r = await client.post(TEST_URL, json=refused, headers=owner())
     assert (r.status_code, r.json()["code"]) == (422, "invalid_provider_address")
+    # a stored address edited in the database is checked again at call time
+    made = await _make(client)
+    for bad in ("http://8.8.8.8/v1", "http://169.254.169.254/v1", None):
+        async with owner_engine.begin() as conn:
+            await conn.execute(
+                text("update ai_providers set base_url = :u where id = :i"),
+                {"u": bad, "i": made["id"]},
+            )
+        r = await client.post(TEST_URL, json={"id": made["id"]}, headers=owner())
+        assert (r.status_code, r.json()) == (200, {"ok": False, "code": "invalid_provider_address"})
+    assert provider_stub.requests == []
+    # and an id with any other field is still refused before anything is read
+    mixed = {"id": made["id"], "api_key": OTHER_KEY}
+    assert (await client.post(TEST_URL, json=mixed, headers=owner())).status_code == 422
 
 
 # --- secrets-key faults ------------------------------------------------------------------
