@@ -115,6 +115,25 @@ class PortfolioCard(BaseModel):
     links_to_review: int | Unavailable  # links proposed and not yet decided
 
 
+class Waiting(BaseModel):
+    deadlines: int  # our running deadlines: overdue plus due within 30 days
+    mail: int  # incoming mail awaiting our reply
+    change_records: int  # change records whose status is not approved
+    next_due: date | None  # the earliest due date among our running deadlines and reply-by dates
+
+
+class PortfolioRow(BaseModel):
+    project_id: uuid.UUID
+    name: str
+    code: str | None
+    contract_role: str
+    spi: Decimal | None | Unavailable
+    cpi: Decimal | None | Unavailable
+    days_late: int | None | Unavailable  # latest finish minus baseline finish, whole days
+    theirs_received: int | Unavailable  # the other side's notices received
+    waiting: Waiting  # a part whose module is not licensed counts 0
+
+
 class TrendPoint(BaseModel):
     data_date: datetime
     finish: datetime | None
@@ -243,20 +262,36 @@ class _ClockCounts:
     watching: WatchingCounts = field(default_factory=WatchingCounts)
 
 
-async def _clock_counts(session: AsyncSession, on: date) -> dict[uuid.UUID, _ClockCounts]:
-    """Per project, the counts of the clocks the Deadlines list shows on day ``on``."""
-    project_of: dict[uuid.UUID, uuid.UUID] = {
+async def _project_of_contract(session: AsyncSession) -> dict[uuid.UUID, uuid.UUID]:
+    return {
         contract_id: project_id
         for contract_id, project_id in await session.execute(
             select(Contract.id, Contract.project_id)
         )
     }
+
+
+def _is_ours(duty: NoticeDuty) -> bool:
+    return (duty.owed_by or "us") == "us"
+
+
+def _our_running_days_left(clock: Clock, on: date) -> int | None:
+    """Days left of one of our clocks that is running and has a due date; None for any other.
+    The one definition of "our running deadline", for the counts and for ``_next_due``."""
+    if clock.status != "running":
+        return None
+    return clocks.facts(clock, on).days_left
+
+
+async def _clock_counts(session: AsyncSession, on: date) -> dict[uuid.UUID, _ClockCounts]:
+    """Per project, the counts of the clocks the Deadlines list shows on day ``on``."""
+    project_of = await _project_of_contract(session)
     found: dict[uuid.UUID, _ClockCounts] = {}
     for clock, duty in await clocks.deadline_clocks(session, on):
         counts = found.setdefault(project_of[clock.contract_id], _ClockCounts())
-        if (duty.owed_by or "us") == "us":
-            days_left = clocks.facts(clock, on).days_left
-            if clock.status != "running" or days_left is None:
+        if _is_ours(duty):
+            days_left = _our_running_days_left(clock, on)
+            if days_left is None:
                 continue
             if days_left < 0:
                 counts.deadlines.overdue += 1
@@ -277,6 +312,35 @@ async def _clock_counts(session: AsyncSession, on: date) -> dict[uuid.UUID, _Clo
         late_by = clocks.late_by_days(clock)
         if late_by is not None and late_by > 0:
             counts.watching.late += 1
+    return found
+
+
+async def _next_due(
+    session: AsyncSession, on: date, *, deadlines: bool = True, mail: bool = True
+) -> dict[uuid.UUID, date]:
+    """Per project, the earliest due date among our running deadlines (``deadlines``) and the
+    reply-by dates of incoming mail awaiting our reply (``mail``); a project with none is
+    absent. Reads the rows ``_clock_counts`` and ``_correspondence`` count."""
+    found: dict[uuid.UUID, date] = {}
+
+    def earliest(project_id: uuid.UUID, due: date) -> None:
+        found[project_id] = min(due, found.get(project_id, due))
+
+    if deadlines:
+        project_of = await _project_of_contract(session)
+        for clock, duty in await clocks.deadline_clocks(session, on):
+            if _is_ours(duty) and _our_running_days_left(clock, on) is not None:
+                assert clock.due_date is not None  # days_left is None without a due date
+                earliest(project_of[clock.contract_id], clock.due_date)
+    if mail:
+        rows = await session.execute(
+            select(MailItem.project_id, func.min(MailItem.response_required_by))
+            .where(*AWAITING_REPLY)
+            .group_by(MailItem.project_id)
+        )
+        for project_id, reply_by in rows:
+            if reply_by is not None:
+                earliest(project_id, reply_by)
     return found
 
 
@@ -312,16 +376,20 @@ async def _cost(session: AsyncSession, project_id: uuid.UUID) -> CostBlock:
     )
 
 
+AWAITING_REPLY: Final = (  # incoming mail with a reply-by date that nothing in its thread answers
+    MailItem.direction == "incoming",
+    MailItem.response_required_by.is_not(None),
+    ~HAS_REPLY,
+)
+
+
 async def _correspondence(
     session: AsyncSession, project_id: uuid.UUID, on: date
 ) -> CorrespondenceCounts:
     waiting, overdue = (
         await session.execute(
             select(func.count(), func.count().filter(MailItem.response_required_by < on)).where(
-                MailItem.project_id == project_id,
-                MailItem.direction == "incoming",
-                MailItem.response_required_by.is_not(None),
-                ~HAS_REPLY,
+                MailItem.project_id == project_id, *AWAITING_REPLY
             )
         )
     ).one()
@@ -434,6 +502,71 @@ async def get_portfolio(
                 card.links_to_review = (await _link_counts(session, project.id)).proposed
             cards.append(card)
         return cards
+
+
+def _row_order(row: PortfolioRow) -> tuple[bool, date, bool, Decimal, str]:
+    """Next due first (none last), then the lowest SPI (none or unavailable last), then name."""
+    spi = row.spi if isinstance(row.spi, Decimal) else None
+    return (
+        row.waiting.next_due is None,
+        row.waiting.next_due or date.min,
+        spi is None,
+        spi or Decimal(0),
+        row.name,
+    )
+
+
+@router.get("/overview/portfolio/table")
+async def get_portfolio_table(
+    request: Request, user: Annotated[CurrentUser, Depends(READERS)]
+) -> list[PortfolioRow]:
+    """One row per project of the company, the one needing attention first. Each figure is the
+    project overview's own."""
+    readable = await _readable_modules(user, request)
+    pmo, notices = "pmo" in readable, "notices_claims" in readable
+    cost_visible = sees_cost(user)
+    async with tenant_session(user.tenant_id) as session:
+        projects = (await session.execute(select(Project))).scalars().all()
+        on = await _today(session, user.tenant_id)
+        clock_counts = await _clock_counts(session, on) if notices else {}
+        next_due = await _next_due(session, on, deadlines=notices, mail=pmo)
+        rows = []
+        for project in projects:
+            counts = clock_counts.get(project.id, _ClockCounts())
+            row = PortfolioRow(
+                project_id=project.id,
+                name=project.name,
+                code=project.code,
+                contract_role=project.contract_role,
+                spi=NOT_LICENSED,
+                cpi=NOT_LICENSED,
+                days_late=NOT_LICENSED,
+                theirs_received=counts.watching.received if notices else NOT_LICENSED,
+                waiting=Waiting(
+                    deadlines=counts.deadlines.overdue + counts.deadlines.d30,
+                    mail=0,
+                    change_records=0,
+                    next_due=next_due.get(project.id),
+                ),
+            )
+            if pmo:
+                updates = await list_updates(session, project.id)
+                ev = await earned_value(session, project.id)
+                baseline, latest = _baseline_finish(updates), updates[-1] if updates else None
+                row.spi = ev.spi
+                row.cpi = ev.cpi if cost_visible else NOT_PERMITTED
+                row.days_late = (
+                    (latest.finish_date - baseline).days
+                    if baseline and latest and latest.finish_date and len(updates) > 1
+                    else None
+                )
+                row.waiting.mail = (await _correspondence(session, project.id, on)).awaiting_reply
+                records = await _change_records(session, project.id)
+                row.waiting.change_records = (
+                    sum(s.count for s in records.by_status) - records.approved
+                )
+            rows.append(row)
+        return sorted(rows, key=_row_order)
 
 
 @router.get("/projects/{project_id}/overview")
