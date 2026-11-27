@@ -2,7 +2,6 @@
 
 import { useFormatter, useTranslations } from "next-intl";
 
-import { HazardBand } from "@/components/shell/HazardBand";
 import { Link } from "@/i18n/navigation";
 import type { DocumentView } from "@/lib/api";
 
@@ -24,7 +23,6 @@ export function DocumentList({ documents }: { documents: DocumentView[] }) {
   if (documents.length === 0) {
     return (
       <div className="max-w-xl overflow-hidden rounded-sm bg-surface">
-        <HazardBand height={6} />
         <div className="p-8">
           <h2 className="font-display text-2xl font-medium">{t("empty.title")}</h2>
           <p className="mt-2 text-muted">{t("empty.body")}</p>
@@ -52,7 +50,7 @@ export function DocumentList({ documents }: { documents: DocumentView[] }) {
                 <Link
                   href={`/documents/${d.id}`}
                   dir="auto"
-                  className="font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-steel"
+                  className="font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-lapis"
                 >
                   {d.title}
                 </Link>

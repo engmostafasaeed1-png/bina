@@ -208,7 +208,7 @@ function VersionList({
               type="button"
               aria-current={d.id === current?.id ? "true" : undefined}
               onClick={() => onSelect(d.id)}
-              className="w-full rounded-sm border border-line px-2 py-1 text-start text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-steel aria-[current]:border-ink aria-[current]:bg-concrete"
+              className="w-full rounded-sm border border-line px-2 py-1 text-start text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis aria-[current]:border-ink aria-[current]:bg-page"
             >
               <span className="block font-medium">
                 {t("version", { version: d.version, language: t(`languages.${d.language}`) })}
@@ -242,14 +242,14 @@ function DraftPanel({ draft, clock, gaveUp, onCheckAgain, onSaved }: PanelProps)
 
   if (draft.status === "generating") {
     return gaveUp ? (
-      <p role="status" className="flex flex-wrap items-center gap-3 rounded-sm bg-concrete p-4">
+      <p role="status" className="flex flex-wrap items-center gap-3 rounded-sm bg-page p-4">
         <span>{t("stillGenerating")}</span>
         <button type="button" className={secondary} onClick={onCheckAgain}>
           {t("checkAgain")}
         </button>
       </p>
     ) : (
-      <p role="status" className="rounded-sm bg-concrete p-4 text-muted">
+      <p role="status" className="rounded-sm bg-page p-4 text-muted">
         {t("generating")}
       </p>
     );
@@ -287,13 +287,13 @@ function DraftPanel({ draft, clock, gaveUp, onCheckAgain, onSaved }: PanelProps)
     <article className="space-y-3 rounded-sm border border-line bg-surface p-4" dir="auto">
       <p className="flex flex-wrap items-center gap-2">
         {sent ? (
-          <span className="rounded-sm border border-done px-1.5 py-0.5 text-xs font-medium text-done">
+          <span className="rounded-sm border border-green px-1.5 py-0.5 text-xs font-medium text-green">
             {t("markedSent")}
           </span>
         ) : (
           <span
             data-testid="draft-not-sent"
-            className="rounded-sm border border-urgent bg-urgent px-1.5 py-0.5 text-xs font-medium text-white"
+            className="rounded-sm border border-coral bg-coral px-1.5 py-0.5 text-xs font-medium text-white"
           >
             {t("notSent")}
           </span>

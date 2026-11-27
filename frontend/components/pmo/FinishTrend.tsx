@@ -97,7 +97,7 @@ export function FinishTrend({
           height={H}
           role="img"
           aria-labelledby={titleId}
-          className="max-w-none text-steel"
+          className="max-w-none text-lapis"
           data-direction={rtl ? "rtl" : "ltr"}
         >
           <title id={titleId}>{t("chartLabel")}</title>

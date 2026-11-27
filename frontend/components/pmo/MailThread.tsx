@@ -39,7 +39,7 @@ export function MailThread({
               key={m.id}
               data-testid="thread-item"
               aria-current={current ? "true" : undefined}
-              className={`rounded-sm border-s-4 bg-surface p-2 text-sm ${current ? "border-s-safety" : "border-s-line"}`}
+              className={`rounded-sm border-s-4 bg-surface p-2 text-sm ${current ? "border-s-lapis" : "border-s-line"}`}
             >
               <p className="flex flex-wrap items-center gap-2">
                 {current ? (

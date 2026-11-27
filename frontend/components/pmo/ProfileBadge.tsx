@@ -11,7 +11,7 @@ export function ProfileBadge({ profile }: { profile: Pick<ProfileView, "status">
   return (
     <span
       data-testid="profile-draft"
-      className="inline-block rounded-sm border border-line bg-concrete px-2 py-0.5 text-xs font-medium"
+      className="inline-block rounded-sm border border-line bg-page px-2 py-0.5 text-xs font-medium"
     >
       {t("profileDraft")}
     </span>

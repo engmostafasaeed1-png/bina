@@ -85,7 +85,7 @@ export function ScheduleUpdates({
                   {u.is_baseline && (
                     <span
                       data-testid="baseline-badge"
-                      className="rounded-sm border border-steel px-1.5 py-0.5 text-xs font-medium text-steel"
+                      className="rounded-sm border border-lapis px-1.5 py-0.5 text-xs font-medium text-lapis"
                     >
                       {t("baselineBadge")}
                     </span>
@@ -95,7 +95,7 @@ export function ScheduleUpdates({
                       type="button"
                       disabled={saving === u.id}
                       onClick={() => onBaseline(u, !u.is_baseline)}
-                      className="text-xs underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel disabled:opacity-50"
+                      className="text-xs underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis disabled:opacity-50"
                     >
                       {saving === u.id
                         ? t("saving")

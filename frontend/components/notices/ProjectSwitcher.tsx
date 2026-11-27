@@ -64,7 +64,7 @@ export function ProjectSwitcher() {
   const currentId = fromPath ?? remembered;
   const current = projects?.find((p) => p.id === currentId);
   const item =
-    "block px-3 py-2 text-sm text-text hover:bg-concrete focus-visible:outline-2 focus-visible:outline-steel";
+    "block px-3 py-2 text-sm text-text hover:bg-page focus-visible:outline-2 focus-visible:outline-lapis";
 
   return (
     <div ref={root} className="relative">
@@ -96,7 +96,7 @@ export function ProjectSwitcher() {
                   aria-current={p.id === currentId ? "true" : undefined}
                   onClick={() => setOpen(false)}
                   className={`${item} border-s-[3px] ${
-                    p.id === currentId ? "border-s-safety font-medium" : "border-s-transparent"
+                    p.id === currentId ? "border-s-lapis font-medium" : "border-s-transparent"
                   }`}
                 >
                   <span dir="auto">{p.name}</span>{" "}
@@ -108,7 +108,7 @@ export function ProjectSwitcher() {
           <Link
             href="/projects"
             onClick={() => setOpen(false)}
-            className={`${item} border-t border-line text-steel`}
+            className={`${item} border-t border-line text-lapis`}
           >
             {t("allProjects")}
           </Link>

@@ -43,9 +43,9 @@ function CostFigures({ cost, role }: { cost: OverviewCost; role: ContractRole })
               <Money amount={cost.totals[column]} currency={cost.currency} />
             </dd>
             {column !== "budget" && budget > 0 && (
-              <div aria-hidden="true" className="mt-1 h-1.5 rounded-full bg-concrete">
+              <div aria-hidden="true" className="mt-1 h-1.5 rounded-full bg-page">
                 <div
-                  className="h-1.5 rounded-full bg-steel"
+                  className="h-1.5 rounded-full bg-lapis"
                   style={{ width: `${share(column).toFixed(1)}%` }}
                 />
               </div>
@@ -91,7 +91,7 @@ function ChangeRecords({ records }: { records: ChangeRecordCounts }) {
       </div>
       <dl className="grid gap-2 sm:grid-cols-2">
         <Stat name="approved" label={t("approved")} value={records.approved} />
-        <div className="rounded-sm bg-concrete/60 px-3 py-2">
+        <div className="rounded-sm bg-page/60 px-3 py-2">
           <dt className="text-xs text-muted">{t("approvedValue")}</dt>
           {records.value.length === 0 ? (
             <dd className="text-sm text-muted">{t("noApprovedValue")}</dd>
@@ -153,7 +153,7 @@ function DataHealth({
                   <td className={cell}>
                     <DualDate value={s.last_import_at} timestamp />
                   </td>
-                  <td className={`${cell} tabular-nums ${s.skipped ? "text-soon" : ""}`}>
+                  <td className={`${cell} tabular-nums ${s.skipped ? "text-amber" : ""}`}>
                     {s.skipped ?? "—"}
                   </td>
                 </tr>
@@ -171,7 +171,7 @@ function DataHealth({
         <Link
           data-testid="links-link"
           href={linksHref}
-          className="inline-block text-sm font-medium text-steel underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-steel"
+          className="inline-block text-sm font-medium text-lapis underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-lapis"
         >
           {t("viewLinks")}
         </Link>

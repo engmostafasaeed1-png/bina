@@ -6,15 +6,14 @@ import { useEffect, useId, useState } from "react";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { useCoreAccess } from "@/components/licence/useAccess";
-import { HazardBand } from "@/components/shell/HazardBand";
 import { Link } from "@/i18n/navigation";
 import { formatDualTimestamp } from "@/lib/hijri";
 import { noticesApi, useNoticeError, type ProjectView } from "@/lib/notices-api";
 
 const field =
-  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-steel";
+  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-lapis";
 const secondary =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:opacity-50";
+  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:opacity-50";
 
 type FormProps = { onCreated: (p: ProjectView) => void; onCancel: () => void };
 
@@ -77,7 +76,7 @@ function NewProjectForm({ onCreated, onCancel }: FormProps) {
         <p
           role="alert"
           dir="auto"
-          className="w-full rounded-sm border-s-4 border-s-urgent p-2 text-sm"
+          className="w-full rounded-sm border-s-4 border-s-coral p-2 text-sm"
         >
           {error.text}
           {error.signInAgain && <SignInAgainButton />}
@@ -115,7 +114,7 @@ export default function ProjectsPage() {
           <button
             type="button"
             onClick={() => setCreating(true)}
-            className="rounded-sm bg-safety px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel"
+            className="rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
           >
             {t("create")}
           </button>
@@ -131,7 +130,7 @@ export default function ProjectsPage() {
         />
       )}
       {error && (
-        <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
+        <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-coral bg-surface p-4">
           {error.text}
           {error.signInAgain && <SignInAgainButton />}
         </p>
@@ -139,7 +138,6 @@ export default function ProjectsPage() {
       {projects === null && !error && <p className="text-muted">{t("loading")}</p>}
       {projects !== null && projects.length === 0 && (
         <div className="max-w-xl overflow-hidden rounded-sm bg-surface">
-          <HazardBand height={6} />
           <div className="p-8">
             <h2 className="font-display text-2xl font-medium">{t("empty.title")}</h2>
             <p className="mt-2 text-muted">{t("empty.body")}</p>
@@ -165,7 +163,7 @@ export default function ProjectsPage() {
                     <Link
                       href={`/projects/${p.id}`}
                       dir="auto"
-                      className="font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-steel"
+                      className="font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-lapis"
                     >
                       {p.name}
                     </Link>

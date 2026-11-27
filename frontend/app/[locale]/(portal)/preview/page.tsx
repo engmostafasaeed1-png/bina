@@ -26,7 +26,7 @@ function AdminPreview() {
       <p
         role="note"
         data-testid="preview-banner"
-        className="sticky top-0 z-10 rounded-sm border border-line border-s-4 border-s-safety bg-surface px-4 py-2 text-sm font-medium"
+        className="sticky top-0 z-10 rounded-sm border border-line border-s-4 border-s-lapis bg-surface px-4 py-2 text-sm font-medium"
       >
         {t("banner")}
       </p>

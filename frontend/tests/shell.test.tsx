@@ -2,7 +2,6 @@ import { render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { describe, expect, it, vi } from "vitest";
 
-import { HazardBand } from "@/components/shell/HazardBand";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { localeDirection } from "@/i18n/routing";
 import { buildNavItems } from "@/lib/nav";
@@ -63,29 +62,20 @@ describe("portal shell", () => {
     }
   });
 
-  it("active item has safety border class", () => {
+  it("active item has lapis border class", () => {
     renderSidebar("en", "contracts");
     const active = screen.getByRole("link", { name: /Contracts/ });
     expect(active).toHaveAttribute("aria-current", "page");
     expect(active.className).toContain("border-s-[3px]");
-    expect(active.className).toContain("border-s-safety");
+    expect(active.className).toContain("border-s-lapis");
     const inactive = screen.getByRole("link", { name: /Tenders/ });
     expect(inactive).not.toHaveAttribute("aria-current");
-    expect(inactive.className).not.toContain("border-s-safety");
+    expect(inactive.className).not.toContain("border-s-lapis");
   });
 
   it("only contracts links to the documents screen", () => {
     renderSidebar("en");
     expect(screen.getByRole("link", { name: /Contracts/ })).toHaveAttribute("href", "/documents");
     expect(screen.getByRole("link", { name: /Tenders/ })).toHaveAttribute("href", "/tenders");
-  });
-
-  it("hazard band is aria-hidden", () => {
-    const { container } = render(<HazardBand height={6} />);
-    const band = container.firstElementChild as HTMLElement;
-    expect(band).toHaveAttribute("aria-hidden", "true");
-    expect(band.style.height).toBe("6px");
-    expect(band.style.backgroundImage).toContain("repeating-linear-gradient(45deg");
-    expect(band.style.backgroundImage).toContain("14px");
   });
 });

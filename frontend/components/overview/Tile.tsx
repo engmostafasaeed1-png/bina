@@ -35,7 +35,7 @@ export function Tile({
       data-testid="overview-tile"
       data-tile={name}
       aria-labelledby={titleId}
-      className={`flex min-w-0 flex-col gap-3 rounded-sm border-t-[3px] border-t-steel bg-surface p-4 ${
+      className={`flex min-w-0 flex-col gap-3 rounded-sm border-t-[3px] border-t-lapis bg-surface p-4 ${
         wide ? "lg:col-span-2" : ""
       }`}
     >
@@ -47,7 +47,7 @@ export function Tile({
           <Link
             data-testid="tile-link"
             href={href}
-            className="text-sm font-medium text-steel underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-steel"
+            className="text-sm font-medium text-lapis underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-lapis"
           >
             {t("view", { screen })}{" "}
             <span aria-hidden="true" className="inline-block rtl:-scale-x-100">
@@ -84,9 +84,9 @@ export function Stat({
   alert?: "urgent" | "soon";
 }) {
   const tone =
-    alert && value > 0 ? (alert === "urgent" ? "text-urgent" : "text-soon") : "text-text";
+    alert && value > 0 ? (alert === "urgent" ? "text-coral" : "text-amber") : "text-text";
   return (
-    <div data-testid={`count-${name}`} className="rounded-sm bg-concrete/60 px-3 py-2">
+    <div data-testid={`count-${name}`} className="rounded-sm bg-page/60 px-3 py-2">
       <dt className="text-xs text-muted">{label}</dt>
       <dd className={`font-display text-2xl font-medium tabular-nums ${tone}`}>{value}</dd>
     </div>

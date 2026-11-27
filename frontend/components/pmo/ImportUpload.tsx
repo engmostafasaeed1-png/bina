@@ -279,7 +279,7 @@ export function ImportUpload({
       {source === "erp" && erpBlocked && (
         <p
           data-testid="erp-settings-first"
-          className="rounded-sm border-s-4 border-s-soon p-2 text-sm"
+          className="rounded-sm border-s-4 border-s-amber p-2 text-sm"
         >
           <Link href={`/pmo/${encodeURIComponent(projectId)}/settings`} className="underline">
             {t("upload.settingsFirst")}

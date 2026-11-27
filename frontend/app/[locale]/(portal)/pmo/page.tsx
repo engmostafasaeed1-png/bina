@@ -36,7 +36,7 @@ export default function PmoProjectsPage() {
         </div>
         <Link
           href="/projects"
-          className="rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-steel"
+          className="rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis"
         >
           {t("projects.create")}
         </Link>

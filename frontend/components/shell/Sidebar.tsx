@@ -14,7 +14,7 @@ export function Sidebar({ items, label, soonLabel }: Props) {
               aria-current={item.active ? "page" : undefined}
               className={`flex items-center justify-between border-s-[3px] px-4 py-2.5 text-sm hover:bg-white/10 ${
                 item.active
-                  ? "border-s-safety bg-white/10 font-medium"
+                  ? "border-s-lapis bg-white/10 font-medium"
                   : "border-s-transparent text-white/80"
               }`}
             >

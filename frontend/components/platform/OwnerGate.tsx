@@ -31,13 +31,13 @@ export function CopyCommand({ command }: { command: string }) {
   };
   return (
     <span className="flex flex-wrap items-center gap-2">
-      <code dir="ltr" className="rounded-sm bg-concrete px-2 py-1 font-mono text-xs break-all">
+      <code dir="ltr" className="rounded-sm bg-page px-2 py-1 font-mono text-xs break-all">
         {command}
       </code>
       <button
         type="button"
         onClick={() => void copy()}
-        className="rounded-sm border border-line px-2 py-0.5 text-xs hover:border-ink focus-visible:outline-2 focus-visible:outline-steel"
+        className="rounded-sm border border-line px-2 py-0.5 text-xs hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis"
       >
         {copied ? t("copied") : t("copy")}
       </button>

@@ -281,7 +281,7 @@ export function ManualLinkForm({
         <p
           data-testid="link-exists"
           role="alert"
-          className="rounded-sm border-s-4 border-s-urgent p-2"
+          className="rounded-sm border-s-4 border-s-coral p-2"
         >
           {exists ? t("manual.exists", { status: statusWord(exists) }) : codes("link_exists")}
         </p>

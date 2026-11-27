@@ -43,8 +43,8 @@ const KNOWN_ROLES: readonly string[] = DOCUMENT_ROLES;
 
 const STATUS_CLASS: Record<DutyView["status"], string> = {
   proposed: "border-line text-muted",
-  confirmed: "border-done text-done",
-  rejected: "border-urgent text-urgent",
+  confirmed: "border-green text-green",
+  rejected: "border-coral text-coral",
 };
 
 export function usePeriodText(): (
@@ -117,7 +117,7 @@ export function RegisterTable({ duties, canDecide, onDecided, previous = false }
                 {(d.legal_note_code || d.legal_note) && (
                   <p
                     data-testid="legal-note"
-                    className="mt-1 rounded-sm border-s-4 border-s-steel bg-concrete px-2 py-1 text-xs"
+                    className="mt-1 rounded-sm border-s-4 border-s-lapis bg-page px-2 py-1 text-xs"
                   >
                     {d.legal_note_code ? (
                       t(`legalNote.${d.legal_note_code}`)
@@ -133,7 +133,7 @@ export function RegisterTable({ duties, canDecide, onDecided, previous = false }
                     </span>
                   )}
                   {d.standard_only && (
-                    <span className="rounded-sm border border-soon px-1.5 text-text">
+                    <span className="rounded-sm border border-amber px-1.5 text-text">
                       {t("standardOnly")}
                     </span>
                   )}

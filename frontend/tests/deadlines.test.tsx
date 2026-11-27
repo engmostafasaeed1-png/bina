@@ -314,8 +314,8 @@ describe("deadlines home", () => {
     expect(hazard("deadline-k30")).toBeNull();
     // Overdue is red, with words, not the hazard edge.
     const overdue = screen.getByTestId("deadline-k-1");
-    expect(overdue.className).toContain("border-urgent");
-    expect(within(overdue).getByTestId("urgency").className).toContain("bg-urgent");
+    expect(overdue.className).toContain("border-coral");
+    expect(within(overdue).getByTestId("urgency").className).toContain("bg-coral");
     expect(within(overdue).getByTestId("days-left")).toHaveTextContent("Overdue by 1 day");
   });
 

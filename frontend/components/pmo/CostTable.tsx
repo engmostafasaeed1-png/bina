@@ -108,7 +108,7 @@ export function CostTable({
                 <button
                   type="button"
                   aria-label={t("linesOf", { code: e.code })}
-                  className="text-sm underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
+                  className="text-sm underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis"
                   onClick={() => onOpen(e)}
                 >
                   {t("showLines")}
@@ -199,7 +199,7 @@ export function ElementLines({
         </h3>
         <button
           type="button"
-          className="text-sm underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
+          className="text-sm underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis"
           onClick={onClose}
         >
           {t("close")}

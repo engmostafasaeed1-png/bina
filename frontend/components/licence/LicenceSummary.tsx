@@ -58,7 +58,7 @@ export function LicenceSummary({ licence }: { licence: LicenceStatusView }) {
         <div
           key={p.licence_id}
           data-testid="licence-pending"
-          className="space-y-1 border-s-4 border-s-steel ps-3"
+          className="space-y-1 border-s-4 border-s-lapis ps-3"
         >
           <p className="font-medium">{t("pending.title")}</p>
           <p className="text-sm">

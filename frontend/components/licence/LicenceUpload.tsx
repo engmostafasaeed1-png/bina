@@ -48,12 +48,12 @@ export function LicenceUpload({ busy, outcome, onFile }: Props) {
         type="button"
         disabled={busy}
         onClick={() => inputRef.current?.click()}
-        className="rounded-sm bg-safety px-4 py-2 font-medium text-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+        className="rounded-sm bg-lapis px-4 py-2 font-medium text-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
       >
         {busy ? t("upload.uploading") : t("upload.choose")}
       </button>
       {outcome && "error" in outcome && (
-        <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-bg p-3">
+        <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-coral bg-bg p-3">
           {outcome.error}
         </p>
       )}
@@ -61,7 +61,7 @@ export function LicenceUpload({ busy, outcome, onFile }: Props) {
         <div
           role="status"
           data-testid="upload-result"
-          className="space-y-1 rounded-sm border-s-4 border-s-steel bg-bg p-3"
+          className="space-y-1 rounded-sm border-s-4 border-s-lapis bg-bg p-3"
         >
           <p className="font-medium">✓ {t("upload.done")}</p>
           {outcome.warnings.length > 0 && (

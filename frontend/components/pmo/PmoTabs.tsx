@@ -29,8 +29,8 @@ export function PmoTabs({ projectId }: { projectId: string }) {
             key={slug}
             href={href}
             aria-current={active ? "page" : undefined}
-            className={`-mb-px border-b-2 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-steel ${
-              active ? "border-safety font-medium" : "border-transparent text-muted hover:text-text"
+            className={`-mb-px border-b-2 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-lapis ${
+              active ? "border-lapis font-medium" : "border-transparent text-muted hover:text-text"
             }`}
           >
             {t(label)}

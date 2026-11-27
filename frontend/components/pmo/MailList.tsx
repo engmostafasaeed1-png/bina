@@ -15,7 +15,7 @@ export function ReplyOverdue() {
   return (
     <span
       data-testid="reply-overdue"
-      className="inline-flex items-center gap-1 rounded-sm border border-urgent px-1.5 py-0.5 text-xs font-medium text-urgent"
+      className="inline-flex items-center gap-1 rounded-sm border border-coral px-1.5 py-0.5 text-xs font-medium text-coral"
     >
       <span aria-hidden="true">⛔</span>
       {t("overdue")}

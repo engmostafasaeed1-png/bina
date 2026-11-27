@@ -28,11 +28,11 @@ import {
 } from "@/lib/notices-api";
 
 const STATUS_CLASS: Record<ClockDetail["status"], string> = {
-  proposed: "border-soon text-text",
-  running: "border-steel text-steel",
-  sent: "border-done text-done",
+  proposed: "border-amber text-text",
+  running: "border-lapis text-lapis",
+  sent: "border-green text-green",
   withdrawn: "border-line text-muted",
-  received: "border-steel text-text",
+  received: "border-lapis text-text",
 };
 
 /** One clock: its duty, event, calculation, evidence, letter draft and history. */
@@ -168,7 +168,7 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
 
           {sent && (
             <div className="space-y-3">
-              <p role="status" className="text-sm font-medium text-done">
+              <p role="status" className="text-sm font-medium text-green">
                 {sent.clock.sent_on &&
                   tm("sent", { date: dual(sent.clock.sent_on) ?? sent.clock.sent_on })}
                 {sent.clock.received_on &&

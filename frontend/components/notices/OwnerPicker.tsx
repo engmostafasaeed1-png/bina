@@ -57,13 +57,13 @@ export function OwnerPicker({ id, value, onChange, onAvailable, className }: Pro
 
   if (problem) {
     return (
-      <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-urgent">
+      <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-coral">
         <span>{problem.text}</span>
         {problem.signInAgain && <SignInAgainButton />}
         <button
           type="button"
           onClick={retry}
-          className="rounded-sm border border-line px-2 py-0.5 text-xs text-text hover:border-ink focus-visible:outline-2 focus-visible:outline-steel"
+          className="rounded-sm border border-line px-2 py-0.5 text-xs text-text hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis"
         >
           {t("retry")}
         </button>
@@ -71,7 +71,7 @@ export function OwnerPicker({ id, value, onChange, onAvailable, className }: Pro
     );
   }
   if (users === null) return <p className="text-xs text-muted">{t("ownersLoading")}</p>;
-  if (users.length === 0) return <p className="text-xs text-urgent">{t("noUsers")}</p>;
+  if (users.length === 0) return <p className="text-xs text-coral">{t("noUsers")}</p>;
   return (
     <select
       id={id}

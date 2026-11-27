@@ -31,7 +31,7 @@ const KNOWN_FAILURES: readonly string[] = LETTER_FAILURE_CODES;
 
 function Alert({ notice }: { notice: ErrorNotice }) {
   return (
-    <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
+    <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-coral bg-surface p-4">
       {notice.text}
       {notice.signInAgain && <SignInAgainButton />}
     </p>
@@ -133,7 +133,7 @@ export default function LetterPage({ params }: { params: Promise<{ id: string }>
               <span aria-hidden="true">·</span>
               <Link
                 href={`/documents/${letter.document_id}`}
-                className="text-steel underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
+                className="text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis"
               >
                 {t("upload.openLetter")}
               </Link>
@@ -154,7 +154,7 @@ export default function LetterPage({ params }: { params: Promise<{ id: string }>
               <button
                 type="button"
                 onClick={checkAgain}
-                className="rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-steel"
+                className="rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis"
               >
                 {t("checkAgain")}
               </button>

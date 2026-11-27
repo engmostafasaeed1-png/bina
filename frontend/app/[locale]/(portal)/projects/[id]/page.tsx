@@ -21,13 +21,13 @@ import {
 } from "@/lib/notices-api";
 
 const field =
-  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-steel";
+  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-lapis";
 const secondary =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:opacity-50";
+  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:opacity-50";
 
 function Alert({ notice }: { notice: ErrorNotice }) {
   return (
-    <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
+    <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-coral bg-surface p-4">
       {notice.text}
       {notice.signInAgain && <SignInAgainButton />}
     </p>
@@ -181,7 +181,7 @@ export default function ProjectPage({ params }: { params: Promise<{ id: string }
               </p>
               <Link
                 href={`/projects/${project.id}/letters`}
-                className="mt-2 inline-block text-sm text-steel underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
+                className="mt-2 inline-block text-sm text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis"
               >
                 {tLetters("open")}
               </Link>
@@ -190,7 +190,7 @@ export default function ProjectPage({ params }: { params: Promise<{ id: string }
               <button
                 type="button"
                 onClick={() => setCreating(true)}
-                className="rounded-sm bg-safety px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel"
+                className="rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
               >
                 {t("contracts.create")}
               </button>
@@ -238,7 +238,7 @@ export default function ProjectPage({ params }: { params: Promise<{ id: string }
                       <td className="px-4 py-3">
                         <span>{t("contracts.documentCount", { count: c.documents.length })}</span>
                         {!c.has_general_conditions && (
-                          <span className="ms-2 rounded-sm border border-soon px-1.5 text-xs text-text">
+                          <span className="ms-2 rounded-sm border border-amber px-1.5 text-xs text-text">
                             {t("contracts.gcMissing")}
                           </span>
                         )}
@@ -246,7 +246,7 @@ export default function ProjectPage({ params }: { params: Promise<{ id: string }
                       <td className="px-4 py-3">
                         <Link
                           href={`/contracts/${c.id}/register`}
-                          className="text-steel underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
+                          className="text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis"
                         >
                           {t("contracts.openRegister")}
                         </Link>

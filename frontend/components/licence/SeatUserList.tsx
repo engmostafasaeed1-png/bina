@@ -81,7 +81,7 @@ export function SeatUserList({ seats, busy, onToggle }: Props) {
                         })}
                         disabled={busy || blocked}
                         onClick={() => onToggle(user, key, !held)}
-                        className="flex items-center gap-2 rounded-sm border border-line px-3 py-1 text-sm disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel"
+                        className="flex items-center gap-2 rounded-sm border border-line px-3 py-1 text-sm disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
                       >
                         <span aria-hidden="true">{held ? "☑" : "☐"}</span>
                         <span>{keyName(key)}</span>

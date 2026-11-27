@@ -16,9 +16,9 @@ type Result = { question: string; view: QuestionView };
 const ERROR_CODES: readonly string[] = QUESTION_ERROR_CODES;
 
 const NOTICE_TONE: Record<string, string> = {
-  no_source: "border-s-steel",
-  refused: "border-s-soon",
-  error: "border-s-urgent",
+  no_source: "border-s-lapis",
+  refused: "border-s-amber",
+  error: "border-s-coral",
 };
 
 export function AskPanel({ documentId }: { documentId: string }) {
@@ -60,12 +60,12 @@ export function AskPanel({ documentId }: { documentId: string }) {
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           placeholder={t("placeholder")}
-          className="mt-2 block w-full rounded-sm border border-line bg-surface p-2 text-text focus-visible:outline-2 focus-visible:outline-steel"
+          className="mt-2 block w-full rounded-sm border border-line bg-surface p-2 text-text focus-visible:outline-2 focus-visible:outline-lapis"
         />
         <button
           type="submit"
           disabled={!trimmed || pending}
-          className="mt-3 rounded-sm bg-safety px-4 py-2 font-medium text-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+          className="mt-3 rounded-sm bg-lapis px-4 py-2 font-medium text-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
           {t("submit")}
         </button>
@@ -82,7 +82,7 @@ export function AskPanel({ documentId }: { documentId: string }) {
           role="alert"
           dir="auto"
           data-testid="notice"
-          className="rounded-sm border-s-4 border-s-urgent bg-surface p-4"
+          className="rounded-sm border-s-4 border-s-coral bg-surface p-4"
         >
           {error.text}
           {error.signInAgain && <SignInAgainButton />}
@@ -117,7 +117,7 @@ function ResultView({ result }: { result: Result }) {
       <div
         role={status === "error" ? "alert" : "status"}
         data-testid="notice"
-        className={`rounded-sm border-s-4 bg-surface p-4 ${NOTICE_TONE[status] ?? "border-s-steel"}`}
+        className={`rounded-sm border-s-4 bg-surface p-4 ${NOTICE_TONE[status] ?? "border-s-lapis"}`}
       >
         <p dir="auto">{text}</p>
       </div>

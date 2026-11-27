@@ -11,7 +11,7 @@ export function SignInAgainButton() {
     <button
       type="button"
       onClick={() => signInAgain()}
-      className="ms-2 font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
+      className="ms-2 font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis"
     >
       {t("signInAgain")}
     </button>

@@ -10,7 +10,7 @@ import { isReadable } from "@/lib/entitlements";
 import DeadlinesPage from "./notices/page";
 
 const link =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel";
+  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis";
 
 /** The platform owner has no company to show: their home is the AI settings page. */
 function PlatformHome() {
@@ -49,7 +49,7 @@ export default function HomeGate() {
           <p className="text-sm">{t("uploadBody")}</p>
           <Link
             href="/admin/licence"
-            className="inline-block rounded-sm bg-safety px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel"
+            className="inline-block rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
           >
             {t("upload")}
           </Link>

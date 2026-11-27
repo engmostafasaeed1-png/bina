@@ -17,7 +17,7 @@ import {
 } from "@/lib/platform-api";
 
 const secondary =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:opacity-50";
+  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:opacity-50";
 const KNOWN: readonly string[] = AI_CODES;
 
 /** AI settings of the platform: model, key (write-only), on/off, the monthly cap and a test. */
@@ -71,7 +71,7 @@ function AiSettingsScreen() {
         <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
         <p className="text-muted">{t("intro")}</p>
       </header>
-      <p className="rounded-sm border-s-4 border-s-steel bg-surface p-3 text-sm">{t("demoNote")}</p>
+      <p className="rounded-sm border-s-4 border-s-lapis bg-surface p-3 text-sm">{t("demoNote")}</p>
       {loadError && <Notice notice={loadError} />}
       {!settings && !loadError && <p className="text-muted">{t("loading")}</p>}
       {settings && (

@@ -123,13 +123,13 @@ function Deadlines() {
         <p
           role="alert"
           data-testid="project-not-found"
-          className="flex flex-wrap items-center gap-3 rounded-sm border-s-4 border-s-urgent bg-surface p-2 text-sm"
+          className="flex flex-wrap items-center gap-3 rounded-sm border-s-4 border-s-coral bg-surface p-2 text-sm"
         >
           {t("projectNotFound")}
           <button
             type="button"
             onClick={clearProject}
-            className="rounded-sm border border-line px-3 py-1 hover:border-ink focus-visible:outline-2 focus-visible:outline-steel"
+            className="rounded-sm border border-line px-3 py-1 hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis"
           >
             {t("clearProject")}
           </button>
@@ -146,7 +146,7 @@ function Deadlines() {
             aria-label={t("clearProject")}
             title={t("clearProject")}
             onClick={clearProject}
-            className="rounded-sm px-2 text-muted hover:bg-concrete hover:text-text focus-visible:outline-2 focus-visible:outline-steel"
+            className="rounded-sm px-2 text-muted hover:bg-page hover:text-text focus-visible:outline-2 focus-visible:outline-lapis"
           >
             <span aria-hidden="true">×</span>
           </button>
@@ -154,7 +154,7 @@ function Deadlines() {
       )}
       {error && <Alert notice={error} />}
       {note && (
-        <p role="status" data-testid="confirmed-note" className="text-sm font-medium text-done">
+        <p role="status" data-testid="confirmed-note" className="text-sm font-medium text-green">
           {note}
         </p>
       )}

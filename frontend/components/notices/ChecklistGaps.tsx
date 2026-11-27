@@ -13,7 +13,7 @@ export function ChecklistGaps({ gaps }: { gaps: ChecklistGap[] }) {
   return (
     <section
       aria-labelledby={headingId}
-      className="rounded-sm border-s-4 border-s-soon bg-surface p-4"
+      className="rounded-sm border-s-4 border-s-amber bg-surface p-4"
     >
       <h2 id={headingId} className="font-display text-lg font-medium">
         {t("gaps.title")}

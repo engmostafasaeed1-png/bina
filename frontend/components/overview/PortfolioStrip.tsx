@@ -64,15 +64,15 @@ export function PortfolioStrip({
               data-testid="portfolio-card"
               aria-pressed={pressed}
               onClick={() => onSelect(c.project_id)}
-              className={`flex h-full w-full flex-col gap-3 rounded-sm border-2 bg-surface p-4 text-start transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel ${
-                pressed ? "border-safety" : "border-transparent hover:border-line"
+              className={`flex h-full w-full flex-col gap-3 rounded-sm border-2 bg-surface p-4 text-start transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
+                pressed ? "border-lapis" : "border-transparent hover:border-line"
               }`}
             >
               <span className="flex items-start justify-between gap-3">
                 <span dir="auto" className="font-display text-lg font-medium">
                   {c.name}
                 </span>
-                <span className="shrink-0 rounded-sm bg-concrete px-2 py-0.5 text-xs font-medium">
+                <span className="shrink-0 rounded-sm bg-page px-2 py-0.5 text-xs font-medium">
                   {roles(c.contract_role)}
                 </span>
               </span>

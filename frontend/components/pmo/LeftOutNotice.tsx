@@ -23,7 +23,7 @@ export function LeftOutNotice({ leftOut }: { leftOut: Record<string, number> }) 
   const currency = byFlag.currency_mismatch ?? 0;
   if (noAmount <= 0 && currency <= 0) return null;
   return (
-    <div className="space-y-1 rounded-sm border-s-4 border-s-safety bg-surface p-2 text-sm">
+    <div className="space-y-1 rounded-sm border-s-4 border-s-lapis bg-surface p-2 text-sm">
       {noAmount > 0 && <p data-testid="left-out-no-amount">{t("noAmount", { count: noAmount })}</p>}
       {currency > 0 && <p data-testid="left-out-currency">{t("currency", { count: currency })}</p>}
     </div>

@@ -37,7 +37,7 @@ export default function DocumentsPage() {
         {upload && <UploadButton onUploaded={() => void load()} />}
       </div>
       {error && (
-        <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
+        <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-coral bg-surface p-4">
           {error.text}
           {error.signInAgain && <SignInAgainButton />}
         </p>

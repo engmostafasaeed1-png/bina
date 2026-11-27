@@ -23,12 +23,12 @@ type Props = { duty: DutyView; onDecided: (duty: DutyView) => void };
 const OWED_BY: readonly OwedBy[] = ["us", "other_side"];
 
 const field =
-  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-steel";
+  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-lapis";
 const secondary =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:opacity-50";
+  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:opacity-50";
 // Not yellow: the view's one yellow button is the page's main action.
 const primary =
-  "rounded-sm bg-ink px-3 py-1.5 text-sm font-medium text-white hover:bg-ink/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:cursor-not-allowed disabled:opacity-50";
+  "rounded-sm bg-ink px-3 py-1.5 text-sm font-medium text-white hover:bg-ink/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50";
 
 /**
  * Confirm (with the period, editable) or reject (with a required reason) one proposed duty.
@@ -88,7 +88,7 @@ export function DutyReview({ duty, onDecided }: Props) {
     <p
       role="alert"
       dir="auto"
-      className="rounded-sm border-s-4 border-s-urgent bg-surface p-2 text-sm"
+      className="rounded-sm border-s-4 border-s-coral bg-surface p-2 text-sm"
     >
       {error.text}
       {error.signInAgain && <SignInAgainButton />}
@@ -184,7 +184,7 @@ export function DutyReview({ duty, onDecided }: Props) {
             </select>
           </label>
         </div>
-        {problem === "value" && <p className="text-xs text-urgent">{t("form.valueInvalid")}</p>}
+        {problem === "value" && <p className="text-xs text-coral">{t("form.valueInvalid")}</p>}
         {unit === "months" && (
           <fieldset className="flex flex-col gap-1">
             <legend className="text-xs text-muted">{t("form.calendar")}</legend>

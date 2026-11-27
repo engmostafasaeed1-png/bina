@@ -29,8 +29,8 @@ const MAX_TITLE = 200;
 const STATUS_CLASS: Record<ReadingStatus, string> = {
   queued: "border-line text-muted",
   reading: "border-line text-muted",
-  done: "border-done text-done",
-  failed: "border-urgent text-urgent",
+  done: "border-green text-green",
+  failed: "border-coral text-coral",
 };
 
 /** A letter's reading status in words. */
@@ -128,7 +128,7 @@ export function LetterUpload({ projectId, contracts, onUploaded }: Props) {
       <button
         type="submit"
         disabled={!file || busy}
-        className="rounded-sm bg-safety px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:cursor-not-allowed disabled:opacity-50"
+        className="rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50"
       >
         {busy ? t("uploading") : t("submit")}
       </button>
@@ -136,7 +136,7 @@ export function LetterUpload({ projectId, contracts, onUploaded }: Props) {
         <p
           role="alert"
           dir="auto"
-          className="w-full rounded-sm border-s-4 border-s-urgent bg-surface p-3 text-sm"
+          className="w-full rounded-sm border-s-4 border-s-coral bg-surface p-3 text-sm"
         >
           {error.text}
           {error.signInAgain && <SignInAgainButton />}
@@ -145,7 +145,7 @@ export function LetterUpload({ projectId, contracts, onUploaded }: Props) {
               {" "}
               <Link
                 href={`/contracts/${error.registerOf}/register`}
-                className="text-steel underline underline-offset-2"
+                className="text-lapis underline underline-offset-2"
               >
                 {t("openRegister")}
               </Link>

@@ -70,13 +70,13 @@ export function CriticalPath({ data }: { data: CriticalPathData }) {
                       {a.driving_path && (
                         <span
                           data-testid="driving-badge"
-                          className="rounded-sm bg-safety px-1.5 py-0.5 text-xs font-medium text-ink"
+                          className="rounded-sm bg-lapis px-1.5 py-0.5 text-xs font-medium text-ink"
                         >
                           {t("driving")}
                         </span>
                       )}
                       {a.is_critical && (
-                        <span className="rounded-sm border border-urgent px-1.5 py-0.5 text-xs font-medium text-urgent">
+                        <span className="rounded-sm border border-coral px-1.5 py-0.5 text-xs font-medium text-coral">
                           {t("criticalBadge")}
                         </span>
                       )}

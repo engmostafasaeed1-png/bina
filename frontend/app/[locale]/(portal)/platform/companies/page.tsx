@@ -68,7 +68,7 @@ function CompaniesScreen() {
                   <td className={cell}>
                     <span dir="auto">{row.name}</span>
                     {row.label && (
-                      <span className="ms-2 rounded-sm bg-concrete px-1.5 py-0.5 text-xs">
+                      <span className="ms-2 rounded-sm bg-page px-1.5 py-0.5 text-xs">
                         {t(`labels.${row.label}`)}
                       </span>
                     )}

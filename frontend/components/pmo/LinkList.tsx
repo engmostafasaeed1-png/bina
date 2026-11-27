@@ -69,7 +69,7 @@ export function LinkList({
                 {l.basis === "ai" && (
                   <span
                     data-testid="ai-badge"
-                    className="ms-2 inline-block rounded-sm bg-concrete px-1.5 py-0.5 text-xs"
+                    className="ms-2 inline-block rounded-sm bg-page px-1.5 py-0.5 text-xs"
                   >
                     {t("aiBadge")}
                   </span>

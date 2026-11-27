@@ -122,7 +122,7 @@ export function ManualEvent({ contracts, onCreated, onCancel }: Props) {
         {duties === null ? (
           !error && <p className="text-xs text-muted">{te("form.dutiesLoading")}</p>
         ) : duties.length === 0 ? (
-          <p className="text-sm text-urgent">{t("noDuties")}</p>
+          <p className="text-sm text-coral">{t("noDuties")}</p>
         ) : (
           <select
             id={`${formId}-duty`}

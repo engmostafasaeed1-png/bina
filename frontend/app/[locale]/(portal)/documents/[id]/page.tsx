@@ -34,7 +34,7 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
         {t("back")}
       </Link>
       {error && (
-        <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
+        <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-coral bg-surface p-4">
           {error.text}
           {error.signInAgain && <SignInAgainButton />}
         </p>

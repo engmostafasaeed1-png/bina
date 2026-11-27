@@ -15,7 +15,7 @@ export function SeatNotice({ module }: { module: ModuleKey }) {
     <p
       role="status"
       data-testid="seat-notice"
-      className="rounded-sm border-s-4 border-s-soon bg-surface p-4 text-sm font-medium"
+      className="rounded-sm border-s-4 border-s-amber bg-surface p-4 text-sm font-medium"
     >
       <span aria-hidden="true">ⓘ </span>
       {t("seatNotice")}

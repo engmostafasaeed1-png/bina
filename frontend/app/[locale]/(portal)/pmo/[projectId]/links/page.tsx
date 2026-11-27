@@ -145,7 +145,7 @@ export default function PmoLinksPage({ params }: { params: Promise<{ projectId: 
       {page?.ai_unavailable && (
         <p
           data-testid="ai-unavailable"
-          className="rounded-sm border-s-4 border-s-safety bg-surface p-2 text-sm"
+          className="rounded-sm border-s-4 border-s-lapis bg-surface p-2 text-sm"
         >
           {page.ai_error ? codes(page.ai_error) : t("aiUnavailable")}
         </p>
@@ -153,7 +153,7 @@ export default function PmoLinksPage({ params }: { params: Promise<{ projectId: 
       {page?.ai_warning && (
         <p
           data-testid="ai-warning"
-          className="rounded-sm border-s-4 border-s-safety bg-surface p-2 text-sm"
+          className="rounded-sm border-s-4 border-s-lapis bg-surface p-2 text-sm"
         >
           {codes(page.ai_warning)}
           {page.ai_pairs_not_sent !== null &&
@@ -172,8 +172,8 @@ export default function PmoLinksPage({ params }: { params: Promise<{ projectId: 
               type="button"
               role="tab"
               aria-selected={status === s}
-              className={`-mb-px border-b-2 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-steel ${
-                status === s ? "border-safety font-medium" : "border-transparent text-muted"
+              className={`-mb-px border-b-2 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-lapis ${
+                status === s ? "border-lapis font-medium" : "border-transparent text-muted"
               }`}
               onClick={() => show(s, kind)}
             >

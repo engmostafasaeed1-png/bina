@@ -41,7 +41,7 @@ export function ImportReport({
         <Section title={t("error")}>
           <p
             data-testid="import-error"
-            className="rounded-sm border-s-4 border-s-urgent p-2 text-sm"
+            className="rounded-sm border-s-4 border-s-coral p-2 text-sm"
           >
             {say.code(errorCode)}
           </p>

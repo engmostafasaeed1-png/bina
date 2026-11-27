@@ -25,17 +25,17 @@ import { LatenessNote } from "./DeadlineList";
 import { OwnerPicker } from "./OwnerPicker";
 
 export const field =
-  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-steel";
+  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-lapis";
 export const secondary =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:cursor-not-allowed disabled:opacity-50";
+  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50";
 // Not yellow: the view's one yellow button is the page's main action.
 export const primary =
-  "rounded-sm bg-ink px-3 py-1.5 text-sm font-medium text-white hover:bg-ink/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:cursor-not-allowed disabled:opacity-50";
+  "rounded-sm bg-ink px-3 py-1.5 text-sm font-medium text-white hover:bg-ink/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50";
 
 const STATUS_CLASS: Record<EventView["status"], string> = {
   proposed: "border-line text-muted",
-  confirmed: "border-done text-done",
-  dismissed: "border-urgent text-urgent",
+  confirmed: "border-green text-green",
+  dismissed: "border-coral text-coral",
 };
 
 /** The locale's dual-calendar date for an ISO date, or null outside the supported range. */
@@ -100,7 +100,7 @@ export function Alert({ notice }: { notice: ErrorNotice }) {
     <p
       role="alert"
       dir="auto"
-      className="rounded-sm border-s-4 border-s-urgent bg-surface p-2 text-sm"
+      className="rounded-sm border-s-4 border-s-coral bg-surface p-2 text-sm"
     >
       {notice.text}
       {notice.signInAgain && <SignInAgainButton />}
@@ -137,7 +137,7 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
           {t(`kinds.${event.kind}`)}
         </span>
         {event.kind === "received_notice" && (
-          <span className="rounded-sm border border-soon px-1.5 py-0.5 font-medium text-text">
+          <span className="rounded-sm border border-amber px-1.5 py-0.5 font-medium text-text">
             {t("replyNeeded")}
           </span>
         )}
@@ -153,7 +153,7 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
         {showLetter && event.letter_id && (
           <Link
             href={`/letters/${event.letter_id}`}
-            className="text-steel underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
+            className="text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis"
           >
             {t("openLetter")}
           </Link>
@@ -167,7 +167,7 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
           {event.event_date ? (
             <span className="tabular-nums">{t("date", { date: date ?? t("dateOutOfRange") })}</span>
           ) : (
-            <span className="text-urgent">{t("noDate")}</span>
+            <span className="text-coral">{t("noDate")}</span>
           )}
           {event.event_date_text && (
             <span className="ms-2 text-muted">
@@ -179,7 +179,7 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
           {event.duty_clause_ref ? (
             <span>{t("duty", { clause: event.duty_clause_ref })}</span>
           ) : (
-            <span className="text-urgent">{t("noDuty")}</span>
+            <span className="text-coral">{t("noDuty")}</span>
           )}
         </div>
       </div>
@@ -197,7 +197,7 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
         <div
           role="status"
           data-testid="notice-recorded"
-          className="space-y-1 rounded-sm border-s-4 border-s-done bg-concrete px-2 py-1 text-sm"
+          className="space-y-1 rounded-sm border-s-4 border-s-green bg-page px-2 py-1 text-sm"
         >
           <p className="font-medium">{t("noticeRecorded")}</p>
           <LatenessNote lateBy={clock.late_by_days} />
@@ -207,7 +207,7 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
         <div
           role="status"
           data-testid="clock-started"
-          className="space-y-1 rounded-sm border-s-4 border-s-done bg-concrete px-2 py-1 text-sm"
+          className="space-y-1 rounded-sm border-s-4 border-s-green bg-page px-2 py-1 text-sm"
         >
           <p className="font-medium">
             {t("clockStarted", {
@@ -426,7 +426,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
             {duties === null ? (
               !error && <p className="text-xs text-muted">{t("form.dutiesLoading")}</p>
             ) : duties.length === 0 ? (
-              <p className="text-xs text-urgent">{t("form.noDuties")}</p>
+              <p className="text-xs text-coral">{t("form.noDuties")}</p>
             ) : (
               <select
                 id={`${formId}-duty`}
@@ -472,7 +472,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
         {theirs && watchingFailed && (
           <div
             role="alert"
-            className="flex flex-wrap items-center gap-2 rounded-sm border-s-4 border-s-urgent bg-surface p-2 text-sm"
+            className="flex flex-wrap items-center gap-2 rounded-sm border-s-4 border-s-coral bg-surface p-2 text-sm"
           >
             <span>{t("form.clocksUnavailable")}</span>
             <button type="button" className={secondary} onClick={readWatchingAgain}>
@@ -496,7 +496,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
               className={`${field} w-44 tabular-nums`}
             />
             {receivedOn === "" ? (
-              <p className="text-xs text-urgent">{t("form.receivedOnRequired")}</p>
+              <p className="text-xs text-coral">{t("form.receivedOnRequired")}</p>
             ) : (
               <p className="text-xs text-muted tabular-nums">
                 {dual(receivedOn) ?? t("dateOutOfRange")}
@@ -521,7 +521,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
             theirs ? (
               <p className="text-xs text-muted">{t("form.theirStartHint")}</p>
             ) : (
-              <p className="text-xs text-urgent">{t("form.startRequired")}</p>
+              <p className="text-xs text-coral">{t("form.startRequired")}</p>
             )
           ) : (
             <p data-testid="start-dual" className="text-xs text-muted tabular-nums">

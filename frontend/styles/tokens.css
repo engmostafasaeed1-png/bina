@@ -1,23 +1,45 @@
-/* Design tokens: construction "site safety" identity. Utilities such as bg-ink and
-   border-s-safety are generated from this theme. Yellow is a fill, never text on light. */
+/* Design tokens: Dar-style CRM identity. Utilities such as bg-page, text-on-red and
+   border-s-lapis are generated from this theme. Lapis is the single action colour;
+   coral, amber and green carry status, always paired with words or an icon. Tints
+   (tint-*) are badge backgrounds and on-* the matching text. */
 @theme static {
-  --color-ink: #14181b;
-  --color-safety: #f5b301;
-  --color-concrete: #e9e8e4;
+  --color-ink: #0f2430;
+  --color-page: #eef2f2;
   --color-surface: #ffffff;
-  --color-steel: #1d4e89;
-  --color-urgent: #c62f2f;
-  --color-soon: #e07b24;
-  --color-done: #2f8f5b;
-  --color-text: #14181b;
-  --color-muted: #5b6168;
-  --color-line: #d4d2cb;
+  --color-surface-2: #f6f9f9;
+  --color-text: #0f2430;
+  --color-muted: #5e7480;
+  --color-line: #dce5e5;
+  --color-nav: #0f2430;
+  --color-navfg: #c9d8dd;
+  --color-lapis: #2b59e8;
+  --color-coral: #e5553d;
+  --color-amber: #e8a21b;
+  --color-green: #1fa97a;
+  --color-brass: #c79a3b;
+  --color-teal: #12b5a6;
+  --color-tint-red: #fce3de;
+  --color-on-red: #a8301d;
+  --color-tint-amber: #fbeecd;
+  --color-on-amber: #8a5a00;
+  --color-tint-green: #d8f3e8;
+  --color-on-green: #1f6b43;
+  --color-tint-lapis: #e3eafd;
+  --color-on-lapis: #1f43b8;
+  --color-tint-grey: #eef2f2;
+  --color-on-grey: #5e7480;
+  --radius-ctl: 12px;
+  --radius-card: 16px;
+  --radius-hero: 24px;
+  --shadow-hover: 0 6px 18px rgb(15 36 48 / 0.08);
 }
 
 [data-theme="dark"] {
-  --color-concrete: #1c1f22;
-  --color-surface: #25292d;
-  --color-text: #eceae4;
-  --color-muted: #a3a8ad;
-  --color-line: #383d42;
+  --color-page: #0a1a22;
+  --color-surface: #10262f;
+  --color-surface-2: #142e39;
+  --color-text: #e8f0f2;
+  --color-muted: #8fa6b0;
+  --color-line: #1f3b47;
+  --color-nav: #071419;
 }

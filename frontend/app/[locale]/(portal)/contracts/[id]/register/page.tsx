@@ -10,7 +10,6 @@ import { useCoreAccess, useNoticesAccess } from "@/components/licence/useAccess"
 import { ChecklistGaps } from "@/components/notices/ChecklistGaps";
 import { ContractDocuments } from "@/components/notices/ContractDocuments";
 import { RegisterTable } from "@/components/notices/RegisterTable";
-import { HazardBand } from "@/components/shell/HazardBand";
 import { Link } from "@/i18n/navigation";
 import { ApiError, QUESTION_ERROR_CODES } from "@/lib/api";
 import { isLicenceCode } from "@/lib/entitlements";
@@ -28,7 +27,7 @@ const KNOWN_FAILURES: readonly string[] = QUESTION_ERROR_CODES;
 
 function Alert({ notice }: { notice: ErrorNotice }) {
   return (
-    <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
+    <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-coral bg-surface p-4">
       {notice.text}
       {notice.signInAgain && <SignInAgainButton />}
     </p>
@@ -166,7 +165,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
                 {view.checklist_available && !view.checklists_verified && (
                   <span
                     title={t("checklistUnverifiedHint")}
-                    className="rounded-sm border border-soon px-2 py-0.5 text-xs text-text"
+                    className="rounded-sm border border-amber px-2 py-0.5 text-xs text-text"
                   >
                     {t("checklistUnverified")}
                   </span>
@@ -187,7 +186,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
                 type="button"
                 onClick={() => void startReading()}
                 disabled={starting || reading}
-                className="rounded-sm bg-safety px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {summary ? t("reread") : t("read")}
               </button>
@@ -200,7 +199,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
             <div
               data-testid="stale-role"
               role="status"
-              className="space-y-2 rounded-sm border-s-4 border-s-soon bg-surface p-4"
+              className="space-y-2 rounded-sm border-s-4 border-s-amber bg-surface p-4"
             >
               <p className="text-sm">
                 {t("staleRole", {
@@ -213,7 +212,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
                   type="button"
                   onClick={() => void startReading()}
                   disabled={starting || reading}
-                  className="rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {t("staleRoleRead")}
                 </button>
@@ -225,7 +224,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
             <div
               data-testid="gc-banner"
               role="status"
-              className="rounded-sm border-s-4 border-s-soon bg-surface p-4"
+              className="rounded-sm border-s-4 border-s-amber bg-surface p-4"
             >
               <p className="font-medium">{t("gcMissing.title")}</p>
               <p className="mt-1 text-sm text-muted">{t("gcMissing.body")}</p>
@@ -236,7 +235,6 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
 
           {summary === null && (
             <div className="max-w-xl overflow-hidden rounded-sm bg-surface">
-              <HazardBand height={6} />
               <div className="p-8">
                 <h2 className="font-display text-xl font-medium">{t("never.title")}</h2>
                 <p className="mt-2 text-muted">{t("never.body")}</p>

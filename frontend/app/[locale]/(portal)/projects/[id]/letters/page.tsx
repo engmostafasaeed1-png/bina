@@ -27,7 +27,7 @@ import {
 
 function Alert({ notice }: { notice: ErrorNotice }) {
   return (
-    <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
+    <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-coral bg-surface p-4">
       {notice.text}
       {notice.signInAgain && <SignInAgainButton />}
     </p>
@@ -35,7 +35,7 @@ function Alert({ notice }: { notice: ErrorNotice }) {
 }
 
 const link =
-  "text-steel underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel";
+  "text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis";
 
 export default function LettersPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -144,7 +144,7 @@ export default function LettersPage({ params }: { params: Promise<{ id: string }
             />
           )}
           {filed && (
-            <p role="status" className="rounded-sm border-s-4 border-s-done bg-surface p-3 text-sm">
+            <p role="status" className="rounded-sm border-s-4 border-s-green bg-surface p-3 text-sm">
               {t("upload.done")}{" "}
               <Link href={`/letters/${filed.letter_id}`} className={link}>
                 {t("upload.openLetter")}
@@ -186,7 +186,7 @@ export default function LettersPage({ params }: { params: Promise<{ id: string }
                       <td className="px-4 py-3">
                         <span>{t("eventCount", { count: l.event_count })}</span>
                         {l.proposed_count > 0 && (
-                          <span className="ms-2 rounded-sm border border-soon px-1.5 text-xs text-text">
+                          <span className="ms-2 rounded-sm border border-amber px-1.5 text-xs text-text">
                             {t("toDecide", { count: l.proposed_count })}
                           </span>
                         )}

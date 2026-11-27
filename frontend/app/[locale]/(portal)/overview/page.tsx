@@ -97,7 +97,7 @@ function AdminOverview() {
           <p className="text-muted">{t("empty")}</p>
           <Link
             href="/projects"
-            className="inline-block rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-steel"
+            className="inline-block rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-lapis"
           >
             {tp("create")}
           </Link>

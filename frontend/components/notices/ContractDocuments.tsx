@@ -23,9 +23,9 @@ type Props = {
 };
 
 const field =
-  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-steel";
+  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-lapis";
 const button =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:opacity-50";
+  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:opacity-50";
 
 /** The documents that make up a contract, each with its role (General Conditions, ...). */
 export function ContractDocuments({ contract, canEdit, onChange }: Props) {
@@ -79,7 +79,7 @@ export function ContractDocuments({ contract, canEdit, onChange }: Props) {
               <Link
                 href={`/documents/${d.document_id}`}
                 dir="auto"
-                className="font-medium text-steel underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-steel"
+                className="font-medium text-lapis underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-lapis"
               >
                 {d.title}
               </Link>
@@ -154,7 +154,7 @@ export function ContractDocuments({ contract, canEdit, onChange }: Props) {
           </button>
           <Link
             href="/documents"
-            className="text-sm text-steel underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
+            className="text-sm text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis"
           >
             {t("documents.upload")}
           </Link>
@@ -164,7 +164,7 @@ export function ContractDocuments({ contract, canEdit, onChange }: Props) {
         <p
           role="alert"
           dir="auto"
-          className="rounded-sm border-s-4 border-s-urgent bg-concrete p-2 text-sm"
+          className="rounded-sm border-s-4 border-s-coral bg-page p-2 text-sm"
         >
           {error.text}
           {error.signInAgain && <SignInAgainButton />}

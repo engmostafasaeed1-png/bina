@@ -34,7 +34,7 @@ export function LinkBulkBar({
   const [reason, setReason] = useState("");
   const trimmed = reason.trim();
   const secondary =
-    "rounded-sm border border-line px-3 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-steel disabled:opacity-50";
+    "rounded-sm border border-line px-3 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-lapis disabled:opacity-50";
   return (
     <section
       data-testid="bulk-bar"

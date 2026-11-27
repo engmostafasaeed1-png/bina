@@ -26,7 +26,7 @@ import {
   type SeatUser,
 } from "@/lib/licence-api";
 
-const alertClass = "rounded-sm border-s-4 border-s-urgent bg-surface p-4";
+const alertClass = "rounded-sm border-s-4 border-s-coral bg-surface p-4";
 
 /** Admin → Licence & seats: the licence in force, seats in use, people, upload and history. */
 export default function LicencePage() {
