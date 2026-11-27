@@ -30,7 +30,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Final, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -41,10 +41,13 @@ router = APIRouter(prefix="/platform/ai/usage", tags=["platform"])
 
 Group = Literal["day", "company", "job", "provider"]
 
-MonthParam = Annotated[str | None, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
+MonthParam = Annotated[str | None, Query(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")]
 TenantParam = Annotated[uuid.UUID | None, Query()]
 JobParam = Annotated[Job | None, Query()]
 ProviderParam = Annotated[str | None, Query(max_length=200)]
+
+# Years the month filter accepts (the next month must still be a valid date).
+MIN_YEAR, MAX_YEAR = 2000, 9998
 
 _DAY = "(u.created_at at time zone 'utc')::date"
 
@@ -113,6 +116,8 @@ def _month_range(month: str | None) -> tuple[str, datetime, datetime]:
         year, number = now.year, now.month
     else:
         year, number = int(month[:4]), int(month[5:])
+        if not MIN_YEAR <= year <= MAX_YEAR:
+            raise HTTPException(status_code=422, detail="The year must be 2000 to 9998.")
     start = datetime(year, number, 1, tzinfo=UTC)
     end = datetime(year + number // 12, number % 12 + 1, 1, tzinfo=UTC)
     return f"{year:04d}-{number:02d}", start, end
@@ -193,7 +198,7 @@ async def read_usage(
     totals = (
         _totals(result[0].t_calls, result[0].t_in, result[0].t_out, result[0].t_usd)
         if result
-        else _totals(0, 0, 0, None)
+        else _totals(0, 0, 0, Decimal("0.000000"))
     )
     return UsageView(month=label, totals=totals, rows=rows)
 

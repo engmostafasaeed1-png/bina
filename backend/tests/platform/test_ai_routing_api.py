@@ -675,3 +675,47 @@ async def test_platform_company_is_not_listed_or_pinnable(
                 text("update platform_settings set platform_tenant_id = :t where id = 1"),
                 {"t": before},
             )
+
+
+async def test_routing_view_asks_the_gate_once_per_provider_and_job(
+    client: AsyncClient,
+    owner_engine: AsyncEngine,
+    state: State,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.ai.jobs import GATE_JOB
+    from app.ai.router import has_current_pass as real
+
+    other = await _provider(owner_engine)
+    await _passed(owner_engine, other, "questions", "reading")
+    extra = [uuid.uuid4() for _ in range(4)]
+    async with owner_engine.begin() as conn:
+        for tid in extra:
+            await conn.execute(
+                text("insert into tenants (id, name, country) values (:t, :n, 'SA')"),
+                {"t": tid, "n": f"{PREFIX}extra-{tid.hex[:6]}"},
+            )
+    try:
+        claude = await _provider(owner_engine, kind="claude")
+        pins = [
+            {"tenant_id": str(t), "provider_id": str(other.id)} for t in [*state.companies, *extra]
+        ]
+        r = await _put(client, jobs=_jobs(claude, questions=(other, None)), pins=pins)
+        assert r.status_code == 200, r.text
+        calls: list[tuple[uuid.UUID, str]] = []
+
+        async def counting(session: Any, provider: Any, job: Any) -> bool:
+            calls.append((provider.id, GATE_JOB[job]))
+            return bool(await real(session, provider, job))
+
+        monkeypatch.setattr("app.platform.ai_routing_api.has_current_pass", counting)
+        view = await _get(client)
+        assert len([p for p in view["pins"] if p["ok"]]) == len(pins)
+        assert len(calls) == len(set(calls))  # never twice for the same pair
+        assert {c[0] for c in calls} == {other.id}
+    finally:
+        async with owner_engine.begin() as conn:
+            await conn.execute(
+                text("delete from ai_company_pins where tenant_id = any(:t)"), {"t": extra}
+            )
+            await conn.execute(text("delete from tenants where id = any(:t)"), {"t": extra})

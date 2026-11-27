@@ -48,7 +48,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.jobs import CITED_JOBS, JOBS, Job
+from app.ai.jobs import CITED_JOBS, GATE_JOB, JOBS, Job
 from app.ai.router import has_current_pass, needs_pass
 from app.platform.ai_common import Owner, error, open_session
 from app.platform.ai_providers_api import Refusal
@@ -121,18 +121,37 @@ async def _tenant_names(session: AsyncSession) -> dict[uuid.UUID, str]:
     return {r.id: r.name for r in rows}
 
 
-async def _job_ok(session: AsyncSession, provider: AiProvider | None, job: Job) -> bool:
+# One gate answer per (provider, gate job), kept for the length of one view.
+GateMemo = dict[tuple[uuid.UUID, str], bool]
+
+
+async def _passed(
+    session: AsyncSession, provider: AiProvider, job: Job, memo: GateMemo | None
+) -> bool:
+    if memo is None:
+        return await has_current_pass(session, provider, job)
+    key = (provider.id, GATE_JOB[job])
+    if key not in memo:
+        memo[key] = await has_current_pass(session, provider, job)
+    return memo[key]
+
+
+async def _job_ok(
+    session: AsyncSession, provider: AiProvider | None, job: Job, memo: GateMemo | None = None
+) -> bool:
     """Whether the provider may do the job now: the same test the PUT applies."""
     if provider is None or not provider.enabled:
         return False
-    return not needs_pass(provider, job) or await has_current_pass(session, provider, job)
+    return not needs_pass(provider, job) or await _passed(session, provider, job, memo)
 
 
-async def _pin_ok(session: AsyncSession, provider: AiProvider | None) -> bool:
+async def _pin_ok(
+    session: AsyncSession, provider: AiProvider | None, memo: GateMemo | None = None
+) -> bool:
     if provider is None or not provider.enabled:
         return False
     for job in JOBS:
-        if needs_pass(provider, job) and not await has_current_pass(session, provider, job):
+        if needs_pass(provider, job) and not await _passed(session, provider, job, memo):
             return False
     return True
 
@@ -145,6 +164,7 @@ async def _view(session: AsyncSession) -> RoutingView:
             await session.scalars(select(AiProvider).execution_options(populate_existing=True))
         ).all()
     }
+    memo: GateMemo = {}
     jobs: dict[str, JobView] = {}
     for job in JOBS:
         row = routing.get(job)
@@ -155,10 +175,10 @@ async def _view(session: AsyncSession) -> RoutingView:
             fallback_id=fallback_id,
             cited=job in CITED_JOBS,
             primary_ok=primary_id is not None
-            and await _job_ok(session, providers.get(primary_id), job),
+            and await _job_ok(session, providers.get(primary_id), job, memo),
             fallback_ok=None
             if fallback_id is None
-            else await _job_ok(session, providers.get(fallback_id), job),
+            else await _job_ok(session, providers.get(fallback_id), job, memo),
         )
     names = await _tenant_names(session)
     pins = (
@@ -177,7 +197,7 @@ async def _view(session: AsyncSession) -> RoutingView:
             tenant_id=p.tenant_id,
             tenant_name=names.get(p.tenant_id),
             provider_id=p.provider_id,
-            ok=await _pin_ok(session, providers.get(p.provider_id)),
+            ok=await _pin_ok(session, providers.get(p.provider_id), memo),
         )
         for p in pins
     ]

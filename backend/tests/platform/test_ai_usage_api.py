@@ -402,7 +402,7 @@ async def test_an_empty_month_has_zero_totals_and_no_rows(client: AsyncClient, s
             "input_tokens": 0,
             "output_tokens": 0,
             "total_tokens": 0,
-            "usd_estimate": "0",
+            "usd_estimate": "0.000000",
         }
     calls = await _calls(client, month="2030-01")
     assert calls == {"total": 0, "items": []}
@@ -478,6 +478,9 @@ async def test_calls_show_the_company_name_or_none_when_it_is_gone(
         {"month": "2031-3"},
         {"month": "31-03"},
         {"month": "2031-03-01"},
+        {"month": "0000-01"},
+        {"month": "1999-12"},
+        {"month": "9999-12"},
         {"month": "march"},
         {"month": " 2031-03"},
         {"job": "dancing"},
@@ -549,3 +552,9 @@ async def test_reading_usage_writes_nothing(
     assert r.status_code == 405
     r = await client.delete(USAGE, headers=owner())
     assert r.status_code == 405
+
+
+async def test_december_rolls_into_january(client: AsyncClient, seed: Seed) -> None:
+    view = await _usage(client, month="2030-12")
+    assert view["month"] == "2030-12" and view["rows"] == []
+    assert (await _calls(client, month="9998-12"))["total"] == 0

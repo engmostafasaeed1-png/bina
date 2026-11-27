@@ -571,10 +571,10 @@ async def _store(job: ClaimedJob, loaded: RegisterInput, result: ExtractResult) 
         if register is None or register.status != "reading":
             return  # another run finished it, or it was removed meanwhile
         register.model = result.model
-        # Where it came from, only when the provider produced a result: never on a failure.
-        done = result.status == "done"
-        register.ai_provider = result.provider if done else None
-        register.ai_verification = result.verification if done else None
+        # Where it came from: stored only on a reading that ends ready (set below), never on a
+        # failure. Uncited parts dropped from a ready reading do not make it a failure.
+        register.ai_provider = None
+        register.ai_verification = None
         if result.status != "done":
             register.status = "failed"
             register.error_code = (
@@ -587,6 +587,8 @@ async def _store(job: ClaimedJob, loaded: RegisterInput, result: ExtractResult) 
         duties = mapped.duties
         await session.execute(delete(NoticeDuty).where(NoticeDuty.register_id == register.id))
         session.add_all(duties)
+        register.ai_provider = result.provider
+        register.ai_verification = result.verification
         register.status = "ready"
         register.error_code = None
         register.gc_missing = loaded.gc_missing

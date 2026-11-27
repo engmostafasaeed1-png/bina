@@ -91,7 +91,9 @@ class RegisterSummary(BaseModel):
     uncited_count: int
     invalid_count: int
     model: str | None
-    ai_provider: str | None = None  # where the reading came from (null when it failed)
+    ai_provider: str | None = (
+        None  # where the reading came from (null unless it ended successfully)
+    )
     ai_verification: Verification | None = None
     created_at: datetime
 
@@ -502,7 +504,9 @@ class LetterView(BaseModel):
     uncited_count: int
     invalid_count: int
     model: str | None
-    ai_provider: str | None = None  # where the reading came from (null when it failed)
+    ai_provider: str | None = (
+        None  # where the reading came from (null unless it ended successfully)
+    )
     ai_verification: Verification | None = None
     created_at: datetime
     events: list[EventView]
@@ -1379,7 +1383,7 @@ class DraftView(BaseModel):
     clause_title: str
     citations: list[CitationView]
     model: str | None
-    ai_provider: str | None = None  # where the draft came from (null when it failed)
+    ai_provider: str | None = None  # where the draft came from (null unless it ended successfully)
     ai_verification: Verification | None = None
     created_by: str
     created_at: datetime

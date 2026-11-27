@@ -494,6 +494,16 @@ async def test_register_records_where_the_reading_came_from(
     reg = await register_row(owner_engine, register_id)
     assert (reg.status, reg.ai_provider, reg.ai_verification) == ("ready", "Local model", "quotes")
 
+    # Uncited parts dropped from a ready reading are still a success: the provider stays.
+    partly = replace(
+        result(record(seeded), uncited=2), provider="Local model", verification="quotes"
+    )
+    register_id = await run(
+        seeded, store, owner_engine, FakeBackend(extract_script={"notice_register": partly})
+    )
+    reg = await register_row(owner_engine, register_id)
+    assert (reg.status, reg.ai_provider, reg.ai_verification) == ("ready", "Local model", "quotes")
+
     # A failed reading names no provider, even when the router tried one.
     failed = replace(result(status="error", code="answer_not_verified"), provider="Local model")
     register_id = await run(
