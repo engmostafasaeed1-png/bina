@@ -506,3 +506,68 @@ async def test_seed_refused_by_a_release_build_before_anything_is_written(
     with pytest.raises(SeedError, match="dev build"):
         await seed(owner_engine, store, _DemoDirectory(), USERS, settings=_settings())
     assert await demo_tenant_id(owner_engine) is None
+
+
+@pytest.mark.usefixtures("demo_slot")
+async def test_reset_refused_by_a_release_build_before_anything_is_wiped(
+    owner_engine: AsyncEngine, store: ObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant_id = await _tenant(owner_engine, DEMO_COMPANY, project=True)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update platform_settings set demo_tenant_id = :t where id = 1"), {"t": tenant_id}
+        )
+    monkeypatch.setattr(keys, "is_dev_build", lambda: False)
+    try:
+        with pytest.raises(SeedError, match="dev build"):
+            await reset(owner_engine, store, _DemoDirectory(), USERS, settings=_settings())
+        assert (
+            await _scalar(
+                owner_engine, "select count(*) from projects where tenant_id = :t", t=tenant_id
+            )
+            == 1
+        )
+        assert (
+            await _scalar(
+                owner_engine,
+                "select count(*) from platform_events where action = 'demo.wiped' "
+                "and subject = :s",
+                s=str(tenant_id),
+            )
+            == 0
+        )
+    finally:
+        monkeypatch.undo()  # the fixture's clean-up wipes and deletes the tenant
+
+
+@pytest.mark.usefixtures("demo_slot")
+@pytest.mark.parametrize("stored", ["platform", "renamed"])
+async def test_reset_refuses_to_wipe_a_tenant_that_is_not_the_demo_company(
+    owner_engine: AsyncEngine, store: ObjectStore, stored: str
+) -> None:
+    """The wipe trusts the bare ``demo_tenant_id`` pointer, so reset checks what it points at."""
+    name = DEMO_COMPANY if stored == "platform" else "Real Customer Co"
+    tenant_id = await _tenant(owner_engine, name, project=True)
+    column = "platform_tenant_id = :t, demo_tenant_id" if stored == "platform" else "demo_tenant_id"
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(f"update platform_settings set {column} = :t where id = 1"), {"t": tenant_id}
+        )
+    try:
+        with pytest.raises(SeedError, match="nothing was wiped"):
+            await reset(owner_engine, store, _DemoDirectory(), USERS, settings=_settings())
+        assert (
+            await _scalar(
+                owner_engine, "select count(*) from projects where tenant_id = :t", t=tenant_id
+            )
+            == 1
+        )
+    finally:
+        async with owner_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "update platform_settings set platform_tenant_id = null "
+                    "where id = 1 and platform_tenant_id = :t"
+                ),
+                {"t": tenant_id},
+            )  # the fixture's clean-up then wipes and deletes the tenant

@@ -333,6 +333,27 @@ async def _check_users(owner_engine: AsyncEngine, users: DemoUsers) -> uuid.UUID
     return stored
 
 
+async def _check_wipeable(owner_engine: AsyncEngine, tenant_id: uuid.UUID) -> None:
+    """Refuse to wipe the stored demo tenant unless it is the demo company and not the Platform
+    tenant: the wipe trusts a bare pointer in ``platform_settings``."""
+    async with owner_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "select t.name, t.id = s.platform_tenant_id as is_platform "
+                    "from platform_settings s left join tenants t on t.id = :t where s.id = 1"
+                ),
+                {"t": tenant_id},
+            )
+        ).one()
+    if row.is_platform:
+        raise SeedError("The stored demo company is the Platform tenant; nothing was wiped.")
+    if row.name != DEMO_COMPANY:
+        raise SeedError(
+            "The stored demo company is not named as the demo company; nothing was wiped."
+        )
+
+
 # --- the steps ---------------------------------------------------------------------------
 
 
@@ -682,10 +703,15 @@ async def reset(
     **options: Any,
 ) -> SeedReport:
     """Wipe the demo company's rows and files (keeping its tenant id) and seed it again. The wipe
-    is recorded in the platform log as ``demo.wiped``, with its counts."""
-    tenant_id = await _check_users(owner_engine, users)  # before anything is wiped
+    is recorded in the platform log as ``demo.wiped``, with its counts. Everything that could
+    refuse is checked before anything is wiped: the build, the users file, and that the stored
+    tenant is the demo company."""
+    if not keys.is_dev_build():  # a release build could wipe but never seed again
+        raise SeedError("The demo company can only be reset by a dev build.")
+    tenant_id = await _check_users(owner_engine, users)
     wiped = None
     if tenant_id is not None:
+        await _check_wipeable(owner_engine, tenant_id)
         wiped = await wipe_tenant(owner_engine, store, tenant_id, force=force)
         await record_platform_event_now(
             owner_engine,
