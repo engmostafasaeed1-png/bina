@@ -265,7 +265,7 @@ describe("project overview: the tiles", () => {
     expect(tileFigure("Correspondence")).toBe("2 waiting for a reply");
     expect(tileFigure("Deadlines")).toBe("1 due in 7 days");
     expect(tileFigure("Imports")).toBe("Last import 24 November");
-    expect(tileFigure("Settings")).toBe("Role: Developer (employer)");
+    expect(tileFigure("Settings")).toBe("Role: Developer");
     // the endpoint has no document count
     expect(tileFigure("Contract & letters")).toBeNull();
   });

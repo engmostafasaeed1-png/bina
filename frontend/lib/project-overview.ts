@@ -96,6 +96,8 @@ export type FigurePart =
       id:
         | "onTime"
         | "noSchedule"
+        | "noEarnedValue"
+        | "noCpi"
         | "noCost"
         | "noChanges"
         | "nothingWaiting"
@@ -112,23 +114,22 @@ function scheduleFigure(view: ProjectOverview): FigurePart[] | null {
   const parts: FigurePart[] = [];
   if (spi !== null) parts.push({ id: "spi", value: spi });
   if (late !== null) parts.push(late > 0 ? { id: "late", count: late } : { id: "onTime" });
-  return parts.length > 0 ? parts : [{ id: "noSchedule" }];
+  if (parts.length > 0) return parts;
+  // a schedule is there (one update, no earned value yet) unless no update was imported
+  return [{ id: view.finish_trend.length === 0 ? "noSchedule" : "noEarnedValue" }];
 }
 
 function hasCostData(view: ProjectOverview): boolean {
   if (isUnavailable(view.cost)) return false;
-  const { totals, as_of } = view.cost;
-  return (
-    Object.values(totals).some((v) => Number(v) !== 0) ||
-    Object.values(as_of).some((v) => v !== null)
-  );
+  const { budget, actual } = view.cost.totals;
+  return Number(budget) !== 0 || Number(actual) !== 0;
 }
 
 function costFigure(view: ProjectOverview): FigurePart[] | null {
   if (isUnavailable(view.cost)) return null; // a viewer sees no cost
   const cpi = cpiOf(view);
   if (cpi !== null) return [{ id: "cpi", value: cpi }];
-  return hasCostData(view) ? null : [{ id: "noCost" }];
+  return [{ id: hasCostData(view) ? "noCpi" : "noCost" }];
 }
 
 function changesFigure(view: ProjectOverview): FigurePart[] | null {

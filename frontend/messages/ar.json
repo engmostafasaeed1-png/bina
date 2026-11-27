@@ -110,6 +110,8 @@
       "late": "متأخر {count, plural, zero {# يوم} one {# يوم} two {# يومان} few {# أيام} many {# يومًا} other {# يوم}}",
       "onTime": "في الموعد",
       "noSchedule": "لم يُستورد أي جدول زمني",
+    "noEarnedValue": "تم استيراد الجدول · لا قيمة مكتسبة بعد",
+    "noCpi": "لا مؤشر CPI بعد",
       "noCost": "لا توجد بيانات تكلفة",
       "open": "{count, plural, other {مفتوحة: #}}",
       "approved": "{count, plural, other {معتمدة: #}}",

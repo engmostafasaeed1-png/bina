@@ -28,7 +28,6 @@ function dayMonth(value: string, locale: string): string {
 export function ProjectTools({ view }: { view: ProjectOverview }) {
   const t = useTranslations("projectOverview");
   const tn = useTranslations("nav");
-  const tpr = useTranslations("pmo.roles");
   const locale = useLocale();
   const { data: ent } = useEntitlements();
   const shown = new Map(
@@ -43,7 +42,7 @@ export function ProjectTools({ view }: { view: ProjectOverview }) {
       case "lastImport":
         return t("figure.lastImport", { date: dayMonth(p.at, locale) });
       case "role":
-        return t("figure.role", { role: tpr(p.role) });
+        return t("figure.role", { role: t(`roles.${p.role}`) });
       case "late":
       case "open":
       case "approved":

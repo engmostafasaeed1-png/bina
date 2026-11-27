@@ -195,6 +195,24 @@ describe("tile figures", () => {
     expect(toolFigure("schedule", view(NOTHING))).toBeNull();
   });
 
+  it("schedule: No schedule imported only for an empty trend", () => {
+    const noEv = { ...EV, spi: null };
+    expect(toolFigure("schedule", view({ finish_trend: [], earned_value: noEv }))).toEqual([
+      { id: "noSchedule" },
+    ]);
+    // one update, no SPI: imported, no earned value yet
+    const one = view({
+      finish_trend: [{ data_date: "2026-09-01", finish: "2027-02-24T17:00:00" }],
+      earned_value: noEv,
+    });
+    expect(toolFigure("schedule", one)).toEqual([{ id: "noEarnedValue" }]);
+    // two updates: lateness alone, or on time alone
+    expect(toolFigure("schedule", view({ earned_value: noEv }))).toEqual([{ id: "late", count: 45 }]);
+    expect(
+      toolFigure("schedule", view({ earned_value: noEv, baseline_finish: "2027-03-01T17:00:00" })),
+    ).toEqual([{ id: "onTime" }]);
+  });
+
   it("cost: CPI, no cost data, and no line for a viewer", () => {
     expect(toolFigure("cost", view())).toEqual([{ id: "cpi", value: "0.98" }]);
     const empty = view({
@@ -208,8 +226,9 @@ describe("tile figures", () => {
     });
     expect(toolFigure("cost", empty)).toEqual([{ id: "noCost" }]);
     expect(toolFigure("cost", view({ cost: NP }))).toBeNull();
-    // there is cost data but no index: no line, not "No cost data"
-    expect(toolFigure("cost", view({ earned_value: { ...EV, cpi: null } }))).toBeNull();
+    // there is cost data but no index yet: not "No cost data"
+    expect(toolFigure("cost", view({ earned_value: { ...EV, cpi: null } }))).toEqual([{ id: "noCpi" }]);
+    expect(toolFigure("cost", view({ earned_value: NL }))).toEqual([{ id: "noCpi" }]);
   });
 
   it("change records: open, plus approved when there are some, or none", () => {

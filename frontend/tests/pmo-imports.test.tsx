@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { Suspense } from "react";
+import { Suspense, useContext } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import PmoImportPage from "@/app/[locale]/(portal)/projects/[id]/imports/[importId]/page";
@@ -11,6 +11,7 @@ import PmoSettingsPage from "@/app/[locale]/(portal)/projects/[id]/settings/page
 import { ImportReport } from "@/components/pmo/ImportReport";
 import { MappingEditor } from "@/components/pmo/MappingEditor";
 import { Money } from "@/components/pmo/Money";
+import { PmoProjectContext } from "@/components/pmo/usePmoProject";
 import { DualDate } from "@/components/pmo/DualDate";
 import { ApiError } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
@@ -253,34 +254,53 @@ describe("PMO settings and contract role", () => {
     ).toBeInTheDocument();
   });
 
-  it("the settings page shares the layout's project, and a saved role shows in it", async () => {
+  /** Prints the contract role of the project in the layout's shared context. */
+  function RoleProbe() {
+    const role = useContext(PmoProjectContext)?.project?.contract_role;
+    return <output data-testid="shared-role">{role ?? ""}</output>;
+  }
+
+  async function saveAgentRole(save: () => Promise<PmoProjectView>) {
     signedInAs("contracts_manager");
     vi.spyOn(pmoApi, "listProjects").mockResolvedValue([project()]);
     vi.spyOn(pmoApi, "getPmoSettings").mockResolvedValue(settings());
-    vi.spyOn(pmoApi, "setContractRole").mockResolvedValue(
-      project({ contract_role: "employer_agent" }),
-    );
+    vi.spyOn(pmoApi, "setContractRole").mockImplementation(save);
     const user = userEvent.setup();
     const p = params({ id: "p1" });
     wrap(
       <Suspense fallback={null}>
         <PmoProjectLayout params={p}>
+          <RoleProbe />
           <PmoSettingsPage params={p} />
         </PmoProjectLayout>
       </Suspense>,
       "ar",
     );
-    const agent = await screen.findByRole("radio", {
-      name: "استشاري إدارة المشروع أو المهندس عن المطوّر",
-    });
     expect(await screen.findByRole("radio", { name: "المقاول" })).toBeChecked();
+    expect(screen.getByTestId("shared-role")).toHaveTextContent("contractor");
     // the page's title is the tool's name, with the project's name under it
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(ar.nav.tools.settings);
-    await user.click(agent);
+    await user.click(
+      screen.getByRole("radio", { name: "استشاري إدارة المشروع أو المهندس عن المطوّر" }),
+    );
     await user.click(screen.getByRole("button", { name: ar.pmo.settings.role.save }));
-    await waitFor(() => expect(agent).toBeChecked());
     await waitFor(() => expect(pmoApi.setContractRole).toHaveBeenCalledWith("p1", "employer_agent"));
+  }
+
+  it("a saved role updates the project the layout shares", async () => {
+    await saveAgentRole(async () => project({ contract_role: "employer_agent" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("shared-role")).toHaveTextContent("employer_agent"),
+    );
     expect(pmoApi.listProjects).toHaveBeenCalledTimes(1); // the page uses the layout's project
+  });
+
+  it("a failed save leaves the shared project as it was", async () => {
+    await saveAgentRole(async () => {
+      throw new ApiError(403, "forbidden");
+    });
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByTestId("shared-role")).toHaveTextContent("contractor");
   });
 
   it("a project user sees the settings and role read-only", async () => {

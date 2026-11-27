@@ -110,6 +110,8 @@
       "late": "{count, plural, one {# day late} other {# days late}}",
       "onTime": "on time",
       "noSchedule": "No schedule imported",
+    "noEarnedValue": "Schedule imported · no earned value yet",
+    "noCpi": "No CPI yet",
       "noCost": "No cost data",
       "open": "{count, plural, other {# open}}",
       "approved": "{count, plural, other {# approved}}",
