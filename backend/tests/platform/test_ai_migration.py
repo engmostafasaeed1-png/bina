@@ -179,12 +179,7 @@ async def test_runtime_role_has_exactly_the_granted_rights(owner_engine: AsyncEn
         (table, right)
         for table in ("ai_providers", "ai_routing", "ai_company_pins")
         for right in crud
-    } | {
-        # 0032 added delete: results are cleared when a provider's model changes
-        ("ai_eval_results", "SELECT"),
-        ("ai_eval_results", "INSERT"),
-        ("ai_eval_results", "DELETE"),
-    }
+    } | {("ai_eval_results", "SELECT"), ("ai_eval_results", "INSERT")}
 
 
 async def test_database_enforces_kind_job_and_cascade(owner_engine: AsyncEngine) -> None:

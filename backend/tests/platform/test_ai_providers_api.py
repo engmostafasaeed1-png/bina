@@ -389,9 +389,11 @@ async def test_confirmation_keeps_first_time_and_untick_when_off(client: AsyncCl
 # --- model change and results ------------------------------------------------------------
 
 
-async def test_results_current_and_model_change_clears_them(
+async def test_model_change_keeps_results_but_they_stop_being_current(
     client: AsyncClient, owner_engine: AsyncEngine
 ) -> None:
+    """Evaluation results are append only: a model change leaves them, and they show as not
+    current until the model is changed back."""
     made = await _make(client, model="m1")
     pid = made["id"]
     v = QV_PROMPT_VERSION
@@ -415,12 +417,34 @@ async def test_results_current_and_model_change_clears_them(
         "current",
     }
 
-    assert (await _put(client, pid, model="m1")).json()["results"] != []  # same model: kept
     r = await _put(client, pid, model="m2")
-    assert r.status_code == 200 and r.json()["results"] == []
+    assert r.status_code == 200
+    assert len(r.json()["results"]) == 3
+    assert all(res["current"] is False for res in r.json()["results"])
     async with owner_engine.connect() as conn:
         left = await conn.scalar(
             text("select count(*) from ai_eval_results where provider_id = :p"), {"p": pid}
+        )
+    assert left == 4  # nothing deleted
+
+    r = await _put(client, pid, model="m1")  # back to the model the results were run on
+    questions = next(res for res in r.json()["results"] if res["job"] == "questions")
+    assert questions["current"] is True
+
+
+async def test_delete_provider_with_results_cascades_without_a_delete_grant(
+    client: AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    made = await _make(client)
+    await _add_result(
+        owner_engine, made["id"], model="llama-3", job="questions", version=QV_PROMPT_VERSION
+    )
+    r = await client.delete(f"/platform/ai/providers/{made['id']}", headers=owner())
+    assert r.status_code == 204, r.text
+    async with owner_engine.connect() as conn:
+        left = await conn.scalar(
+            text("select count(*) from ai_eval_results where provider_id = :p"),
+            {"p": made["id"]},
         )
     assert left == 0
 
@@ -455,7 +479,9 @@ async def test_in_use_blocks_delete_and_switch_off(
 
 
 async def test_routing_makes_a_provider_in_use(owner_engine: AsyncEngine) -> None:
-    """Routing rows are shared: change one inside a transaction that is rolled back."""
+    """Routing rows are shared, and the job column only allows the four real jobs, so no row of
+    our own can be added. This one transaction updates a shared row, asks the helper, and is
+    rolled back without a commit: no other connection can ever see the change."""
     async with AsyncSession(owner_engine) as session:
         provider = AiProvider(
             name=_name(),
@@ -647,3 +673,95 @@ async def test_non_ascii_stored_key_fails_cleanly(
     r = await client.post(TEST_URL, json={"id": made["id"]}, headers=owner())
     assert (r.status_code, r.json()) == (200, {"ok": False, "code": "invalid_api_key"})
     assert _FakeClaude.made == []
+
+
+# --- an error answer changes nothing -----------------------------------------------------
+
+
+async def _snapshot(owner_engine: AsyncEngine, pid: str) -> tuple[Any, int]:
+    async with owner_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "select name, base_url, model, api_key_encrypted, api_key_last4, enabled, "
+                    "confirmed_at, price_in_usd, updated_at, updated_by "
+                    "from ai_providers where id = :i"
+                ),
+                {"i": pid},
+            )
+        ).one()
+        events = await conn.scalar(
+            text("select count(*) from platform_events where actor = :a"), {"a": ACTOR}
+        )
+    return tuple(row), int(events or 0)
+
+
+async def test_refused_edit_applies_nothing(client: AsyncClient, owner_engine: AsyncEngine) -> None:
+    # in use: a new key with enabled=false is refused as a whole
+    inuse = await _make(client, confirmed=True, enabled=True)
+    await _pin(owner_engine, inuse["id"])
+    before = await _snapshot(owner_engine, inuse["id"])
+    r = await _put(client, inuse["id"], api_key=OTHER_KEY, model="zzz", enabled=False)
+    assert (r.status_code, r.json()["code"]) == (409, "provider_in_use")
+    assert await _snapshot(owner_engine, inuse["id"]) == before
+    r = await _put(client, inuse["id"], api_key="-", price_in_usd="9", enabled=False)
+    assert r.status_code == 409
+    assert await _snapshot(owner_engine, inuse["id"]) == before
+
+    # unconfirmed: a rename and a new address with enabled=true are refused as a whole
+    plain = await _make(client)
+    before = await _snapshot(owner_engine, plain["id"])
+    r = await _put(
+        client, plain["id"], name=_name(), base_url="http://192.168.1.9/v1", enabled=True
+    )
+    assert (r.status_code, r.json()["code"]) == (422, "confirmation_required")
+    assert await _snapshot(owner_engine, plain["id"]) == before
+
+    # a name conflict: nothing else in the request is applied
+    other = await _make(client)
+    before = await _snapshot(owner_engine, plain["id"])
+    r = await _put(client, plain["id"], name=other["name"], model="zzz", api_key=OTHER_KEY)
+    assert (r.status_code, r.json()["code"]) == (409, "provider_name_taken")
+    assert await _snapshot(owner_engine, plain["id"]) == before
+
+    # a bad address after a good name
+    r = await _put(client, plain["id"], name=_name(), base_url="http://8.8.8.8/v1")
+    assert r.status_code == 422
+    assert await _snapshot(owner_engine, plain["id"]) == before
+
+
+async def test_key_is_trimmed_on_create_as_on_change(client: AsyncClient) -> None:
+    made = await _make(client, api_key=f"  {LOCAL_KEY}  ")
+    assert made["key_masked"] == "…LAST"
+    r = await _put(client, made["id"], api_key=f"  {LOCAL_KEY}  ")
+    assert r.status_code == 200
+
+
+async def test_only_the_name_constraint_counts_as_a_name_conflict(
+    client: AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    first = await _make(client)
+    caught: dict[str, IntegrityError] = {}
+    async with owner_engine.connect() as conn:
+        for label, sql, params in (
+            (
+                "name",
+                "insert into ai_providers (name, kind, model, price_in_usd, price_out_usd, "
+                "context_tokens) values (:n, 'claude', 'm', 1, 1, 1000)",
+                {"n": first["name"]},
+            ),
+            (
+                "fk",
+                "insert into ai_company_pins (tenant_id, provider_id) values (:t, :p)",
+                {"t": uuid.uuid4(), "p": uuid.uuid4()},
+            ),
+        ):
+            try:
+                await conn.execute(text(sql), params)
+            except IntegrityError as exc:
+                caught[label] = exc
+            await conn.rollback()
+    assert ai_providers_api.is_name_conflict(caught["name"]) is True
+    assert ai_providers_api.is_name_conflict(caught["fk"]) is False

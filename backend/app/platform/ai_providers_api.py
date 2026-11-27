@@ -14,23 +14,23 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.addresses import INVALID_ADDRESS, check_address
 from app.ai.claude_backend import ClaudeBackend
 from app.ai.jobs import QV_PROMPT_VERSION
-from app.platform.ai_settings_api import (
+from app.platform.ai_common import (
     CLEAR_KEY,
     INVALID_API_KEY,
     KEY_MASK_PREFIX,
     AiTestResult,
     Owner,
-    _error,
-    _session,
+    error,
     looks_like_key,
+    open_session,
 )
 from app.platform.events import record_platform_event
 from app.platform.models import AiCompanyPin, AiEvalResult, AiProvider, AiRouting
@@ -59,7 +59,7 @@ class ProviderIn(BaseModel):
     base_url: str | None = Field(default=None, max_length=2000)
     model: Model
     # Write-only. Missing, null or "" means no key.
-    api_key: str | None = Field(default=None, repr=False)
+    api_key: SecretStr | None = None
     price_in_usd: Price
     price_out_usd: Price
     context_tokens: Tokens
@@ -75,7 +75,7 @@ class ProviderChange(BaseModel):
     base_url: str | None = Field(default=None, max_length=2000)
     model: Model | None = None
     # Write-only. Missing, null or "" keeps the stored key, "-" clears it.
-    api_key: str | None = Field(default=None, repr=False)
+    api_key: SecretStr | None = None
     price_in_usd: Price | None = None
     price_out_usd: Price | None = None
     context_tokens: Tokens | None = None
@@ -95,7 +95,7 @@ class ProviderTestIn(BaseModel):
     base_url: str | None = Field(default=None, max_length=2000)
     model: Model | None = None
     # Used for this one call and stored nowhere.
-    api_key: str | None = Field(default=None, repr=False)
+    api_key: SecretStr | None = None
 
 
 class EvalView(BaseModel):
@@ -125,6 +125,23 @@ class ProviderView(BaseModel):
     results: list[EvalView]
 
 
+class Refusal(Exception):
+    """Raised inside a transaction to answer an error: leaving the ``begin()`` block this way
+    rolls everything back, so an error answer never leaves a half-applied change behind."""
+
+    def __init__(self, response: JSONResponse) -> None:
+        self.response = response
+
+
+_NAME_CONSTRAINT = "ai_providers_name_key"
+
+
+def is_name_conflict(exc: IntegrityError) -> bool:
+    """True only when the violated constraint is the unique one on ``name``."""
+    cause = getattr(exc.orig, "__cause__", None)
+    return getattr(cause, "constraint_name", None) == _NAME_CONSTRAINT
+
+
 def _key_valid(kind: str, key: str) -> bool:
     if kind == "claude":
         return looks_like_key(key)
@@ -137,11 +154,11 @@ def _key_valid(kind: str, key: str) -> bool:
 
 
 def _bad_key() -> JSONResponse:
-    return _error(422, INVALID_API_KEY, "The API key is not in the format this provider accepts.")
+    return error(422, INVALID_API_KEY, "The API key is not in the format this provider accepts.")
 
 
 def _bad_address() -> JSONResponse:
-    return _error(
+    return error(
         422,
         INVALID_ADDRESS,
         "The address must be https, or http to this machine or a private network address.",
@@ -163,7 +180,7 @@ def _clean_address(kind: str, base_url: str | None) -> tuple[str | None, JSONRes
     """The address to store (no trailing slash), or the error answer."""
     if kind == "claude":
         if base_url:
-            return None, _error(422, "invalid_request", "A Claude provider has no address.")
+            return None, error(422, "invalid_request", "A Claude provider has no address.")
         return None, None
     if not base_url or check_address(base_url) is not None:
         return None, _bad_address()
@@ -243,11 +260,11 @@ async def _name_taken(session: AsyncSession, name: str, *, besides: uuid.UUID | 
 
 
 def _name_conflict() -> JSONResponse:
-    return _error(409, "provider_name_taken", "Another provider already has this name.")
+    return error(409, "provider_name_taken", "Another provider already has this name.")
 
 
 def _needs_confirmation() -> JSONResponse:
-    return _error(
+    return error(
         422,
         "confirmation_required",
         "Confirm the provider (tick the confirmation) before switching it on.",
@@ -255,16 +272,16 @@ def _needs_confirmation() -> JSONResponse:
 
 
 def _in_use_error() -> JSONResponse:
-    return _error(409, "provider_in_use", "Routing or a company still uses this provider.")
+    return error(409, "provider_in_use", "Routing or a company still uses this provider.")
 
 
 def _not_found() -> JSONResponse:
-    return _error(404, "provider_not_found", "No such provider.")
+    return error(404, "provider_not_found", "No such provider.")
 
 
 @router.get("")
 async def list_providers(user: Owner) -> list[ProviderView]:
-    async with _session() as session, session.begin():
+    async with open_session() as session, session.begin():
         rows = list(
             (
                 await session.scalars(
@@ -280,7 +297,7 @@ async def create_provider(body: ProviderIn, user: Owner) -> ProviderView | JSONR
     base_url, failure = _clean_address(body.kind, body.base_url)
     if failure is not None:
         return failure
-    key = body.api_key or ""
+    key = body.api_key.get_secret_value().strip() if body.api_key else ""
     if key and not _key_valid(body.kind, key):
         return _bad_key()
     if body.enabled and not body.confirmed:
@@ -289,9 +306,9 @@ async def create_provider(body: ProviderIn, user: Owner) -> ProviderView | JSONR
     actor = user.email or user.user_id
     now = datetime.now(UTC)
     try:
-        async with _session() as session, session.begin():
+        async with open_session() as session, session.begin():
             if await _name_taken(session, body.name, besides=None):
-                return _name_conflict()
+                raise Refusal(_name_conflict())
             row = AiProvider(
                 name=body.name,
                 kind=body.kind,
@@ -324,8 +341,12 @@ async def create_provider(body: ProviderIn, user: Owner) -> ProviderView | JSONR
                 {"fields": sorted(fields)},
             )
             return (await _views(session, [row]))[0]
-    except IntegrityError:  # a concurrent create took the name between the check and the insert
-        return _name_conflict()
+    except Refusal as refusal:
+        return refusal.response
+    except IntegrityError as exc:  # a concurrent create took the name after the check
+        if is_name_conflict(exc):
+            return _name_conflict()
+        raise
 
 
 @router.post("/test", response_model=AiTestResult)
@@ -335,8 +356,8 @@ async def test_provider(body: ProviderTestIn, user: Owner) -> AiTestResult | JSO
     field may come with ``id``, so a stored key is never sent to an address typed here."""
     if body.id is not None:
         if any(v is not None for v in (body.kind, body.base_url, body.model, body.api_key)):
-            return _error(422, "invalid_request", "Send either an id or a draft, not both.")
-        async with _session() as session, session.begin():
+            return error(422, "invalid_request", "Send either an id or a draft, not both.")
+        async with open_session() as session, session.begin():
             row = await session.get(AiProvider, body.id)
             if row is None:
                 return _not_found()
@@ -348,12 +369,12 @@ async def test_provider(body: ProviderTestIn, user: Owner) -> AiTestResult | JSO
             return AiTestResult(ok=False, code=INVALID_API_KEY)
     else:
         if body.kind is None or body.model is None:
-            return _error(422, "invalid_request", "A draft needs a kind and a model.")
+            return error(422, "invalid_request", "A draft needs a kind and a model.")
         kind, model = body.kind, body.model
         base_url, failure = _clean_address(kind, body.base_url)
         if failure is not None:
             return failure
-        api_key = body.api_key or None
+        api_key = (body.api_key.get_secret_value().strip() if body.api_key else None) or None
         if api_key is not None and not _key_valid(kind, api_key):
             return _bad_key()
 
@@ -374,35 +395,38 @@ async def test_provider(body: ProviderTestIn, user: Owner) -> AiTestResult | JSO
 async def change_provider(
     provider_id: uuid.UUID, body: ProviderChange, user: Owner
 ) -> ProviderView | JSONResponse:
-    key = (body.api_key or "").strip() if body.api_key != CLEAR_KEY else CLEAR_KEY
+    raw = body.api_key.get_secret_value() if body.api_key else ""
+    key = CLEAR_KEY if raw == CLEAR_KEY else raw.strip()
     actor = user.email or user.user_id
     try:
-        async with _session() as session, session.begin():
+        # Every refusal is a ``Refusal``: the transaction rolls back, nothing is applied.
+        async with open_session() as session, session.begin():
             row = await session.get(AiProvider, provider_id, with_for_update=True)
             if row is None:
-                return _not_found()
+                raise Refusal(_not_found())
             if body.kind is not None and body.kind != row.kind:
-                return _error(422, "kind_locked", "The kind of a provider cannot be changed.")
+                raise Refusal(
+                    error(422, "kind_locked", "The kind of a provider cannot be changed.")
+                )
             if key and key != CLEAR_KEY and not _key_valid(row.kind, key):
-                return _bad_key()
+                raise Refusal(_bad_key())
 
             changed: list[str] = []
             if "base_url" in body.model_fields_set:
                 base_url, failure = _clean_address(row.kind, body.base_url)
                 if failure is not None:
-                    return failure
+                    raise Refusal(failure)
                 if base_url != row.base_url:
                     row.base_url = base_url
                     changed.append("base_url")
             if body.name is not None and body.name != row.name:
                 if await _name_taken(session, body.name, besides=row.id):
-                    return _name_conflict()
+                    raise Refusal(_name_conflict())
                 row.name = body.name
                 changed.append("name")
 
-            model_changed = body.model is not None and body.model != row.model
-            if body.model is not None and model_changed:
-                row.model = body.model
+            if body.model is not None and body.model != row.model:
+                row.model = body.model  # old results stay, and show as not current
                 changed.append("model")
             for field in ("price_in_usd", "price_out_usd", "context_tokens"):
                 value = getattr(body, field)
@@ -426,23 +450,18 @@ async def change_provider(
                 changed.append("confirmed")
             elif body.confirmed is False and confirmed:
                 if body.enabled is not False and row.enabled:
-                    return _needs_confirmation()  # not while the provider is on
+                    raise Refusal(_needs_confirmation())  # not while the provider is on
                 row.confirmed_by, row.confirmed_at = None, None
                 changed.append("confirmed")
 
             if body.enabled is not None and body.enabled != row.enabled:
                 if body.enabled and row.confirmed_at is None:
-                    return _needs_confirmation()
+                    raise Refusal(_needs_confirmation())
                 if not body.enabled and not body.force and row.id in await ids_in_use(session):
-                    return _in_use_error()
+                    raise Refusal(_in_use_error())
                 row.enabled = body.enabled
                 changed.append("enabled")
 
-            if model_changed:
-                # Results belong to the model they were run on.
-                await session.execute(
-                    delete(AiEvalResult).where(AiEvalResult.provider_id == row.id)
-                )
             if changed:
                 row.updated_by = actor
                 row.updated_at = datetime.now(UTC)
@@ -454,21 +473,28 @@ async def change_provider(
                     {"fields": sorted(changed)},  # names only: never a value, never the key
                 )
             return (await _views(session, [row]))[0]
-    except IntegrityError:
-        return _name_conflict()
+    except Refusal as refusal:
+        return refusal.response
+    except IntegrityError as exc:
+        if is_name_conflict(exc):
+            return _name_conflict()
+        raise
 
 
 @router.delete("/{provider_id}", status_code=204, response_model=None)
 async def delete_provider(provider_id: uuid.UUID, user: Owner) -> Response:
     actor = user.email or user.user_id
-    async with _session() as session, session.begin():
-        row = await session.get(AiProvider, provider_id, with_for_update=True)
-        if row is None:
-            return _not_found()
-        if row.id in await ids_in_use(session):
-            return _in_use_error()
-        await session.delete(row)
-        await record_platform_event(
-            session, actor, "ai_provider.deleted", f"ai_provider:{provider_id}", {"fields": []}
-        )
+    try:
+        async with open_session() as session, session.begin():
+            row = await session.get(AiProvider, provider_id, with_for_update=True)
+            if row is None:
+                raise Refusal(_not_found())
+            if row.id in await ids_in_use(session):
+                raise Refusal(_in_use_error())
+            await session.delete(row)
+            await record_platform_event(
+                session, actor, "ai_provider.deleted", f"ai_provider:{provider_id}", {"fields": []}
+            )
+    except Refusal as refusal:
+        return refusal.response
     return Response(status_code=204)

@@ -28,13 +28,21 @@ def _http_host_allowed(host: str) -> bool:
     return any(ip in net for net in _PRIVATE_NETWORKS if ip.version == net.version)
 
 
-def _is_link_local_or_unspecified(host: str) -> bool:
-    """Cloud metadata services live at 169.254.169.254: refuse such literals on any scheme."""
+_METADATA_HOSTS: Final = frozenset(
+    ipaddress.ip_address(h) for h in ("fd00:ec2::254", "100.100.100.200")
+)
+
+
+def _is_never_allowed(host: str) -> bool:
+    """Cloud metadata services (169.254.169.254, fd00:ec2::254, 100.100.100.200), link-local and
+    unspecified literals: refused on any scheme."""
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return ip.is_link_local or ip.is_unspecified
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_link_local or ip.is_unspecified or ip in _METADATA_HOSTS
 
 
 def check_address(base_url: str) -> str | None:
@@ -46,16 +54,16 @@ def check_address(base_url: str) -> str | None:
     try:
         parts = urlsplit(base_url)
         host = parts.hostname
-        parts.port  # noqa: B018 - raises ValueError on a malformed port
+        port = parts.port  # raises ValueError on a malformed port
     except ValueError:
         return INVALID_ADDRESS
-    if parts.scheme not in ("http", "https") or not host:
+    if parts.scheme not in ("http", "https") or not host or port == 0:
         return INVALID_ADDRESS
     if parts.username is not None or parts.password is not None or "@" in parts.netloc:
         return INVALID_ADDRESS
     if parts.fragment or "#" in base_url:
         return INVALID_ADDRESS
-    if _is_link_local_or_unspecified(host):
+    if _is_never_allowed(host):
         return INVALID_ADDRESS
     if parts.scheme == "http" and not _http_host_allowed(host):
         return INVALID_ADDRESS
