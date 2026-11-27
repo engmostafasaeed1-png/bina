@@ -90,9 +90,9 @@ export function ManualEvent({ contracts, onCreated, onCancel }: Props) {
   return (
     <form
       onSubmit={(e) => void submit(e)}
-      className="flex max-w-xl flex-col gap-3 rounded-sm bg-surface p-4"
+      className="flex max-w-xl flex-col gap-3 rounded-[var(--radius-card)] border border-line bg-surface p-4"
     >
-      <h2 className="font-display text-lg font-medium">{t("title")}</h2>
+      <h2 className="font-display text-lg font-semibold">{t("title")}</h2>
       {contracts.length > 1 && (
         <label htmlFor={`${formId}-contract`} className="flex flex-col gap-1 text-xs text-muted">
           {t("contract")}

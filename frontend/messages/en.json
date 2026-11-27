@@ -294,6 +294,7 @@
     },
     "notFound": "This project was not found.",
     "contracts": {
+      "tableCaption": "Contracts of this project with their form, documents and notice register",
       "title": "Contracts",
       "empty": "No contracts in this project yet.",
       "columns": {
@@ -338,6 +339,7 @@
     }
   },
   "register": {
+    "tableCaption": "Duties read from the contract, with period, parties, who owes them, status and source",
     "title": "Notice register",
     "loading": "Loading the register…",
     "backToProject": "Back to the project",
@@ -469,6 +471,7 @@
     "staleRoleRead": "Read the contract again"
   },
   "letters": {
+    "tableCaption": "Letters of this project with contract, upload date, reading status and events",
     "title": "Letters",
     "open": "Letters",
     "loading": "Loading letters…",

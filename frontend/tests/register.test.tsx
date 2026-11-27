@@ -271,6 +271,18 @@ describe("register page", () => {
     expect(await screen.findByRole("button", { name: en.register.confirm })).toBeInTheDocument();
   });
 
+  it("has exactly one h1 (the contract's title) and the register table carries a caption", async () => {
+    signedInAs("viewer");
+    renderPage(register({ duties: [duty(), monthsDuty()] }));
+    await screen.findByText("Notice of claim");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Main works");
+    for (const table of screen.getAllByRole("table")) {
+      expect(table.querySelector("caption")?.textContent).toBeTruthy();
+    }
+    expect(screen.getByRole("table", { name: en.register.tableCaption })).toBeInTheDocument();
+  });
+
   it("shows the table columns and both calendars of the period", async () => {
     signedInAs("viewer");
     renderPage(register({ duties: [duty(), monthsDuty()] }));

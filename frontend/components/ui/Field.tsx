@@ -2,6 +2,7 @@
 
 import {
   useId,
+  type ComponentProps,
   type InputHTMLAttributes,
   type ReactNode,
   type SelectHTMLAttributes,
@@ -21,9 +22,9 @@ type Own = {
   /** Classes of the wrapper around the label and the control. */
   wrapperClassName?: string;
 };
-type InputProps = Own & { as?: "input" } & InputHTMLAttributes<HTMLInputElement>;
-type SelectProps = Own & { as: "select" } & SelectHTMLAttributes<HTMLSelectElement>;
-type TextareaProps = Own & { as: "textarea" } & TextareaHTMLAttributes<HTMLTextAreaElement>;
+type InputProps = Own & { as?: "input" } & ComponentProps<"input">;
+type SelectProps = Own & { as: "select" } & ComponentProps<"select">;
+type TextareaProps = Own & { as: "textarea" } & ComponentProps<"textarea">;
 
 /**
  * A labelled text input, select or textarea: the label above, then the control, then the hint

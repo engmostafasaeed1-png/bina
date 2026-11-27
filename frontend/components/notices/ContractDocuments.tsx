@@ -5,6 +5,11 @@ import { useEffect, useId, useState } from "react";
 
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Field } from "@/components/ui/Field";
+import { NOTICE } from "@/components/ui/notice";
+import { Pill } from "@/components/ui/Pill";
 import { Link } from "@/i18n/navigation";
 import type { DocumentView } from "@/lib/api";
 import {
@@ -21,11 +26,6 @@ type Props = {
   canEdit: boolean;
   onChange: (contract: ContractView) => void;
 };
-
-const field =
-  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-lapis";
-const button =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:opacity-50";
 
 /** The documents that make up a contract, each with its role (General Conditions, ...). */
 export function ContractDocuments({ contract, canEdit, onChange }: Props) {
@@ -68,8 +68,8 @@ export function ContractDocuments({ contract, canEdit, onChange }: Props) {
   const available = library.filter((d) => !attached.has(d.id));
 
   return (
-    <section className="space-y-3 rounded-sm bg-surface p-4">
-      <h2 className="font-display text-lg font-medium">{t("documents.title")}</h2>
+    <Card className="space-y-3 p-4">
+      <h2 className="font-display text-lg font-semibold">{t("documents.title")}</h2>
       {contract.documents.length === 0 ? (
         <p className="text-sm text-muted">{t("documents.empty")}</p>
       ) : (
@@ -83,14 +83,12 @@ export function ContractDocuments({ contract, canEdit, onChange }: Props) {
               >
                 {d.title}
               </Link>
-              <span className="rounded-sm border border-line px-1.5 text-xs">
-                {t(`roles.${d.role}`)}
-              </span>
+              <Pill tone="grey">{t(`roles.${d.role}`)}</Pill>
               <span className="text-muted">{t("documents.pages", { count: d.page_count })}</span>
               {canEdit && (
-                <button
-                  type="button"
-                  className={`${button} ms-auto`}
+                <Button
+                  kind="ghost"
+                  className="ms-auto"
                   disabled={busy}
                   onClick={() =>
                     void run(async () => {
@@ -100,7 +98,7 @@ export function ContractDocuments({ contract, canEdit, onChange }: Props) {
                   }
                 >
                   {t("documents.detach")}
-                </button>
+                </Button>
               )}
             </li>
           ))}
@@ -118,58 +116,52 @@ export function ContractDocuments({ contract, canEdit, onChange }: Props) {
             }
           }}
         >
-          <label className="flex flex-col text-xs text-muted" htmlFor={`${formId}-doc`}>
-            {t("documents.document")}
-            <select
-              id={`${formId}-doc`}
-              value={documentId}
-              onChange={(e) => setDocumentId(e.target.value)}
-              className={field}
-            >
-              <option value="">{t("documents.choose")}</option>
-              {available.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex flex-col text-xs text-muted" htmlFor={`${formId}-role`}>
-            {t("documents.role")}
-            <select
-              id={`${formId}-role`}
-              value={role}
-              onChange={(e) => setRole(e.target.value as DocumentRole)}
-              className={field}
-            >
-              {DOCUMENT_ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {t(`roles.${r}`)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="submit" className={button} disabled={!documentId || busy}>
+          <Field
+            as="select"
+            id={`${formId}-doc`}
+            label={t("documents.document")}
+            value={documentId}
+            onChange={(e) => setDocumentId(e.target.value)}
+            wrapperClassName="min-w-48"
+          >
+            <option value="">{t("documents.choose")}</option>
+            {available.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.title}
+              </option>
+            ))}
+          </Field>
+          <Field
+            as="select"
+            id={`${formId}-role`}
+            label={t("documents.role")}
+            value={role}
+            onChange={(e) => setRole(e.target.value as DocumentRole)}
+            wrapperClassName="min-w-48"
+          >
+            {DOCUMENT_ROLES.map((r) => (
+              <option key={r} value={r}>
+                {t(`roles.${r}`)}
+              </option>
+            ))}
+          </Field>
+          <Button kind="ghost" type="submit" disabled={!documentId || busy}>
             {t("documents.attach")}
-          </button>
+          </Button>
           <Link
             href="/documents"
-            className="text-sm text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis"
+            className="inline-flex min-h-11 items-center text-sm text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis"
           >
             {t("documents.upload")}
           </Link>
         </form>
       )}
       {error && (
-        <p
-          role="alert"
-          dir="auto"
-          className="rounded-sm border-s-4 border-s-coral bg-page p-2 text-sm"
-        >
+        <p role="alert" dir="auto" className={NOTICE.error}>
           {error.text}
           {error.signInAgain && <SignInAgainButton />}
         </p>
       )}
-    </section>
+    </Card>
   );
 }

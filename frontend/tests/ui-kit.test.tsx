@@ -586,3 +586,21 @@ describe("Card", () => {
     expect(screen.getByTestId("c")).toHaveClass("p-4", "border-line");
   });
 });
+
+describe("PageHeader extras", () => {
+  it("takes a node as its sub line and a title direction", () => {
+    render(
+      <PageHeader title="Main works" titleDir="auto" sub={<span data-testid="sub">v2</span>} />,
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAttribute("dir", "auto");
+    expect(screen.getByTestId("sub")).toHaveTextContent("v2");
+  });
+});
+
+describe("Field ref", () => {
+  it("hands its ref to the control", () => {
+    const ref = { current: null as HTMLInputElement | null };
+    render(<Field label="File" type="file" ref={ref} />);
+    expect(ref.current).toBe(screen.getByLabelText("File"));
+  });
+});

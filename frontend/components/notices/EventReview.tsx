@@ -6,6 +6,11 @@ import { useEffect, useId, useState } from "react";
 import { CitationList } from "@/components/documents/CitationList";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { buttonClass } from "@/components/ui/Button";
+import { FIELD_BASE } from "@/components/ui/Field";
+import { NOTICE } from "@/components/ui/notice";
+import { Pill } from "@/components/ui/Pill";
+import type { Tone } from "@/lib/status";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
 import { formatDual, type DualLocale } from "@/lib/hijri";
@@ -24,18 +29,15 @@ import {
 import { LatenessNote } from "./DeadlineList";
 import { OwnerPicker } from "./OwnerPicker";
 
-export const field =
-  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-lapis";
-export const secondary =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50";
+export const field = FIELD_BASE;
+export const secondary = buttonClass("ghost");
 // Not yellow: the view's one yellow button is the page's main action.
-export const primary =
-  "rounded-sm bg-ink px-3 py-1.5 text-sm font-medium text-white hover:bg-ink/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50";
+export const primary = buttonClass("dark");
 
-const STATUS_CLASS: Record<EventView["status"], string> = {
-  proposed: "border-line text-muted",
-  confirmed: "border-green text-on-green",
-  dismissed: "border-coral text-on-red",
+const STATUS_TONE: Record<EventView["status"], Tone> = {
+  proposed: "grey",
+  confirmed: "green",
+  dismissed: "red",
 };
 
 /** The locale's dual-calendar date for an ISO date, or null outside the supported range. */
@@ -97,11 +99,7 @@ function todayIso(): string {
 
 export function Alert({ notice }: { notice: ErrorNotice }) {
   return (
-    <p
-      role="alert"
-      dir="auto"
-      className="rounded-sm border-s-4 border-s-coral bg-surface p-2 text-sm"
-    >
+    <p role="alert" dir="auto" className={NOTICE.error}>
       {notice.text}
       {notice.signInAgain && <SignInAgainButton />}
     </p>
@@ -130,20 +128,12 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
   return (
     <li
       data-testid={`event-${event.id}`}
-      className="space-y-2 rounded-sm border border-line bg-surface p-4"
+      className="space-y-2 rounded-[var(--radius-card)] border border-line bg-surface p-4"
     >
       <p className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="rounded-sm border border-line px-1.5 py-0.5 font-medium text-text">
-          {t(`kinds.${event.kind}`)}
-        </span>
-        {event.kind === "received_notice" && (
-          <span className="rounded-sm border border-amber px-1.5 py-0.5 font-medium text-text">
-            {t("replyNeeded")}
-          </span>
-        )}
-        <span className={`rounded-sm border px-1.5 py-0.5 ${STATUS_CLASS[event.status]}`}>
-          {t(`statuses.${event.status}`)}
-        </span>
+        <Pill tone="grey">{t(`kinds.${event.kind}`)}</Pill>
+        {event.kind === "received_notice" && <Pill tone="amber">{t("replyNeeded")}</Pill>}
+        <Pill tone={STATUS_TONE[event.status]}>{t(`statuses.${event.status}`)}</Pill>
         {event.confidence && (
           <span className="text-muted">
             {t("confidence.label", { level: t(`confidence.${event.confidence}`) })}
@@ -194,29 +184,19 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
         event.source === "ai" && <p className="text-xs text-muted">{t("noSource")}</p>
       )}
       {clock?.status === "received" && (
-        <div
-          role="status"
-          data-testid="notice-recorded"
-          className="space-y-1 rounded-sm border-s-4 border-s-green bg-page px-2 py-1 text-sm"
-        >
+        <div role="status" data-testid="notice-recorded" className={`space-y-1 ${NOTICE.ok}`}>
           <p className="font-medium">{t("noticeRecorded")}</p>
           <LatenessNote lateBy={clock.late_by_days} />
         </div>
       )}
       {clock && clock.status !== "received" && (
-        <div
-          role="status"
-          data-testid="clock-started"
-          className="space-y-1 rounded-sm border-s-4 border-s-green bg-page px-2 py-1 text-sm"
-        >
+        <div role="status" data-testid="clock-started" className={`space-y-1 ${NOTICE.ok}`}>
           <p className="font-medium">
             {t("clockStarted", {
               date: (locale === "ar" ? clock.due_dual_ar : clock.due_dual_en) ?? "",
             })}
           </p>
-          <p className="text-muted">
-            {locale === "ar" ? clock.explanation_ar : clock.explanation_en}
-          </p>
+          <p>{locale === "ar" ? clock.explanation_ar : clock.explanation_en}</p>
           {clock.falls_on_non_working_day && (
             <p data-testid="non-working-day" className="font-medium text-text">
               <span aria-hidden="true">⚠ </span>
@@ -295,9 +275,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
         (rows) =>
           !cancelled &&
           setWatching(
-            rows.filter(
-              (r) => isTheirs(r) && (r.status === "running" || r.status === "proposed"),
-            ),
+            rows.filter((r) => isTheirs(r) && (r.status === "running" || r.status === "proposed")),
           ),
       )
       .catch(() => !cancelled && setWatchingFailed(true));
@@ -470,10 +448,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
           </div>
         )}
         {theirs && watchingFailed && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center gap-2 rounded-sm border-s-4 border-s-coral bg-surface p-2 text-sm"
-          >
+          <div role="alert" className={`flex flex-wrap items-center gap-2 ${NOTICE.error}`}>
             <span>{t("form.clocksUnavailable")}</span>
             <button type="button" className={secondary} onClick={readWatchingAgain}>
               {t("form.retry")}

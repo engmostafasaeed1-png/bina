@@ -6,6 +6,13 @@ import { useEffect, useId, useState } from "react";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { useCoreAccess } from "@/components/licence/useAccess";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { DataTable, type Column } from "@/components/ui/DataTable";
+import { Field } from "@/components/ui/Field";
+import { NOTICE } from "@/components/ui/notice";
+import { Pill } from "@/components/ui/Pill";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
 import {
@@ -20,14 +27,9 @@ import {
   type ProjectView,
 } from "@/lib/notices-api";
 
-const field =
-  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-lapis";
-const secondary =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:opacity-50";
-
 function Alert({ notice }: { notice: ErrorNotice }) {
   return (
-    <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-coral bg-surface p-4">
+    <p role="alert" dir="auto" className={NOTICE.error}>
       {notice.text}
       {notice.signInAgain && <SignInAgainButton />}
     </p>
@@ -61,70 +63,69 @@ function NewContractForm({ projectId, onCreated, onCancel }: FormProps) {
     options: readonly ContractIn[K][],
     text: (o: ContractIn[K]) => string,
   ) => (
-    <label htmlFor={`${formId}-${key}`} className="flex flex-col text-xs text-muted">
-      {label}
-      <select
-        id={`${formId}-${key}`}
-        value={body[key]}
-        onChange={(e) => set(key, e.target.value as ContractIn[K])}
-        className={field}
-      >
-        {options.map((o) => (
-          <option key={o} value={o}>
-            {text(o)}
-          </option>
-        ))}
-      </select>
-    </label>
+    <Field
+      as="select"
+      id={`${formId}-${key}`}
+      label={label}
+      value={body[key]}
+      onChange={(e) => set(key, e.target.value as ContractIn[K])}
+      wrapperClassName="min-w-40"
+    >
+      {options.map((o) => (
+        <option key={o} value={o}>
+          {text(o)}
+        </option>
+      ))}
+    </Field>
   );
 
   return (
-    <form
-      className="flex flex-wrap items-end gap-2 rounded-sm bg-surface p-4"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (!body.title.trim()) return;
-        setBusy(true);
-        setError(null);
-        try {
-          onCreated(
-            await noticesApi.createContract(projectId, { ...body, title: body.title.trim() }),
-          );
-        } catch (err) {
-          setError(toNotice(err));
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <label htmlFor={`${formId}-title`} className="flex flex-col text-xs text-muted">
-        {t("contracts.form.title")}
-        <input
+    <Card className="p-4">
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!body.title.trim()) return;
+          setBusy(true);
+          setError(null);
+          try {
+            onCreated(
+              await noticesApi.createContract(projectId, { ...body, title: body.title.trim() }),
+            );
+          } catch (err) {
+            setError(toNotice(err));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <Field
           id={`${formId}-title`}
+          label={t("contracts.form.title")}
           dir="auto"
           maxLength={200}
           value={body.title}
           onChange={(e) => set("title", e.target.value)}
-          className={field}
+          wrapperClassName="min-w-48 flex-1"
         />
-      </label>
-      {select("form", t("contracts.form.form"), CONTRACT_FORMS, (o) => t(`forms.${o}`))}
-      {select("governing_language", t("contracts.form.language"), GOVERNING_LANGUAGES, (o) =>
-        t(`languages.${o}`),
-      )}
-      {select("governing_law", t("contracts.form.law"), GOVERNING_LAWS, (o) => t(`laws.${o}`))}
-      <button type="submit" className={secondary} disabled={!body.title.trim() || busy}>
-        {busy ? t("form.saving") : t("contracts.form.submit")}
-      </button>
-      <button type="button" className={secondary} onClick={onCancel}>
-        {t("contracts.form.cancel")}
-      </button>
-      {error && (
-        <div className="w-full">
-          <Alert notice={error} />
-        </div>
-      )}
-    </form>
+        {select("form", t("contracts.form.form"), CONTRACT_FORMS, (o) => t(`forms.${o}`))}
+        {select("governing_language", t("contracts.form.language"), GOVERNING_LANGUAGES, (o) =>
+          t(`languages.${o}`),
+        )}
+        {select("governing_law", t("contracts.form.law"), GOVERNING_LAWS, (o) => t(`laws.${o}`))}
+        <Button kind="brass" type="submit" disabled={!body.title.trim() || busy}>
+          {busy ? t("form.saving") : t("contracts.form.submit")}
+        </Button>
+        <Button kind="ghost" onClick={onCancel}>
+          {t("contracts.form.cancel")}
+        </Button>
+        {error && (
+          <div className="w-full">
+            <Alert notice={error} />
+          </div>
+        )}
+      </form>
+    </Card>
   );
 }
 
@@ -160,22 +161,69 @@ export function ProjectDocuments({ id }: { id: string }) {
     if (project) rememberProject(project.id);
   }, [project]);
 
+  const columns: Column<ContractView>[] = [
+    {
+      key: "title",
+      header: t("contracts.columns.title"),
+      cell: (c) => (
+        <>
+          <span dir="auto" className="font-medium">
+            {c.title}
+          </span>
+          {c.is_main && (
+            <span className="ms-2">
+              <Pill tone="grey">{t("contracts.main")}</Pill>
+            </span>
+          )}
+        </>
+      ),
+    },
+    { key: "form", header: t("contracts.columns.form"), cell: (c) => t(`forms.${c.form}`) },
+    {
+      key: "documents",
+      header: t("contracts.columns.documents"),
+      cell: (c) => (
+        <>
+          <span>{t("contracts.documentCount", { count: c.documents.length })}</span>
+          {!c.has_general_conditions && (
+            <span className="ms-2">
+              <Pill tone="amber">{t("contracts.gcMissing")}</Pill>
+            </span>
+          )}
+        </>
+      ),
+    },
+    {
+      key: "register",
+      header: t("contracts.columns.register"),
+      cell: (c) => (
+        <Link
+          href={`/contracts/${c.id}/register`}
+          className="inline-flex min-h-11 items-center text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
+        >
+          {t("contracts.openRegister")}
+        </Link>
+      ),
+    },
+  ];
+
   return (
     <section className="space-y-6">
       {error && <Alert notice={error} />}
       {!error && project === null && <Alert notice={{ text: t("notFound"), signInAgain: false }} />}
-      {!error && project === undefined && <p className="text-muted">{t("loading")}</p>}
+      {!error && project === undefined && (
+        <Card className="p-4">
+          <p className="sr-only">{t("loading")}</p>
+          <Skeleton lines={4} />
+        </Card>
+      )}
       {project && contracts && (
         <>
           {decide && !creating && (
             <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => setCreating(true)}
-                className="rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
-              >
+              <Button kind="brass" onClick={() => setCreating(true)}>
                 {t("contracts.create")}
-              </button>
+              </Button>
             </div>
           )}
           {decide && creating && (
@@ -188,57 +236,20 @@ export function ProjectDocuments({ id }: { id: string }) {
               onCancel={() => setCreating(false)}
             />
           )}
-          <h2 className="font-display text-lg font-medium">{t("contracts.title")}</h2>
-          {contracts.length === 0 ? (
-            <p className="text-muted">{t("contracts.empty")}</p>
-          ) : (
-            <div className="overflow-x-auto rounded-sm bg-surface">
-              <table className="w-full text-start text-sm">
-                <thead>
-                  <tr className="border-b border-line text-muted">
-                    {(["title", "form", "documents", "register"] as const).map((c) => (
-                      <th key={c} scope="col" className="px-4 py-3 text-start font-medium">
-                        {t(`contracts.columns.${c}`)}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {contracts.map((c) => (
-                    <tr key={c.id} className="border-b border-line last:border-b-0">
-                      <td className="px-4 py-3">
-                        <span dir="auto" className="font-medium">
-                          {c.title}
-                        </span>
-                        {c.is_main && (
-                          <span className="ms-2 rounded-sm border border-line px-1.5 text-xs text-muted">
-                            {t("contracts.main")}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">{t(`forms.${c.form}`)}</td>
-                      <td className="px-4 py-3">
-                        <span>{t("contracts.documentCount", { count: c.documents.length })}</span>
-                        {!c.has_general_conditions && (
-                          <span className="ms-2 rounded-sm border border-amber px-1.5 text-xs text-text">
-                            {t("contracts.gcMissing")}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Link
-                          href={`/contracts/${c.id}/register`}
-                          className="text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis"
-                        >
-                          {t("contracts.openRegister")}
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <Card className="overflow-hidden">
+            <div className="p-4">
+              <h2 className="font-display text-lg font-semibold">{t("contracts.title")}</h2>
+              {contracts.length === 0 && <p className="mt-2 text-muted">{t("contracts.empty")}</p>}
             </div>
-          )}
+            {contracts.length > 0 && (
+              <DataTable
+                caption={t("contracts.tableCaption")}
+                columns={columns}
+                rows={contracts}
+                rowKey={(c) => c.id}
+              />
+            )}
+          </Card>
         </>
       )}
     </section>

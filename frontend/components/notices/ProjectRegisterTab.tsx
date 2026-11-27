@@ -6,10 +6,10 @@ import { useEffect, useId, useState } from "react";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { ContractRegister } from "@/components/notices/ContractRegister";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Field } from "@/components/ui/Field";
+import { NOTICE } from "@/components/ui/notice";
 import { noticesApi, useNoticeError, type ContractView } from "@/lib/notices-api";
-
-const field =
-  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-lapis";
 
 /**
  * The Register tab of the Contract screen: the register of the project's contract. With more
@@ -40,33 +40,32 @@ export function ProjectRegisterTab({ projectId }: { projectId: string }) {
 
   if (error) {
     return (
-      <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-coral bg-surface p-4">
+      <p role="alert" dir="auto" className={NOTICE.error}>
         {error.text}
         {error.signInAgain && <SignInAgainButton />}
       </p>
     );
   }
   if (contracts === null) return null;
-  if (contracts.length === 0) return <p className="text-muted">{t("noContract")}</p>;
+  if (contracts.length === 0) return <EmptyState title={t("noContract")} />;
   const selected = contracts.find((c) => c.id === chosen) ?? contracts[0];
   return (
     <div className="space-y-4">
       {contracts.length > 1 && (
-        <label htmlFor={pickerId} className="flex max-w-md flex-col gap-1 text-sm">
-          {t("picker")}
-          <select
-            id={pickerId}
-            value={selected.id}
-            onChange={(e) => setChosen(e.target.value)}
-            className={field}
-          >
-            {contracts.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.title}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Field
+          as="select"
+          id={pickerId}
+          label={t("picker")}
+          value={selected.id}
+          onChange={(e) => setChosen(e.target.value)}
+          wrapperClassName="max-w-md"
+        >
+          {contracts.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.title}
+            </option>
+          ))}
+        </Field>
       )}
       <ContractRegister key={selected.id} id={selected.id} embedded />
     </div>

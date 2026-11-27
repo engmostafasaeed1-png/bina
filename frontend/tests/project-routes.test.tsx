@@ -110,9 +110,12 @@ describe("Contract screen", () => {
   it("has the tabs Documents, Register and Letters, Documents by default", async () => {
     mockContractApi([contract()]);
     wrap(<ContractPage params={params({ id: "p1" })} />);
-    const tabs = within(screen.getByRole("tablist")).getAllByRole("tab");
+    const tabs = within(
+      screen.getByRole("navigation", { name: en.contract.tabs.label }),
+    ).getAllByRole("link");
     expect(tabs.map((t) => t.textContent)).toEqual(["Documents", "Register", "Letters"]);
-    expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
+    expect(tabs.map((t) => t.getAttribute("aria-current"))).toEqual(["page", null, null]);
+    expect(screen.queryByRole("tab")).toBeNull();
     expect(tabs.map((t) => t.getAttribute("href"))).toEqual([
       "/projects/p1/contract?tab=documents",
       "/projects/p1/contract?tab=register",
@@ -127,24 +130,56 @@ describe("Contract screen", () => {
       const { unmount } = wrap(<ContractPage params={params({ id: "p1" })} />, `tab=${tab}`);
       // the tab's own heading has arrived
       await screen.findByRole("heading", {
-        name: { documents: en.projects.contracts.title, register: "Main works", letters: en.letters.title }[
-          tab
-        ]!,
+        name: {
+          documents: en.projects.contracts.title,
+          register: "Main works",
+          letters: en.letters.title,
+        }[tab]!,
       });
       const h1 = screen.getAllByRole("heading", { level: 1 });
-      expect(h1.map((h) => h.textContent), tab).toEqual([en.nav.tools.contract]);
+      expect(
+        h1.map((h) => h.textContent),
+        tab,
+      ).toEqual([en.nav.tools.contract]);
       unmount();
     }
+  });
+
+  it("Documents and Letters: every table has a caption, still one h1", async () => {
+    mockContractApi([contract()]);
+    vi.spyOn(noticesApi, "listLetters").mockResolvedValue([
+      {
+        id: "l1",
+        contract_id: "c1",
+        project_id: "p1",
+        title: "Letter one",
+        created_at: "2026-11-01T00:00:00Z",
+        reading_status: "done",
+        event_count: 1,
+        proposed_count: 1,
+      } as never,
+    ]);
+    const { unmount } = wrap(<ContractPage params={params({ id: "p1" })} />, "tab=documents");
+    await screen.findByRole("table");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(
+      screen.getByRole("table", { name: en.projects.contracts.tableCaption }),
+    ).toBeInTheDocument();
+    unmount();
+    wrap(<ContractPage params={params({ id: "p1" })} />, "tab=letters");
+    await screen.findByText("Letter one");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("table", { name: en.letters.tableCaption })).toBeInTheDocument();
   });
 
   it("opens the tab the address names; an unknown one falls back to Documents", async () => {
     mockContractApi([contract()]);
     const { unmount } = wrap(<ContractPage params={params({ id: "p1" })} />, "tab=letters");
-    expect(screen.getByRole("tab", { name: "Letters" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: "Letters" })).toHaveAttribute("aria-current", "page");
     expect(await screen.findByRole("heading", { name: en.letters.title })).toBeVisible();
     unmount();
     wrap(<ContractPage params={params({ id: "p1" })} />, "tab=nonsense");
-    expect(screen.getByRole("tab", { name: "Documents" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: "Documents" })).toHaveAttribute("aria-current", "page");
   });
 
   it("Register shows the contract's register, no picker for one contract", async () => {
@@ -183,11 +218,11 @@ describe("Contract screen", () => {
   it("names the tabs in Arabic", () => {
     mockContractApi([]);
     wrap(<ContractPage params={params({ id: "p1" })} />, "", "ar");
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
-      ar.contract.tabs.documents,
-      ar.contract.tabs.register,
-      ar.contract.tabs.letters,
-    ]);
+    expect(
+      within(screen.getByRole("navigation", { name: ar.contract.tabs.label }))
+        .getAllByRole("link")
+        .map((t) => t.textContent),
+    ).toEqual([ar.contract.tabs.documents, ar.contract.tabs.register, ar.contract.tabs.letters]);
   });
 });
 
@@ -211,19 +246,25 @@ describe("Contract tabs follow the licence", () => {
       "en",
       noNotices(),
     );
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Documents"]);
-    expect(screen.getByRole("tab", { name: "Documents" })).toHaveAttribute("aria-selected", "true");
+    expect(
+      within(screen.getByRole("navigation", { name: en.contract.tabs.label }))
+        .getAllByRole("link")
+        .map((t) => t.textContent),
+    ).toEqual(["Documents"]);
+    expect(screen.getByRole("link", { name: "Documents" })).toHaveAttribute("aria-current", "page");
     expect(await screen.findByRole("heading", { name: en.projects.contracts.title })).toBeVisible();
     unmount();
     wrap(<ContractPage params={params({ id: "p1" })} />, "tab=register", "en", noNotices());
-    expect(screen.getByRole("tab", { name: "Documents" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: "Documents" })).toHaveAttribute("aria-current", "page");
     expect(noticesApi.getRegister).not.toHaveBeenCalled();
   });
 
   it("shows all three tabs with Notices", () => {
     mockContractApi([contract()]);
     wrap(<ContractPage params={params({ id: "p1" })} />);
-    expect(screen.getAllByRole("tab")).toHaveLength(3);
+    expect(
+      within(screen.getByRole("navigation", { name: en.contract.tabs.label })).getAllByRole("link"),
+    ).toHaveLength(3);
   });
 });
 

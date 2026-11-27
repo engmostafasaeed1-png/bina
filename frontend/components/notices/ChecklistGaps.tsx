@@ -13,9 +13,9 @@ export function ChecklistGaps({ gaps }: { gaps: ChecklistGap[] }) {
   return (
     <section
       aria-labelledby={headingId}
-      className="rounded-sm border-s-4 border-s-amber bg-surface p-4"
+      className="rounded-[var(--radius-card)] border border-s-4 border-line border-s-amber bg-surface p-4"
     >
-      <h2 id={headingId} className="font-display text-lg font-medium">
+      <h2 id={headingId} className="font-display text-lg font-semibold">
         {t("gaps.title")}
       </h2>
       <ul className="mt-2 space-y-2">

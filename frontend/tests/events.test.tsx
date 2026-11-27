@@ -221,6 +221,18 @@ afterEach(() => {
   vi.mocked(getAccessToken).mockImplementation(async () => "test-token");
 });
 
+describe("letter page furniture", () => {
+  it("has exactly one h1, the letter's title, and its status as a pill", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "getLetter").mockResolvedValue(letter());
+    renderLetterPage();
+    await screen.findByText(event().what);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(letter().title);
+    expect(screen.getByText(en.letters.statuses.done)).toBeInTheDocument();
+  });
+});
+
 describe("letter page polling", () => {
   const flush = () => act(async () => void (await vi.advanceTimersByTimeAsync(0)));
   const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));

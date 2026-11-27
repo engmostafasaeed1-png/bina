@@ -10,6 +10,14 @@ import { useCoreAccess, useNoticesAccess } from "@/components/licence/useAccess"
 import { ChecklistGaps } from "@/components/notices/ChecklistGaps";
 import { ContractDocuments } from "@/components/notices/ContractDocuments";
 import { RegisterTable } from "@/components/notices/RegisterTable";
+import { Button, buttonClass } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { DetailHeader } from "@/components/ui/DetailHeader";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { NOTICE } from "@/components/ui/notice";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Pill } from "@/components/ui/Pill";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { Link } from "@/i18n/navigation";
 import { projectHref } from "@/lib/nav";
 import { ApiError, QUESTION_ERROR_CODES } from "@/lib/api";
@@ -28,7 +36,7 @@ const KNOWN_FAILURES: readonly string[] = QUESTION_ERROR_CODES;
 
 function Alert({ notice }: { notice: ErrorNotice }) {
   return (
-    <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-coral bg-surface p-4">
+    <p role="alert" dir="auto" className={NOTICE.error}>
       {notice.text}
       {notice.signInAgain && <SignInAgainButton />}
     </p>
@@ -42,8 +50,6 @@ function Alert({ notice }: { notice: ErrorNotice }) {
 export function ContractRegister({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const t = useTranslations("register");
   const tp = useTranslations("projects");
-  // Embedded in the Contract screen, whose own title is the page's <h1>
-  const Title = embedded ? "h2" : "h1";
   const tPmo = useTranslations("pmo");
   const tAsk = useTranslations("ask");
   const tCodes = useTranslations("documents.errors.codes");
@@ -130,83 +136,100 @@ export function ContractRegister({ id, embedded = false }: { id: string; embedde
         ? tAsk(`notices.${code}`)
         : t("failed");
 
+  const meta = contract && view && (
+    <span className="flex flex-wrap items-center gap-2">
+      <span>{t("title")}</span>
+      <span aria-hidden="true">·</span>
+      <span>{tp(`forms.${contract.form}`)}</span>
+      {summary && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span>{t("version", { version: summary.version })}</span>
+        </>
+      )}
+      {summary && readFor && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span data-testid="read-for">{t("readFor", { role: tPmo(`roles.${readFor}`) })}</span>
+        </>
+      )}
+    </span>
+  );
+  const unverified =
+    view && view.checklist_available && !view.checklists_verified ? (
+      <span title={t("checklistUnverifiedHint")}>
+        <Pill tone="amber">{t("checklistUnverified")}</Pill>
+      </span>
+    ) : null;
+  const versionNote =
+    summary &&
+    underReview &&
+    view?.current_version != null &&
+    view.current_version !== summary.version ? (
+      <p data-testid="current-version" role="status" className="mt-2 text-sm text-text">
+        <span aria-hidden="true">ⓘ </span>
+        {t("inUse", { current: view.current_version, latest: summary.version })}
+      </p>
+    ) : null;
+  const readButton = decide ? (
+    <Button kind="brass" onClick={() => void startReading()} disabled={starting || reading}>
+      {summary ? t("reread") : t("read")}
+    </Button>
+  ) : undefined;
+
   return (
     <section className="space-y-6">
       <SeatNotice module="notices_claims" />
       {contract && !embedded && (
-        <Link
-          href={projectHref(contract.project_id, "contract")}
-          className="text-sm underline-offset-2 hover:underline"
-        >
-          {t("backToProject")}
-        </Link>
+        <div>
+          <Link
+            href={projectHref(contract.project_id, "contract")}
+            className={buttonClass("ghost")}
+          >
+            {t("backToProject")}
+          </Link>
+        </div>
       )}
       {error && <Alert notice={error} />}
-      {!error && (!contract || !view) && <p className="text-muted">{t("loading")}</p>}
+      {!error && (!contract || !view) && (
+        <Card className="p-4">
+          <p className="sr-only">{t("loading")}</p>
+          <Skeleton lines={5} />
+        </Card>
+      )}
       {contract && view && (
         <>
-          <header className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <Title dir="auto" className="font-display text-2xl font-medium">
-                {contract.title}
-              </Title>
-              <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
-                <span>{t("title")}</span>
-                <span aria-hidden="true">·</span>
-                <span>{tp(`forms.${contract.form}`)}</span>
-                {summary && (
+          {embedded ? (
+            <DetailHeader
+              title={<span dir="auto">{contract.title}</span>}
+              titleText={contract.title}
+              pills={unverified}
+              meta={meta}
+              actions={readButton}
+            >
+              {versionNote}
+            </DetailHeader>
+          ) : (
+            <>
+              <PageHeader
+                title={contract.title}
+                titleDir="auto"
+                sub={
                   <>
-                    <span aria-hidden="true">·</span>
-                    <span>{t("version", { version: summary.version })}</span>
+                    {meta}
+                    {unverified && <span className="ms-2">{unverified}</span>}
+                    {versionNote}
                   </>
-                )}
-                {summary && readFor && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span data-testid="read-for">
-                      {t("readFor", { role: tPmo(`roles.${readFor}`) })}
-                    </span>
-                  </>
-                )}
-                {view.checklist_available && !view.checklists_verified && (
-                  <span
-                    title={t("checklistUnverifiedHint")}
-                    className="rounded-sm border border-amber px-2 py-0.5 text-xs text-text"
-                  >
-                    {t("checklistUnverified")}
-                  </span>
-                )}
-              </p>
-              {summary &&
-                underReview &&
-                view.current_version != null &&
-                view.current_version !== summary.version && (
-                  <p data-testid="current-version" role="status" className="mt-2 text-sm">
-                    <span aria-hidden="true">ⓘ </span>
-                    {t("inUse", { current: view.current_version, latest: summary.version })}
-                  </p>
-                )}
-            </div>
-            {decide && (
-              <button
-                type="button"
-                onClick={() => void startReading()}
-                disabled={starting || reading}
-                className="rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {summary ? t("reread") : t("read")}
-              </button>
-            )}
-          </header>
+                }
+                actions={readButton}
+              />
+            </>
+          )}
 
           {actionError && <Alert notice={actionError} />}
 
           {summary && staleRole && readFor && (
-            <div
-              data-testid="stale-role"
-              role="status"
-              className="space-y-2 rounded-sm border-s-4 border-s-amber bg-surface p-4"
-            >
+            <div data-testid="stale-role" role="status" className={`space-y-2 ${NOTICE.warn}`}>
               <p className="text-sm">
                 {t("staleRole", {
                   old: tPmo(`roles.${readFor}`),
@@ -214,43 +237,33 @@ export function ContractRegister({ id, embedded = false }: { id: string; embedde
                 })}
               </p>
               {decide && (
-                <button
-                  type="button"
+                <Button
+                  kind="ghost"
                   onClick={() => void startReading()}
                   disabled={starting || reading}
-                  className="rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {t("staleRoleRead")}
-                </button>
+                </Button>
               )}
             </div>
           )}
 
           {summary?.gc_missing && (
-            <div
-              data-testid="gc-banner"
-              role="status"
-              className="rounded-sm border-s-4 border-s-amber bg-surface p-4"
-            >
+            <div data-testid="gc-banner" role="status" className={NOTICE.warn}>
               <p className="font-medium">{t("gcMissing.title")}</p>
-              <p className="mt-1 text-sm text-muted">{t("gcMissing.body")}</p>
+              <p className="mt-1">{t("gcMissing.body")}</p>
             </div>
           )}
 
           <ContractDocuments contract={contract} canEdit={core.decide} onChange={setContract} />
 
-          {summary === null && (
-            <div className="max-w-xl overflow-hidden rounded-sm bg-surface">
-              <div className="p-8">
-                <h2 className="font-display text-xl font-medium">{t("never.title")}</h2>
-                <p className="mt-2 text-muted">{t("never.body")}</p>
-              </div>
-            </div>
-          )}
+          {summary === null && <EmptyState title={t("never.title")} body={t("never.body")} />}
           {reading && (
-            <p role="status" className="rounded-sm bg-surface p-4 text-muted">
-              {t("reading")}
-            </p>
+            <Card className="p-4">
+              <p role="status" className="text-muted">
+                {t("reading")}
+              </p>
+            </Card>
           )}
           {summary?.status === "failed" && (
             <Alert notice={{ text: failedText(summary.error_code), signInAgain: false }} />
@@ -278,7 +291,7 @@ export function ContractRegister({ id, embedded = false }: { id: string; embedde
 
           {view.previous_confirmed.length > 0 && (
             <div className="space-y-2">
-              <h2 className="font-display text-lg font-medium">{t("previousTitle")}</h2>
+              <h2 className="font-display text-lg font-semibold">{t("previousTitle")}</h2>
               <RegisterTable
                 duties={view.previous_confirmed}
                 canDecide={false}

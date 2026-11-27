@@ -5,6 +5,9 @@ import { useId, useState } from "react";
 
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { buttonClass } from "@/components/ui/Button";
+import { FIELD_BASE } from "@/components/ui/Field";
+import { NOTICE } from "@/components/ui/notice";
 import {
   isTheirs,
   MONTH_CALENDARS,
@@ -22,13 +25,10 @@ type Props = { duty: DutyView; onDecided: (duty: DutyView) => void };
 
 const OWED_BY: readonly OwedBy[] = ["us", "other_side"];
 
-const field =
-  "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-lapis";
-const secondary =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:opacity-50";
+const field = FIELD_BASE;
+const secondary = buttonClass("ghost");
 // Not yellow: the view's one yellow button is the page's main action.
-const primary =
-  "rounded-sm bg-ink px-3 py-1.5 text-sm font-medium text-white hover:bg-ink/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50";
+const primary = buttonClass("dark");
 
 /**
  * Confirm (with the period, editable) or reject (with a required reason) one proposed duty.
@@ -85,11 +85,7 @@ export function DutyReview({ duty, onDecided }: Props) {
   }
 
   const alert = error && (
-    <p
-      role="alert"
-      dir="auto"
-      className="rounded-sm border-s-4 border-s-coral bg-surface p-2 text-sm"
-    >
+    <p role="alert" dir="auto" className={NOTICE.error}>
       {error.text}
       {error.signInAgain && <SignInAgainButton />}
     </p>
