@@ -294,13 +294,18 @@ async def test_customer_with_key_under_cap_gets_claude(
     assert closed == ["claude-sonnet-5-5", "claude-haiku-5-5"]  # and at shutdown
 
 
-@pytest.mark.usefixtures("platform_row")
+@pytest.mark.usefixtures("platform_row", "secrets_key")
 async def test_cap_stops_next_call(
     owner_engine: AsyncEngine, test_tenants: list[uuid.UUID]
 ) -> None:
     customer = test_tenants[0]
     # each call costs $1.00: the 2nd reaches the cap and is still recorded; the 3rd never starts
-    await _set(owner_engine, monthly_cap_usd=(await _spend()) + Decimal("1.50"))
+    await _set(
+        owner_engine,
+        api_key_encrypted=encrypt(KEY),
+        enabled=True,
+        monthly_cap_usd=(await _spend()) + Decimal("1.50"),
+    )
     claude = Billed()
     backend = UsageRecordingBackend(claude, customer)
 
@@ -319,12 +324,61 @@ async def test_cap_stops_next_call(
     ]
 
 
-@pytest.mark.usefixtures("platform_row")
+@pytest.mark.usefixtures("platform_row", "secrets_key")
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"enabled": False}, "ai_off"),
+        ({"api_key_encrypted": None, "api_key_last4": None}, "no_ai_key"),
+    ],
+    ids=["switched_off", "key_cleared"],
+)
+async def test_owner_stops_ai_in_the_middle_of_a_job(
+    owner_engine: AsyncEngine,
+    test_tenants: list[uuid.UUID],
+    change: dict[str, Any],
+    code: str,
+) -> None:
+    """A multi-call job holds one backend for all its calls (the links job makes up to 40). When
+    the owner switches the AI off, or clears the key, while the job runs, the next call is
+    refused with that code and never reaches Claude."""
+    customer = test_tenants[0]
+    await _set(
+        owner_engine,
+        api_key_encrypted=encrypt(KEY),
+        api_key_last4="ABCD",
+        enabled=True,
+        monthly_cap_usd=(await _spend()) + Decimal(1000),
+    )
+    claude = Billed()
+    backend = UsageRecordingBackend(claude, customer)
+
+    first = await backend.match(_match())
+    second = await backend.match(_match())
+    await _set(owner_engine, **change)  # the owner acts in the console between two calls
+    third = await backend.match(_match())
+    fourth = await backend.extract(_extract())
+    fifth = await backend.ask(_ask())
+
+    assert (first.status, second.status) == ("done", "done")
+    assert (third.status, third.error_code) == ("error", code)
+    assert (fourth.status, fourth.error_code) == ("error", code)
+    assert (fifth.status, fifth.error_code) == ("error", code)
+    assert claude.calls == ["pmo_link_match", "pmo_link_match"]  # nothing after the change
+    assert len(await _usage(owner_engine, customer)) == 2
+
+
+@pytest.mark.usefixtures("platform_row", "secrets_key")
 async def test_usage_recorded_per_call_with_estimate(
     owner_engine: AsyncEngine, test_tenants: list[uuid.UUID]
 ) -> None:
     customer = test_tenants[0]
-    await _set(owner_engine, monthly_cap_usd=(await _spend()) + Decimal(1000))
+    await _set(
+        owner_engine,
+        api_key_encrypted=encrypt(KEY),
+        enabled=True,
+        monthly_cap_usd=(await _spend()) + Decimal(1000),
+    )
     # the fallback model answered: the estimate uses the model the result names
     claude = Billed(model="claude-haiku-5-5", input_tokens=1200, output_tokens=300)
     backend = UsageRecordingBackend(claude, customer)

@@ -1,12 +1,14 @@
 """Usage records and the monthly spend cap for Claude calls made with the platform's key.
 
 ``UsageRecordingBackend`` wraps the Claude backend of a customer company. Before every call it
-checks this month's spend against ``platform_settings.monthly_cap_usd``: once the spend is at or
-above the cap, the call is refused with ``spend_cap_reached`` and never starts. After every call
-it records the tokens and an estimate, priced by the model that answered. Each check and each
-record is a short transaction of its own on the runtime engine (the platform tables have no
-row-level security), so no connection is held while the model works. The cap is platform-wide:
-it compares the month's spend of every company together.
+reads ``platform_settings`` again, in one query: the call is refused, and never starts, with
+``ai_off`` when the owner has switched the AI off, ``no_ai_key`` when the key was cleared, and
+``spend_cap_reached`` once this month's spend is at or above ``monthly_cap_usd``. So the
+console's switch and "clear key" stop a job that is already running at its next call. After
+every call it records the tokens and an estimate, priced by the model that answered. Each check
+and each record is a short transaction of its own on the runtime engine (the platform tables
+have no row-level security), so no connection is held while the model works. The cap is
+platform-wide: it compares the month's spend of every company together.
 """
 
 import logging
@@ -26,7 +28,7 @@ from app.ai.types import (
     MatchResult,
     ModelBackend,
 )
-from app.ai.unavailable import SPEND_CAP_REACHED, UnavailableBackend
+from app.ai.unavailable import AI_OFF, NO_AI_KEY, SPEND_CAP_REACHED, UnavailableBackend
 from app.db import get_engine
 
 logger = logging.getLogger(__name__)
@@ -36,7 +38,15 @@ _MONTH_SPEND = text(
     "select coalesce(sum(usd_estimate), 0) from ai_usage "
     "where created_at >= date_trunc('month', now() at time zone 'utc') at time zone 'utc'"
 )
-_CAP = text("select monthly_cap_usd from platform_settings where id = 1")
+# One query for the three pre-call checks: switched on, a key stored, and the spend under the cap.
+_CALL_ALLOWED = text(
+    "select s.enabled, s.api_key_encrypted is not null as has_key, "
+    "coalesce(s.monthly_cap_usd, 0) > ("
+    "  select coalesce(sum(u.usd_estimate), 0) from ai_usage u "
+    "  where u.created_at >= date_trunc('month', now() at time zone 'utc') at time zone 'utc'"
+    ") as under_cap "
+    "from platform_settings s where s.id = 1"
+)
 
 
 async def month_spend_usd(session: AsyncSession) -> Decimal:
@@ -69,23 +79,27 @@ async def record_usage(
     )
 
 
-async def cap_reached() -> bool:
-    """True once this month's spend is at or above the cap (no cap row: reached)."""
+async def refusal_code() -> str | None:
+    """Why the next Claude call may not start (``ai_off``, ``no_ai_key``, ``spend_cap_reached``),
+    or None when it may. No settings row refuses with ``ai_off``."""
     async with AsyncSession(get_engine()) as session, session.begin():
-        cap = await session.scalar(_CAP)
-        if cap is None:
-            return True
-        return await month_spend_usd(session) >= Decimal(cap)
+        row = (await session.execute(_CALL_ALLOWED)).one_or_none()
+    if row is None or not row.enabled:
+        return AI_OFF
+    if not row.has_key:
+        return NO_AI_KEY
+    if not row.under_cap:
+        return SPEND_CAP_REACHED
+    return None
 
 
 class UsageRecordingBackend:
-    """A customer company's Claude backend, with the cap checked before every call and usage
-    recorded after it. It does not own ``inner``: the client cache closes it."""
+    """A customer company's Claude backend, with the settings checked before every call and
+    usage recorded after it. It does not own ``inner``: the client cache closes it."""
 
     def __init__(self, inner: ModelBackend, tenant_id: uuid.UUID) -> None:
         self.inner = inner
         self.tenant_id = tenant_id
-        self._refused = UnavailableBackend(SPEND_CAP_REACHED)
 
     async def aclose(self) -> None:
         """Nothing of its own to release."""
@@ -100,22 +114,25 @@ class UsageRecordingBackend:
             logger.warning("Could not record AI usage for %s: %s", task, type(exc).__name__)
 
     async def ask(self, req: AskRequest) -> AskResult:
-        if await cap_reached():
-            return await self._refused.ask(req)
+        code = await refusal_code()
+        if code is not None:
+            return await UnavailableBackend(code).ask(req)
         result = await self.inner.ask(req)
         await self._record(req.task, result.model, result.input_tokens, result.output_tokens)
         return result
 
     async def extract(self, req: ExtractRequest) -> ExtractResult:
-        if await cap_reached():
-            return await self._refused.extract(req)
+        code = await refusal_code()
+        if code is not None:
+            return await UnavailableBackend(code).extract(req)
         result = await self.inner.extract(req)
         await self._record(req.task, result.model, result.input_tokens, result.output_tokens)
         return result
 
     async def match(self, req: MatchRequest) -> MatchResult:
-        if await cap_reached():
-            return await self._refused.match(req)
+        code = await refusal_code()
+        if code is not None:
+            return await UnavailableBackend(code).match(req)
         result = await self.inner.match(req)
         await self._record(req.task, result.model, result.input_tokens, result.output_tokens)
         return result
