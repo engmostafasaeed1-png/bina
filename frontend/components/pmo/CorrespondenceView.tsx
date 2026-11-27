@@ -88,7 +88,9 @@ function Correspondence({ projectId, selectedId }: Props) {
     <>
       {/* The list's filters: on a mail's address, narrow screens show the mail alone. */}
       <div className={selectedId && !emptyList ? "hidden lg:block" : ""}>
+        {/* Keyed by the address's filters: Back and Forward re-read them into the form. */}
         <MailFilters
+          key={filterText}
           initial={filters}
           onApply={(f) =>
             set({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, f[k] ?? null])), offset: null })

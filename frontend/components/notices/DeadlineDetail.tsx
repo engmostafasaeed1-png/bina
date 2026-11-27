@@ -100,11 +100,13 @@ export function DeadlineDetail({
     void load();
   }, [load, refresh]);
 
-  // The follow-ons offered here, for the list beside it; none once this clock is left.
+  // The follow-ons offered here, for the list beside it; none once this clock is left, and none
+  // while this detail shows only its error (the list's group then offers them).
   const followOnIds = (sent?.follow_ons ?? []).map((c) => c.id).join(",");
+  const failed = error !== null;
   useEffect(() => {
-    onFollowOns?.(followOnIds ? followOnIds.split(",") : []);
-  }, [followOnIds, onFollowOns]);
+    onFollowOns?.(followOnIds && !failed ? followOnIds.split(",") : []);
+  }, [followOnIds, failed, onFollowOns]);
   useEffect(() => () => onFollowOns?.([]), [onFollowOns]);
 
   // The contract (project, letter language), the duty and the event: read once per clock.

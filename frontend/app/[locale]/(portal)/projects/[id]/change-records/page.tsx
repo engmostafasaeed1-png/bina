@@ -93,7 +93,9 @@ function ChangeRecords({ projectId }: { projectId: string }) {
     <>
       {/* The list's filters: with a record chosen, narrow screens show the record alone. */}
       <div className={chosen && hasItems ? "hidden lg:block" : ""}>
+        {/* Keyed by the address's filters: Back and Forward re-read them into the form. */}
         <ChangeRecordFilters
+          key={filterText}
           bpTypes={bpTypes}
           initial={filters}
           onApply={(f) =>

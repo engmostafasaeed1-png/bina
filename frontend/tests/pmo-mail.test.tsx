@@ -146,7 +146,9 @@ describe("PMO correspondence", () => {
       limit: "50",
     });
 
-    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.clear }));
+    // the form is drawn again from the address once applied: find it anew
+    const applied = screen.getByRole("form", { name: en.pmo.mail.filters.title });
+    await userEvent.click(within(applied).getByRole("button", { name: en.pmo.filters.clear }));
     await waitFor(() => expect(urls()).toHaveLength(3));
     expect([...urls()[2].searchParams.keys()]).toEqual(["limit"]);
   });
@@ -285,6 +287,33 @@ describe("PMO correspondence", () => {
       "href",
       `/projects/p1/correspondence${keep}`,
     );
+  });
+
+  it("the filter form follows the address on Back and Forward, dropping what was typed", async () => {
+    window.history.replaceState(null, "", "/projects/p1/correspondence?category=notice");
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    mockMailDetails();
+    const at = (query: string) => (
+      <NextIntlClientProvider locale="en" messages={en}>
+        <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+          {withEntitlements(<PmoCorrespondencePage params={params({ id: "p1" })} />)}
+        </SearchParamsContext.Provider>
+      </NextIntlClientProvider>
+    );
+    const view = render(at("category=notice"));
+    await screen.findAllByTestId("mail-row");
+    const f = en.pmo.mail.filters;
+    const form = () => screen.getByRole("form", { name: f.title });
+    // typed, not applied
+    await userEvent.type(within(form()).getByLabelText(f.fromOrg), "Acme");
+    await userEvent.selectOptions(within(form()).getByLabelText(f.category), "letter");
+    // the address moves (Back): the form shows its filters again
+    window.history.replaceState(null, "", "/projects/p1/correspondence?category=instruction");
+    view.rerender(at("category=instruction"));
+    await waitFor(() =>
+      expect(within(form()).getByLabelText(f.category)).toHaveValue("instruction"),
+    );
+    expect(within(form()).getByLabelText(f.fromOrg)).toHaveValue("");
   });
 
   it("a failed reload keeps the register under the notice", async () => {
@@ -666,6 +695,34 @@ describe("PMO change records", () => {
     );
     const form = screen.getByRole("form", { name: en.pmo.changes.filters.title });
     expect(within(form).getByLabelText(en.pmo.changes.filters.bpType)).toHaveValue("Change Order");
+  });
+
+  it("the record filter form follows the address on Back and Forward", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({ items: [record()], total: 1 });
+    const at = (query: string) => (
+      <NextIntlClientProvider locale="en" messages={en}>
+        <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+          {withEntitlements(<PmoChangeRecordsPage params={params({ id: "p1" })} />)}
+        </SearchParamsContext.Provider>
+      </NextIntlClientProvider>
+    );
+    window.history.replaceState(null, "", "/projects/p1/change-records?status=Open");
+    const view = render(at("status=Open"));
+    await screen.findAllByTestId("change-row");
+    const f = en.pmo.changes.filters;
+    const form = () => screen.getByRole("form", { name: f.title });
+    const status = () => within(form()).getByLabelText(f.status, { exact: false });
+    const search = () => within(form()).getByRole("searchbox", { name: f.search });
+    expect(status()).toHaveValue("Open");
+    // typed, not applied
+    await userEvent.clear(status());
+    await userEvent.type(status(), "Closed");
+    await userEvent.type(search(), "rebar");
+    // the address moves (Forward): the form shows its filters again
+    window.history.replaceState(null, "", "/projects/p1/change-records?status=Approved");
+    view.rerender(at("status=Approved"));
+    await waitFor(() => expect(status()).toHaveValue("Approved"));
+    expect(search()).toHaveValue("");
   });
 
   it("a chosen record not on this page is said, with no card current and a way to clear it", async () => {

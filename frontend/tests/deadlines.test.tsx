@@ -857,6 +857,37 @@ describe("the list and the clock beside it stay in step", () => {
     ).toBeInTheDocument();
   });
 
+  it("after mark sent, a failed reload of the clock still leaves each follow-on to confirm once", async () => {
+    const k1 = deadline(20, { id: "k1", title: "Notice of claim" });
+    const { current, listCall, get } = mockScreen([k1]);
+    renderClockPage();
+    const pane = await detailPane();
+    const button = await within(pane).findByRole("button", { name: en.clock.actions.markSent });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    vi.spyOn(noticesApi, "markClockSent").mockResolvedValue({
+      clock: detail({ ...k1, status: "sent", sent_on: "2026-03-09" }),
+      follow_ons: [detail({ ...follow("k1") })],
+    });
+    await userEvent.type(screen.getByLabelText(en.clock.markSent.sentOn), "2026-03-09");
+    await userEvent.upload(
+      screen.getByLabelText(en.clock.markSent.signedCopy),
+      new File(["%PDF"], "s.pdf", { type: "application/pdf" }),
+    );
+    current.list = [sentOf(k1), follow("k1")];
+    // the clock's own reload after the mark sent fails
+    get.mockRejectedValue(new ApiError(500, "Server down.", undefined));
+    await userEvent.click(screen.getByRole("button", { name: en.clock.markSent.submit }));
+
+    await waitFor(() => expect(listCall).toHaveBeenCalledTimes(2)); // the list reloaded
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByTestId("deadline-f1")).toHaveLength(1));
+    expect(
+      within(screen.getByTestId("deadline-f1")).getAllByRole("button", { name: en.deadlines.confirm }),
+    ).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: en.deadlines.confirm })).toHaveLength(1);
+  });
+
   it("on the list's address the default clock stays put when the reload reorders the list", async () => {
     const k3 = deadline(3);
     const k20 = deadline(20);
