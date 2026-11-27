@@ -38,9 +38,13 @@ test("demo-admin: overview, notices and the preview banner", async ({ page }) =>
   await expect(page.getByTestId("portfolio-card").first()).toBeVisible();
   expect(await page.getByTestId("portfolio-card").count()).toBeGreaterThanOrEqual(1);
 
-  // The contractor project has the schedule and cost data (the developer view has none yet).
-  await page.getByRole("button", { name: /Package C2/ }).click();
+  // The Overview opens on the contractor project, which has the schedule and cost data (the
+  // developer view, listed first, has none yet), without a click.
   await expect(page.getByRole("region", { name: /Dashboard of Package C2/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Package C2/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
 
   // The project dashboard: 8 tiles, a finish trend with at least 2 points, SPI and CPI numbers.
   await expect(page.getByTestId("overview-tile")).toHaveCount(8);
@@ -48,6 +52,12 @@ test("demo-admin: overview, notices and the preview banner", async ({ page }) =>
   expect(await page.getByTestId("trend-point").count()).toBeGreaterThanOrEqual(2);
   await expect(page.getByTestId("ev-spi")).toHaveText(/\d/);
   await expect(page.getByTestId("ev-cpi")).toHaveText(/\d/);
+  // A believable job: a little over budget and a little behind (final review B-I1 / C-I3).
+  for (const id of ["ev-spi", "ev-cpi"]) {
+    const value = Number((await page.getByTestId(id).innerText()).match(/\d+(\.\d+)?/)![0]);
+    expect(value, id).toBeGreaterThanOrEqual(0.85);
+    expect(value, id).toBeLessThanOrEqual(1.05);
+  }
 
   // Notices: "Watching the other side" with a late notice.
   await page.goto("/en/notices");

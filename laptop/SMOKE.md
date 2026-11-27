@@ -39,7 +39,7 @@ PASS. `laptop-smoke.spec.ts` 4/4, and the five carried checks all hold (below).
 | Who | Check | Result |
 |---|---|---|
 | `demo-admin@manara.local` | real sign-in through Keycloak under `/auth`, back to `/en/overview` | pass |
-| demo-admin | Overview: portfolio strip, the contractor project's dashboard with 8 tiles, finish trend with 2 or more points, SPI and CPI numbers | pass |
+| demo-admin | Overview: portfolio strip, opens on the contractor project's dashboard (no click) with 8 tiles, finish trend with 2 or more points, SPI and CPI between 0.85 and 1.05 | pass |
 | demo-admin | Notices: "Watching the other side" with a notice received after the period ended | pass |
 | demo-admin | Preview page: banner visible; the framed preview hides its own banner and language button (exactly one banner) | pass |
 | owner | sign-in, AI settings shows "No key", platform menu (AI settings, Companies) present | pass |
@@ -188,7 +188,10 @@ included, whatever the kit's rule says. So before customers connect:
 
 - The portal's top bar still reads "Bina" (the rename to Manara follows Plan 04's code rename).
 - The demo users sign in with emails (`demo-admin@manara.local`), not the bare `demo-admin` name.
-- The first project the Overview selects is the developer view, which has no schedule yet; the
+- The first project the Overview selects was the developer view, which has no schedule yet; the
   contractor project ("Package C2") has the finish trend and SPI/CPI (SPI 0.94, CPI 0.17).
+  Fixed in the fix wave (2026-11-27, re-run after `demo reset`): the Overview opens on
+  Package C2 with no click, and the demo's Fusion cost follows the schedule, so it reads
+  **SPI 0.98, CPI 0.94**. The spec asserts both, and that SPI and CPI lie in 0.85 to 1.05.
 - Deferred items not hit: Keycloak `--optimized`, backend Dockerfile `--factory` (the compose
   file passes it), M-7, Task 5 reset order, m-1 to m-4.
