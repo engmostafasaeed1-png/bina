@@ -38,11 +38,10 @@ const link =
   "text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis";
 
 /**
- * A project's letters: upload, the list, events waiting for a decision. `embedded` (the Letters
- * tab of the Contract screen) leaves out the link back to the project, which the screen's own
- * header and tabs replace.
+ * A project's letters: upload, the list, events waiting for a decision (the Letters tab of the
+ * Contract screen).
  */
-export function ProjectLetters({ id, embedded = false }: { id: string; embedded?: boolean }) {
+export function ProjectLetters({ id }: { id: string }) {
   const t = useTranslations("letters");
   const tp = useTranslations("projects");
   const te = useTranslations("events");
@@ -118,11 +117,6 @@ export function ProjectLetters({ id, embedded = false }: { id: string; embedded?
   return (
     <section className="space-y-6">
       <SeatNotice module="notices_claims" />
-      {!embedded && (
-        <Link href={`/projects/${id}`} className="text-sm underline-offset-2 hover:underline">
-          {t("backToProject")}
-        </Link>
-      )}
       {error && <Alert notice={error} />}
       {!error && project === null && (
         <Alert notice={{ text: tp("notFound"), signInAgain: false }} />
@@ -150,10 +144,7 @@ export function ProjectLetters({ id, embedded = false }: { id: string; embedded?
             />
           )}
           {filed && (
-            <p
-              role="status"
-              className="rounded-sm border-s-4 border-s-green bg-surface p-3 text-sm"
-            >
+            <p role="status" className="rounded-sm border-s-4 border-s-green bg-surface p-3 text-sm">
               {t("upload.done")}{" "}
               <Link href={`/letters/${filed.letter_id}`} className={link}>
                 {t("upload.openLetter")}

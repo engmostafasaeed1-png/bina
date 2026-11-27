@@ -14,6 +14,8 @@ const MOVED: readonly [from: string, to: string][] = [
   ["/pmo/:id/:path*", "/projects/:id/:path*"],
   ["/pmo", "/projects"],
   ["/projects/:id/letters", "/projects/:id/contract?tab=letters"],
+  // one segment only: /projects/:id/<tool> is not caught
+  ["/projects/:id", "/projects/:id/overview"],
 ];
 
 const redirectsFor = (from: string, to: string) => [

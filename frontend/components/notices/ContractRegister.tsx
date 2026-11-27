@@ -11,6 +11,7 @@ import { ChecklistGaps } from "@/components/notices/ChecklistGaps";
 import { ContractDocuments } from "@/components/notices/ContractDocuments";
 import { RegisterTable } from "@/components/notices/RegisterTable";
 import { Link } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import { ApiError, QUESTION_ERROR_CODES } from "@/lib/api";
 import { isLicenceCode } from "@/lib/entitlements";
 import {
@@ -132,7 +133,7 @@ export function ContractRegister({ id, embedded = false }: { id: string; embedde
       <SeatNotice module="notices_claims" />
       {contract && !embedded && (
         <Link
-          href={`/projects/${contract.project_id}`}
+          href={projectHref(contract.project_id, "contract")}
           className="text-sm underline-offset-2 hover:underline"
         >
           {t("backToProject")}

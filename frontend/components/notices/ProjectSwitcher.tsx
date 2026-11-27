@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Link, usePathname } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import {
   noticesApi,
   PROJECT_EVENT,
@@ -92,7 +93,7 @@ export function ProjectSwitcher() {
             {projects?.map((p) => (
               <li key={p.id}>
                 <Link
-                  href={`/projects/${p.id}`}
+                  href={projectHref(p.id, "overview")}
                   aria-current={p.id === currentId ? "true" : undefined}
                   onClick={() => setOpen(false)}
                   className={`${item} border-s-[3px] ${

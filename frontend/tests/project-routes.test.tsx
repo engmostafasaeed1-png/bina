@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ContractPage from "@/app/[locale]/(portal)/projects/[id]/contract/page";
 import ProjectOverviewPage from "@/app/[locale]/(portal)/projects/[id]/overview/page";
+import { ProjectSwitcher } from "@/components/notices/ProjectSwitcher";
 import { PmoTabs } from "@/components/pmo/PmoTabs";
+import RegisterPage from "@/app/[locale]/(portal)/contracts/[id]/register/page";
 import { PROJECT_TOOLS, projectHref } from "@/lib/nav";
 import { noticesApi, type ContractView } from "@/lib/notices-api";
 import { overviewApi } from "@/lib/overview-api";
@@ -228,5 +230,56 @@ describe("project overview", () => {
     const get = vi.spyOn(overviewApi, "getProjectOverview").mockRejectedValue(new Error("stop"));
     wrap(<ProjectOverviewPage params={params({ id: "p1" })} />);
     await waitFor(() => expect(get).toHaveBeenCalledWith("p1"));
+  });
+});
+
+describe("Contract tabs follow the licence", () => {
+  const noNotices = () =>
+    entitlements({}, { notices_claims: { licensed: false, readable: false } });
+
+  it("shows only Documents without Notices, and a register or letters address falls back", async () => {
+    mockContractApi([contract()]);
+    const { unmount } = wrap(
+      <ContractPage params={params({ id: "p1" })} />,
+      "tab=letters",
+      "en",
+      noNotices(),
+    );
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Documents"]);
+    expect(screen.getByRole("tab", { name: "Documents" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("heading", { name: en.projects.contracts.title })).toBeVisible();
+    unmount();
+    wrap(<ContractPage params={params({ id: "p1" })} />, "tab=register", "en", noNotices());
+    expect(screen.getByRole("tab", { name: "Documents" })).toHaveAttribute("aria-selected", "true");
+    expect(noticesApi.getRegister).not.toHaveBeenCalled();
+  });
+
+  it("shows all three tabs with Notices", () => {
+    mockContractApi([contract()]);
+    wrap(<ContractPage params={params({ id: "p1" })} />);
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+  });
+});
+
+describe("links go straight to the screens", () => {
+  it("the register's back link opens the project's Contract screen", async () => {
+    mockContractApi([contract({ project_id: "p 1" })]);
+    wrap(<RegisterPage params={params({ id: "c1" })} />);
+    const back = await screen.findByRole("link", { name: en.register.backToProject });
+    expect(back).toHaveAttribute("href", "/projects/p%201/contract");
+  });
+
+  it("the project switcher opens a project's Overview", async () => {
+    mockContractApi([]);
+    vi.spyOn(noticesApi, "listProjects").mockResolvedValue([
+      { id: "p1", name: "Tower A", code: "TA", created_at: "2026-11-01T00:00:00Z" },
+    ]);
+    const user = userEvent.setup();
+    wrap(<ProjectSwitcher />);
+    await user.click(screen.getByRole("button"));
+    expect(await screen.findByRole("link", { name: /Tower A/ })).toHaveAttribute(
+      "href",
+      "/projects/p1/overview",
+    );
   });
 });

@@ -7,7 +7,9 @@ import { Suspense, use } from "react";
 import { ProjectDocuments } from "@/components/notices/ProjectDocuments";
 import { ProjectLetters } from "@/components/notices/ProjectLetters";
 import { ProjectRegisterTab } from "@/components/notices/ProjectRegisterTab";
+import { useEntitlements } from "@/components/licence/EntitlementsProvider";
 import { pickTab, QueryTabs } from "@/components/pmo/QueryTabs";
+import { isReadable } from "@/lib/entitlements";
 import { projectHref } from "@/lib/nav";
 
 /**
@@ -27,10 +29,17 @@ export default function ContractPage({ params }: { params: Promise<{ id: string 
 
 function ContractTabs({ projectId }: { projectId: string }) {
   const t = useTranslations("contract.tabs");
+  const { data: ent } = useEntitlements();
+  // Register and Letters belong to Notices & claims; without it only Documents (Core) shows
+  const notices = isReadable(ent, "notices_claims");
   const tabs = [
     { key: "documents", label: t("documents") },
-    { key: "register", label: t("register") },
-    { key: "letters", label: t("letters") },
+    ...(notices
+      ? ([
+          { key: "register", label: t("register") },
+          { key: "letters", label: t("letters") },
+        ] as const)
+      : []),
   ] as const;
   const current = pickTab(tabs, useSearchParams()?.get("tab"));
   return (
@@ -43,7 +52,7 @@ function ContractTabs({ projectId }: { projectId: string }) {
       />
       {current === "documents" && <ProjectDocuments id={projectId} />}
       {current === "register" && <ProjectRegisterTab projectId={projectId} />}
-      {current === "letters" && <ProjectLetters id={projectId} embedded />}
+      {current === "letters" && <ProjectLetters id={projectId} />}
     </div>
   );
 }

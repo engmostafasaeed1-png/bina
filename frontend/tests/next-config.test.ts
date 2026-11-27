@@ -30,6 +30,7 @@ describe("next.config", () => {
       ["/pmo/:id/:path*", "/projects/:id/:path*"],
       ["/pmo", "/projects"],
       ["/projects/:id/letters", "/projects/:id/contract?tab=letters"],
+      ["/projects/:id", "/projects/:id/overview"],
     ]);
     // the same rules, bare, for addresses without a locale
     expect(

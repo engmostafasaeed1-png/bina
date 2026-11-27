@@ -23,6 +23,7 @@ test("old addresses redirect", async ({ browser }) => {
     [`/en/pmo`, `/en/projects`],
     [`/en/projects/${id}/letters`, `/en/projects/${id}/contract?tab=letters`],
     [`/en/projects/${id}`, `/en/projects/${id}/overview`],
+    [`/en/projects/${id}?x=1`, `/en/projects/${id}/overview?x=1`],
     // without a locale: the redirect first, then the middleware adds the locale
     [`/pmo/${id}/cost?from=mail`, `/en/projects/${id}/cost?from=mail`],
   ];
