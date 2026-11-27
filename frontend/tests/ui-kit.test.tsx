@@ -387,6 +387,20 @@ describe("ListCard", () => {
   });
 });
 
+describe("ListCard shown by default on wide screens", () => {
+  it("is current, and looks selected from lg up only", () => {
+    render(
+      <ul>
+        <ListCard href="/a" title="A" selected="wide" />
+      </ul>,
+    );
+    const card = screen.getByRole("link");
+    expect(card).toHaveAttribute("aria-current", "true");
+    expect(card).toHaveClass("border-line", "lg:border-lapis", "lg:bg-lapis/8");
+    expect(card).not.toHaveClass("border-lapis");
+  });
+});
+
 describe("ListSearch", () => {
   it("is a labelled search box that reports what is typed", () => {
     const onChange = vi.fn();

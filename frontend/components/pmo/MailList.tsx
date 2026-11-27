@@ -52,6 +52,7 @@ export function MailList({
   mails,
   today,
   selectedId,
+  selectedWide = false,
   search,
   hrefFor,
 }: {
@@ -59,6 +60,8 @@ export function MailList({
   /** The user's day, `YYYY-MM-DD`. */
   today: string;
   selectedId: string | null;
+  /** The selection is the default first one, shown beside the list on wide screens only. */
+  selectedWide?: boolean;
   search: string;
   hrefFor: (id: string) => string;
 }) {
@@ -89,7 +92,7 @@ export function MailList({
           key={m.id}
           testId="mail-row"
           href={hrefFor(m.id)}
-          selected={m.id === selectedId}
+          selected={m.id === selectedId && (selectedWide ? "wide" : true)}
           title={name(m)}
           sub={
             <>

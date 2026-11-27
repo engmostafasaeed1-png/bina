@@ -68,12 +68,15 @@ export function CorrespondenceView({
   return (
     <section className="space-y-3">
       <ToolHeader tool="correspondence" />
-      <MailFilters
-        onApply={(f) => {
-          setFilters(f);
-          setOffset(0);
-        }}
-      />
+      {/* The list's filters: on a mail's address, narrow screens show the mail alone. */}
+      <div className={selectedId ? "hidden lg:block" : ""}>
+        <MailFilters
+          onApply={(f) => {
+            setFilters(f);
+            setOffset(0);
+          }}
+        />
+      </div>
       {error && <Notice notice={error} />}
       {emptyList && <EmptyState title={t("empty")} />}
       {!emptyList && (selectedId || !error) && (
@@ -103,6 +106,7 @@ export function CorrespondenceView({
                     mails={page.items}
                     today={todayIso()}
                     selectedId={detailId}
+                    selectedWide={!selectedId}
                     search={search}
                     hrefFor={(id) => `${listHref}/${encodeURIComponent(id)}`}
                   />

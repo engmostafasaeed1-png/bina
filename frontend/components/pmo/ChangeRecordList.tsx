@@ -119,11 +119,14 @@ export function changeRecordName(r: ChangeRecordView): string {
 export function ChangeRecordList({
   records,
   selectedId,
+  selectedWide = false,
   search,
   hrefFor,
 }: {
   records: readonly ChangeRecordView[];
   selectedId: string | null;
+  /** The selection is the default first one, shown beside the list on wide screens only. */
+  selectedWide?: boolean;
   search: string;
   hrefFor: (id: string) => string;
 }) {
@@ -140,7 +143,7 @@ export function ChangeRecordList({
           key={r.id}
           testId="change-row"
           href={hrefFor(r.id)}
-          selected={r.id === selectedId}
+          selected={r.id === selectedId && (selectedWide ? "wide" : true)}
           title={changeRecordName(r)}
           sub={
             <>

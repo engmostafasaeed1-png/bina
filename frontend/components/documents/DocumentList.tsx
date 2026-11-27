@@ -32,10 +32,13 @@ export function useKindText(): (kind: string) => string {
 export function DocumentList({
   documents,
   selectedId,
+  selectedWide = false,
   search,
 }: {
   documents: DocumentView[];
   selectedId?: string | null;
+  /** The selection is the default first one, shown beside the list on wide screens only. */
+  selectedWide?: boolean;
   search: string;
 }) {
   const t = useTranslations("documents");
@@ -58,7 +61,7 @@ export function DocumentList({
         <ListCard
           key={d.id}
           href={`/documents/${d.id}`}
-          selected={d.id === selectedId}
+          selected={d.id === selectedId && (selectedWide ? "wide" : true)}
           leading={
             <span
               aria-hidden="true"

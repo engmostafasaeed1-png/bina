@@ -159,7 +159,7 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
     fixedProjectId
       ? `${listHref}?clock=${encodeURIComponent(id)}`
       : `/notices/${encodeURIComponent(id)}${keep}`;
-  const list = { ownerNames, selectedId: detailId, hrefFor };
+  const list = { ownerNames, selectedId: detailId, selectedWide: !chosen, hrefFor };
   const emptyList = deadlines !== null && placed.length === 0 && !chosen;
 
   return (

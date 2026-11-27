@@ -263,7 +263,7 @@ type ListCardProps = {
   clock: DeadlineView;
   ownerName?: string;
   href: string;
-  selected: boolean;
+  selected: boolean | "wide";
 };
 
 /**
@@ -365,6 +365,8 @@ type ListProps = {
   testId?: string;
   /** The clock shown beside the list. */
   selectedId: string | null;
+  /** The selection is the default first one, shown beside the list on wide screens only. */
+  selectedWide?: boolean;
   /** A card's link: the clock's address, or its selection on a project's Deadlines. */
   hrefFor: (id: string) => string;
 };
@@ -376,6 +378,7 @@ export function DeadlineList({
   keepOrder = false,
   testId = "deadline-list",
   selectedId,
+  selectedWide = false,
   hrefFor,
 }: ListProps) {
   return (
@@ -386,7 +389,7 @@ export function DeadlineList({
           clock={c}
           ownerName={ownerNames[c.owner_user_id]}
           href={hrefFor(c.id)}
-          selected={c.id === selectedId}
+          selected={c.id === selectedId && (selectedWide ? "wide" : true)}
         />
       ))}
     </ul>

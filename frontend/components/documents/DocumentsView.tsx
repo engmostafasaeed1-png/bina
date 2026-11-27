@@ -76,7 +76,12 @@ export function DocumentsView({ selectedId }: { selectedId?: string }) {
               {documents === null ? (
                 !error && <SkeletonCards />
               ) : (
-                <DocumentList documents={documents} selectedId={detailId} search={search} />
+                <DocumentList
+                  documents={documents}
+                  selectedId={detailId}
+                  selectedWide={!selectedId}
+                  search={search}
+                />
               )}
             </>
           }

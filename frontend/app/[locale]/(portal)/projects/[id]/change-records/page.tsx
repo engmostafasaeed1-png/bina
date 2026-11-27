@@ -74,13 +74,16 @@ function ChangeRecords({ projectId }: { projectId: string }) {
 
   return (
     <>
-      <ChangeRecordFilters
-        bpTypes={bpTypes}
-        onApply={(f) => {
-          setFilters(f);
-          setOffset(0);
-        }}
-      />
+      {/* The list's filters: with a record chosen, narrow screens show the record alone. */}
+      <div className={chosen ? "hidden lg:block" : ""}>
+        <ChangeRecordFilters
+          bpTypes={bpTypes}
+          onApply={(f) => {
+            setFilters(f);
+            setOffset(0);
+          }}
+        />
+      </div>
       {error && <Notice notice={error} />}
       {page === null && !error && <SkeletonCards />}
       {page && page.items.length === 0 && <EmptyState title={t("empty")} />}
@@ -99,6 +102,7 @@ function ChangeRecords({ projectId }: { projectId: string }) {
               <ChangeRecordList
                 records={page.items}
                 selectedId={selected?.id ?? null}
+                selectedWide={!chosen}
                 search={search}
                 hrefFor={(id) => `${listHref}?record=${encodeURIComponent(id)}`}
               />
