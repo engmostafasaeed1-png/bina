@@ -20,6 +20,8 @@ function initials(name: string): string {
 export function Avatar({ name, size = 32 }: { name: string; size?: number }) {
   return (
     <span
+      role="img"
+      aria-label={name}
       title={name}
       className="inline-flex flex-none items-center justify-center rounded-full font-semibold text-white"
       style={{

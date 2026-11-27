@@ -40,5 +40,5 @@ export function KpiCard({
       </Link>
     );
   }
-  return <Card className={`p-4 ${hover}`}>{body}</Card>;
+  return <Card className="p-4">{body}</Card>;
 }

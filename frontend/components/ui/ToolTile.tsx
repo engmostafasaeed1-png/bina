@@ -6,9 +6,9 @@ import { Link } from "@/i18n/navigation";
 type Accent = "lapis" | "brass" | "teal";
 
 const ACCENT: Record<Accent, { border: string; chip: string; figure: string }> = {
-  lapis: { border: "border-s-lapis", chip: "bg-lapis/10 text-lapis", figure: "text-lapis" },
-  brass: { border: "border-s-brass", chip: "bg-brass/15 text-brass", figure: "text-brass" },
-  teal: { border: "border-s-teal", chip: "bg-teal/10 text-teal", figure: "text-teal" },
+  lapis: { border: "border-s-lapis", chip: "bg-lapis/10 text-on-lapis", figure: "text-on-lapis" },
+  brass: { border: "border-s-brass", chip: "bg-brass/15 text-on-amber", figure: "text-on-amber" },
+  teal: { border: "border-s-teal", chip: "bg-teal/10 text-on-teal", figure: "text-on-teal" },
 };
 
 export function ToolTile({

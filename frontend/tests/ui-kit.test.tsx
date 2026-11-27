@@ -44,6 +44,31 @@ describe("Segmented", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Beta" }));
     expect(onChange).toHaveBeenCalledWith("b");
   });
+
+  it("uses a roving tabindex and arrow keys", () => {
+    const onChange = vi.fn();
+    render(
+      <Segmented
+        label="View"
+        value="a"
+        options={[
+          { value: "a", label: "Alpha" },
+          { value: "b", label: "Beta" },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: "Alpha" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("tab", { name: "Beta" })).toHaveAttribute("tabindex", "-1");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Alpha" }), { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith("b");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Alpha" }), { key: "ArrowLeft" });
+    expect(onChange).toHaveBeenLastCalledWith("b");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Alpha" }), { key: "End" });
+    expect(onChange).toHaveBeenLastCalledWith("b");
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Alpha" }), { key: "Home" });
+    expect(onChange).toHaveBeenLastCalledWith("a");
+  });
 });
 
 describe("DataTable", () => {
@@ -113,7 +138,17 @@ describe("Avatar", () => {
     const first = (container.firstChild as HTMLElement).style.backgroundColor;
     rerender(<Avatar name="Tower A" />);
     expect((container.firstChild as HTMLElement).style.backgroundColor).toBe(first);
-    expect(first).not.toBe("");
+    const palette = ["#0f2430", "#2b59e8", "#5e7480", "#1f6b43", "#8a5a00", "#a8301d"].map((hex) => {
+      const probe = document.createElement("span");
+      probe.style.backgroundColor = hex;
+      return probe.style.backgroundColor;
+    });
+    expect(palette).toContain(first);
+  });
+
+  it("is exposed as a labelled image", () => {
+    render(<Avatar name="Tower A" />);
+    expect(screen.getByRole("img", { name: "Tower A" })).toBeInTheDocument();
   });
 });
 
@@ -131,6 +166,7 @@ describe("KpiCard", () => {
     render(<KpiCard label="Open" value="12" dot="red" />);
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getByText("12")).toBeInTheDocument();
+    expect(screen.getByText("Open").parentElement?.className).not.toContain("hover:");
   });
 });
 
@@ -156,7 +192,7 @@ describe("ToolTile", () => {
     render(
       <ToolTile href="/t" icon={<span>i</span>} label="Tool" description="d" figure="3 open" accent="brass" />,
     );
-    expect(screen.getByText("3 open")).toBeInTheDocument();
+    expect(screen.getByText("3 open")).toHaveClass("text-on-amber");
   });
 });
 
@@ -174,6 +210,11 @@ describe("Hero", () => {
       />,
     );
     expect(screen.getByRole("heading", { level: 1, name: "Tower A" })).toHaveAttribute("title", "Tower A");
+    const section = screen.getByRole("heading", { level: 1 }).closest("section") as HTMLElement;
+    expect(section.className).toContain("#0e7f8f");
+    expect(section.className).not.toContain("#12b5a6");
+    expect(screen.getByText("Value").parentElement).toHaveClass("bg-ink/25");
+    expect(screen.getByText("Main works")).not.toHaveClass("text-white/85");
     expect(screen.getByText("Value")).toBeInTheDocument();
     expect(screen.getByText("SAR 10M")).toBeInTheDocument();
     expect(screen.getByText("Progress")).toBeInTheDocument();

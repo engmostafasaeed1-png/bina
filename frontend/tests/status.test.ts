@@ -9,5 +9,7 @@ describe("indexTone", () => {
     expect(indexTone("0.99")).toBe("amber");
     expect(indexTone("1.00")).toBe("neutral");
     expect(indexTone(null)).toBe("neutral");
+    expect(indexTone("")).toBe("neutral");
+    expect(indexTone("  ")).toBe("neutral");
   });
 });
