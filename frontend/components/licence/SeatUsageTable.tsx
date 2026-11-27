@@ -40,7 +40,7 @@ export function SeatUsageTable({ seats }: { seats: SeatsView }) {
                     {u.used} / {u.allowed}
                   </span>
                   {u.over_by > 0 && (
-                    <span className="ms-3 font-medium text-coral">
+                    <span className="ms-3 font-medium text-on-red">
                       ⚠ {t("usage.overLimit", { n: u.over_by })}
                     </span>
                   )}

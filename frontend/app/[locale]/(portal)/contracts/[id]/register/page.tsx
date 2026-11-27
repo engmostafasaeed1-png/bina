@@ -186,7 +186,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
                 type="button"
                 onClick={() => void startReading()}
                 disabled={starting || reading}
-                className="rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {summary ? t("reread") : t("read")}
               </button>

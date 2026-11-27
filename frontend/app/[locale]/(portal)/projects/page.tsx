@@ -114,7 +114,7 @@ export default function ProjectsPage() {
           <button
             type="button"
             onClick={() => setCreating(true)}
-            className="rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
+            className="rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
           >
             {t("create")}
           </button>

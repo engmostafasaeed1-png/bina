@@ -359,10 +359,10 @@ export function HistoryPanel({
 const STEP_STATUS_CLASS: Record<StepView["status"], string> = {
   pending: "text-muted",
   sending: "text-text",
-  sent: "text-green",
+  sent: "text-on-green",
   skipped: "text-text",
   cancelled: "text-muted",
-  failed: "text-coral",
+  failed: "text-on-red",
 };
 
 function StepRow({
@@ -456,7 +456,7 @@ function AuditRow({
         <span className="font-medium">
           {action && KNOWN_ACTIONS.includes(action) ? t(`actions.${action}`) : row.action}
         </span>
-        {row.outcome !== "ok" && <span className="text-coral">{outcome}</span>}
+        {row.outcome !== "ok" && <span className="text-on-red">{outcome}</span>}
         <span className="text-muted tabular-nums">{when(row.at)}</span>
         <span className="text-muted">
           {t("by")}: <bdi>{ownerNames[row.actor_id] ?? row.actor_id}</bdi>

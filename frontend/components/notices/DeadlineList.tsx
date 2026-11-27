@@ -9,8 +9,8 @@ import { useDualDate } from "./EventReview";
 
 /** Urgency is never colour alone: each level has its words and an icon too. */
 const URGENCY: Record<Urgency, { className: string; icon: string }> = {
-  overdue: { className: "border-coral bg-coral text-white", icon: "⛔" },
-  le7: { className: "border-coral bg-surface text-coral", icon: "⚠" },
+  overdue: { className: "border-on-red bg-on-red text-white", icon: "⛔" },
+  le7: { className: "border-coral bg-surface text-on-red", icon: "⚠" },
   le14: { className: "border-amber bg-amber text-ink", icon: "⏳" },
   later: { className: "border-line bg-surface text-muted", icon: "○" },
 };
@@ -49,7 +49,7 @@ export function ReminderFailedWarning({ count }: { count: number | undefined }) 
   const t = useTranslations("deadlines");
   if (!count) return null;
   return (
-    <p data-testid="reminder-failed" role="status" className="text-sm font-medium text-coral">
+    <p data-testid="reminder-failed" role="status" className="text-sm font-medium text-on-red">
       <span aria-hidden="true">✉✕ </span>
       {t("reminderFailed", { count })}
     </p>
@@ -132,7 +132,7 @@ export function DeadlineSummary({ clock, ownerName }: SummaryProps) {
         {clock.days_left !== null && (
           <span
             data-testid="days-left"
-            className={`text-sm font-medium tabular-nums ${clock.days_left < 0 ? "text-coral" : ""}`}
+            className={`text-sm font-medium tabular-nums ${clock.days_left < 0 ? "text-on-red" : ""}`}
           >
             {daysText(clock.days_left, theirs)}
           </span>

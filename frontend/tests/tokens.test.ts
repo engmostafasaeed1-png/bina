@@ -70,4 +70,21 @@ describe("design tokens", () => {
       });
     expect(offenders).toEqual([]);
   });
+
+  it("keeps text readable: status text uses on-* tokens, lapis fills use white text", () => {
+    const bad = /text-(coral|amber|green)\b/;
+    const classStrings = /["'`][^"'`\n]*["'`]/g;
+    const offenders = ["app", "components"]
+      .flatMap((d) => files(resolve(process.cwd(), d)))
+      .filter((f) => {
+        const src = readFileSync(f, "utf8");
+        if (bad.test(src)) return true;
+        return (src.match(classStrings) ?? []).some(
+          (c) =>
+            (/\bbg-lapis\b/.test(c) && /\btext-ink\b/.test(c)) ||
+            (/\bbg-coral\b/.test(c) && /\btext-white\b/.test(c)),
+        );
+      });
+    expect(offenders).toEqual([]);
+  });
 });

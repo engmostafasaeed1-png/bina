@@ -84,7 +84,7 @@ export function ConfirmFollowOn({
 
   if (started) {
     return (
-      <p role="status" className="mt-2 text-sm font-medium text-green">
+      <p role="status" className="mt-2 text-sm font-medium text-on-green">
         {t("confirmed", {
           date: (locale === "ar" ? started.due_dual_ar : started.due_dual_en) ?? "",
         })}

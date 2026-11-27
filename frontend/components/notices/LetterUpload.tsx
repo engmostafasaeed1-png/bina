@@ -29,8 +29,8 @@ const MAX_TITLE = 200;
 const STATUS_CLASS: Record<ReadingStatus, string> = {
   queued: "border-line text-muted",
   reading: "border-line text-muted",
-  done: "border-green text-green",
-  failed: "border-coral text-coral",
+  done: "border-green text-on-green",
+  failed: "border-coral text-on-red",
 };
 
 /** A letter's reading status in words. */
@@ -128,7 +128,7 @@ export function LetterUpload({ projectId, contracts, onUploaded }: Props) {
       <button
         type="submit"
         disabled={!file || busy}
-        className="rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50"
+        className="rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50"
       >
         {busy ? t("uploading") : t("submit")}
       </button>

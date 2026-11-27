@@ -34,8 +34,8 @@ export const primary =
 
 const STATUS_CLASS: Record<EventView["status"], string> = {
   proposed: "border-line text-muted",
-  confirmed: "border-green text-green",
-  dismissed: "border-coral text-coral",
+  confirmed: "border-green text-on-green",
+  dismissed: "border-coral text-on-red",
 };
 
 /** The locale's dual-calendar date for an ISO date, or null outside the supported range. */
@@ -167,7 +167,7 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
           {event.event_date ? (
             <span className="tabular-nums">{t("date", { date: date ?? t("dateOutOfRange") })}</span>
           ) : (
-            <span className="text-coral">{t("noDate")}</span>
+            <span className="text-on-red">{t("noDate")}</span>
           )}
           {event.event_date_text && (
             <span className="ms-2 text-muted">
@@ -179,7 +179,7 @@ export function EventCard({ event, canDecide, onDecided, clock, showLetter = fal
           {event.duty_clause_ref ? (
             <span>{t("duty", { clause: event.duty_clause_ref })}</span>
           ) : (
-            <span className="text-coral">{t("noDuty")}</span>
+            <span className="text-on-red">{t("noDuty")}</span>
           )}
         </div>
       </div>
@@ -426,7 +426,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
             {duties === null ? (
               !error && <p className="text-xs text-muted">{t("form.dutiesLoading")}</p>
             ) : duties.length === 0 ? (
-              <p className="text-xs text-coral">{t("form.noDuties")}</p>
+              <p className="text-xs text-on-red">{t("form.noDuties")}</p>
             ) : (
               <select
                 id={`${formId}-duty`}
@@ -496,7 +496,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
               className={`${field} w-44 tabular-nums`}
             />
             {receivedOn === "" ? (
-              <p className="text-xs text-coral">{t("form.receivedOnRequired")}</p>
+              <p className="text-xs text-on-red">{t("form.receivedOnRequired")}</p>
             ) : (
               <p className="text-xs text-muted tabular-nums">
                 {dual(receivedOn) ?? t("dateOutOfRange")}
@@ -521,7 +521,7 @@ export function EventReview({ event, onDecided }: ReviewProps) {
             theirs ? (
               <p className="text-xs text-muted">{t("form.theirStartHint")}</p>
             ) : (
-              <p className="text-xs text-coral">{t("form.startRequired")}</p>
+              <p className="text-xs text-on-red">{t("form.startRequired")}</p>
             )
           ) : (
             <p data-testid="start-dual" className="text-xs text-muted tabular-nums">

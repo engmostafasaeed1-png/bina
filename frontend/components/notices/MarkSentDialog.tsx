@@ -92,7 +92,7 @@ export function MarkSentDialog({ clock, onSent, onCancel }: Props) {
         {sentOn === "" ? (
           <p className="text-xs text-muted">{t("sentRequired")}</p>
         ) : future ? (
-          <p className="text-xs text-coral">{t("sentFuture")}</p>
+          <p className="text-xs text-on-red">{t("sentFuture")}</p>
         ) : (
           <p data-testid="sent-dual" className="text-xs text-muted tabular-nums">
             {sentDual}

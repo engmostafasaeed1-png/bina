@@ -184,7 +184,7 @@ export function DutyReview({ duty, onDecided }: Props) {
             </select>
           </label>
         </div>
-        {problem === "value" && <p className="text-xs text-coral">{t("form.valueInvalid")}</p>}
+        {problem === "value" && <p className="text-xs text-on-red">{t("form.valueInvalid")}</p>}
         {unit === "months" && (
           <fieldset className="flex flex-col gap-1">
             <legend className="text-xs text-muted">{t("form.calendar")}</legend>

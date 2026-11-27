@@ -59,7 +59,7 @@ export function UploadButton({ onUploaded }: { onUploaded: (doc: DocumentSummary
         type="button"
         disabled={busy}
         onClick={() => inputRef.current?.click()}
-        className="rounded-sm bg-lapis px-4 py-2 font-medium text-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+        className="rounded-sm bg-lapis px-4 py-2 font-medium text-white disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
       >
         {busy ? t("uploading") : t("upload")}
       </button>

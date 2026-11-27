@@ -30,7 +30,7 @@ import {
 const STATUS_CLASS: Record<ClockDetail["status"], string> = {
   proposed: "border-amber text-text",
   running: "border-lapis text-lapis",
-  sent: "border-green text-green",
+  sent: "border-green text-on-green",
   withdrawn: "border-line text-muted",
   received: "border-lapis text-text",
 };
@@ -168,7 +168,7 @@ export default function ClockPage({ params }: { params: Promise<{ id: string }> 
 
           {sent && (
             <div className="space-y-3">
-              <p role="status" className="text-sm font-medium text-green">
+              <p role="status" className="text-sm font-medium text-on-green">
                 {sent.clock.sent_on &&
                   tm("sent", { date: dual(sent.clock.sent_on) ?? sent.clock.sent_on })}
                 {sent.clock.received_on &&

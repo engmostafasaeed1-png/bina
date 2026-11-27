@@ -84,7 +84,7 @@ export function Stat({
   alert?: "urgent" | "soon";
 }) {
   const tone =
-    alert && value > 0 ? (alert === "urgent" ? "text-coral" : "text-amber") : "text-text";
+    alert && value > 0 ? (alert === "urgent" ? "text-on-red" : "text-on-amber") : "text-text";
   return (
     <div data-testid={`count-${name}`} className="rounded-sm bg-page/60 px-3 py-2">
       <dt className="text-xs text-muted">{label}</dt>

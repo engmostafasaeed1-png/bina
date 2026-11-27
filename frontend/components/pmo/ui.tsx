@@ -9,7 +9,7 @@ import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 export const field =
   "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-lapis disabled:bg-page";
 export const primary =
-  "rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:opacity-50";
+  "rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:opacity-50";
 export const cell = "px-3 py-2 text-start align-top";
 
 /** A failed call, said in words (with "Sign in again" when the session needs it). */

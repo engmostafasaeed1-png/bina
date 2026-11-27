@@ -57,7 +57,7 @@ export function OwnerPicker({ id, value, onChange, onAvailable, className }: Pro
 
   if (problem) {
     return (
-      <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-coral">
+      <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-on-red">
         <span>{problem.text}</span>
         {problem.signInAgain && <SignInAgainButton />}
         <button
@@ -71,7 +71,7 @@ export function OwnerPicker({ id, value, onChange, onAvailable, className }: Pro
     );
   }
   if (users === null) return <p className="text-xs text-muted">{t("ownersLoading")}</p>;
-  if (users.length === 0) return <p className="text-xs text-coral">{t("noUsers")}</p>;
+  if (users.length === 0) return <p className="text-xs text-on-red">{t("noUsers")}</p>;
   return (
     <select
       id={id}

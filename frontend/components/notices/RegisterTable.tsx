@@ -43,8 +43,8 @@ const KNOWN_ROLES: readonly string[] = DOCUMENT_ROLES;
 
 const STATUS_CLASS: Record<DutyView["status"], string> = {
   proposed: "border-line text-muted",
-  confirmed: "border-green text-green",
-  rejected: "border-coral text-coral",
+  confirmed: "border-green text-on-green",
+  rejected: "border-coral text-on-red",
 };
 
 export function usePeriodText(): (

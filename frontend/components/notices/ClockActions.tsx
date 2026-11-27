@@ -320,7 +320,7 @@ function RecordReceivedDialog({
         {receivedOn === "" ? (
           <p className="text-xs text-muted">{t("required")}</p>
         ) : future ? (
-          <p className="text-xs text-coral">{t("future")}</p>
+          <p className="text-xs text-on-red">{t("future")}</p>
         ) : (
           <p className="text-xs text-muted tabular-nums">{dual(receivedOn)}</p>
         )}

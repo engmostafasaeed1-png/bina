@@ -153,7 +153,7 @@ function DataHealth({
                   <td className={cell}>
                     <DualDate value={s.last_import_at} timestamp />
                   </td>
-                  <td className={`${cell} tabular-nums ${s.skipped ? "text-amber" : ""}`}>
+                  <td className={`${cell} tabular-nums ${s.skipped ? "text-on-amber" : ""}`}>
                     {s.skipped ?? "—"}
                   </td>
                 </tr>

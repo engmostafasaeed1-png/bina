@@ -287,13 +287,13 @@ function DraftPanel({ draft, clock, gaveUp, onCheckAgain, onSaved }: PanelProps)
     <article className="space-y-3 rounded-sm border border-line bg-surface p-4" dir="auto">
       <p className="flex flex-wrap items-center gap-2">
         {sent ? (
-          <span className="rounded-sm border border-green px-1.5 py-0.5 text-xs font-medium text-green">
+          <span className="rounded-sm border border-green px-1.5 py-0.5 text-xs font-medium text-on-green">
             {t("markedSent")}
           </span>
         ) : (
           <span
             data-testid="draft-not-sent"
-            className="rounded-sm border border-coral bg-coral px-1.5 py-0.5 text-xs font-medium text-white"
+            className="rounded-sm border border-on-red bg-on-red px-1.5 py-0.5 text-xs font-medium text-white"
           >
             {t("notSent")}
           </span>

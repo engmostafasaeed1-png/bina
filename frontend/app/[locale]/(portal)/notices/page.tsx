@@ -154,7 +154,7 @@ function Deadlines() {
       )}
       {error && <Alert notice={error} />}
       {note && (
-        <p role="status" data-testid="confirmed-note" className="text-sm font-medium text-green">
+        <p role="status" data-testid="confirmed-note" className="text-sm font-medium text-on-green">
           {note}
         </p>
       )}

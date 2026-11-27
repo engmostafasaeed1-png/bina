@@ -49,7 +49,7 @@ export default function HomeGate() {
           <p className="text-sm">{t("uploadBody")}</p>
           <Link
             href="/admin/licence"
-            className="inline-block rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
+            className="inline-block rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
           >
             {t("upload")}
           </Link>

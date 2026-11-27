@@ -65,7 +65,7 @@ export function AskPanel({ documentId }: { documentId: string }) {
         <button
           type="submit"
           disabled={!trimmed || pending}
-          className="mt-3 rounded-sm bg-lapis px-4 py-2 font-medium text-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+          className="mt-3 rounded-sm bg-lapis px-4 py-2 font-medium text-white disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
           {t("submit")}
         </button>

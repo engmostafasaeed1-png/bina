@@ -118,7 +118,7 @@ export function MappingEditor({
                 <label htmlFor={`map-${f.name}`}>
                   {say.field(f.name)}
                   {f.required && (
-                    <span className="ms-2 text-xs font-medium text-coral">{t("required")}</span>
+                    <span className="ms-2 text-xs font-medium text-on-red">{t("required")}</span>
                   )}
                 </label>
               </td>
