@@ -32,7 +32,7 @@ function AdminPreview() {
       </p>
       <iframe
         title={t("frameTitle")}
-        src={`/preview/index.html?lang=${locale}`}
+        src={`/preview/index.html?lang=${locale}&framed=1`}
         sandbox="allow-scripts"
         className="h-[calc(100dvh-16rem)] min-h-[560px] w-full rounded-sm border border-line bg-surface"
       />

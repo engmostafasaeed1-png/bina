@@ -26,10 +26,15 @@ function wrap(locale: "en" | "ar", ent = entitlements({ is_admin: true })) {
 }
 
 /** Runs the preview's own script in jsdom, as a browser would, and returns the page text. */
-function runPreview(lang: "en" | "ar") {
+function runPreview(lang: "en" | "ar", framed = false) {
   const [, head] = /<body>([\s\S]*?)<script>/.exec(html()) ?? [];
   const [, script] = /<script>([\s\S]*)<\/script>/.exec(html()) ?? [];
-  window.history.replaceState({}, "", `/preview/index.html?lang=${lang}`);
+  window.history.replaceState(
+    {},
+    "",
+    `/preview/index.html?lang=${lang}${framed ? "&framed=1" : ""}`,
+  );
+  document.body.className = "";
   document.body.innerHTML = head;
   new Function(script)();
   return document.body.textContent ?? "";
@@ -40,7 +45,7 @@ describe("Coming next preview", () => {
     const admin = wrap("en");
     expect(screen.getByTestId("preview")).toBeInTheDocument();
     const frame = screen.getByTitle(en.preview.frameTitle);
-    expect(frame).toHaveAttribute("src", "/preview/index.html?lang=en");
+    expect(frame).toHaveAttribute("src", "/preview/index.html?lang=en&framed=1");
     expect(frame).toHaveAttribute("sandbox", "allow-scripts");
     admin.unmount();
 
@@ -77,7 +82,7 @@ describe("Coming next preview", () => {
       expect(screen.getByTestId("preview-banner")).toHaveTextContent(messages.preview.banner);
       expect(screen.getByTitle(messages.preview.frameTitle)).toHaveAttribute(
         "src",
-        `/preview/index.html?lang=${locale}`,
+        `/preview/index.html?lang=${locale}&framed=1`,
       );
       view.unmount();
     }
@@ -99,8 +104,7 @@ describe("Coming next preview", () => {
   it("preview html has no Bina or Murshed", () => {
     const text = html();
     expect(text).not.toMatch(/bina|murshed/i);
-    // The Arabic names; the plain word "بناءً" (based on) is ordinary Arabic and stays.
-    expect(text).not.toMatch(/بناء(?![ًٌٍ])|مرشد/);
+    expect(text).not.toMatch(/بناء|مرشد/);
   });
 
   it("preview html loads nothing from another host and stays small", () => {
@@ -108,6 +112,26 @@ describe("Coming next preview", () => {
     expect(text).not.toMatch(/https?:\/\//i);
     expect(text).not.toMatch(/(?:src|href|action)\s*=\s*["']?\s*\/\//i);
     expect(text).not.toMatch(/@import|url\(\s*["']?(?!data:|#)/i);
+    expect(text).not.toMatch(/<link/i);
+    expect(text).not.toMatch(/<(?:script|img|iframe|source|video|audio|embed)[^>]*src\s*=/i);
+    expect(text).not.toMatch(/(?:fetch|XMLHttpRequest|WebSocket|sendBeacon|EventSource)/);
+    expect(text).not.toMatch(/import\s*\(|importScripts/);
     expect(statSync(FILE).size).toBeLessThan(80_000);
+  });
+
+  it("framed mode hides the file's own banner and language button; ?lang=ar renders Arabic, RTL", () => {
+    runPreview("ar", true);
+    expect(document.body.classList.contains("framed")).toBe(true);
+    expect(document.documentElement.lang).toBe("ar");
+    expect(document.documentElement.dir).toBe("rtl");
+    expect(document.body.textContent).toContain("التحليلات والتنبؤات");
+    // The rules that hide them, and no hard-coded offset for the banner height.
+    expect(html()).toMatch(/\.framed \.preview-banner,\.framed #langBtn\{display:none\}/);
+    expect(html()).not.toMatch(/top:36px/);
+    // Not framed: both stay.
+    runPreview("en");
+    expect(document.body.classList.contains("framed")).toBe(false);
+    expect(document.documentElement.dir).toBe("ltr");
+    expect(document.getElementById("langBtn")?.textContent).toBeTruthy();
   });
 });

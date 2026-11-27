@@ -134,7 +134,9 @@ sup.cite{color:var(--steel);font-weight:700;cursor:help}
 .about-c p{margin:0;font-size:13px;line-height:1.55}
 @media (prefers-reduced-motion:no-preference){.card,.panel{transition:border-color .2s}}
 .preview-banner{position:sticky;top:0;z-index:20;background:var(--safety);color:var(--ink);font-weight:700;padding:8px 16px;text-align:center;font-size:13px;border-bottom:2px solid var(--ink)}
-header.top{top:36px}
+.framed .preview-banner,.framed #langBtn{display:none}
+header.top{position:static}
+.framed header.top{position:sticky}
 </style>
 </head>
 <body>
@@ -315,7 +317,7 @@ document.addEventListener("change",e=>{
   const k=e.target.dataset && e.target.dataset.scen; if(!k) return;
   scen[k]=e.target.checked; render(); const c=document.getElementById("sc-"+k); if(c) c.focus();
 });
-try{ if(window.self!==window.top) document.body.classList.add("framed"); }catch(e){ document.body.classList.add("framed"); }
+try{ if(new URLSearchParams(location.search).get("framed")==="1") document.body.classList.add("framed"); }catch(e){}
 render();
 })();
 </script>
