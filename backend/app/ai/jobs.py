@@ -40,3 +40,8 @@ def job_of(task: str) -> Job:
         return _TASK_JOB[task]
     except KeyError:
         raise UnknownTask(task) from None
+
+
+# The version of the quote-and-verify prompt. An evaluation result counts as current only when
+# it was run with this version (and on the provider's present model).
+QV_PROMPT_VERSION: Final = "1"
