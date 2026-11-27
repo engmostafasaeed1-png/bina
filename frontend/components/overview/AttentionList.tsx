@@ -4,7 +4,7 @@ import { Coins, TriangleAlert } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { Card } from "@/components/ui/Card";
-import { Link } from "@/i18n/navigation";
+import { NavLink } from "@/components/ui/NavLink";
 import type { PortfolioRow } from "@/lib/overview-api";
 import { attentionItems, cpiOf, daysLateOf, indexText, spiOf } from "@/lib/portfolio";
 
@@ -34,7 +34,7 @@ export function AttentionList({ rows }: { rows: readonly PortfolioRow[] }) {
             const line = detail.filter(Boolean).join(" · ");
             return (
               <li key={`${kind}-${row.project_id}`}>
-                <Link
+                <NavLink
                   href={`/projects/${id}/${behind ? "schedule" : "cost"}`}
                   data-testid={`attention-${kind}`}
                   className={`flex min-h-11 items-start gap-3 rounded-xl p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
@@ -57,7 +57,7 @@ export function AttentionList({ rows }: { rows: readonly PortfolioRow[] }) {
                     </span>
                     {line && <span className="block text-muted">{line}</span>}
                   </span>
-                </Link>
+                </NavLink>
               </li>
             );
           })}

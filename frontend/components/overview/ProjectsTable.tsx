@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { Pill } from "@/components/ui/Pill";
 import { Segmented } from "@/components/ui/Segmented";
-import { Link } from "@/i18n/navigation";
+import { NavLink } from "@/components/ui/NavLink";
 import { isUnavailable, type PortfolioRow } from "@/lib/overview-api";
 import {
   cpiOf,
@@ -121,15 +121,16 @@ export function ProjectsTable({
       header: t("columns.project"),
       cell: (r) => (
         <span className="flex items-center gap-3">
-          <Link
+          <NavLink
             href={`/projects/${encodeURIComponent(r.project_id)}/overview`}
+            transitionName="page-title"
             className="inline-flex min-h-11 items-center gap-3 font-medium hover:text-lapis focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
           >
             <span aria-hidden="true" className="flex-none">
               <Avatar name={r.name} size={36} />
             </span>
             <span dir="auto">{r.name}</span>
-          </Link>
+          </NavLink>
           <Pill tone="grey">{t(`roles.${r.contract_role}`)}</Pill>
         </span>
       ),

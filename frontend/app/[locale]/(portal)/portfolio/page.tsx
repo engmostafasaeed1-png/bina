@@ -3,7 +3,6 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
-import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { AttentionList } from "@/components/overview/AttentionList";
 import { PortfolioKpis } from "@/components/overview/PortfolioKpis";
 import { ProjectsTable } from "@/components/overview/ProjectsTable";
@@ -16,9 +15,10 @@ import { Segmented } from "@/components/ui/Segmented";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Link, useRouter } from "@/i18n/navigation";
 import { getProfile } from "@/lib/auth";
+import { CACHE_KEYS, useCached } from "@/lib/cache";
 import { isAuthDisabled } from "@/lib/guard";
 import { formatHijriDayMonth } from "@/lib/hijri";
-import { overviewApi, type PortfolioRow } from "@/lib/overview-api";
+import { overviewApi } from "@/lib/overview-api";
 import type { TableFilter } from "@/lib/portfolio";
 
 /** The user's first name for the greeting; null when the session gives none. */
@@ -55,7 +55,11 @@ function PortfolioSkeleton() {
     <div data-testid="portfolio-loading" aria-busy="true" className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} lines={3} className="h-[116px] rounded-2xl border border-line bg-surface p-4" />
+          <Skeleton
+            key={i}
+            lines={3}
+            className="h-[152px] rounded-2xl border border-line bg-surface p-4 sm:h-[136px]"
+          />
         ))}
       </div>
       <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
@@ -78,20 +82,11 @@ export default function PortfolioPage() {
   const toNotice = usePmoErrorNotice();
   const firstName = useFirstName();
   const [now] = useState(() => new Date());
-  const [rows, setRows] = useState<PortfolioRow[] | null>(null);
-  const [error, setError] = useState<ErrorNotice | null>(null);
+  const { data: rows, error: failure } = useCached(CACHE_KEYS.portfolioTable, () =>
+    overviewApi.getPortfolioTable(),
+  );
+  const error = failure ? toNotice(failure) : null;
   const [filter, setFilter] = useState<TableFilter>("all");
-
-  useEffect(() => {
-    let cancelled = false;
-    overviewApi
-      .getPortfolioTable()
-      .then((list) => !cancelled && setRows(list))
-      .catch((err) => !cancelled && setError(toNotice(err)));
-    return () => {
-      cancelled = true;
-    };
-  }, [toNotice]);
 
   const hour = now.getHours();
   const greeting = t(

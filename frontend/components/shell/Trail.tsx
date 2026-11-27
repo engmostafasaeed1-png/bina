@@ -3,7 +3,8 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslations } from "next-intl";
 
-import { Link, useRouter } from "@/i18n/navigation";
+import { NavLink } from "@/components/ui/NavLink";
+import { useRouter } from "@/i18n/navigation";
 
 import { ProjectCrumb } from "./ProjectCrumb";
 import { useShellNav } from "./useShellNav";
@@ -64,14 +65,14 @@ export function Trail() {
           {project ? (
             <>
               <Crumb first>
-                <Link href="/" className={CRUMB_LINK}>
+                <NavLink href="/" className={CRUMB_LINK}>
                   {t("trail.home")}
-                </Link>
+                </NavLink>
               </Crumb>
               <Crumb>
-                <Link href="/projects" className={CRUMB_LINK}>
+                <NavLink href="/projects" className={CRUMB_LINK}>
                   {t("nav.projects")}
-                </Link>
+                </NavLink>
               </Crumb>
               <Crumb grow>
                 <ProjectCrumb
@@ -90,9 +91,9 @@ export function Trail() {
           ) : screen ? (
             <>
               <Crumb first>
-                <Link href="/" className={CRUMB_LINK}>
+                <NavLink href="/" className={CRUMB_LINK}>
                   {t("trail.home")}
-                </Link>
+                </NavLink>
               </Crumb>
               <Crumb grow>
                 <span aria-current="page" title={screen.label} className={current}>

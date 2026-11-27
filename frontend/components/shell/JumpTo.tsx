@@ -4,6 +4,7 @@ import { Search } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { navigateWithTransition } from "@/components/ui/NavLink";
 import { useRouter } from "@/i18n/navigation";
 import { jumpResults, type JumpResult } from "@/lib/jump";
 
@@ -53,7 +54,7 @@ export function JumpTo() {
   const go = (result: JumpResult | undefined) => {
     if (!result) return;
     close();
-    router.push(result.href);
+    void navigateWithTransition(router, result.href);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {

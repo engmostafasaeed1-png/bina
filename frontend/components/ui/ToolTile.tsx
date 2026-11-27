@@ -1,7 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { Link } from "@/i18n/navigation";
+import { NavLink } from "@/components/ui/NavLink";
 
 type Accent = "lapis" | "brass" | "teal";
 
@@ -28,7 +28,7 @@ export function ToolTile({
 }) {
   const a = ACCENT[accent];
   return (
-    <Link
+    <NavLink
       href={href}
       className={`flex min-h-11 items-start gap-3 rounded-[var(--radius-card)] border border-s-4 border-line bg-surface p-4 transition duration-150 hover:-translate-y-0.5 hover:shadow-[var(--shadow-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis motion-reduce:transition-none motion-reduce:hover:translate-y-0 ${a.border}`}
     >
@@ -47,7 +47,10 @@ export function ToolTile({
           </span>
         ) : null}
       </span>
-      <ChevronRight aria-hidden="true" className="mt-1 size-5 flex-none text-muted rtl:-scale-x-100" />
-    </Link>
+      <ChevronRight
+        aria-hidden="true"
+        className="mt-1 size-5 flex-none text-muted rtl:-scale-x-100"
+      />
+    </NavLink>
   );
 }

@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { useEntitlements } from "@/components/licence/EntitlementsProvider";
+import { navigateWithTransition } from "@/components/ui/NavLink";
 import { useRouter } from "@/i18n/navigation";
 import { switchProjectHref, type ProjectTool } from "@/lib/nav";
 import type { PmoProjectView } from "@/lib/pmo-api";
@@ -43,7 +44,7 @@ export function ProjectCrumb({ id, name, tool, projects }: Props) {
   const choose = (p: PmoProjectView | undefined) => {
     if (!p) return;
     close(false);
-    router.push(switchProjectHref(p.id, tool, ent));
+    void navigateWithTransition(router, switchProjectHref(p.id, tool, ent));
   };
 
   useEffect(() => {

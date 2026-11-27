@@ -1,9 +1,8 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { use, useContext, useEffect, useState } from "react";
+import { use, useContext } from "react";
 
-import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { ProjectDashboard } from "@/components/overview/ProjectDashboard";
 import { ProjectHero } from "@/components/overview/ProjectHero";
 import { ProjectTools } from "@/components/overview/ProjectTools";
@@ -12,7 +11,8 @@ import { Notice } from "@/components/pmo/ui";
 import { PmoProjectContext } from "@/components/pmo/usePmoProject";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { overviewApi, type ProjectOverview } from "@/lib/overview-api";
+import { CACHE_KEYS, useCached } from "@/lib/cache";
+import { overviewApi } from "@/lib/overview-api";
 
 /** The shape of the page while it loads: the banner, then a grid of tiles. */
 function OverviewSkeleton({ label }: { label: string }) {
@@ -23,13 +23,13 @@ function OverviewSkeleton({ label }: { label: string }) {
       </p>
       <div
         aria-hidden="true"
-        className="mb-6 min-h-[220px] animate-pulse rounded-[var(--radius-hero)] bg-line motion-reduce:animate-none"
+        className="mb-6 min-h-[371px] animate-pulse sm:min-h-[242px] rounded-[var(--radius-hero)] bg-line motion-reduce:animate-none"
       />
       <div aria-hidden="true" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {Array.from({ length: 6 }, (_, i) => (
+        {Array.from({ length: 8 }, (_, i) => (
           <div
             key={i}
-            className="rounded-[var(--radius-card)] border border-line bg-surface p-4"
+            className="min-h-[122px] rounded-[var(--radius-card)] border border-line bg-surface p-4"
           >
             <Skeleton lines={3} />
           </div>
@@ -49,20 +49,10 @@ export default function ProjectOverviewPage({ params }: { params: Promise<{ id: 
   const tn = useTranslations("nav.tools");
   const toNotice = usePmoErrorNotice();
   const project = useContext(PmoProjectContext)?.project;
-  const [view, setView] = useState<ProjectOverview | null>(null);
-  const [error, setError] = useState<ErrorNotice | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setError(null);
-    overviewApi
-      .getProjectOverview(id)
-      .then((v) => !cancelled && setView(v))
-      .catch((err) => !cancelled && setError(toNotice(err)));
-    return () => {
-      cancelled = true;
-    };
-  }, [id, toNotice]);
+  const { data: view, error: failure } = useCached(CACHE_KEYS.projectOverview(id), () =>
+    overviewApi.getProjectOverview(id),
+  );
+  const error = failure ? toNotice(failure) : null;
 
   const shown = view && view.project_id === id ? view : null;
   return (

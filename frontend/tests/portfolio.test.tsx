@@ -96,7 +96,9 @@ const ROWS: PortfolioRow[] = [
 function renderPage(rows: PortfolioRow[] | Error, locale: "en" | "ar" = "en") {
   const get = vi
     .spyOn(overviewApi, "getPortfolioTable")
-    .mockImplementation(() => (rows instanceof Error ? Promise.reject(rows) : Promise.resolve(rows)));
+    .mockImplementation(() =>
+      rows instanceof Error ? Promise.reject(rows) : Promise.resolve(rows),
+    );
   const list = vi.spyOn(pmoApi, "listProjects").mockResolvedValue([]);
   const view = render(
     <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
@@ -130,7 +132,9 @@ describe("Portfolio header", () => {
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Good morning, Mostafa"),
     );
     const sub = await screen.findByText(/4 projects/);
-    expect(sub).toHaveTextContent(`Friday 27 November ${DOT} 17 Jumada al-Akhirah ${DOT} 4 projects`);
+    expect(sub).toHaveTextContent(
+      `Friday 27 November ${DOT} 17 Jumada al-Akhirah ${DOT} 4 projects`,
+    );
   });
 
   it("says afternoon and evening by the local hour, and greets without a name", async () => {
@@ -173,10 +177,7 @@ describe("Portfolio KPI cards", () => {
   });
 
   it("names two projects then +N more", async () => {
-    renderPage([
-      ...ROWS,
-      row({ project_id: "pE", name: "Bridge", days_late: 3 }),
-    ]);
+    renderPage([...ROWS, row({ project_id: "pE", name: "Bridge", days_late: 3 })]);
     const group = await screen.findByRole("group", { name: en.portfolio.kpi.label });
     expect(within(group).getByRole("button", { name: /Behind schedule/ })).toHaveTextContent(
       `Tower A ${DOT} Mall extension ${DOT} +1 more`,
@@ -199,13 +200,13 @@ describe("Portfolio KPI cards", () => {
   });
 
   it("a notices-only company has no schedule or cost column and no schedule or cost card", async () => {
-    renderPage(
-      ROWS.map((r) => ({ ...r, spi: NL, cpi: NL, days_late: NL })),
-    );
+    renderPage(ROWS.map((r) => ({ ...r, spi: NL, cpi: NL, days_late: NL })));
     const group = await screen.findByRole("group", { name: en.portfolio.kpi.label });
     expect(within(group).queryByText("Behind schedule")).toBeNull();
     expect(within(group).queryByText("Over budget")).toBeNull();
-    const headers = within(table()).getAllByRole("columnheader").map((h) => h.textContent);
+    const headers = within(table())
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
     expect(headers).toEqual(["Project", "Other side’s notices", "Waiting on you"]);
   });
 });
@@ -232,7 +233,13 @@ describe("Portfolio table", () => {
   it("shows a late pill, an over-budget pill, and No schedule imported instead of 0", async () => {
     renderPage([
       ...ROWS,
-      row({ project_id: "pN", name: "Licensed, nothing yet", spi: null, cpi: null, days_late: null }),
+      row({
+        project_id: "pN",
+        name: "Licensed, nothing yet",
+        spi: null,
+        cpi: null,
+        days_late: null,
+      }),
     ]);
     await screen.findByRole("table");
     expect(within(table()).getByText(`0.91 ${DOT} 45 days late`)).toBeInTheDocument();
@@ -279,7 +286,10 @@ describe("Portfolio table", () => {
     expect(names()).toEqual(["Tower A", "Mall extension"]);
     await userEvent.click(screen.getByRole("button", { name: /^Projects/ }));
     expect(behind).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("button", { name: /^Projects/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /^Projects/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     expect(names()).toHaveLength(4);
     await userEvent.click(screen.getByRole("button", { name: /Over budget/ }));
     expect(names()).toEqual(["Villas Phase 2"]);
@@ -299,11 +309,11 @@ describe("Waiting on you", () => {
   it("is ordered by next due, with overdue and due-in sentences and day badges", async () => {
     renderPage(ROWS);
     const lines = await screen.findAllByTestId("waiting-line");
-    expect(lines.map((l) => within(l).getByText(/^(Tower A|Mall extension|Villas Phase 2)$/).textContent)).toEqual([
-      "Villas Phase 2",
-      "Tower A",
-      "Mall extension",
-    ]);
+    expect(
+      lines.map(
+        (l) => within(l).getByText(/^(Tower A|Mall extension|Villas Phase 2)$/).textContent,
+      ),
+    ).toEqual(["Villas Phase 2", "Tower A", "Mall extension"]);
     expect(lines[0]).toHaveTextContent(`2 letters to answer ${DOT} Overdue by 2 days`);
     expect(lines[1]).toHaveTextContent(`1 deadline ${DOT} Due in 3 days`);
     expect(lines[2]).toHaveTextContent(`1 change record to review ${DOT} Due in 9 days`);
@@ -327,7 +337,11 @@ describe("Waiting on you", () => {
   it("shows a dash badge without a date, and Due today", async () => {
     renderPage([
       row({ project_id: "x", name: "No date", waiting: waiting({ mail: 1 }) }),
-      row({ project_id: "y", name: "Today", waiting: waiting({ deadlines: 2, next_due: "2026-11-27" }) }),
+      row({
+        project_id: "y",
+        name: "Today",
+        waiting: waiting({ deadlines: 2, next_due: "2026-11-27" }),
+      }),
     ]);
     const lines = await screen.findAllByTestId("waiting-line");
     expect(lines[0]).toHaveTextContent(`2 deadlines ${DOT} Due today`);
@@ -346,7 +360,10 @@ describe("Waiting on you", () => {
     renderPage([...many, row({ project_id: "q", name: "Quiet" })]);
     expect(await screen.findAllByTestId("waiting-line")).toHaveLength(6);
     await userEvent.click(screen.getByRole("button", { name: "Show all" }));
-    expect(screen.getByRole("tab", { name: "Needs attention" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Needs attention" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(names()).toHaveLength(8);
   });
 
@@ -385,10 +402,35 @@ describe("Portfolio states", () => {
     expect(list).not.toHaveBeenCalled();
   });
 
+  it("on a second visit shows the stored rows at once, then the refreshed ones", async () => {
+    const first = renderPage(ROWS);
+    await screen.findByRole("table");
+    first.unmount();
+
+    const refreshed = [{ ...ROWS[0], name: "Tower A renamed" }, ...ROWS.slice(1)];
+    let finish!: (rows: PortfolioRow[]) => void;
+    vi.spyOn(overviewApi, "getPortfolioTable").mockImplementation(
+      () => new Promise((resolve) => (finish = resolve)),
+    );
+    render(
+      <NextIntlClientProvider locale="en" messages={en}>
+        {withEntitlements(<PortfolioPage />)}
+      </NextIntlClientProvider>,
+    );
+    // no skeleton: the table of the first visit is there before anything has been awaited
+    expect(screen.queryByTestId("portfolio-loading")).toBeNull();
+    expect(names()).toContain("Tower A");
+    await act(async () => finish(refreshed));
+    expect(names()).toContain("Tower A renamed");
+  });
+
   it("shows the empty state with a link to Projects, and no cards or table", async () => {
     renderPage([]);
     expect(await screen.findByText("No projects yet")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute("href", "/projects");
+    expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute(
+      "href",
+      "/projects",
+    );
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByRole("group", { name: en.portfolio.kpi.label })).toBeNull();
   });
@@ -403,7 +445,9 @@ describe("Portfolio states", () => {
   it("renders in Arabic with right-to-left plural forms and Latin digits", async () => {
     renderPage(ROWS, "ar");
     expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("صباح الخير");
-    expect(await screen.findByRole("tab", { name: ar.portfolio.table.attention })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("tab", { name: ar.portfolio.table.attention }),
+    ).toBeInTheDocument();
     const lines = screen.getAllByTestId("waiting-line");
     expect(lines[0]).toHaveTextContent("متأخر بمقدار 2 يومان");
     expect(lines[1]).toHaveTextContent("يستحق خلال 3 أيام");

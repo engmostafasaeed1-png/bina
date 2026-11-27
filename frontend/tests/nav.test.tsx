@@ -24,6 +24,7 @@ vi.mock("@/i18n/navigation", () => ({
     </a>
   ),
   usePathname: () => "/documents",
+  useRouter: () => ({ push: vi.fn() }),
 }));
 
 const t = (key: string) =>

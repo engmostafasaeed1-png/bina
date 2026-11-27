@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { Card } from "@/components/ui/Card";
-import { Link } from "@/i18n/navigation";
+import { NavLink } from "@/components/ui/NavLink";
 import type { PortfolioRow } from "@/lib/overview-api";
 import { daysUntil, dayTone, waitingLines, waitingParts } from "@/lib/portfolio";
 import type { Tone } from "@/lib/status";
@@ -67,7 +67,7 @@ export function WaitingList({
             const detail = [...parts, ...(when ? [when] : [])].join(" · ");
             return (
               <li key={r.project_id} className="border-t border-line first:border-t-0">
-                <Link
+                <NavLink
                   href={waitingHref(r)}
                   data-testid="waiting-line"
                   className="group flex min-h-11 items-center gap-3 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
@@ -96,7 +96,7 @@ export function WaitingList({
                     size={16}
                     className="flex-none text-muted rtl:rotate-180"
                   />
-                </Link>
+                </NavLink>
               </li>
             );
           })}

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { Link } from "@/i18n/navigation";
+import { NavLink } from "@/components/ui/NavLink";
 
 /**
  * One selectable card of a list-and-detail screen's list: a link to the record, marked
@@ -35,7 +35,7 @@ export function ListCard({
 }) {
   return (
     <li data-testid={testId} className="list-none">
-      <Link
+      <NavLink
         href={href}
         aria-current={selected === true ? "true" : undefined}
         className={`relative flex min-h-11 items-center gap-3 overflow-hidden rounded-[var(--radius-ctl)] border p-3 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
@@ -53,7 +53,7 @@ export function ListCard({
           {children}
         </div>
         {trailing ? <span className="flex flex-none items-center">{trailing}</span> : null}
-      </Link>
+      </NavLink>
     </li>
   );
 }

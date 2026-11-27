@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { api, ApiError, request, requestBlob, type Citation, type DocumentView } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
+import { OVERVIEW_PREFIX, PROJECTS_PREFIX, written } from "@/lib/cache";
 import type { ContractRole } from "@/lib/pmo-api";
 
 // --- Shapes of backend/app/projects/router.py and backend/app/notices/router.py ------------
@@ -432,13 +433,16 @@ export const noticesApi = {
     return request("/projects");
   },
   createProject(body: { name: string; code: string }): Promise<ProjectView> {
-    return request("/projects", json("POST", body));
+    return written(request("/projects", json("POST", body)), OVERVIEW_PREFIX, PROJECTS_PREFIX);
   },
   listContracts(projectId: string): Promise<ContractView[]> {
     return request(`/projects/${id(projectId)}/contracts`);
   },
   createContract(projectId: string, body: ContractIn): Promise<ContractView> {
-    return request(`/projects/${id(projectId)}/contracts`, json("POST", body));
+    return written(
+      request(`/projects/${id(projectId)}/contracts`, json("POST", body)),
+      OVERVIEW_PREFIX,
+    );
   },
   getContract(contractId: string): Promise<ContractView> {
     return request(`/contracts/${id(contractId)}`);
@@ -465,13 +469,19 @@ export const noticesApi = {
     return request(`/contracts/${id(contractId)}/register`);
   },
   startRegister(contractId: string): Promise<{ register_id: string; version: number }> {
-    return request(`/contracts/${id(contractId)}/register`, { method: "POST" });
+    return written(
+      request(`/contracts/${id(contractId)}/register`, { method: "POST" }),
+      OVERVIEW_PREFIX,
+    );
   },
   confirmDuty(dutyId: string, body: ConfirmIn): Promise<DutyView> {
-    return request(`/duties/${id(dutyId)}/confirm`, json("POST", body));
+    return written(request(`/duties/${id(dutyId)}/confirm`, json("POST", body)), OVERVIEW_PREFIX);
   },
   rejectDuty(dutyId: string, reason: string): Promise<DutyView> {
-    return request(`/duties/${id(dutyId)}/reject`, json("POST", { reason }));
+    return written(
+      request(`/duties/${id(dutyId)}/reject`, json("POST", { reason })),
+      OVERVIEW_PREFIX,
+    );
   },
   listLetters(projectId: string): Promise<LetterSummary[]> {
     return request(`/projects/${id(projectId)}/letters`);
@@ -487,7 +497,10 @@ export const noticesApi = {
     form.set("file", file);
     if (title) form.set("title", title);
     if (contractId) form.set("contract_id", contractId);
-    return request(`/projects/${id(projectId)}/letters`, { method: "POST", body: form });
+    return written(
+      request(`/projects/${id(projectId)}/letters`, { method: "POST", body: form }),
+      OVERVIEW_PREFIX,
+    );
   },
   getLetter(letterId: string): Promise<LetterView> {
     return request(`/letters/${id(letterId)}`);
@@ -498,13 +511,19 @@ export const noticesApi = {
     return request(`/contracts/${id(contractId)}/events${query}`);
   },
   addEvent(contractId: string, body: ManualEventIn): Promise<EventView> {
-    return request(`/contracts/${id(contractId)}/events`, json("POST", body));
+    return written(
+      request(`/contracts/${id(contractId)}/events`, json("POST", body)),
+      OVERVIEW_PREFIX,
+    );
   },
   dismissEvent(eventId: string, reason: string): Promise<EventView> {
-    return request(`/events/${id(eventId)}/dismiss`, json("POST", { reason }));
+    return written(
+      request(`/events/${id(eventId)}/dismiss`, json("POST", { reason })),
+      OVERVIEW_PREFIX,
+    );
   },
   confirmEvent(eventId: string, body: ConfirmEventIn): Promise<ClockView> {
-    return request(`/events/${id(eventId)}/confirm`, json("POST", body));
+    return written(request(`/events/${id(eventId)}/confirm`, json("POST", body)), OVERVIEW_PREFIX);
   },
   listDirectoryUsers(): Promise<DirectoryUser[]> {
     return request("/directory/users");
@@ -524,9 +543,9 @@ export const noticesApi = {
     return request(`/clocks/${id(clockId)}`);
   },
   editClockStart(clockId: string, startDate: string, reason: string): Promise<ClockDetail> {
-    return request(
-      `/clocks/${id(clockId)}/start`,
-      json("PATCH", { start_date: startDate, reason }),
+    return written(
+      request(`/clocks/${id(clockId)}/start`, json("PATCH", { start_date: startDate, reason })),
+      OVERVIEW_PREFIX,
     );
   },
   /**
@@ -546,9 +565,12 @@ export const noticesApi = {
     return uploaded.document_id;
   },
   markClockSent(clockId: string, sentOn: string, signedCopyDocumentId: string): Promise<SentView> {
-    return request(
-      `/clocks/${id(clockId)}/sent`,
-      json("POST", { sent_on: sentOn, signed_copy_document_id: signedCopyDocumentId }),
+    return written(
+      request(
+        `/clocks/${id(clockId)}/sent`,
+        json("POST", { sent_on: sentOn, signed_copy_document_id: signedCopyDocumentId }),
+      ),
+      OVERVIEW_PREFIX,
     );
   },
   /**
@@ -560,20 +582,29 @@ export const noticesApi = {
     receivedOn: string,
     letterId: string | null,
   ): Promise<ReceivedView> {
-    return request(
-      `/clocks/${id(clockId)}/received`,
-      json("POST", { received_on: receivedOn, letter_id: letterId }),
+    return written(
+      request(
+        `/clocks/${id(clockId)}/received`,
+        json("POST", { received_on: receivedOn, letter_id: letterId }),
+      ),
+      OVERVIEW_PREFIX,
     );
   },
   /** Starts a proposed follow-on clock; a null owner keeps the proposed one. */
   confirmClock(clockId: string, ownerUserId: string | null): Promise<ClockDetail> {
-    return request(`/clocks/${id(clockId)}/confirm`, json("POST", { owner_user_id: ownerUserId }));
+    return written(
+      request(`/clocks/${id(clockId)}/confirm`, json("POST", { owner_user_id: ownerUserId })),
+      OVERVIEW_PREFIX,
+    );
   },
   withdrawClock(clockId: string, reason: string): Promise<ClockDetail> {
-    return request(`/clocks/${id(clockId)}/withdraw`, json("POST", { reason }));
+    return written(
+      request(`/clocks/${id(clockId)}/withdraw`, json("POST", { reason })),
+      OVERVIEW_PREFIX,
+    );
   },
   reopenClock(clockId: string): Promise<ClockDetail> {
-    return request(`/clocks/${id(clockId)}/reopen`, { method: "POST" });
+    return written(request(`/clocks/${id(clockId)}/reopen`, { method: "POST" }), OVERVIEW_PREFIX);
   },
   listDrafts(clockId: string): Promise<DraftView[]> {
     return request(`/clocks/${id(clockId)}/drafts`);

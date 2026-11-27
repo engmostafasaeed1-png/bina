@@ -1,4 +1,5 @@
 import { request } from "@/lib/api";
+import { OVERVIEW_PREFIX, written } from "@/lib/cache";
 import type { LicenceStatus, ModuleKey } from "@/lib/entitlements";
 import { formatDual, formatDualTimestamp, type DualLocale } from "@/lib/hijri";
 
@@ -85,7 +86,7 @@ export function getLicence(): Promise<LicenceStatusView> {
 export function uploadLicence(file: File): Promise<LicenceView> {
   const form = new FormData();
   form.set("file", file);
-  return request<LicenceView>("/licence", { method: "POST", body: form });
+  return written(request<LicenceView>("/licence", { method: "POST", body: form }), OVERVIEW_PREFIX);
 }
 
 export function getSeats(): Promise<SeatsView> {

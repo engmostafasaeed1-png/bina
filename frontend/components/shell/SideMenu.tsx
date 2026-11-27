@@ -4,7 +4,7 @@ import { Building2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useState } from "react";
 
-import { Link } from "@/i18n/navigation";
+import { NavLink } from "@/components/ui/NavLink";
 import type { NavItem } from "@/lib/nav";
 import { projectHref } from "@/lib/nav";
 import { readRecent, recentProjects } from "@/lib/recent-projects";
@@ -35,7 +35,7 @@ const LINK =
 
 function MenuLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
   return (
-    <Link
+    <NavLink
       href={item.href}
       aria-current={item.active ? "page" : undefined}
       aria-label={collapsed ? item.label : undefined}
@@ -53,7 +53,7 @@ function MenuLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
           {item.badge}
         </span>
       )}
-    </Link>
+    </NavLink>
   );
 }
 
@@ -158,7 +158,7 @@ export function SideMenu() {
           <ul aria-labelledby={recentHeading} className="flex flex-col gap-0.5">
             {recents.map((p) => (
               <li key={p.id}>
-                <Link href={projectHref(p.id, "overview")} className={`${LINK} text-navfg`}>
+                <NavLink href={projectHref(p.id, "overview")} className={`${LINK} text-navfg`}>
                   <span
                     aria-hidden="true"
                     className="mx-1.5 size-1.5 shrink-0 rounded-full bg-navfg/60"
@@ -166,14 +166,14 @@ export function SideMenu() {
                   <span dir="auto" title={p.name} className="min-w-0 truncate">
                     {p.name}
                   </span>
-                </Link>
+                </NavLink>
               </li>
             ))}
             <li>
-              <Link href="/projects" className={`${LINK} text-navfg`}>
+              <NavLink href="/projects" className={`${LINK} text-navfg`}>
                 <span aria-hidden="true" className="mx-1.5 size-1.5 shrink-0" />
                 {t("nav.allProjects")}
-              </Link>
+              </NavLink>
             </li>
           </ul>
         </div>
