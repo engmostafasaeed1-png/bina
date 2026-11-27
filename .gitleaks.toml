@@ -42,3 +42,18 @@ condition = "AND"
 paths = ['''^backend/tests/licensing/test_envelope\.py$''']
 regexTarget = "line"
 regexes = ['''^\s*monkeypatch: pytest\.MonkeyPatch, dev_private_key: Ed25519PrivateKey\s*$''']
+
+# Plan 06 tests use made-up Claude keys ("...-test-key...", "...-a-new-...") to check
+# masking and storage. Only the Anthropic rule, only these three test files, only lines
+# that assign one of those named fake keys.
+[[allowlists]]
+description = "fake Claude keys in AI settings tests"
+targetRules = ["anthropic-api-key"]
+condition = "AND"
+paths = [
+  '''^backend/tests/platform/test_ai_settings_api\.py$''',
+  '''^backend/tests/ai/test_backend_per_tenant\.py$''',
+  '''^frontend/tests/platform\.test\.tsx$''',
+]
+regexTarget = "line"
+regexes = ['''^\s*(const )?(OTHER_)?KEY = "sk-ant-(api03|other)-(test-key|a-new)-[A-Za-z0-9_\-]+";?\s*$''']
