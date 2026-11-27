@@ -1,14 +1,14 @@
 "use client";
 
+import { Paperclip } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 
-import { Link } from "@/i18n/navigation";
-import { projectHref } from "@/lib/nav";
+import { ListCard } from "@/components/ui/ListCard";
+import { matchesSearch } from "@/components/ui/ListSearch";
 import { replyOverdue, type MailView } from "@/lib/pmo-api";
 
-import { DualDate } from "./DualDate";
+import { dualDateText, DualDate } from "./DualDate";
 import { usePmoText } from "./reasonText";
-import { cell } from "./ui";
 
 /** "Overdue: no reply yet", in words with an icon (never colour alone). */
 export function ReplyOverdue() {
@@ -36,73 +36,90 @@ export function MailOrgs({ mail }: { mail: MailView }) {
   );
 }
 
+/** "PRJ-COR-0001 · Access to level 3": the mail's number and subject. */
+export function useMailName(): (mail: MailView) => string {
+  const t = useTranslations("pmo.mail");
+  return (mail) => `${mail.mail_number} · ${mail.subject ?? t("noSubject")}`;
+}
+
 /**
- * One page of the mail register: number (opens the mail), subject, from and to organisations,
- * sent date, reply-by date (with "Overdue" in words when it has passed and nothing in the
- * thread answers), and the number of attachments.
+ * One page of the mail register as selectable cards, newest first as the API sends them: number
+ * and subject (opening the mail), from and to organisations, sent date, reply-by date (with
+ * "Overdue" in words when it has passed and nothing in the thread answers), and the number of
+ * attachments. `search` keeps the cards whose words match.
  */
 export function MailList({
-  projectId,
   mails,
   today,
+  selectedId,
+  search,
+  hrefFor,
 }: {
-  projectId: string;
   mails: readonly MailView[];
   /** The user's day, `YYYY-MM-DD`. */
   today: string;
+  selectedId: string | null;
+  search: string;
+  hrefFor: (id: string) => string;
 }) {
   const t = useTranslations("pmo.mail");
-  const rtl = useLocale() === "ar";
-  const columns = ["number", "subject", "orgs", "sent", "replyBy", "attachments"] as const;
-  if (mails.length === 0) return <p className="text-muted">{t("empty")}</p>;
+  const tl = useTranslations("listDetail");
+  const locale = useLocale() === "ar" ? "ar" : "en";
+  const say = usePmoText();
+  const name = useMailName();
+  const shown = mails.filter((m) =>
+    matchesSearch(
+      search,
+      name(m),
+      m.from_org,
+      say.list(m.to_orgs),
+      dualDateText(m.sent_on, locale),
+      replyOverdue(m, today) ? t("overdue") : null,
+    ),
+  );
+  if (shown.length === 0) return <p className="text-sm text-muted">{tl("noMatches")}</p>;
   return (
-    <div
-      className="overflow-x-auto rounded-sm bg-surface"
-      dir={rtl ? "rtl" : "ltr"}
+    <ul
+      className="flex flex-col gap-2"
+      dir={locale === "ar" ? "rtl" : "ltr"}
       data-testid="mail-list"
     >
-      <table className="w-full text-start text-sm">
-        <thead>
-          <tr className="border-b border-line text-muted">
-            {columns.map((c) => (
-              <th key={c} scope="col" className={`${cell} font-medium`}>
-                {t(`columns.${c}`)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {mails.map((m) => (
-            <tr key={m.id} data-testid="mail-row" className="border-b border-line last:border-b-0">
-              <td className={`${cell} tabular-nums`}>
-                <Link
-                  href={`${projectHref(projectId, "correspondence")}/${encodeURIComponent(m.id)}`}
-                  className="underline underline-offset-2"
-                  dir="auto"
-                >
-                  {m.mail_number}
-                </Link>
-              </td>
-              <td className={cell} dir="auto">
-                {m.subject ?? <span className="text-muted">{t("noSubject")}</span>}
-              </td>
-              <td className={cell}>
-                <MailOrgs mail={m} />
-              </td>
-              <td className={cell}>
-                <DualDate value={m.sent_on} />
-              </td>
-              <td className={cell}>
-                <p>
-                  <DualDate value={m.response_required_by} />
-                </p>
-                {replyOverdue(m, today) && <ReplyOverdue />}
-              </td>
-              <td className={`${cell} tabular-nums`}>{m.attachment_count}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+      {shown.map((m) => (
+        <ListCard
+          key={m.id}
+          testId="mail-row"
+          href={hrefFor(m.id)}
+          selected={m.id === selectedId}
+          title={name(m)}
+          sub={
+            <>
+              <MailOrgs mail={m} /> · <DualDate value={m.sent_on} />
+            </>
+          }
+          trailing={
+            m.attachment_count > 0 ? (
+              <span
+                data-testid="attachment-count"
+                title={t("columns.attachments")}
+                className="inline-flex items-center gap-1 text-xs text-muted tabular-nums"
+              >
+                <Paperclip aria-hidden="true" className="size-3.5" />
+                <span className="sr-only">{t("columns.attachments")}: </span>
+                {m.attachment_count}
+              </span>
+            ) : null
+          }
+        >
+          {m.response_required_by && (
+            <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
+              <span>
+                {t("columns.replyBy")}: <DualDate value={m.response_required_by} />
+              </span>
+              {replyOverdue(m, today) && <ReplyOverdue />}
+            </span>
+          )}
+        </ListCard>
+      ))}
+    </ul>
   );
 }

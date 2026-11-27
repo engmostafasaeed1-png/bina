@@ -30,7 +30,7 @@ export function MailThread({
   const noSubject = useTranslations("pmo.mail")("noSubject");
   return (
     <section className="space-y-2">
-      <h2 className="font-display text-lg font-medium">{t("thread")}</h2>
+      <h3 className="font-display font-semibold">{t("thread")}</h3>
       <p className="text-sm text-muted">{t("threadIntro")}</p>
       <ol className="space-y-2" data-testid="mail-thread">
         {inSentOrder(thread).map((m) => {

@@ -171,7 +171,12 @@ test("pat imports the Aconex register and PDFs; a thread and its PDF open", asyn
 
   await page.goto(pmo(mainId, "correspondence"));
   await expect(page.getByTestId("mail-row")).toHaveCount(m.mail_count);
-  await page.getByRole("link", { name: m.mail.number, exact: true }).click();
+  // the register's card (the first mail's thread beside it links mail numbers too)
+  await page
+    .getByTestId("mail-row")
+    .filter({ hasText: `${m.mail.number} · ${m.mail.subject}` })
+    .getByRole("link")
+    .click();
   await expect(page).toHaveURL(/\/correspondence\/[0-9a-f-]{36}$/);
   await expect(page.getByText(m.mail.subject).first()).toBeVisible();
   const thread = page.getByTestId("thread-item");

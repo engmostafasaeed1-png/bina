@@ -1487,6 +1487,7 @@
       "title": "Correspondence",
       "loading": "Loading the correspondence…",
       "empty": "No mail matches.",
+      "find": "Find mail",
       "directionHint": "Incoming and outgoing are relative to our organisation name in Settings.",
       "filters": {
         "title": "Filter the mail",
