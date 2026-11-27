@@ -1437,6 +1437,7 @@
       "other": "Neither from nor to us"
     },
     "schedule": {
+      "tableCaption": "Schedule updates with data date, finish date, change in the finish, baseline and activity counts",
       "title": "Schedule updates",
       "loading": "Loading the schedule…",
       "empty": "No schedule updates yet. Import a P6 file on the Imports tab.",
@@ -1471,6 +1472,7 @@
         }
       },
       "critical": {
+        "tableCaption": "Critical and driving-path activities with early dates, total float and path",
         "title": "Critical path",
         "statement": "Critical path as scheduled by P6 in update {n} (data date {date}). Bina does not recalculate the schedule.",
         "empty": "No activity of this update is critical or on the driving path.",
@@ -1599,6 +1601,7 @@
         "currency": "{count, plural, one {# line is in another currency and is left out of totals.} other {# lines are in another currency and are left out of totals.}}"
       },
       "lines": {
+        "tableCaption": "The current lines of this cost element",
         "title": "Lines of {element}",
         "kind": "Kind of line",
         "close": "Close the lines",

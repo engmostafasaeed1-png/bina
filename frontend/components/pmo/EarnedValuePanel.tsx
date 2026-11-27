@@ -26,10 +26,13 @@ export function EarnedValuePanel({
   ev,
   currency,
   hideTitle = false,
+  headingAs: Heading = "h3",
 }: {
   ev: EarnedValue;
   currency: string | null;
   hideTitle?: boolean;
+  /** The heading level: under a page's `<h1>` its own card says `h2`; in a dashboard tile `h3`. */
+  headingAs?: "h2" | "h3";
 }) {
   const t = useTranslations("pmo.ev");
   const codes = useTranslations("pmo.codes");
@@ -62,14 +65,14 @@ export function EarnedValuePanel({
     <section
       data-testid="earned-value"
       aria-labelledby="pmo-ev-title"
-      className="space-y-2 rounded-sm bg-surface p-3 text-sm"
+      className="space-y-3 text-sm"
     >
-      <h3
+      <Heading
         id="pmo-ev-title"
-        className={hideTitle ? "sr-only" : "font-display text-base font-medium"}
+        className={hideTitle ? "sr-only" : "font-display text-lg font-semibold"}
       >
         {t("title")}
-      </h3>
+      </Heading>
       {!ev.shown ? (
         <>
           <p data-testid="ev-reason">{ev.reason ? codes(ev.reason) : t("intro")}</p>

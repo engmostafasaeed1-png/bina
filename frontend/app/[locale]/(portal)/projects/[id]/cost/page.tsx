@@ -11,6 +11,8 @@ import { EarnedValuePanel } from "@/components/pmo/EarnedValuePanel";
 import { LeftOutNotice } from "@/components/pmo/LeftOutNotice";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
+import { Card } from "@/components/ui/Card";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { useCurrentPmoProject } from "@/components/pmo/usePmoProject";
 import {
   SNAPSHOT_KINDS,
@@ -64,38 +66,46 @@ export default function PmoCostPage({ params }: { params: Promise<{ id: string }
       ? "contractor"
       : undefined;
   return (
-    <section className="space-y-3">
+    <div className="space-y-6">
       <ToolHeader tool="cost" />
-      <h2 className="font-display text-lg font-medium">{t("title")}</h2>
       {error && <Notice notice={error} />}
-      {(view === null || !role) && !error && <p className="text-muted">{t("loading")}</p>}
+      {(view === null || !role) && !error && (
+        <Card className="p-4">
+          <p className="sr-only">{t("loading")}</p>
+          <Skeleton lines={6} />
+        </Card>
+      )}
       {view && role && (
         <>
-          <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-            {SNAPSHOT_KINDS.map((kind) => (
-              <div key={kind} className="flex gap-2">
-                <dt className="text-muted">{t(`asOf.${kind}`)}</dt>
-                <dd data-testid={`as-of-${kind}`}>
-                  {view.as_of[kind] ? <DualDate value={view.as_of[kind]} /> : t("notImported")}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          <p className="text-sm text-muted">
-            {view.currency ? t("currency", { currency: view.currency }) : t("noCurrency")}
-          </p>
-          <LeftOutNotice leftOut={view.left_out} />
-          {view.total === 0 ? (
-            <p className="text-muted">{t("empty")}</p>
-          ) : (
-            <CostTable
-              view={view}
-              role={role}
-              offset={offset}
-              onPage={setOffset}
-              onOpen={setOpen}
-            />
-          )}
+          <Card className="overflow-hidden">
+            <div className="space-y-3 p-4">
+              <h2 className="font-display text-lg font-semibold">{t("tableCaption")}</h2>
+              <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+                {SNAPSHOT_KINDS.map((kind) => (
+                  <div key={kind} className="flex gap-2">
+                    <dt className="text-muted">{t(`asOf.${kind}`)}</dt>
+                    <dd data-testid={`as-of-${kind}`}>
+                      {view.as_of[kind] ? <DualDate value={view.as_of[kind]} /> : t("notImported")}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="text-sm text-muted">
+                {view.currency ? t("currency", { currency: view.currency }) : t("noCurrency")}
+              </p>
+              <LeftOutNotice leftOut={view.left_out} />
+              {view.total === 0 && <p className="text-muted">{t("empty")}</p>}
+            </div>
+            {view.total !== 0 && (
+              <CostTable
+                view={view}
+                role={role}
+                offset={offset}
+                onPage={setOffset}
+                onOpen={setOpen}
+              />
+            )}
+          </Card>
           {open && (
             <ElementLines
               key={open.cost_element_id}
@@ -106,7 +116,11 @@ export default function PmoCostPage({ params }: { params: Promise<{ id: string }
           )}
         </>
       )}
-      {ev && <EarnedValuePanel ev={ev} currency={view?.currency ?? null} />}
-    </section>
+      {ev && (
+        <Card className="p-4">
+          <EarnedValuePanel ev={ev} currency={view?.currency ?? null} headingAs="h2" />
+        </Card>
+      )}
+    </div>
   );
 }

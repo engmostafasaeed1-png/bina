@@ -162,6 +162,26 @@ afterEach(() => {
 });
 
 describe("PMO schedule", () => {
+  it("has one h1, and every table in the page carries a caption", async () => {
+    signedInAs("viewer");
+    mockApi();
+    page();
+    await screen.findAllByTestId("update-row");
+    await screen.findAllByTestId("critical-row");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings).toEqual([
+      en.pmo.schedule.title,
+      en.pmo.schedule.trend.title,
+      en.pmo.schedule.critical.title,
+    ]);
+    const tables = screen.getAllByRole("table");
+    expect(tables).toHaveLength(3);
+    for (const table of tables) expect(table.querySelector("caption")?.textContent).toBeTruthy();
+    expect(screen.getByRole("table", { name: en.pmo.schedule.tableCaption })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: en.pmo.schedule.critical.tableCaption })).toBeInTheDocument();
+  });
+
   it("updates sorted by data date with dual dates", async () => {
     signedInAs("viewer");
     mockApi();

@@ -166,6 +166,23 @@ afterEach(() => {
 });
 
 describe("PMO cost", () => {
+  it("has one h1; the cost table and an element's lines table carry captions", async () => {
+    mockApi("employer");
+    vi.spyOn(pmoApi, "listElementLines").mockResolvedValue({ items: [line()], total: 1 });
+    page();
+    const rows = await screen.findAllByTestId("cost-row");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 2, name: en.pmo.cost.tableCaption })).toBeInTheDocument();
+    await userEvent.click(within(rows[0]).getByRole("button", { name: "Lines of C-100" }));
+    const panel = await screen.findByTestId("element-lines");
+    await within(panel).findAllByTestId("line-row");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    for (const table of screen.getAllByRole("table")) {
+      expect(table.querySelector("caption")?.textContent).toBeTruthy();
+    }
+    expect(within(panel).getByRole("table", { name: en.pmo.cost.lines.tableCaption })).toBeInTheDocument();
+  });
+
   it("cost totals row and money format", async () => {
     mockApi();
     page();

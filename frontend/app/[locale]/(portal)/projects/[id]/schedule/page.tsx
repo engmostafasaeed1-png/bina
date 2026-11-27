@@ -11,6 +11,8 @@ import { FinishTrend } from "@/components/pmo/FinishTrend";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { ScheduleUpdates } from "@/components/pmo/ScheduleUpdates";
 import { Notice } from "@/components/pmo/ui";
+import { Card } from "@/components/ui/Card";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { ApiError } from "@/lib/api";
 import {
   pmoApi,
@@ -76,11 +78,18 @@ export default function PmoSchedulePage({ params }: { params: Promise<{ id: stri
   return (
     <div className="space-y-6">
       <ToolHeader tool="schedule" />
-      <section className="space-y-3">
-        <h2 className="font-display text-lg font-medium">{t("title")}</h2>
-        {error && <Notice notice={error} />}
-        {updates === null && !error && <p className="text-muted">{t("loading")}</p>}
-        {updates?.length === 0 && <p className="text-muted">{t("empty")}</p>}
+      <Card className="overflow-hidden">
+        <div className="space-y-3 p-4">
+          <h2 className="font-display text-lg font-semibold">{t("title")}</h2>
+          {error && <Notice notice={error} />}
+          {updates === null && !error && (
+            <>
+              <p className="sr-only">{t("loading")}</p>
+              <Skeleton lines={4} />
+            </>
+          )}
+          {updates?.length === 0 && <p className="text-muted">{t("empty")}</p>}
+        </div>
         {updates && updates.length > 0 && (
           <ScheduleUpdates
             updates={updates}
@@ -88,8 +97,13 @@ export default function PmoSchedulePage({ params }: { params: Promise<{ id: stri
             saving={saving}
           />
         )}
-      </section>
-      {updates && updates.length > 0 && <FinishTrend points={trend} />}
+      </Card>
+      {updates && updates.length > 0 && (
+        <Card className="space-y-3 p-4">
+          <h2 className="font-display text-lg font-semibold">{t("trend.title")}</h2>
+          <FinishTrend points={trend} hideTitle />
+        </Card>
+      )}
       {critical && <CriticalPath data={critical} />}
     </div>
   );
