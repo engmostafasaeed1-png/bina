@@ -103,6 +103,17 @@ describe("clearCache", () => {
   });
 });
 
+describe("clearCache and a load in flight", () => {
+  it("does not store a load that was running when the cache was cleared", async () => {
+    const running = deferred<string>();
+    const first = cached("overview:x", () => running.promise);
+    clearCache();
+    running.resolve("old user's data");
+    expect(await first).toBe("old user's data");
+    expect(peek("overview:x")).toBeUndefined();
+  });
+});
+
 describe("subscribe", () => {
   it("tells the listener the prefix that was invalidated, and stops after unsubscribe", () => {
     const listener = vi.fn();

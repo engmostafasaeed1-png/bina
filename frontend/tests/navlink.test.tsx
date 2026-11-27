@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { NavigationWatcher } from "@/components/shell/NavigationWatcher";
 import { navigateWithTransition, NavLink } from "@/components/ui/NavLink";
 
 const nav = vi.hoisted(() => ({ pathname: "/portfolio", push: vi.fn() }));
@@ -139,6 +140,22 @@ describe("NavLink", () => {
     expect(nav.push).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["replace", { replace: true }],
+    ["scroll={false}", { scroll: false }],
+    ["locale", { locale: "ar" }],
+  ])("leaves a link with %s to the Link, which honours it", (_name, props) => {
+    const { start } = installTransition();
+    render(
+      <NavLink href="/projects" {...props}>
+        Projects
+      </NavLink>,
+    );
+    expect(fireEvent.click(screen.getByRole("link", { name: "Projects" }))).toBe(true);
+    expect(start).not.toHaveBeenCalled();
+    expect(nav.push).not.toHaveBeenCalled();
+  });
+
   it("does not transition to the page it is already on", () => {
     window.history.pushState({}, "", "/en/portfolio");
     const { start } = installTransition();
@@ -223,14 +240,20 @@ describe("NavLink", () => {
 describe("the transition's update", () => {
   it("is done when the address changes", async () => {
     const { calls } = installTransition();
-    const view = render(<NavLink href="/projects/p1/overview">Tower</NavLink>);
+    const ui = () => (
+      <>
+        <NavigationWatcher />
+        <NavLink href="/projects/p1/overview">Tower</NavLink>
+      </>
+    );
+    const view = render(ui());
     fireEvent.click(screen.getByRole("link", { name: "Tower" }));
     let settled = false;
     void calls[0]?.done.then(() => (settled = true));
     await act(async () => {});
     expect(settled).toBe(false); // the navigation has not rendered yet
     nav.pathname = "/projects/p1/overview";
-    view.rerender(<NavLink href="/projects/p1/overview">Tower</NavLink>);
+    view.rerender(ui());
     await act(async () => {});
     expect(settled).toBe(true);
   });
@@ -256,6 +279,17 @@ describe("navigateWithTransition", () => {
     await navigateWithTransition(router, "/projects");
     expect(start).toHaveBeenCalledTimes(1);
     expect(router.push).toHaveBeenCalledWith("/projects");
+  });
+
+  it("only pushes, with no frozen frame, when the target is the current address", async () => {
+    window.history.pushState({}, "", "/en/projects?tab=a");
+    const { start } = installTransition();
+    const router = { push: vi.fn() };
+    await navigateWithTransition(router, "/projects?tab=a");
+    expect(start).not.toHaveBeenCalled();
+    expect(router.push).toHaveBeenCalledTimes(1);
+    await navigateWithTransition(router, "/projects?tab=b");
+    expect(start).toHaveBeenCalledTimes(1);
   });
 
   it("only pushes without view transitions", async () => {

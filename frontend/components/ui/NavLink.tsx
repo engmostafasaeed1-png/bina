@@ -1,7 +1,6 @@
 "use client";
 
-import { usePathname, useSearchParams } from "next/navigation";
-import { startTransition, useEffect, type ComponentProps } from "react";
+import { startTransition, type ComponentProps } from "react";
 
 import { Link, useRouter } from "@/i18n/navigation";
 import { routing } from "@/i18n/routing";
@@ -19,6 +18,14 @@ type TransitionDocument = Document & {
 
 /** The update of the transition in progress, if any: called when the new screen has rendered. */
 let finishUpdate: (() => void) | null = null;
+
+/**
+ * Called by the portal's `NavigationWatcher` when the address has changed and the new screen
+ * has rendered: the transition in progress, if any, may take its picture of it.
+ */
+export function navigationRendered(): void {
+  finishUpdate?.();
+}
 
 function prefersReducedMotion(): boolean {
   return (
@@ -39,7 +46,7 @@ function canTransition(): boolean {
  * `TRANSITION_SAFETY_MS`. Resolves when the transition has finished.
  */
 export function navigateWithTransition(router: Pusher, href: Href): Promise<void> {
-  if (!canTransition()) {
+  if (!canTransition() || (typeof href === "string" && isCurrentPage(href))) {
     router.push(href);
     return Promise.resolve();
   }
@@ -117,13 +124,6 @@ export type NavLinkProps = LinkProps & {
  */
 export function NavLink({ transitionName, onClick, target, download, ...props }: NavLinkProps) {
   const router = useRouter();
-  const pathname = usePathname();
-  const search = useSearchParams()?.toString() ?? "";
-
-  // The new screen has rendered: the transition may take its picture of it.
-  useEffect(() => {
-    finishUpdate?.();
-  }, [pathname, search]);
 
   return (
     <Link
@@ -138,7 +138,9 @@ export function NavLink({ transitionName, onClick, target, download, ...props }:
         const own = (target === undefined || target === "_self") && !download;
         const href = props.href;
         // A route object is left to the Link.
-        if (typeof href !== "string" || !plain || !own || !sameOrigin(href)) return;
+        // Options the transition path would drop: the Link keeps them.
+        const plainLink = !props.replace && props.scroll !== false && props.locale === undefined;
+        if (typeof href !== "string" || !plain || !own || !plainLink || !sameOrigin(href)) return;
         if (isCurrentPage(href) || !canTransition()) return;
         event.preventDefault();
         const release = transitionName ? claimName(event.currentTarget, transitionName) : null;

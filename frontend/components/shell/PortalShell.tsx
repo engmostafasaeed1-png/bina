@@ -1,7 +1,10 @@
 "use client";
 
+import { Suspense } from "react";
+
 import { LicenceBanner } from "@/components/licence/LicenceBanner";
 
+import { NavigationWatcher } from "./NavigationWatcher";
 import { SideMenu } from "./SideMenu";
 import { TopBar } from "./TopBar";
 import { Trail } from "./Trail";
@@ -15,6 +18,9 @@ import { ProjectsProvider } from "./useProjects";
 export function PortalShell({ children }: { children: React.ReactNode }) {
   return (
     <ProjectsProvider>
+      <Suspense fallback={null}>
+        <NavigationWatcher />
+      </Suspense>
       <div className="flex min-h-dvh flex-col bg-page md:flex-row">
         <div className="order-2 md:order-none md:shrink-0">
           <SideMenu />

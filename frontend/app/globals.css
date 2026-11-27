@@ -31,6 +31,7 @@
   animation-timing-function: ease-out;
 }
 
+::view-transition-group(content),
 ::view-transition-group(page-title) {
   animation-duration: 180ms;
   animation-timing-function: ease-out;
