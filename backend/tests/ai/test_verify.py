@@ -643,7 +643,7 @@ def test_unit_superscripts_stay_distinct() -> None:
     assert find_quote(quote, m3, 1) == (1, 1)
     assert find_quote("the rate is SAR 50 per m^3 of concrete", m3, 1) == (1, 1)
     assert find_quote("the rate is SAR 50 per m3 of concrete", m3, 1) is None  # accepted reject
-    assert normalise("m² km³ M/S² in¹ 10⁵") == "m^2 km^3 m/s^2 in^1 10^5"
+    assert normalise("m² km³ M/S² in¹ 10⁵") == "m^2 km^3 m/s^2 in 10^5"
     assert normalise("farm² and word¹") == "farm and word"
 
 
@@ -655,3 +655,24 @@ def test_quote_longer_than_the_cap_is_none() -> None:
     too_long = ("word " * 401).strip()
     assert len(too_long) > 2000
     assert find_quote(too_long, [long_page], 1) is None
+
+
+def test_footnote_after_the_word_in_is_deleted() -> None:
+    pages = ["shall be paid in¹ full within 28 days"]
+    assert find_quote("shall be paid in full within 28 days", pages, 1) == (1, 1)
+
+
+def test_invisible_characters_at_a_page_edge_still_count_as_glue() -> None:
+    pages = ["the Sub-‎", "Contractor shall pay the Employer monthly"]
+    assert find_quote("Contractor shall pay the Employer", pages, 2) is None
+    pages = ["the Sub-﻿​", "Contractor shall pay the Employer monthly"]
+    assert find_quote("Contractor shall pay the Employer", pages, 2) is None
+    pages = ["Contractor shall pay the Sub-", "‏​contractor in full"]
+    assert find_quote("Contractor shall pay the Sub", pages, 1) is None
+
+
+def test_glue_is_checked_against_the_nearest_non_empty_page() -> None:
+    pages = ["Any un-", "   ", "timely notice shall be void.", "Last."]
+    assert find_quote("timely notice shall be void", pages, 3) is None
+    pages = ["First.", "notice shall be given within 28 days of un-", "\n ‎", "timely acts"]
+    assert find_quote("notice shall be given within 28 days of un", pages, 2) is None

@@ -5,6 +5,27 @@ differences of typography (case, spacing, quote, dash and hyphenation styles, tr
 punctuation) and of Arabic spelling variants, diacritics and digit style; it never ignores or
 reorders words, and the match must start and end on a word boundary (a number is one word:
 ``10`` does not match inside ``10.5``, ``1,000,000``, ``5-10`` or ``10:30``).
+
+Known limits:
+
+1. Page headers, footers and page numbers between two pages defeat both the glue check and the
+   joined search: a word hyphenated across such a break is not seen as glued, and a quote that
+   runs over it is not found.
+2. Glue across a page break is looked for on the nearest non-empty neighbouring page only.
+3. The number guards cover operators written without spaces only. A spaced ``%``, ``x`` or
+   ``×``, ``-`` or ``:`` after a number does not stop a match; ``‰`` and ``°`` are not guarded;
+   and at a page break only ``-``, ``.``, ``,`` and ``/`` are checked.
+4. A quote ending in a letter matches before a power sign (``10 m`` matches ``10 m²``). Plain
+   ``m2`` and ``m3``, and ``㎡`` and ``㎥``, do not match ``m²`` and ``m³``. A superscript or
+   subscript digit after a letter is deleted as a footnote marker.
+5. The joined search covers only the cited page with its neighbour on each side.
+6. A quote starting with a digit is refused across a page break when the previous page ends
+   a sentence with a number, and the guards for thousands grouped with spaces refuse a quote
+   ending ``Clause 5`` where the page reads ``Clause 5 200 metres``.
+7. Quotes must be 20 to 2,000 characters long after normalising.
+8. Accepted looseness: ``re-sign`` matches ``resign``; double quotes are ignored; Arabic letter
+   variants are unified. Not matched: ``CO₂`` and ``CO2``; a quote that drops a leading ``و``;
+   ``28 days`` and ``28-day``.
 """
 
 import re
@@ -34,7 +55,7 @@ _WHITESPACE = re.compile(r"\s+")
 _PRE_NFKC_DELETE = re.compile("[ﹰ-ﹿﱞ-ﱣ]")
 _SCRIPT_DIGITS: Final = "²³¹⁰⁴-⁹₀-₉"
 _SCRIPT_RUN = re.compile(
-    rf"(?:(?<![^\W\d_])(?P<unit>cm|mm|km|kg|ft|yd|in|m/s|m)|(?P<digit>\d))?(?P<run>[{_SCRIPT_DIGITS}]+)",
+    rf"(?:(?<![^\W\d_])(?P<unit>cm|mm|km|kg|ft|yd|m/s|m)|(?P<digit>\d))?(?P<run>[{_SCRIPT_DIGITS}]+)",
     re.IGNORECASE,
 )
 _ZERO_WIDTH_SPACE: Final = "​"
@@ -107,7 +128,7 @@ def normalise(text: str) -> str:
 
     Steps, in order:
     1. delete Arabic presentation diacritics; a super/subscript digit run after a digit or a
-       unit (m, cm, mm, km, ft, in, yd, m/s, kg) becomes "^" and the digits (a power), anywhere
+       unit (m, cm, mm, km, ft, yd, m/s, kg) becomes "^" and the digits (a power), anywhere
        else it is deleted (a footnote marker); all before NFKC, which would otherwise turn them
        into letters and digits;
     2. NFKC; zero-width space becomes a space, other invisible/bidi controls are deleted;
@@ -181,21 +202,38 @@ def _edge_refused(
 
     The previous page ends in a hyphenated word (or number part) that this window's first page
     finishes, or the window's last page ends in one that the next page finishes. Only the raw
-    text at the neighbouring page's edge is read.
+    text at the neighbouring page's edge is read, with invisible characters deleted first; a
+    page that is empty or whitespace only is skipped for the nearest one beyond it.
     """
-    if at_start and first > 1:
-        previous = pages[first - 2].rstrip()
+    if at_start:
+        previous = _neighbour(pages, range(first - 2, -1, -1)).rstrip()
         if _BREAKS_A_WORD.search(previous):
             return True
         if needle[0].isdigit() and _PREV_ENDS_NUMBER_PART.search(previous):
             return True
-    if at_end and second < len(pages):
-        following = pages[second].lstrip()
-        if _BREAKS_A_WORD.search(pages[second - 1].rstrip()) and _STARTS_WORD.match(following):
+    if at_end:
+        following = _neighbour(pages, range(second, len(pages))).lstrip()
+        last = _visible(pages[second - 1]).rstrip()
+        if _BREAKS_A_WORD.search(last) and _STARTS_WORD.match(following):
             return True
         if needle[-1].isdigit() and _NEXT_CONTINUES_NUMBER.match(following):
             return True
     return False
+
+
+def _visible(text: str) -> str:
+    """Raw page text without zero-width, bidi and BOM characters (which ``strip`` keeps)."""
+    return _INVISIBLE.sub("", text.replace(_ZERO_WIDTH_SPACE, ""))
+
+
+def _neighbour(pages: list[str], indexes: range) -> str:
+    """The first page (0-based ``indexes``, in order) with visible text, or ``""``: glue is
+    looked for on the nearest non-empty page in that direction."""
+    for index in indexes:
+        text = _visible(pages[index])
+        if text.strip():
+            return text
+    return ""
 
 
 def find_quote(quote: str, pages: list[str], page: int) -> tuple[int, int] | None:
