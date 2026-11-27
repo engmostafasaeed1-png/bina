@@ -16,8 +16,12 @@ figure is the one the screen behind it shows:
   normalised status (ruling T7-R2);
 - the last finished import per source, and the links proposed and confirmed.
 
-Admin only: ``require_roles()`` with no roles lets only ``admin`` through (ruling F37). The
-licence gate is "pmo or notices" (ruling F22), which ``module_guard`` cannot express: the
+Every reader role may read it (spec 6.3, which supersedes ruling F37 for these two reads): the
+route needs ``admin`` or one of ``CAN_READ``. A user who is only a ``viewer`` does not see cost:
+the cost block and the card's CPI are ``{"unavailable": "not_permitted"}``, and the earned value
+comes back without actual cost, CPI and the CPI reason.
+
+The licence gate is "pmo or notices" (ruling F22), which ``module_guard`` cannot express: the
 handler loads the entitlements, answers 403 ``module_not_licensed`` when neither module is
 readable, and otherwise marks each block of a module that is not as
 ``{"unavailable": "not_licensed"}``. Readable means what a GET through ``module_guard`` allows.
@@ -25,7 +29,7 @@ readable, and otherwise marks each block of a module that is not as
 
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Final, Literal
@@ -51,12 +55,12 @@ from app.pmo.models import MailItem, PmoLink, PmoProject, SnapshotKind, UnifierR
 from app.pmo.schedule import UpdateView, list_updates
 from app.pmo.settings import ensure_project
 from app.projects.models import Contract, Project
-from app.roles import require_roles
+from app.roles import CAN_READ, require_roles
 from app.tenants.settings import get_work_settings
 
 router = APIRouter(tags=["overview"])
 
-ADMIN_ONLY: Final = require_roles()  # admin passes every role check, and nobody else here
+READERS: Final = require_roles(*CAN_READ)  # admin passes every role check
 OVERVIEW_MODULES: Final[tuple[ModuleKey, ...]] = ("pmo", "notices_claims")
 # A change record is approved when its normalised status (``normalised_status``) starts with
 # "approved" ("Approved with Comments") or is "closed approved" ("Closed - Approved").
@@ -67,12 +71,25 @@ DEADLINE_DAYS: Final = {"d7": 7, "d14": 14, "d30": 30}
 
 
 class Unavailable(BaseModel):
-    """A block of a module the company's licence does not include."""
+    """A block that is left out: its module is not licensed, or the user may not see it."""
 
-    unavailable: Literal["not_licensed"] = "not_licensed"
+    unavailable: Literal["not_licensed", "not_permitted"] = "not_licensed"
 
 
 NOT_LICENSED: Final = Unavailable()
+NOT_PERMITTED: Final = Unavailable(unavailable="not_permitted")
+
+
+def sees_cost(user: CurrentUser) -> bool:
+    """False only for a user whose only company role is ``viewer``."""
+    roles = set(user.roles)
+    return not (
+        "viewer" in roles and roles.isdisjoint({"admin", "contracts_manager", "project_user"})
+    )
+
+
+def _without_cost(ev: EvResult) -> EvResult:
+    return replace(ev, ac=None, cpi=None, cpi_reason=None)
 
 
 class PortfolioCard(BaseModel):
@@ -369,11 +386,12 @@ async def _today(session: AsyncSession, tenant_id: uuid.UUID) -> date:
 
 @router.get("/overview/portfolio")
 async def get_portfolio(
-    request: Request, user: Annotated[CurrentUser, Depends(ADMIN_ONLY)]
+    request: Request, user: Annotated[CurrentUser, Depends(READERS)]
 ) -> list[PortfolioCard]:
     """One card per project of the company, newest project first."""
     readable = await _readable_modules(user, request)
     pmo, notices = "pmo" in readable, "notices_claims" in readable
+    cost_visible = sees_cost(user)
     async with tenant_session(user.tenant_id) as session:
         projects = (
             (await session.execute(select(Project).order_by(Project.created_at.desc())))
@@ -401,7 +419,8 @@ async def get_portfolio(
                 ev = await earned_value(session, project.id)
                 card.forecast_finish = updates[-1].finish_date if updates else None
                 card.finish_moved_days = updates[-1].finish_change_days if updates else None
-                card.spi, card.cpi = ev.spi, ev.cpi
+                card.spi = ev.spi
+                card.cpi = ev.cpi if cost_visible else NOT_PERMITTED
                 card.links_to_review = (await _link_counts(session, project.id)).proposed
             cards.append(card)
         return cards
@@ -409,11 +428,12 @@ async def get_portfolio(
 
 @router.get("/projects/{project_id}/overview")
 async def get_project_overview(
-    project_id: uuid.UUID, request: Request, user: Annotated[CurrentUser, Depends(ADMIN_ONLY)]
+    project_id: uuid.UUID, request: Request, user: Annotated[CurrentUser, Depends(READERS)]
 ) -> ProjectOverview:
     """The project's dashboard: each block as the screen behind it shows it."""
     readable = await _readable_modules(user, request)
     pmo, notices = "pmo" in readable, "notices_claims" in readable
+    cost_visible = sees_cost(user)
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)  # another company's project is a plain 404
         project = (
@@ -445,8 +465,9 @@ async def get_project_overview(
                 TrendPoint(data_date=u.data_date, finish=u.finish_date) for u in updates
             ]
             overview.baseline_finish = _baseline_finish(updates)
-            overview.earned_value = await earned_value(session, project_id)
-            overview.cost = await _cost(session, project_id)
+            ev = await earned_value(session, project_id)
+            overview.earned_value = ev if cost_visible else _without_cost(ev)
+            overview.cost = await _cost(session, project_id) if cost_visible else NOT_PERMITTED
             overview.correspondence = await _correspondence(session, project_id, on)
             overview.change_records = await _change_records(session, project_id)
             overview.data_health = await _data_health(session, project_id)

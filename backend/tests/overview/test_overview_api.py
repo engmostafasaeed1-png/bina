@@ -46,6 +46,7 @@ KEY_FILE = Path(__file__).resolve().parents[1] / "fixtures" / "licence-dev-keys"
 USERS = DemoUsers(admin="ov-admin-sub", planner="ov-planner-sub", viewer="ov-viewer-sub")
 _DEMO_COLUMNS = ("demo_tenant_id", "demo_seed_day", "demo_seed", "platform_tenant_id", "updated_by")
 NOT_LICENSED = {"unavailable": "not_licensed"}
+NOT_PERMITTED = {"unavailable": "not_permitted"}
 PMO_BLOCKS = (
     "finish_trend",
     "baseline_finish",
@@ -198,21 +199,46 @@ def _only(*modules: ModuleKey) -> Any:
 # --- the tests ---------------------------------------------------------------------------
 
 
-async def test_portfolio_admin_only(
+async def test_overview_refused_without_a_company_role(
     client: httpx.AsyncClient, own_tenants: list[uuid.UUID]
 ) -> None:
     tenant = own_tenants[0]
     project_id = await _project(tenant)
-    for role in ("contracts_manager", "project_user", "viewer"):
-        refused = await client.get("/overview/portfolio", headers=_bearer(tenant, role))
-        assert refused.status_code == 403, role
-        assert refused.json()["code"] == "forbidden"
-        refused = await client.get(
-            f"/projects/{project_id}/overview", headers=_bearer(tenant, role)
-        )
-        assert refused.status_code == 403, role
-        assert refused.json()["code"] == "forbidden"
+    refused = await client.get("/overview/portfolio", headers=_bearer(tenant))
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "forbidden"
+    refused = await client.get(f"/projects/{project_id}/overview", headers=_bearer(tenant))
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "forbidden"
 
+
+async def test_portfolio_readable_by_each_reader(
+    client: httpx.AsyncClient, own_tenants: list[uuid.UUID]
+) -> None:
+    tenant = own_tenants[0]
+    await _project(tenant)
+    for role in ("contracts_manager", "project_user", "viewer"):
+        response = await client.get("/overview/portfolio", headers=_bearer(tenant, role))
+        assert response.status_code == 200, role
+        assert len(response.json()) == 1
+
+
+async def test_project_overview_readable_by_viewer(
+    client: httpx.AsyncClient, own_tenants: list[uuid.UUID]
+) -> None:
+    tenant = own_tenants[0]
+    project_id = await _project(tenant)
+    response = await client.get(
+        f"/projects/{project_id}/overview", headers=_bearer(tenant, "viewer")
+    )
+    assert response.status_code == 200
+
+
+async def test_portfolio_admin_card_and_project_blocks(
+    client: httpx.AsyncClient, own_tenants: list[uuid.UUID]
+) -> None:
+    tenant = own_tenants[0]
+    project_id = await _project(tenant)
     response = await client.get("/overview/portfolio", headers=_bearer(tenant, "admin"))
     assert response.status_code == 200
     (card,) = response.json()
@@ -415,6 +441,59 @@ async def test_project_overview_blocks_from_seeded_data(
     assert card["links_to_review"] == links["proposed"]
     assert cards[str(developer)]["contract_role"] == "employer"
     assert cards[str(developer)]["theirs_late"] == dev_theirs["late"]
+
+
+async def test_viewer_gets_no_cost(
+    demo_company: uuid.UUID, client: httpx.AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    tenant = demo_company
+    contractor = (await _project_ids(owner_engine, tenant))["contractor"]
+    admin = _bearer(tenant, "admin", sub=USERS.admin)
+    viewer = _bearer(tenant, "viewer", sub=USERS.viewer)
+
+    by_admin = (await client.get(f"/projects/{contractor}/overview", headers=admin)).json()
+    assert by_admin["cost"] != NOT_PERMITTED
+    assert by_admin["earned_value"]["cpi"] is not None
+    assert by_admin["earned_value"]["ac"] is not None
+
+    response = await client.get(f"/projects/{contractor}/overview", headers=viewer)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["cost"] == NOT_PERMITTED
+    ev = body["earned_value"]
+    assert ev["cpi"] is None and ev["ac"] is None and ev["cpi_reason"] is None
+    assert ev["spi"] == by_admin["earned_value"]["spi"] is not None
+
+    cards = {
+        c["project_id"]: c for c in (await client.get("/overview/portfolio", headers=viewer)).json()
+    }
+    assert cards[str(contractor)]["cpi"] == NOT_PERMITTED
+    admin_cards = {
+        c["project_id"]: c for c in (await client.get("/overview/portfolio", headers=admin)).json()
+    }
+    assert cards[str(contractor)]["spi"] == admin_cards[str(contractor)]["spi"]
+
+
+async def test_project_user_gets_cost(
+    demo_company: uuid.UUID, client: httpx.AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    tenant = demo_company
+    contractor = (await _project_ids(owner_engine, tenant))["contractor"]
+    admin = _bearer(tenant, "admin", sub=USERS.admin)
+    user = _bearer(tenant, "project_user", sub=USERS.planner)
+
+    url = f"/projects/{contractor}/overview"
+    by_admin = (await client.get(url, headers=admin)).json()
+    by_user = (await client.get(url, headers=user)).json()
+    assert by_user["cost"] == by_admin["cost"] != NOT_PERMITTED
+    assert by_user["earned_value"] == by_admin["earned_value"]
+    admin_cards = {
+        c["project_id"]: c for c in (await client.get("/overview/portfolio", headers=admin)).json()
+    }
+    user_cards = {
+        c["project_id"]: c for c in (await client.get("/overview/portfolio", headers=user)).json()
+    }
+    assert user_cards[str(contractor)]["cpi"] == admin_cards[str(contractor)]["cpi"]
 
 
 async def test_unlicensed_module_block_marked(
