@@ -175,7 +175,10 @@ _SAMPLES = [
     "5-\n10 well-\nknown re-sign a\u2013b 5\u201310 a\u2014\nb",
     "\u0643\ufe70\u062a\u0628 \u0624 \u0626 \u060c\u061b\u061f\u066a\u066b\u066c x\u00b2\u2074",
     'a\u200bb \u00ad\n- -\n- a"-"b a-"\n"b',
+    "10⁵⁶ x¹ 5₂ [ • - 5 ^ 10^5",
     "end. ; , : \u201cquote\u201d, 1\u066c000 \u00ab x \u00bb",
+    "10\u2075\u2076 x\u00b9 5\u2082 [ \u2022 - 5 ^ 10^5 \u2080\u00b2",
+    "\u0661\u0660\u2075 un-\n10\u2075-\n\u2076",
 ]
 
 
@@ -333,3 +336,108 @@ def test_word_boundary_on_joined_pages() -> None:
     pages = ["Preamble. The Contractor shall notify the", "Engineer immediately. End."]
     assert find_quote("shall notify the Engineer imm", pages, 1) is None
     assert find_quote("shall notify the Engineer immediately", pages, 1) == (1, 2)
+
+
+# ---- Round 2 review findings -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("quote", "page"),
+    [
+        (
+            "The advance payment shall be 10.",
+            "The advance payment shall be 10.5 percent of the Contract Price.",
+        ),
+        (
+            "the Employer shall pay the sum of 1,000.",
+            "the Employer shall pay the sum of 1,000,000 riyals.",
+        ),
+        ("the Contractor shall respond within 5", "the Contractor shall respond within 5-10 days"),
+        ("5 degrees Celsius is the minimum", "a temperature of -5 degrees Celsius is the minimum"),
+        ("5 days of receipt of the invoice", "payable within 1.5 days of receipt of the invoice"),
+        ("000 riyals shall be paid at once", "a sum of 1,000,000 riyals shall be paid at once"),
+        ("10 days of the notice shall apply", "within 5-10 days of the notice shall apply"),
+        (
+            "1 of the Conditions of Contract",
+            "as stated in Clause 20.1 of the Conditions of Contract",
+        ),
+        ("5 of the Conditions of Contract", "as stated in 14/5 of the Conditions of Contract"),
+        ("٥ أيام من تاريخ الاستلام الفعلي", "خلال ١٫٥ أيام من تاريخ الاستلام الفعلي"),
+        ("penalty of 10 riyals per day", "penalty of 10⁵ riyals per day"),
+    ],
+)
+def test_number_edges_are_part_of_the_number(quote: str, page: str) -> None:
+    assert find_quote(quote, [page], 1) is None
+
+
+def test_number_edge_controls_still_match() -> None:
+    page = ["The advance payment shall be 10. The Contractor shall provide a bond."]
+    assert find_quote("The advance payment shall be 10.", page, 1) == (1, 1)
+    page = ["The Employer shall pay within 28 days, unless the Engineer objects."]
+    assert find_quote("The Employer shall pay within 28 days", page, 1) == (1, 1)
+    page = ["20.1 The Contractor shall carry out the Works.\n20.2 Next."]
+    assert find_quote("20.1 The Contractor shall carry out the Works", page, 1) == (1, 1)
+    page = ["paid the sum of 1,000,000 riyals at once"]
+    assert find_quote("paid the sum of 1,000,000", page, 1) == (1, 1)
+    page = ["a temperature of -5 degrees Celsius is the minimum"]
+    assert find_quote("-5 degrees Celsius is the minimum", page, 1) == (1, 1)
+    page = ["the Contractor shall respond within 5 days"]
+    assert find_quote("the Contractor shall respond within 5", page, 1) == (1, 1)
+
+
+def test_minus_sign_is_part_of_the_number() -> None:
+    page = ["a temperature of 5 degrees Celsius is the minimum"]
+    assert find_quote("-5 degrees Celsius is the minimum", page, 1) is None
+
+
+def test_superscript_digit_after_a_digit_is_a_power() -> None:
+    assert normalise("10⁵") == "10^5"
+    assert normalise("10⁵⁶ x₂") == "10^56 x"
+    page = ["the Contractor¹ shall pay the Employer"]
+    assert find_quote("the Contractor shall pay", page, 1) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("quote", "pages"),
+    [
+        ("timely notice shall be void", ["Any un-", "timely notice shall be void."]),
+        (
+            "refundable deposit shall be retained",
+            ["The non-", "refundable deposit shall be retained."],
+        ),
+        ("10 days of the notice shall apply", ["within 5-", "10 days of the notice shall apply"]),
+        ("Contractor shall pay the Employer", ["the Sub-", "Contractor shall pay the Employer"]),
+    ],
+)
+def test_word_glued_across_page_start_is_refused(quote: str, pages: list[str]) -> None:
+    assert find_quote(quote, pages, 2) is None
+
+
+def test_word_glued_across_page_end_is_refused() -> None:
+    pages = ["Preamble. The Contractor shall pay the Sub-", "Contractor monthly."]
+    assert find_quote("The Contractor shall pay the Sub", pages, 1) is None
+    pages = ["Preamble. The Contractor shall pay the Sub­", "Contractor monthly."]
+    assert find_quote("The Contractor shall pay the Sub", pages, 1) is None
+
+
+def test_genuine_full_quote_across_a_hyphenated_page_break() -> None:
+    pages = ["Any un-", "timely notice shall be void."]
+    assert find_quote("Any untimely notice shall be void", pages, 1) == (1, 2)
+    assert find_quote("Any untimely notice shall be void", pages, 2) == (1, 2)
+
+
+def test_page_start_match_is_fine_when_previous_page_does_not_end_in_a_hyphen() -> None:
+    pages = ["The previous page ends here.", "timely notice shall be void."]
+    assert find_quote("timely notice shall be void", pages, 2) == (2, 2)
+    pages = ["Spaced hyphen -", "timely notice shall be void."]
+    assert find_quote("timely notice shall be void", pages, 2) == (2, 2)
+
+
+def test_trimmed_brackets_bullets_and_list_dash() -> None:
+    page = ["the Employer shall pay the retention within 28 days of the certificate."]
+    assert find_quote("[the Employer shall pay the retention]", page, 1) == (1, 1)
+    assert find_quote("(the Employer shall pay the retention)", page, 1) == (1, 1)
+    assert find_quote("• the Employer shall pay the retention", page, 1) == (1, 1)
+    page = ["the Employer shall pay the sum of money due."]
+    assert find_quote("- the Employer shall pay the sum", page, 1) == (1, 1)
+    assert find_quote("– the Employer shall pay the sum", page, 1) == (1, 1)
