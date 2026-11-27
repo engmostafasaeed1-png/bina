@@ -10,6 +10,9 @@ import { ImportReport } from "@/components/pmo/ImportReport";
 import { MappingEditor } from "@/components/pmo/MappingEditor";
 import { usePmoErrorNotice, usePmoText } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
+import { buttonClass } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { Link } from "@/i18n/navigation";
 import { projectHref } from "@/lib/nav";
 import { useOwnerNames } from "@/lib/notices-api";
@@ -94,20 +97,24 @@ export default function PmoImportPage({
   const proposal = view?.mapping_proposal;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <ToolHeader tool="imports" />
-      <Link
-        href={projectHref(projectId, "imports")}
-        className="text-sm underline-offset-2 hover:underline"
-      >
-        {t("back")}
-      </Link>
+      <div>
+        <Link href={projectHref(projectId, "imports")} className={buttonClass("ghost")}>
+          {t("back")}
+        </Link>
+      </div>
       {error && <Notice notice={error} />}
-      {!view && !error && <p className="text-muted">{t("loading")}</p>}
+      {!view && !error && (
+        <Card className="p-4">
+          <p className="sr-only">{t("loading")}</p>
+          <Skeleton lines={4} />
+        </Card>
+      )}
       {view && (
         <>
-          <header className="space-y-1">
-            <h2 className="font-display text-lg font-medium">
+          <Card className="space-y-1 p-4">
+            <h2 className="font-display text-lg font-semibold">
               {t("title")}: {say.source(view.source_kind)}
             </h2>
             <p data-testid="import-status" className="font-medium">
@@ -137,7 +144,7 @@ export default function PmoImportPage({
                 {t("files")}: <span dir="auto">{say.list(view.filenames)}</span>
               </p>
             )}
-          </header>
+          </Card>
           {(view.report || view.status === "failed") && (
             <ImportReport
               report={view.report}

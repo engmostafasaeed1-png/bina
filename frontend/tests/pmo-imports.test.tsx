@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
+import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { Suspense, useContext } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -218,6 +219,108 @@ afterEach(() => {
   vi.mocked(getAccessToken).mockImplementation(async () => "test-token");
 });
 
+describe("page furniture", () => {
+  const tables = () => screen.queryAllByRole("table");
+  const everyTableHasACaption = () => {
+    for (const table of tables()) expect(table.querySelector("caption")?.textContent).toBeTruthy();
+  };
+
+  it("Imports: one h1, Imports | Links as a nav of links, the history table has a caption", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    vi.spyOn(pmoApi, "listImports").mockResolvedValue([
+      importView({ status: "done", counts: report().counts }),
+    ]);
+    renderImports();
+    await screen.findAllByTestId("import-row");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    const nav = screen.getByRole("navigation", { name: en.pmo.importsTabs.label });
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((l) => l.textContent)).toEqual([en.pmo.tabs.imports, en.pmo.tabs.links]);
+    expect(links.map((l) => l.getAttribute("aria-current"))).toEqual(["page", null]);
+    expect(links.map((l) => l.getAttribute("href"))).toEqual([
+      "/projects/p1/imports?tab=imports",
+      "/projects/p1/imports?tab=links",
+    ]);
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.getByRole("table", { name: en.pmo.history.tableCaption })).toBeInTheDocument();
+    everyTableHasACaption();
+  });
+
+  it("Links tab: the Links link is current and the link table has a caption", async () => {
+    signedInAs("viewer");
+    vi.spyOn(pmoApi, "listLinks").mockResolvedValue({
+      items: [
+        {
+          id: "l1",
+          kind: "activity_cost",
+          status: "proposed",
+          basis: "code_match",
+          confidence: "high",
+          reason: "same code",
+          left: { type: "activity", id: "a1", label: "A1010" },
+          right: { type: "cost_element", id: "c1", label: "C-100" },
+        },
+      ] as never,
+      total: 1,
+      proposing: false,
+      ai_unavailable: false,
+      ai_error: null,
+      ai_warning: null,
+      ai_pairs_not_sent: null,
+    });
+    wrap(
+      <SearchParamsContext.Provider value={new URLSearchParams("tab=links") as never}>
+        <Suspense fallback={null}>
+          <PmoImportsPage params={params({ id: "p1" })} />
+        </Suspense>
+      </SearchParamsContext.Provider>,
+    );
+    await screen.findAllByTestId("link-row");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("link", { name: en.pmo.tabs.links })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByRole("table", { name: en.pmo.links.tableCaption })).toBeInTheDocument();
+    everyTableHasACaption();
+  });
+
+  it("Import: one h1; the report's unmapped table and the mapping tables have captions", async () => {
+    signedInAs("project_user");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue(PROFILES);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({ status: "needs_mapping", report: report(), mapping_proposal: proposal() }),
+    );
+    wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
+      </Suspense>,
+    );
+    await screen.findByTestId("mapping-editor");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(tables()).toHaveLength(3);
+    everyTableHasACaption();
+    expect(screen.getByRole("table", { name: en.pmo.report.unmappedCaption })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: en.pmo.mapping.tableCaption })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: en.pmo.mapping.samples })).toBeInTheDocument();
+  });
+
+  it("Settings: one h1", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([project()]);
+    vi.spyOn(pmoApi, "getPmoSettings").mockResolvedValue(settings());
+    wrap(
+      <Suspense fallback={null}>
+        <PmoSettingsPage params={params({ id: "p1" })} />
+      </Suspense>,
+    );
+    await screen.findByRole("radio", { name: "Contractor" });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+});
+
 describe("PMO settings and contract role", () => {
   it("contract role shown and saved en and ar", async () => {
     signedInAs("contracts_manager");
@@ -284,7 +387,9 @@ describe("PMO settings and contract role", () => {
       screen.getByRole("radio", { name: "استشاري إدارة المشروع أو المهندس عن المطوّر" }),
     );
     await user.click(screen.getByRole("button", { name: ar.pmo.settings.role.save }));
-    await waitFor(() => expect(pmoApi.setContractRole).toHaveBeenCalledWith("p1", "employer_agent"));
+    await waitFor(() =>
+      expect(pmoApi.setContractRole).toHaveBeenCalledWith("p1", "employer_agent"),
+    );
   }
 
   it("a saved role updates the project the layout shares", async () => {

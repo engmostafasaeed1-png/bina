@@ -143,11 +143,13 @@ describe("Avatar", () => {
     const first = (container.firstChild as HTMLElement).style.backgroundColor;
     rerender(<Avatar name="Tower A" />);
     expect((container.firstChild as HTMLElement).style.backgroundColor).toBe(first);
-    const palette = ["#0f2430", "#2b59e8", "#5e7480", "#1f6b43", "#8a5a00", "#a8301d"].map((hex) => {
-      const probe = document.createElement("span");
-      probe.style.backgroundColor = hex;
-      return probe.style.backgroundColor;
-    });
+    const palette = ["#0f2430", "#2b59e8", "#5e7480", "#1f6b43", "#8a5a00", "#a8301d"].map(
+      (hex) => {
+        const probe = document.createElement("span");
+        probe.style.backgroundColor = hex;
+        return probe.style.backgroundColor;
+      },
+    );
     expect(palette).toContain(first);
   });
 
@@ -201,7 +203,13 @@ describe("Button", () => {
 describe("ToolTile", () => {
   it("renders no figure line when figure is absent", () => {
     render(
-      <ToolTile href="/t" icon={<span>i</span>} label="Tool" description="Does things" accent="lapis" />,
+      <ToolTile
+        href="/t"
+        icon={<span>i</span>}
+        label="Tool"
+        description="Does things"
+        accent="lapis"
+      />,
     );
     const link = screen.getByRole("link");
     expect(link).toHaveAttribute("href", "/t");
@@ -211,7 +219,14 @@ describe("ToolTile", () => {
 
   it("renders the figure when given", () => {
     render(
-      <ToolTile href="/t" icon={<span>i</span>} label="Tool" description="d" figure="3 open" accent="brass" />,
+      <ToolTile
+        href="/t"
+        icon={<span>i</span>}
+        label="Tool"
+        description="d"
+        figure="3 open"
+        accent="brass"
+      />,
     );
     expect(screen.getByText("3 open")).toHaveClass("text-on-amber");
   });
@@ -230,7 +245,10 @@ describe("Hero", () => {
         ]}
       />,
     );
-    expect(screen.getByRole("heading", { level: 1, name: "Tower A" })).toHaveAttribute("title", "Tower A");
+    expect(screen.getByRole("heading", { level: 1, name: "Tower A" })).toHaveAttribute(
+      "title",
+      "Tower A",
+    );
     const section = screen.getByRole("heading", { level: 1 }).closest("section") as HTMLElement;
     expect(section.className).toContain("#0e7f8f");
     expect(section.className).not.toContain("#12b5a6");
@@ -298,7 +316,9 @@ describe("SkeletonCards", () => {
 describe("MasterDetail", () => {
   it("labels the list region and renders both panes", () => {
     render(<MasterDetail listLabel="Projects" list={<p>list</p>} detail={<p>detail</p>} />);
-    expect(within(screen.getByRole("region", { name: "Projects" })).getByText("list")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Projects" })).getByText("list"),
+    ).toBeInTheDocument();
     expect(screen.getByText("detail")).toBeInTheDocument();
   });
 });
@@ -525,7 +545,12 @@ describe("DataTable extras", () => {
         caption="Totals"
         columns={[
           { key: "n", header: "Name", cell: (r: { n: string }) => r.n },
-          { key: "v", header: <span className="sr-only">Open</span>, cell: () => "x", cellClass: "tabular-nums" },
+          {
+            key: "v",
+            header: <span className="sr-only">Open</span>,
+            cell: () => "x",
+            cellClass: "tabular-nums",
+          },
         ]}
         rows={[{ n: "Ann" }]}
         rowKey={(r) => r.n}
@@ -548,5 +573,16 @@ describe("buttonClass", () => {
   it("gives a link the look of a button", () => {
     expect(buttonClass("brass")).toContain("min-h-11");
     expect(buttonClass("ghost", "w-full")).toContain("w-full");
+  });
+});
+
+describe("Card", () => {
+  it("passes other attributes through", () => {
+    render(
+      <Card data-testid="c" className="p-4">
+        x
+      </Card>,
+    );
+    expect(screen.getByTestId("c")).toHaveClass("p-4", "border-line");
   });
 });

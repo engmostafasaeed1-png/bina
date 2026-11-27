@@ -8,6 +8,8 @@ import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { PmoSettingsForm } from "@/components/pmo/PmoSettingsForm";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
+import { Card } from "@/components/ui/Card";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { useCurrentPmoProject } from "@/components/pmo/usePmoProject";
 import { pmoApi, type PmoSettings } from "@/lib/pmo-api";
 
@@ -32,12 +34,15 @@ export default function PmoSettingsPage({ params }: { params: Promise<{ id: stri
 
   const shown = error ?? projectError;
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <ToolHeader tool="settings" />
       {shown ? (
         <Notice notice={shown} />
       ) : !project || !settings ? (
-        <p className="text-muted">{t("loading")}</p>
+        <Card className="p-4">
+          <p className="sr-only">{t("loading")}</p>
+          <Skeleton lines={5} />
+        </Card>
       ) : (
         <PmoSettingsForm
           project={project}

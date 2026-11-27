@@ -10,9 +10,11 @@ import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { ImportHistory } from "@/components/pmo/ImportHistory";
 import { ImportUpload } from "@/components/pmo/ImportUpload";
 import { LinksPanel } from "@/components/pmo/LinksPanel";
-import { pickTab, QueryTabs } from "@/components/pmo/QueryTabs";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
+import { Card } from "@/components/ui/Card";
+import { LinkTabs, pickTab } from "@/components/ui/LinkTabs";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { projectHref } from "@/lib/nav";
 import { useOwnerNames } from "@/lib/notices-api";
 import { pmoApi, type ImportSummary, type PmoSettings, type ProfileView } from "@/lib/pmo-api";
@@ -39,9 +41,9 @@ function ImportsAndLinks({ projectId }: { projectId: string }) {
   ] as const;
   const current = pickTab(tabs, useSearchParams()?.get("tab"));
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <ToolHeader tool="imports" />
-      <QueryTabs
+      <LinkTabs
         label={t("importsTabs.label")}
         basePath={projectHref(projectId, "imports")}
         tabs={tabs}
@@ -103,12 +105,19 @@ function Imports({ projectId }: { projectId: string }) {
           onUploaded={() => void loadImports()}
         />
       )}
-      <section className="space-y-3">
-        <h2 className="font-display text-lg font-medium">{t("title")}</h2>
-        {error && <Notice notice={error} />}
-        {imports === null && !error && <p className="text-muted">{t("loading")}</p>}
+      <Card className="overflow-hidden">
+        <div className="space-y-3 p-4">
+          <h2 className="font-display text-lg font-semibold">{t("title")}</h2>
+          {error && <Notice notice={error} />}
+          {imports === null && !error && (
+            <>
+              <p className="sr-only">{t("loading")}</p>
+              <Skeleton lines={4} />
+            </>
+          )}
+        </div>
         {imports && <ImportHistory projectId={projectId} imports={imports} names={names} />}
-      </section>
+      </Card>
     </div>
   );
 }

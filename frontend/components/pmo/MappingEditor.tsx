@@ -13,9 +13,13 @@ import {
   type ProfileView,
 } from "@/lib/pmo-api";
 
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { DataTable, type Column } from "@/components/ui/DataTable";
+
 import { ProfileBadge } from "./ProfileBadge";
 import { usePmoErrorNotice, usePmoText } from "./reasonText";
-import { cell, field, Notice, primary } from "./ui";
+import { field, Notice } from "./ui";
 
 const NOT_IN_FILE = "";
 const SAMPLE_ROWS = 5;
@@ -71,153 +75,148 @@ export function MappingEditor({
     for (const u of report?.unmapped ?? []) if (u.field === name) seen.add(u.value);
     return [...seen];
   };
+  const fieldColumns: Column<ProfileField>[] = [
+    {
+      key: "field",
+      header: t("field"),
+      cell: (f) => (
+        <label htmlFor={`map-${f.name}`}>
+          {say.field(f.name)}
+          {f.required && (
+            <span className="ms-2 text-xs font-medium text-on-red">{t("required")}</span>
+          )}
+        </label>
+      ),
+    },
+    {
+      key: "column",
+      header: t("column"),
+      cell: (f) => (
+        <select
+          id={`map-${f.name}`}
+          aria-required={f.required}
+          value={mapping[f.name] ?? NOT_IN_FILE}
+          onChange={(e) => setMapping((m) => ({ ...m, [f.name]: e.target.value || null }))}
+          className={field}
+          dir="auto"
+        >
+          <option value={NOT_IN_FILE}>{t("notInFile")}</option>
+          {proposal.headers.map((h) => (
+            <option key={h} value={h}>
+              {h}
+            </option>
+          ))}
+        </select>
+      ),
+    },
+  ];
+  const sampleColumns: Column<Record<string, string>>[] = proposal.headers.map((h) => ({
+    key: h,
+    header: <span dir="auto">{h}</span>,
+    cell: (row) => <span dir="auto">{row[h] ?? ""}</span>,
+  }));
   const enumFields = fields.filter((f) => f.type === "enum" && ENUM_VALUES[f.name]);
 
   return (
-    <form
-      className="space-y-4 rounded-sm bg-surface p-4"
-      data-testid="mapping-editor"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (missing.length > 0) return;
-        setBusy(true);
-        setError(null);
-        try {
-          const maps = Object.fromEntries(
-            Object.entries(valueMaps).filter(([, m]) => Object.keys(m).length > 0),
-          );
-          await pmoApi.confirmMapping(importId, mapping, maps);
-          onConfirmed();
-        } catch (err) {
-          setError(toNotice(err));
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-display text-lg font-medium">{t("title")}</h2>
-        <ProfileBadge profile={profile} />
-      </div>
-      <p className="text-sm text-muted">{t("intro")}</p>
-      <table className="text-sm">
-        <thead>
-          <tr className="border-b border-line text-muted">
-            <th scope="col" className={`${cell} font-medium`}>
-              {t("field")}
-            </th>
-            <th scope="col" className={`${cell} font-medium`}>
-              {t("column")}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {fields.map((f) => (
-            <tr key={f.name} className="border-b border-line last:border-b-0">
-              <td className={cell}>
-                <label htmlFor={`map-${f.name}`}>
-                  {say.field(f.name)}
-                  {f.required && (
-                    <span className="ms-2 text-xs font-medium text-on-red">{t("required")}</span>
-                  )}
-                </label>
-              </td>
-              <td className={cell}>
-                <select
-                  id={`map-${f.name}`}
-                  aria-required={f.required}
-                  value={mapping[f.name] ?? NOT_IN_FILE}
-                  onChange={(e) => setMapping((m) => ({ ...m, [f.name]: e.target.value || null }))}
-                  className={field}
-                  dir="auto"
-                >
-                  <option value={NOT_IN_FILE}>{t("notInFile")}</option>
-                  {proposal.headers.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <Card data-testid="mapping-editor" className="p-4">
+      <form
+        className="space-y-4"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (missing.length > 0) return;
+          setBusy(true);
+          setError(null);
+          try {
+            const maps = Object.fromEntries(
+              Object.entries(valueMaps).filter(([, m]) => Object.keys(m).length > 0),
+            );
+            await pmoApi.confirmMapping(importId, mapping, maps);
+            onConfirmed();
+          } catch (err) {
+            setError(toNotice(err));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="font-display text-lg font-semibold">{t("title")}</h2>
+          <ProfileBadge profile={profile} />
+        </div>
+        <p className="text-sm text-muted">{t("intro")}</p>
+        <div className="overflow-hidden rounded-[var(--radius-ctl)] border border-line">
+          <DataTable
+            caption={t("tableCaption")}
+            columns={fieldColumns}
+            rows={fields}
+            rowKey={(f) => f.name}
+          />
+        </div>
 
-      {samples.length > 0 && (
-        <section className="space-y-2">
-          <h3 className="font-medium">{t("samples")}</h3>
-          <div className="overflow-x-auto">
-            <table className="text-xs" data-testid="sample-rows">
-              <thead>
-                <tr className="border-b border-line text-muted">
-                  {proposal.headers.map((h) => (
-                    <th key={h} scope="col" className={`${cell} font-medium`} dir="auto">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {samples.map((row, n) => (
-                  <tr key={n} className="border-b border-line last:border-b-0">
-                    {proposal.headers.map((h) => (
-                      <td key={h} className={cell} dir="auto">
-                        {row[h] ?? ""}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      {enumFields.map((f) => {
-        const values = valuesOf(f.name);
-        if (values.length === 0) return null;
-        return (
-          <section key={f.name} className="space-y-2" data-testid={`value-map-${f.name}`}>
-            <h3 className="font-medium">
-              {t("valueMaps")}: {say.field(f.name)}
-            </h3>
-            <p className="text-xs text-muted">{t("valueMapsIntro")}</p>
-            {values.map((v) => (
-              <label key={v} className="flex flex-wrap items-center gap-2 text-sm">
-                <span dir="auto" className="min-w-32">
-                  {v}
-                </span>
-                <select
-                  value={valueMaps[f.name]?.[v] ?? ""}
-                  onChange={(e) =>
-                    setValueMaps((all) => {
-                      const next = { ...(all[f.name] ?? {}) };
-                      if (e.target.value) next[v] = e.target.value;
-                      else delete next[v];
-                      return { ...all, [f.name]: next };
-                    })
-                  }
-                  className={field}
-                >
-                  <option value="">{t("leaveUnmapped")}</option>
-                  {ENUM_VALUES[f.name].map((target) => (
-                    <option key={target} value={target}>
-                      {say.enumValue(f.name, target)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
+        {samples.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="font-medium">{t("samples")}</h3>
+            <div
+              data-testid="sample-rows"
+              className="overflow-hidden rounded-[var(--radius-ctl)] border border-line text-xs"
+            >
+              <DataTable
+                caption={t("samples")}
+                columns={sampleColumns}
+                rows={samples}
+                rowKey={(row) =>
+                  proposal.headers.map((h) => row[h] ?? "").join("\u0000") + samples.indexOf(row)
+                }
+              />
+            </div>
           </section>
-        );
-      })}
+        )}
 
-      {missing.length > 0 && <p className="text-sm text-muted">{t("missing")}</p>}
-      <button type="submit" className={primary} disabled={missing.length > 0 || busy}>
-        {busy ? t("saving") : t("submit")}
-      </button>
-      {error && <Notice notice={error} />}
-    </form>
+        {enumFields.map((f) => {
+          const values = valuesOf(f.name);
+          if (values.length === 0) return null;
+          return (
+            <section key={f.name} className="space-y-2" data-testid={`value-map-${f.name}`}>
+              <h3 className="font-medium">
+                {t("valueMaps")}: {say.field(f.name)}
+              </h3>
+              <p className="text-xs text-muted">{t("valueMapsIntro")}</p>
+              {values.map((v) => (
+                <label key={v} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span dir="auto" className="min-w-32">
+                    {v}
+                  </span>
+                  <select
+                    value={valueMaps[f.name]?.[v] ?? ""}
+                    onChange={(e) =>
+                      setValueMaps((all) => {
+                        const next = { ...(all[f.name] ?? {}) };
+                        if (e.target.value) next[v] = e.target.value;
+                        else delete next[v];
+                        return { ...all, [f.name]: next };
+                      })
+                    }
+                    className={field}
+                  >
+                    <option value="">{t("leaveUnmapped")}</option>
+                    {ENUM_VALUES[f.name].map((target) => (
+                      <option key={target} value={target}>
+                        {say.enumValue(f.name, target)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </section>
+          );
+        })}
+
+        {missing.length > 0 && <p className="text-sm text-muted">{t("missing")}</p>}
+        <Button kind="brass" type="submit" disabled={missing.length > 0 || busy}>
+          {busy ? t("saving") : t("submit")}
+        </Button>
+        {error && <Notice notice={error} />}
+      </form>
+    </Card>
   );
 }

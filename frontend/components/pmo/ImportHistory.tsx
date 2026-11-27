@@ -2,13 +2,13 @@
 
 import { useTranslations } from "next-intl";
 
+import { DataTable, type Column } from "@/components/ui/DataTable";
 import { Link } from "@/i18n/navigation";
 import { projectHref } from "@/lib/nav";
 import type { ImportSummary } from "@/lib/pmo-api";
 
 import { DualDate } from "./DualDate";
 import { usePmoText } from "./reasonText";
-import { cell } from "./ui";
 
 /** The project's imports, newest first: source, files, status in words, counts, who and when. */
 export function ImportHistory({
@@ -23,58 +23,64 @@ export function ImportHistory({
 }) {
   const t = useTranslations("pmo.history");
   const say = usePmoText();
-  if (imports.length === 0) return <p className="text-muted">{t("empty")}</p>;
+  if (imports.length === 0) return <p className="px-4 pb-4 text-muted">{t("empty")}</p>;
+  const columns: Column<ImportSummary>[] = [
+    { key: "source", header: t("columns.source"), cell: (i) => say.source(i.source_kind) },
+    {
+      key: "file",
+      header: t("columns.file"),
+      cell: (i) => <span dir="auto">{say.list(i.filenames)}</span>,
+    },
+    {
+      key: "status",
+      header: t("columns.status"),
+      cell: (i) => (
+        <>
+          <p className="font-medium">{say.status(i.status)}</p>
+          {i.status === "failed" && i.error_code && (
+            <p className="text-xs text-muted">{say.code(i.error_code)}</p>
+          )}
+        </>
+      ),
+    },
+    {
+      key: "counts",
+      header: t("columns.counts"),
+      cell: (i) => i.counts && t("counts", i.counts),
+      cellClass: "tabular-nums",
+    },
+    {
+      key: "created",
+      header: t("columns.created"),
+      cell: (i) => (
+        <>
+          <p dir="auto">{names[i.created_by] ?? i.created_by}</p>
+          <p className="text-xs text-muted">
+            <DualDate value={i.created_at} timestamp />
+          </p>
+        </>
+      ),
+    },
+    {
+      key: "open",
+      header: <span className="sr-only">{t("open")}</span>,
+      cell: (i) => (
+        <Link
+          href={`${projectHref(projectId, "imports")}/${encodeURIComponent(i.id)}`}
+          className="inline-flex min-h-11 items-center text-lapis underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
+        >
+          {t("open")}
+        </Link>
+      ),
+    },
+  ];
   return (
-    <div className="overflow-x-auto rounded-sm bg-surface">
-      <table className="w-full text-start text-sm">
-        <thead>
-          <tr className="border-b border-line text-muted">
-            {(["source", "file", "status", "counts", "created"] as const).map((c) => (
-              <th key={c} scope="col" className={`${cell} font-medium`}>
-                {t(`columns.${c}`)}
-              </th>
-            ))}
-            <th scope="col" className={cell}>
-              <span className="sr-only">{t("open")}</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {imports.map((i) => (
-            <tr
-              key={i.id}
-              data-testid="import-row"
-              className="border-b border-line last:border-b-0"
-            >
-              <td className={cell}>{say.source(i.source_kind)}</td>
-              <td className={cell} dir="auto">
-                {say.list(i.filenames)}
-              </td>
-              <td className={cell}>
-                <p className="font-medium">{say.status(i.status)}</p>
-                {i.status === "failed" && i.error_code && (
-                  <p className="text-xs text-muted">{say.code(i.error_code)}</p>
-                )}
-              </td>
-              <td className={`${cell} tabular-nums`}>{i.counts && t("counts", i.counts)}</td>
-              <td className={cell}>
-                <p dir="auto">{names[i.created_by] ?? i.created_by}</p>
-                <p className="text-xs text-muted">
-                  <DualDate value={i.created_at} timestamp />
-                </p>
-              </td>
-              <td className={cell}>
-                <Link
-                  href={`${projectHref(projectId, "imports")}/${encodeURIComponent(i.id)}`}
-                  className="underline"
-                >
-                  {t("open")}
-                </Link>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <DataTable
+      caption={t("tableCaption")}
+      columns={columns}
+      rows={imports}
+      rowKey={(i) => i.id}
+      rowTestId="import-row"
+    />
   );
 }

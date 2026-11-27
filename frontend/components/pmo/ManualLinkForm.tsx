@@ -18,7 +18,11 @@ import {
 } from "@/lib/pmo-api";
 
 import { usePmoErrorNotice } from "./reasonText";
-import { Notice, field, primary } from "./ui";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Field, FIELD_CLASS } from "@/components/ui/Field";
+
+import { NOTICE, Notice } from "./ui";
 
 type Choice = { value: string; label: string };
 /** The matches, or `null` when activities cannot be searched: no schedule update yet. */
@@ -124,7 +128,7 @@ function RecordPicker({
         type="search"
         aria-label={t(`ends.${type}`)}
         placeholder={t("searchHint")}
-        className={field}
+        className={FIELD_CLASS}
         dir="auto"
         value={q}
         onChange={(e) => {
@@ -142,9 +146,10 @@ function RecordPicker({
         <ul className="max-h-48 space-y-1 overflow-y-auto">
           {shown.map((c) => (
             <li key={c.value}>
-              <label className="flex items-center gap-2">
+              <label className="flex min-h-11 items-center gap-2">
                 <input
                   type="radio"
+                  className="size-5"
                   name={name}
                   checked={chosen?.value === c.value}
                   onChange={() => onChoose(c)}
@@ -220,25 +225,22 @@ export function ManualLinkForm({
     t.has(`statuses.${status}`) ? t(`statuses.${status}` as "statuses.proposed") : status;
 
   return (
-    <section
-      data-testid="manual-link"
-      aria-labelledby="pmo-manual-link"
-      className="space-y-3 rounded-sm bg-surface p-3 text-sm"
-    >
-      <h3 id="pmo-manual-link" className="font-display text-base font-medium">
-        {t("manual.title")}
-      </h3>
-      <form
-        className="space-y-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
-      >
-        <label className="flex w-fit flex-col gap-1">
-          {t("manual.kind")}
-          <select
-            className={field}
+    <section data-testid="manual-link" aria-labelledby="pmo-manual-link">
+      <Card className="space-y-3 p-4 text-sm">
+        <h2 id="pmo-manual-link" className="font-display text-lg font-semibold">
+          {t("manual.title")}
+        </h2>
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <Field
+            as="select"
+            label={t("manual.kind")}
+            wrapperClassName="w-fit"
             value={kind}
             onChange={(e) => {
               setKind(e.target.value as LinkKind | "");
@@ -253,40 +255,36 @@ export function ManualLinkForm({
                 {t(`kinds.${k}`)}
               </option>
             ))}
-          </select>
-        </label>
-        {kind && (
-          <div className="grid gap-4 md:grid-cols-2">
-            {LINK_ENDS[kind].map((end, i) => (
-              <RecordPicker
-                key={`${kind}-${i}`}
-                projectId={projectId}
-                type={end.type}
-                chosen={ends[i]}
-                onChoose={(c) => {
-                  setEnds((now) => (i === 0 ? [c, now[1]] : [now[0], c]));
-                  setCreated(false);
-                  setExists(null);
-                }}
-              />
-            ))}
-          </div>
+          </Field>
+          {kind && (
+            <div className="grid gap-4 md:grid-cols-2">
+              {LINK_ENDS[kind].map((end, i) => (
+                <RecordPicker
+                  key={`${kind}-${i}`}
+                  projectId={projectId}
+                  type={end.type}
+                  chosen={ends[i]}
+                  onChoose={(c) => {
+                    setEnds((now) => (i === 0 ? [c, now[1]] : [now[0], c]));
+                    setCreated(false);
+                    setExists(null);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+          <Button kind="brass" type="submit" disabled={saving || !kind || !left || !right}>
+            {saving ? t("manual.saving") : t("manual.create")}
+          </Button>
+        </form>
+        {created && <p role="status">{t("manual.created")}</p>}
+        {exists !== null && (
+          <p data-testid="link-exists" role="alert" className={NOTICE.error}>
+            {exists ? t("manual.exists", { status: statusWord(exists) }) : codes("link_exists")}
+          </p>
         )}
-        <button type="submit" className={primary} disabled={saving || !kind || !left || !right}>
-          {saving ? t("manual.saving") : t("manual.create")}
-        </button>
-      </form>
-      {created && <p role="status">{t("manual.created")}</p>}
-      {exists !== null && (
-        <p
-          data-testid="link-exists"
-          role="alert"
-          className="rounded-sm border-s-4 border-s-coral p-2"
-        >
-          {exists ? t("manual.exists", { status: statusWord(exists) }) : codes("link_exists")}
-        </p>
-      )}
-      {error && <Notice notice={error} />}
+        {error && <Notice notice={error} />}
+      </Card>
     </section>
   );
 }

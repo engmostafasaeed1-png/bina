@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useId, useState } from "react";
+import { useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Link } from "@/i18n/navigation";
@@ -22,9 +22,13 @@ import {
   type SourceKind,
 } from "@/lib/pmo-api";
 
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Field } from "@/components/ui/Field";
+
 import { ProfileBadge } from "./ProfileBadge";
 import { usePmoErrorNotice, usePmoText } from "./reasonText";
-import { field, Notice, primary } from "./ui";
+import { NOTICE, Notice } from "./ui";
 
 const ACCEPT: Record<SourceKind, string> = {
   p6_xer: ".xer",
@@ -33,8 +37,6 @@ const ACCEPT: Record<SourceKind, string> = {
   unifier: ".xlsx,.csv",
   erp: ".xlsx,.csv",
 };
-
-const label = "flex flex-col gap-1 text-xs text-muted";
 
 function FileInput({
   text,
@@ -45,18 +47,14 @@ function FileInput({
   accept: string;
   onChange: (f: File | null) => void;
 }) {
-  const id = useId();
   return (
-    <label htmlFor={id} className={label}>
-      {text}
-      <input
-        id={id}
-        type="file"
-        accept={accept}
-        onChange={(e) => onChange(e.target.files?.[0] ?? null)}
-        className="text-sm text-text"
-      />
-    </label>
+    <Field
+      type="file"
+      label={text}
+      accept={accept}
+      onChange={(e) => onChange(e.target.files?.[0] ?? null)}
+      className="py-2 text-sm"
+    />
   );
 }
 
@@ -73,20 +71,15 @@ function TextInput({
   type?: "text" | "date";
   hint?: string;
 }) {
-  const id = useId();
   return (
-    <label htmlFor={id} className={label}>
-      {text}
-      <input
-        id={id}
-        type={type}
-        dir="auto"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className={field}
-      />
-      {hint && <span>{hint}</span>}
-    </label>
+    <Field
+      type={type}
+      label={text}
+      hint={hint}
+      dir="auto"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
   );
 }
 
@@ -112,7 +105,6 @@ export function ImportUpload({
   const t = useTranslations("pmo");
   const toNotice = usePmoErrorNotice();
   const say = usePmoText();
-  const sourceId = useId();
   const [source, setSource] = useState<SourceKind>("p6_xer");
   const [file, setFile] = useState<File | null>(null);
   const [attachments, setAttachments] = useState<File | null>(null);
@@ -171,38 +163,40 @@ export function ImportUpload({
   }
 
   return (
-    <form
-      key={formKey}
-      className="space-y-3 rounded-sm bg-surface p-4"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        if (!ready) return;
-        setBusy(true);
-        setResult(null);
-        try {
-          const { import_id } = await pmoApi.uploadImport(
-            projectId,
-            source,
-            file,
-            source === "aconex" ? attachments : null,
-            options(),
-          );
-          setResult({ kind: "done", importId: import_id });
-          onUploaded(import_id);
-        } catch (err) {
-          const earlier =
-            err instanceof ApiError && err.code === "already_imported" ? err.existingId : undefined;
-          setResult({ kind: "error", notice: toNotice(err), earlier });
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <h2 className="font-display text-lg font-medium">{t("upload.title")}</h2>
-      <label htmlFor={sourceId} className={label}>
-        {t("upload.source")}
-        <select
-          id={sourceId}
+    <Card className="p-4">
+      <form
+        key={formKey}
+        className="space-y-4"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!ready) return;
+          setBusy(true);
+          setResult(null);
+          try {
+            const { import_id } = await pmoApi.uploadImport(
+              projectId,
+              source,
+              file,
+              source === "aconex" ? attachments : null,
+              options(),
+            );
+            setResult({ kind: "done", importId: import_id });
+            onUploaded(import_id);
+          } catch (err) {
+            const earlier =
+              err instanceof ApiError && err.code === "already_imported"
+                ? err.existingId
+                : undefined;
+            setResult({ kind: "error", notice: toNotice(err), earlier });
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <h2 className="font-display text-lg font-semibold">{t("upload.title")}</h2>
+        <Field
+          as="select"
+          label={t("upload.source")}
           value={source}
           onChange={(e) => {
             setSource(e.target.value as SourceKind);
@@ -211,60 +205,58 @@ export function ImportUpload({
             setResult(null);
             setFormKey((k) => k + 1);
           }}
-          className={field}
         >
           {SOURCE_KINDS.map((s) => (
             <option key={s} value={s}>
               {t(`sources.${s}`)}
             </option>
           ))}
-        </select>
-      </label>
+        </Field>
 
-      {isP6 && (
-        <>
-          <FileInput text={t("upload.p6File")} accept={ACCEPT[source]} onChange={setFile} />
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={baseline}
-              onChange={(e) => setBaseline(e.target.checked)}
+        {isP6 && (
+          <>
+            <FileInput text={t("upload.p6File")} accept={ACCEPT[source]} onChange={setFile} />
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-5"
+                checked={baseline}
+                onChange={(e) => setBaseline(e.target.checked)}
+              />
+              {t("upload.baseline")}
+            </label>
+            <TextInput
+              text={t("upload.dataDate")}
+              type="date"
+              value={dataDate}
+              onChange={setDataDate}
             />
-            {t("upload.baseline")}
-          </label>
-          <TextInput
-            text={t("upload.dataDate")}
-            type="date"
-            value={dataDate}
-            onChange={setDataDate}
-          />
-          <TextInput text={t("upload.p6ProjectCode")} value={p6Code} onChange={setP6Code} />
-        </>
-      )}
+            <TextInput text={t("upload.p6ProjectCode")} value={p6Code} onChange={setP6Code} />
+          </>
+        )}
 
-      {source === "aconex" && (
-        <>
-          <p className="text-sm text-muted">{t("upload.aconexHint")}</p>
-          <FileInput text={t("upload.register")} accept={ACCEPT.aconex} onChange={setFile} />
-          <FileInput text={t("upload.attachments")} accept=".zip" onChange={setAttachments} />
-        </>
-      )}
+        {source === "aconex" && (
+          <>
+            <p className="text-sm text-muted">{t("upload.aconexHint")}</p>
+            <FileInput text={t("upload.register")} accept={ACCEPT.aconex} onChange={setFile} />
+            <FileInput text={t("upload.attachments")} accept=".zip" onChange={setAttachments} />
+          </>
+        )}
 
-      {source === "unifier" && (
-        <>
-          <FileInput text={t("upload.unifierFile")} accept={ACCEPT.unifier} onChange={setFile} />
-          <TextInput
-            text={t("upload.bpType")}
-            hint={t("upload.bpTypeHint")}
-            value={bpType}
-            onChange={setBpType}
-          />
-          <label className={label}>
-            {t("upload.bpCategory")}
-            <select
+        {source === "unifier" && (
+          <>
+            <FileInput text={t("upload.unifierFile")} accept={ACCEPT.unifier} onChange={setFile} />
+            <TextInput
+              text={t("upload.bpType")}
+              hint={t("upload.bpTypeHint")}
+              value={bpType}
+              onChange={setBpType}
+            />
+            <Field
+              as="select"
+              label={t("upload.bpCategory")}
               value={bpCategory}
               onChange={(e) => setBpCategory(e.target.value)}
-              className={field}
             >
               <option value="">{t("upload.choose")}</option>
               {BP_CATEGORIES.map((c) => (
@@ -272,36 +264,31 @@ export function ImportUpload({
                   {t(`bpCategories.${c}`)}
                 </option>
               ))}
-            </select>
-          </label>
-        </>
-      )}
+            </Field>
+          </>
+        )}
 
-      {source === "erp" && erpBlocked && (
-        <p
-          data-testid="erp-settings-first"
-          className="rounded-sm border-s-4 border-s-amber p-2 text-sm"
-        >
-          <Link href={projectHref(projectId, "settings")} className="underline">
-            {t("upload.settingsFirst")}
-          </Link>
-        </p>
-      )}
+        {source === "erp" && erpBlocked && (
+          <p data-testid="erp-settings-first" className={NOTICE.warn}>
+            <Link href={projectHref(projectId, "settings")} className="underline">
+              {t("upload.settingsFirst")}
+            </Link>
+          </p>
+        )}
 
-      {source === "erp" && !erpBlocked && (
-        <>
-          {erpProfiles.length === 0 ? (
-            <p className="text-sm text-muted">{t("upload.noProfiles")}</p>
-          ) : (
-            <label className={label}>
-              {t("upload.profile")}
-              <select
+        {source === "erp" && !erpBlocked && (
+          <>
+            {erpProfiles.length === 0 ? (
+              <p className="text-sm text-muted">{t("upload.noProfiles")}</p>
+            ) : (
+              <Field
+                as="select"
+                label={t("upload.profile")}
                 value={profileKey}
                 onChange={(e) => {
                   setProfileKey(e.target.value);
                   setRecordKind("");
                 }}
-                className={field}
               >
                 <option value="">{t("upload.choose")}</option>
                 {erpProfiles.map((p) => (
@@ -309,17 +296,15 @@ export function ImportUpload({
                     {say.profile(p)}
                   </option>
                 ))}
-              </select>
-            </label>
-          )}
-          <ProfileBadge profile={profile} />
-          {needs?.recordKinds && (
-            <label className={label}>
-              {t("upload.recordKind")}
-              <select
+              </Field>
+            )}
+            <ProfileBadge profile={profile} />
+            {needs?.recordKinds && (
+              <Field
+                as="select"
+                label={t("upload.recordKind")}
                 value={recordKind}
                 onChange={(e) => setRecordKind(e.target.value)}
-                className={field}
               >
                 <option value="">{t("upload.choose")}</option>
                 {needs.recordKinds.map((k) => (
@@ -327,44 +312,42 @@ export function ImportUpload({
                     {t(`recordKinds.${k}`)}
                   </option>
                 ))}
-              </select>
-            </label>
-          )}
-          {needs?.asOfDate && (
-            <TextInput text={t("upload.asOfDate")} type="date" value={asOf} onChange={setAsOf} />
-          )}
-          {needs?.period && (
-            <>
-              {needs.period === "optional" && (
-                <p className="text-sm text-muted">{t("upload.periodOptional")}</p>
-              )}
-              <TextInput
-                text={t("upload.periodStart")}
-                type="date"
-                value={periodStart}
-                onChange={setPeriodStart}
-              />
-              <TextInput
-                text={t("upload.periodEnd")}
-                type="date"
-                value={periodEnd}
-                onChange={setPeriodEnd}
-              />
-            </>
-          )}
-          {profile && (
-            <FileInput text={t("upload.erpFile")} accept={ACCEPT.erp} onChange={setFile} />
-          )}
-        </>
-      )}
+              </Field>
+            )}
+            {needs?.asOfDate && (
+              <TextInput text={t("upload.asOfDate")} type="date" value={asOf} onChange={setAsOf} />
+            )}
+            {needs?.period && (
+              <>
+                {needs.period === "optional" && (
+                  <p className="text-sm text-muted">{t("upload.periodOptional")}</p>
+                )}
+                <TextInput
+                  text={t("upload.periodStart")}
+                  type="date"
+                  value={periodStart}
+                  onChange={setPeriodStart}
+                />
+                <TextInput
+                  text={t("upload.periodEnd")}
+                  type="date"
+                  value={periodEnd}
+                  onChange={setPeriodEnd}
+                />
+              </>
+            )}
+            {profile && (
+              <FileInput text={t("upload.erpFile")} accept={ACCEPT.erp} onChange={setFile} />
+            )}
+          </>
+        )}
 
-      {!isP6 && !erpBlocked && (source !== "erp" || profile) && (
-        <label className={label}>
-          {t("upload.dateOrder")}
-          <select
+        {!isP6 && !erpBlocked && (source !== "erp" || profile) && (
+          <Field
+            as="select"
+            label={t("upload.dateOrder")}
             value={dateOrder}
             onChange={(e) => setDateOrder(e.target.value as DateOrder | "")}
-            className={field}
           >
             <option value="">{t("upload.dateOrderUsual")}</option>
             {DATE_ORDERS.map((o) => (
@@ -372,39 +355,39 @@ export function ImportUpload({
                 {t(`upload.dateOrders.${o}`)}
               </option>
             ))}
-          </select>
-        </label>
-      )}
+          </Field>
+        )}
 
-      {!erpBlocked && (
-        <button type="submit" className={primary} disabled={!ready || busy}>
-          {busy ? t("upload.sending") : t("upload.submit")}
-        </button>
-      )}
-      {result?.kind === "done" && (
-        <p role="status" className="text-sm">
-          {t("upload.done")}{" "}
-          <Link
-            href={`${projectHref(projectId, "imports")}/${encodeURIComponent(result.importId)}`}
-            className="underline"
-          >
-            {t("upload.openImport")}
-          </Link>
-        </p>
-      )}
-      {result?.kind === "error" && (
-        <>
-          <Notice notice={result.notice} />
-          {result.earlier && (
+        {!erpBlocked && (
+          <Button kind="brass" type="submit" disabled={!ready || busy}>
+            {busy ? t("upload.sending") : t("upload.submit")}
+          </Button>
+        )}
+        {result?.kind === "done" && (
+          <p role="status" className="text-sm">
+            {t("upload.done")}{" "}
             <Link
-              href={`${projectHref(projectId, "imports")}/${encodeURIComponent(result.earlier)}`}
-              className="text-sm underline"
+              href={`${projectHref(projectId, "imports")}/${encodeURIComponent(result.importId)}`}
+              className="underline"
             >
-              {t("upload.openEarlier")}
+              {t("upload.openImport")}
             </Link>
-          )}
-        </>
-      )}
-    </form>
+          </p>
+        )}
+        {result?.kind === "error" && (
+          <>
+            <Notice notice={result.notice} />
+            {result.earlier && (
+              <Link
+                href={`${projectHref(projectId, "imports")}/${encodeURIComponent(result.earlier)}`}
+                className="text-sm underline"
+              >
+                {t("upload.openEarlier")}
+              </Link>
+            )}
+          </>
+        )}
+      </form>
+    </Card>
   );
 }

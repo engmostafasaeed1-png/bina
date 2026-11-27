@@ -9,7 +9,12 @@ import { LinkBulkBar } from "@/components/pmo/LinkBulkBar";
 import { LinkList } from "@/components/pmo/LinkList";
 import { ManualLinkForm } from "@/components/pmo/ManualLinkForm";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
-import { Notice, Pager, field, primary } from "@/components/pmo/ui";
+import { NOTICE, Notice, Pager } from "@/components/pmo/ui";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Field } from "@/components/ui/Field";
+import { Segmented } from "@/components/ui/Segmented";
+import { Skeleton } from "@/components/ui/Skeleton";
 import {
   LINK_KINDS,
   LINK_STATUSES,
@@ -121,146 +126,130 @@ export function LinksPanel({ projectId }: { projectId: string }) {
   const selectable = canWrite;
   const items = page?.items ?? [];
   return (
-    <section className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-display text-lg font-medium">{t("title")}</h2>
-        {canWrite && page && (
-          <button
-            type="button"
-            className={primary}
-            disabled={sending || proposing}
-            onClick={propose}
-          >
-            {sending || proposing ? t("proposing") : t("propose")}
-          </button>
-        )}
-      </div>
-      <p className="text-sm text-muted">{t("intro")}</p>
-      {pollStopped && (
-        <p data-testid="poll-stopped" className="text-sm text-muted">
-          {t("pollStopped")}
-        </p>
-      )}
-      {page?.ai_unavailable && (
-        <p
-          data-testid="ai-unavailable"
-          className="rounded-sm border-s-4 border-s-lapis bg-surface p-2 text-sm"
-        >
-          {page.ai_error ? codes(page.ai_error) : t("aiUnavailable")}
-        </p>
-      )}
-      {page?.ai_warning && (
-        <p
-          data-testid="ai-warning"
-          className="rounded-sm border-s-4 border-s-lapis bg-surface p-2 text-sm"
-        >
-          {codes(page.ai_warning)}
-          {page.ai_pairs_not_sent !== null &&
-            ` ${t("pairsNotSent", { count: page.ai_pairs_not_sent })}`}
-        </p>
-      )}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label={t("tabs.label")}
-          className="flex gap-1 border-b border-line"
-        >
-          {LINK_STATUSES.map((s) => (
-            <button
-              key={s}
-              type="button"
-              role="tab"
-              aria-selected={status === s}
-              className={`-mb-px border-b-2 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-lapis ${
-                status === s ? "border-lapis font-medium" : "border-transparent text-muted"
-              }`}
-              onClick={() => show(s, kind)}
+    <div className="space-y-6">
+      <Card className="overflow-hidden">
+        <div className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-display text-lg font-semibold">{t("title")}</h2>
+            {canWrite && page && (
+              <Button kind="brass" disabled={sending || proposing} onClick={propose}>
+                {sending || proposing ? t("proposing") : t("propose")}
+              </Button>
+            )}
+          </div>
+          <p className="text-sm text-muted">{t("intro")}</p>
+          {pollStopped && (
+            <p data-testid="poll-stopped" className="text-sm text-muted">
+              {t("pollStopped")}
+            </p>
+          )}
+          {page?.ai_unavailable && (
+            <p data-testid="ai-unavailable" className={NOTICE.info}>
+              {page.ai_error ? codes(page.ai_error) : t("aiUnavailable")}
+            </p>
+          )}
+          {page?.ai_warning && (
+            <p data-testid="ai-warning" className={NOTICE.info}>
+              {codes(page.ai_warning)}
+              {page.ai_pairs_not_sent !== null &&
+                ` ${t("pairsNotSent", { count: page.ai_pairs_not_sent })}`}
+            </p>
+          )}
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <Segmented
+              label={t("tabs.label")}
+              value={status}
+              options={LINK_STATUSES.map((s) => ({ value: s, label: t(`tabs.${s}`) }))}
+              onChange={(s) => show(s, kind)}
+            />
+            <Field
+              as="select"
+              label={t("kindFilter")}
+              value={kind}
+              onChange={(e) => show(status, e.target.value as LinkKind | "")}
             >
-              {t(`tabs.${s}`)}
-            </button>
-          ))}
+              <option value="">{tf("any")}</option>
+              {LINK_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {t(`kinds.${k}`)}
+                </option>
+              ))}
+            </Field>
+          </div>
+          {error && <Notice notice={error} />}
+          {result && (
+            <p data-testid="bulk-result" role="status" className="text-sm">
+              {result}
+            </p>
+          )}
+          {selectable && selected.size > 0 && (
+            <LinkBulkBar
+              count={selected.size}
+              canConfirm={status === "proposed"}
+              relink={status === "rejected"}
+              busy={busy}
+              onConfirm={() =>
+                decide(
+                  pmoApi.confirmLinks(projectId, ids()).then(
+                    (r) =>
+                      t(status === "rejected" ? "bulk.relinked" : "bulk.confirmed", {
+                        count: r.confirmed,
+                      }) + ignored(r.ignored),
+                  ),
+                )
+              }
+              onReject={(reason) =>
+                decide(
+                  pmoApi
+                    .rejectLinks(projectId, ids(), reason)
+                    .then((r) => t("bulk.rejected", { count: r.rejected }) + ignored(r.ignored)),
+                )
+              }
+            />
+          )}
+          {page === null && !error && (
+            <>
+              <p className="sr-only">{t("loading")}</p>
+              <Skeleton lines={4} />
+            </>
+          )}
         </div>
-        <label className="flex flex-col gap-1 text-sm">
-          {t("kindFilter")}
-          <select
-            className={field}
-            value={kind}
-            onChange={(e) => show(status, e.target.value as LinkKind | "")}
-          >
-            <option value="">{tf("any")}</option>
-            {LINK_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {t(`kinds.${k}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {error && <Notice notice={error} />}
-      {result && (
-        <p data-testid="bulk-result" role="status" className="text-sm">
-          {result}
-        </p>
-      )}
-      {selectable && selected.size > 0 && (
-        <LinkBulkBar
-          count={selected.size}
-          canConfirm={status === "proposed"}
-          relink={status === "rejected"}
-          busy={busy}
-          onConfirm={() =>
-            decide(
-              pmoApi.confirmLinks(projectId, ids()).then(
-                (r) =>
-                  t(status === "rejected" ? "bulk.relinked" : "bulk.confirmed", {
-                    count: r.confirmed,
-                  }) + ignored(r.ignored),
-              ),
-            )
-          }
-          onReject={(reason) =>
-            decide(
-              pmoApi
-                .rejectLinks(projectId, ids(), reason)
-                .then((r) => t("bulk.rejected", { count: r.rejected }) + ignored(r.ignored)),
-            )
-          }
-        />
-      )}
-      {page === null && !error && <p className="text-muted">{t("loading")}</p>}
-      {page && (
-        <>
-          <LinkList
-            links={items}
-            selectable={selectable}
-            selected={selected}
-            onToggle={(id) =>
-              setSelected((now) => {
-                const next = new Set(now);
-                if (!next.delete(id)) next.add(id);
-                return next;
-              })
-            }
-            onToggleAll={() =>
-              setSelected((now) =>
-                items.every((l) => now.has(l.id)) ? new Set() : new Set(items.map((l) => l.id)),
-              )
-            }
-          />
-          <Pager
-            total={page.total}
-            offset={offset}
-            pageSize={PAGE_SIZE}
-            onChange={(o) => {
-              setOffset(o);
-              setSelected(new Set());
-            }}
-          />
-        </>
-      )}
+        {page && (
+          <>
+            <LinkList
+              links={items}
+              selectable={selectable}
+              selected={selected}
+              onToggle={(id) =>
+                setSelected((now) => {
+                  const next = new Set(now);
+                  if (!next.delete(id)) next.add(id);
+                  return next;
+                })
+              }
+              onToggleAll={() =>
+                setSelected((now) =>
+                  items.every((l) => now.has(l.id)) ? new Set() : new Set(items.map((l) => l.id)),
+                )
+              }
+            />
+            <div className="p-4 pt-0">
+              <Pager
+                total={page.total}
+                offset={offset}
+                pageSize={PAGE_SIZE}
+                onChange={(o) => {
+                  setOffset(o);
+                  setSelected(new Set());
+                }}
+              />
+            </div>
+          </>
+        )}
+      </Card>
       {canWrite && (
         <ManualLinkForm projectId={projectId} onCreated={() => setReload((r) => r + 1)} />
       )}
-    </section>
+    </div>
   );
 }

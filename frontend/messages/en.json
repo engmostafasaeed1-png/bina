@@ -1189,6 +1189,7 @@
       "commitment": "Commitments"
     },
     "history": {
+      "tableCaption": "Imports of this project, newest first",
       "title": "Import history",
       "loading": "Loading imports…",
       "empty": "No imports yet.",
@@ -1213,6 +1214,7 @@
       "created": "Imported by {name} on {date}"
     },
     "report": {
+      "unmappedCaption": "Values that no mapping covers",
       "title": "Report",
       "counts": {
         "imported": "Imported",
@@ -1249,6 +1251,7 @@
       "assignments": "Resource assignments"
     },
     "mapping": {
+      "tableCaption": "The column of the file for each field",
       "title": "Map the columns",
       "intro": "Choose the column of the file for each field. The mapping is remembered for the next file of this kind.",
       "field": "Field",
@@ -1646,6 +1649,7 @@
       "noBudgetLeftOut": "The linked cost elements do have budget lines, but none has an amount in the project currency (the amount is missing or in another currency), so no budget counts. Check the project currency in Settings."
     },
     "links": {
+      "tableCaption": "Links between the records of this project",
       "title": "Links",
       "intro": "Links join records of different systems. Bina proposes them, and a person confirms or rejects each one.",
       "loading": "Loading the links…",
@@ -1730,6 +1734,10 @@
         "created": "Link created and confirmed.",
         "exists": "These two records are already linked. Status of that link: {status}."
       }
+    },
+    "tabs": {
+      "imports": "Imports",
+      "links": "Links"
     },
     "importsTabs": {
       "label": "Imports and links"
