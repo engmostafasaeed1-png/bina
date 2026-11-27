@@ -898,6 +898,66 @@ async def element_amounts(
     return amounts, dict(sorted(left_out.items()))
 
 
+async def element_amounts_many(
+    session: AsyncSession, wanted: dict[uuid.UUID, tuple[date, list[uuid.UUID]]]
+) -> dict[uuid.UUID, tuple[dict[uuid.UUID, ElementAmounts], dict[str, int]]]:
+    """``element_amounts`` of several projects in one query: ``wanted`` maps a project to the
+    date its actual cost counts up to and its element ids. The same current lines, judged the
+    same way, per project."""
+    result: dict[uuid.UUID, tuple[dict[uuid.UUID, ElementAmounts], dict[str, int]]] = {
+        project: ({e: ElementAmounts(budget=None, actual=Decimal(0)) for e in ids}, {})
+        for project, (_, ids) in wanted.items()
+    }
+    if not wanted:
+        return result
+    found = await session.execute(
+        text(
+            "with snap as (select distinct on (project_id, erp_system, kind) id, project_id, kind"
+            " from cost_snapshots where project_id = any(:ps)"
+            " order by project_id, erp_system, kind, as_of desc, created_at desc, id desc),"
+            " cur as (select project_id, currency from pmo_projects where project_id = any(:ps)),"
+            " lines as ("
+            " select l.project_id, l.cost_element_id, snap.kind, l.amount_project,"
+            " l.project_currency, null::date as posting_date"
+            " from cost_snapshot_lines l join snap on snap.id = l.snapshot_id"
+            " union all"
+            " select project_id, cost_element_id, kind, amount_project, project_currency,"
+            " posting_date from cost_lines"
+            " where project_id = any(:ps) and superseded_at is null),"
+            " upto as (select * from unnest(cast(:ps as uuid[]), cast(:ds as date[]))"
+            " as u(project_id, actuals_to)),"
+            " judged as ("
+            " select lines.project_id, lines.cost_element_id, lines.kind, lines.amount_project,"
+            " lines.posting_date, case"
+            " when lines.amount_project is null then 'no_project_amount'"
+            " when coalesce(lines.project_currency, cur.currency) is distinct from cur.currency"
+            " then 'currency_mismatch' end as left_out"
+            " from lines left join cur on cur.project_id = lines.project_id)"
+            " select judged.project_id, cost_element_id, kind, left_out, count(*) as n,"
+            " sum(amount_project) as amount from judged"
+            " join upto on upto.project_id = judged.project_id"
+            " where cost_element_id = any(:ids) and (kind = 'budget'"
+            " or (kind = 'actual_cost' and posting_date <= upto.actuals_to))"
+            " group by judged.project_id, cost_element_id, kind, left_out"
+        ),
+        {
+            "ps": list(wanted),
+            "ds": [day for day, _ in wanted.values()],
+            "ids": [e for _, ids in wanted.values() for e in ids],
+        },
+    )
+    for row in found:
+        amounts, left_out = result[row.project_id]
+        if row.left_out is not None:
+            key = f"{row.kind}.{row.left_out}"
+            left_out[key] = left_out.get(key, 0) + int(row.n)
+        elif row.kind == "budget":
+            amounts[row.cost_element_id].budget = row.amount
+        else:
+            amounts[row.cost_element_id].actual = row.amount
+    return {p: (a, dict(sorted(lo.items()))) for p, (a, lo) in result.items()}
+
+
 async def snapshot_dates(
     session: AsyncSession, project_id: uuid.UUID, erp_system: str | None
 ) -> dict[SnapshotKind, date | None]:
