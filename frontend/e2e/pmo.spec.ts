@@ -308,7 +308,7 @@ test("screenshots of Imports, Schedule, Correspondence, Cost and Links in EN and
     await expect(page.getByTestId("ev-bac")).toBeVisible();
     await shoot("cost");
     await page.goto(pmo(mainId, "links", locale));
-    await page.getByRole("tab").nth(3).click(); // Confirmed (after Imports, Links, Proposed)
+    await page.getByRole("tab").nth(1).click(); // Confirmed (after Proposed), in either language
     await expect(page.getByTestId("link-row").first()).toBeVisible();
     await shoot("links");
   }

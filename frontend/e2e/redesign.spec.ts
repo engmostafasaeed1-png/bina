@@ -43,17 +43,18 @@ test("contract screen has three tabs", async ({ browser }) => {
     code: `TB-${tag}`,
   });
   await page.goto(`/en/projects/${project.id}/contract`);
-  const tabs = page.getByRole("tablist").getByRole("tab");
+  const nav = page.getByRole("navigation", { name: "Contract screens" });
+  const tabs = nav.getByRole("link");
   await expect(tabs).toHaveText(["Documents", "Register", "Letters"]);
-  await expect(page.getByRole("tab", { name: "Documents" })).toHaveAttribute(
-    "aria-selected",
-    "true",
+  await expect(nav.getByRole("link", { name: "Documents", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
   );
-  await page.getByRole("tab", { name: "Register" }).click();
+  await nav.getByRole("link", { name: "Register", exact: true }).click();
   await expect(page).toHaveURL(/tab=register/);
-  await expect(page.getByRole("tab", { name: "Register" })).toHaveAttribute(
-    "aria-selected",
-    "true",
+  await expect(nav.getByRole("link", { name: "Register", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
   );
   await ali.context.close();
 });
