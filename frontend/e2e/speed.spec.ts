@@ -1,0 +1,146 @@
+import type { Page } from "@playwright/test";
+
+import { apiAs, expect, test } from "./fixtures";
+
+// Plan 07 Task 12: the speed check. 20 projects with schedule, cost and deadlines are seeded
+// into the e2e tenant (`speed_fixtures.py`; CI and backend-in-docker.sh run it), the portal is
+// warm (the shell has been open for a while) and these budgets must hold:
+//
+//   - the Portfolio table is visible within 1000 ms of clicking Portfolio,
+//     and the Portfolio asks the Overview for exactly one thing;
+//   - Cost -> Schedule inside one project shows its first content within 500 ms;
+//   - GET /api/overview/portfolio/table answers within 300 ms.
+//
+// The budgets are not to be raised: when one fails, find the cause (backend/app/overview/api.py
+// reads once per request; frontend/lib/cache.ts keeps what screens repeat).
+
+const PORTFOLIO_MS = 1000;
+const TOOL_SWITCH_MS = 500;
+const TABLE_API_MS = 300;
+const PROJECTS = 20;
+
+let overviewServed: boolean | null = null;
+
+/**
+ * Skips the spec, with the reason, when the backend that answers does not have the Overview
+ * endpoints at all (a build older than Plan 07: it answers 404), so an old backend does not
+ * look like a slow one.
+ */
+async function requireOverview(page: Page): Promise<void> {
+  if (overviewServed === null) {
+    await page.goto("/en/documents");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    try {
+      await apiAs(page).get("/overview/portfolio/table");
+      overviewServed = true;
+    } catch (error) {
+      if (!String(error).includes(" 404 ")) throw error;
+      overviewServed = false;
+    }
+  }
+  test.skip(
+    !overviewServed,
+    "GET /api/overview/portfolio/table answers 404: the running backend is older than the " +
+      "Overview. Start a current backend (bash frontend/e2e/backend-in-docker.sh up) and rerun.",
+  );
+}
+
+type ProjectView = { id: string; name: string };
+
+/** The seeded project with the given number; the spec fails clearly when they are missing. */
+async function speedProject(page: Page, n: number): Promise<ProjectView> {
+  const list = await apiAs(page).get<ProjectView[]>("/projects");
+  const seeded = list.filter((p) => p.name.startsWith("Speed check "));
+  expect(
+    seeded.length,
+    "the 20 speed-check projects are missing: from backend/, run " +
+      "`uv run python ../frontend/e2e/speed_fixtures.py`",
+  ).toBeGreaterThanOrEqual(PROJECTS);
+  const wanted = `Speed check ${String(n).padStart(2, "0")}`;
+  const project = seeded.find((p) => p.name === wanted);
+  if (!project) throw new Error(`${wanted} is missing`);
+  return project;
+}
+
+/** Warm: the shell, the entitlements and the project list are loaded; the API has answered. */
+async function warm(page: Page): Promise<void> {
+  await page.goto("/en/documents");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await apiAs(page).get("/overview/portfolio/table");
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? Number.NaN;
+}
+
+test.describe("speed with 20 projects", () => {
+  test("the portfolio table answers within 300 ms", async ({ page }) => {
+    await requireOverview(page);
+    await warm(page);
+    const api = apiAs(page);
+    const rows = await api.get<unknown[]>("/overview/portfolio/table");
+    expect(rows.length).toBeGreaterThanOrEqual(PROJECTS);
+    const timings: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const started = Date.now();
+      await api.get("/overview/portfolio/table");
+      timings.push(Date.now() - started);
+    }
+    expect(median(timings), `the three answers took ${timings.join(", ")} ms`).toBeLessThan(
+      TABLE_API_MS,
+    );
+  });
+
+  test("the Portfolio table is visible within 1 second of clicking Portfolio, with one Overview request", async ({
+    page,
+  }) => {
+    await requireOverview(page);
+    await warm(page);
+    const overviewCalls: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/api/overview/")) overviewCalls.push(request.url());
+    });
+
+    const started = Date.now();
+    await page
+      .getByRole("navigation", { name: "Main navigation" })
+      .getByRole("link", { name: "Portfolio" })
+      .click();
+    const table = page.getByRole("table");
+    await expect(table).toBeVisible({ timeout: PORTFOLIO_MS });
+    const elapsed = Date.now() - started;
+    expect(elapsed, `the table took ${elapsed} ms`).toBeLessThan(PORTFOLIO_MS);
+    expect(await table.getByRole("row").count()).toBeGreaterThanOrEqual(PROJECTS + 1);
+
+    // let anything slower than the table show itself before counting
+    await page.waitForLoadState("networkidle");
+    expect(overviewCalls, "the Portfolio makes one Overview request").toHaveLength(1);
+    expect(overviewCalls[0]).toContain("/api/overview/portfolio/table");
+  });
+
+  test("Cost to Schedule inside one project shows its first content within 500 ms", async ({
+    page,
+  }) => {
+    await requireOverview(page);
+    const project = await (async () => {
+      await page.goto("/en/documents");
+      return speedProject(page, 1);
+    })();
+    await page.goto(`/en/projects/${encodeURIComponent(project.id)}/cost`);
+    await expect(page.getByRole("heading", { level: 1, name: "Cost" })).toBeVisible();
+    await page.waitForLoadState("networkidle"); // warm: Cost has shown, the shell is idle
+
+    const started = Date.now();
+    await page
+      .getByRole("navigation", { name: "Main navigation" })
+      .getByRole("link", { name: "Schedule", exact: true })
+      .click();
+    await expect(page.getByRole("heading", { level: 1, name: "Schedule" })).toBeVisible({
+      timeout: TOOL_SWITCH_MS,
+    });
+    const elapsed = Date.now() - started;
+    expect(elapsed, `Schedule's first content took ${elapsed} ms`).toBeLessThan(TOOL_SWITCH_MS);
+    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/schedule`));
+  });
+});

@@ -1,6 +1,5 @@
 """The portfolio table: one row per project, its figures the per-project overview's own."""
 
-import json
 import uuid
 from collections.abc import AsyncIterator
 from datetime import date, datetime, timedelta
@@ -14,6 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.licensing import state
 from tests.documents.conftest import oidc_patched, store, tenants
+from tests.overview.seeding import add_clock as _clock
+from tests.overview.seeding import add_import as _import
+from tests.overview.seeding import add_mail as _mail
 from tests.overview.test_overview_api import (
     NOT_LICENSED,
     NOT_PERMITTED,
@@ -63,19 +65,6 @@ async def table_tenants(
 # --- hand-made rows ------------------------------------------------------------------------
 
 
-async def _import(owner: AsyncEngine, tenant: uuid.UUID, project: uuid.UUID, kind: str) -> Any:
-    async with owner.begin() as conn:
-        return (
-            await conn.execute(
-                text(
-                    "insert into pmo_imports (tenant_id, project_id, source_kind, status, "
-                    "created_by) values (:t, :p, :k, 'done', 'u') returning id"
-                ),
-                {"t": tenant, "p": project, "k": kind},
-            )
-        ).scalar_one()
-
-
 async def _update(
     owner: AsyncEngine,
     tenant: uuid.UUID,
@@ -95,96 +84,6 @@ async def _update(
                 ":f, :b, 'total_float', 0)"
             ),
             {"t": tenant, "p": project, "i": import_id, "d": data_date, "f": finish, "b": baseline},
-        )
-
-
-async def _mail(
-    owner: AsyncEngine, tenant: uuid.UUID, project: uuid.UUID, number: str, reply_by: date
-) -> None:
-    import_id = await _import(owner, tenant, project, "aconex")
-    async with owner.begin() as conn:
-        await conn.execute(
-            text(
-                "insert into mail_items (tenant_id, project_id, mail_number, category, direction, "
-                "sent_on, response_required_by, thread_root, first_import_id, last_import_id) "
-                "values (:t, :p, :m, 'letter', 'incoming', :d, :r, :m, :i, :i)"
-            ),
-            {"t": tenant, "p": project, "m": number, "d": date(2026, 1, 5), "r": reply_by,
-             "i": import_id},
-        )  # fmt: skip
-
-
-async def _clock(
-    owner: AsyncEngine, tenant: uuid.UUID, project: uuid.UUID, due: date, owed_by: str = "us"
-) -> None:
-    """A running clock on a new contract of ``project`` (with a register and a confirmed duty)."""
-    contract, register, duty, event = (uuid.uuid4() for _ in range(4))
-    async with owner.begin() as conn:
-        await conn.execute(
-            text(
-                "insert into contracts (id, tenant_id, project_id, title, form, "
-                "governing_language, governing_law, is_main) "
-                "values (:c, :t, :p, 'Works', 'fidic_2017_red', 'en', 'SA', false)"
-            ),
-            {"c": contract, "t": tenant, "p": project},
-        )
-        await conn.execute(
-            text(
-                "insert into registers (id, tenant_id, contract_id, version, status) "
-                "values (:r, :t, :c, 1, 'ready')"
-            ),
-            {"r": register, "t": tenant, "c": contract},
-        )
-        await conn.execute(
-            text(
-                "insert into notice_duties (id, tenant_id, register_id, contract_id, clause_ref, "
-                "title, kind, period_value, period_unit, source_role, citations, status, "
-                "decided_by, decided_at, owed_by) values (:d, :t, :r, :c, '20.1', 'Duty', "
-                "'notice_to_send', 28, 'calendar_days', 'general_conditions', cast(:cit as jsonb), "
-                "'confirmed', 'u', now(), :o)"
-            ),
-            {
-                "d": duty,
-                "t": tenant,
-                "r": register,
-                "c": contract,
-                "o": owed_by,
-                "cit": json.dumps(
-                    [
-                        {
-                            "document_id": str(uuid.uuid4()),
-                            "document_title": "GC",
-                            "start_page": 1,
-                            "end_page": 1,
-                            "cited_text": "Synthetic.",
-                        }
-                    ]
-                ),
-            },  # fmt: skip
-        )
-        await conn.execute(
-            text(
-                "insert into possible_events (id, tenant_id, contract_id, duty_id, kind, what, "
-                "event_date, source) values (:e, :t, :c, :d, 'trigger', 'An event.', :ed, 'manual')"
-            ),
-            {"e": event, "t": tenant, "c": contract, "d": duty, "ed": due - timedelta(days=28)},
-        )
-        await conn.execute(
-            text(
-                "insert into clocks (tenant_id, contract_id, duty_id, event_id, start_date, "
-                "start_reason, due_date, explanation_en, explanation_ar, "
-                "falls_on_non_working_day, owner_user_id, status, created_by) values "
-                "(:t, :c, :d, :e, :s, 'Event.', :due, '28 days.', 'Ar.', false, 'u', 'running', "
-                "'u')"
-            ),
-            {
-                "t": tenant,
-                "c": contract,
-                "d": duty,
-                "e": event,
-                "s": due - timedelta(days=28),
-                "due": due,
-            },
         )
 
 
