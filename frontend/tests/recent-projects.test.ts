@@ -51,6 +51,11 @@ describe("recentProjects", () => {
     expect(out.map((p) => p.name)).toEqual(["Foxtrot", "Alpha", "Bravo", "Charlie", "Delta"]);
   });
 
+  it("lists a stored id once even when storage repeats it", () => {
+    const out = recentProjects(all, ["p1", "p1", "p0", "p1"]);
+    expect(out.map((p) => p.id)).toEqual(["p1", "p0", "p4", "p3", "p2"]);
+  });
+
   it("returns what exists when there are fewer than five projects", () => {
     expect(recentProjects(all.slice(0, 2), []).map((p) => p.name)).toEqual(["Alpha", "Delta"]);
     expect(recentProjects([], ["x"])).toEqual([]);

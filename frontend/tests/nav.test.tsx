@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { describe, expect, it, vi } from "vitest";
 
-import { SidebarNav } from "@/components/shell/SidebarNav";
+import { SideMenu } from "@/components/shell/SideMenu";
 import {
   activeKeyForPath,
   buildNavItems,
@@ -101,10 +101,10 @@ describe("licence-aware navigation", () => {
     expect(items.filter((i) => i.active).map((i) => i.key)).toEqual(["projects"]);
   });
 
-  it("the sidebar renders from the provider, in Arabic too", () => {
+  it("the side menu renders from the provider, in Arabic too", () => {
     render(
       <NextIntlClientProvider locale="ar" messages={ar}>
-        {withEntitlements(<SidebarNav />, entitlements({ is_admin: true }))}
+        {withEntitlements(<SideMenu />, entitlements({ is_admin: true }))}
       </NextIntlClientProvider>,
     );
     expect(screen.getByRole("link", { name: ar.nav.admin })).toHaveAttribute(

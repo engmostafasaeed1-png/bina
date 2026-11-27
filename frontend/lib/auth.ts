@@ -92,6 +92,9 @@ export function resolveReturnPath(state: unknown, fallbackLocale = "en"): string
   return `/${locale}${safe === "/" ? "" : safe}`;
 }
 
+/** What the shell shows of the signed-in user. */
+export type Profile = { name: string | null; email: string | null };
+
 /** `makeManager` runs once (it may load `/config.json`); a failed attempt is retried next call. */
 export function createAuth(makeManager: () => UserManager | Promise<UserManager>) {
   let manager: Promise<UserManager> | undefined;
@@ -113,6 +116,14 @@ export function createAuth(makeManager: () => UserManager | Promise<UserManager>
     async hasSession(): Promise<boolean> {
       const user = await (await get()).getUser();
       return !!user && !user.expired && !!user.access_token;
+    },
+    /** The signed-in user's name and email from the ID token, or null without a session. */
+    async getProfile(): Promise<Profile | null> {
+      const user = await (await get()).getUser();
+      if (!user || user.expired || !user.access_token) return null;
+      const p = user.profile ?? {};
+      const name = p.name || p.preferred_username || null;
+      return { name: name ?? null, email: p.email || null };
     },
     /** Returns the current access token, or rejects when there is no valid session.
      * It never redirects: the caller decides how to restart sign-in (see lib/api.ts). */
@@ -137,3 +148,4 @@ export const signIn = auth.signIn;
 export const completeSignIn = auth.completeSignIn;
 export const getAccessToken = auth.getAccessToken;
 export const hasSession = auth.hasSession;
+export const getProfile = auth.getProfile;

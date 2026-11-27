@@ -24,13 +24,13 @@ export function pushRecent(id: string): void {
   }
 }
 
-/** The stored ids that are still projects, in stored order, then filled to five by name. */
+/** The stored ids that are still projects, in stored order and each once, then filled to five by name. */
 export function recentProjects<P extends { id: string; name: string }>(
   all: P[],
   recent: string[],
 ): P[] {
   const byId = new Map(all.map((p) => [p.id, p]));
-  const picked = recent.flatMap((id) => byId.get(id) ?? []).slice(0, MAX);
+  const picked = [...new Set(recent)].flatMap((id) => byId.get(id) ?? []).slice(0, MAX);
   const taken = new Set(picked.map((p) => p.id));
   const fill = all.filter((p) => !taken.has(p.id)).sort((a, b) => a.name.localeCompare(b.name));
   return [...picked, ...fill].slice(0, MAX);

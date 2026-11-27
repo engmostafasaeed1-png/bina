@@ -24,19 +24,34 @@
       "deadlines": "Deadlines",
       "imports": "Imports",
       "settings": "Settings"
-    }
+    },
+    "recent": "Recent projects",
+    "allProjects": "All projects",
+    "collapse": "Collapse menu",
+    "expand": "Expand menu"
   },
   "topbar": {
-    "switcher": "Company and project",
-    "tenant": "Company",
-    "project": "Project",
-    "search": "Search",
-    "searchPlaceholder": "Search contracts and clauses",
-    "notifications": "Notifications",
     "language": "العربية",
-    "allProjects": "All projects",
-    "chooseProject": "Choose a project",
-    "noProjects": "No projects yet"
+    "jump": "Jump to",
+    "jumpPlaceholder": "Jump to a project or screen",
+    "noMatches": "No matches",
+    "groups": {
+      "project": "Projects",
+      "tool": "Project tools",
+      "screen": "Screens"
+    },
+    "roleAdmin": "Admin",
+    "rolePlatformOwner": "Platform owner"
+  },
+  "trail": {
+    "label": "Breadcrumb",
+    "back": "Back",
+    "forward": "Forward",
+    "home": "Home",
+    "project": "Project",
+    "switchProject": "Switch to another project",
+    "filterProjects": "Filter projects",
+    "noProjects": "No other projects"
   },
   "preview": {
     "title": "Coming next",

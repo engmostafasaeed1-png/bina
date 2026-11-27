@@ -24,19 +24,34 @@
       "deadlines": "المواعيد النهائية",
       "imports": "عمليات الاستيراد",
       "settings": "الإعدادات"
-    }
+    },
+    "recent": "المشاريع الأخيرة",
+    "allProjects": "كل المشاريع",
+    "collapse": "طيّ القائمة",
+    "expand": "توسيع القائمة"
   },
   "topbar": {
-    "switcher": "الشركة والمشروع",
-    "tenant": "الشركة",
-    "project": "المشروع",
-    "search": "بحث",
-    "searchPlaceholder": "ابحث في العقود والبنود",
-    "notifications": "الإشعارات",
     "language": "English",
-    "allProjects": "كل المشاريع",
-    "chooseProject": "اختر مشروعاً",
-    "noProjects": "لا توجد مشاريع بعد"
+    "jump": "الانتقال السريع",
+    "jumpPlaceholder": "انتقل إلى مشروع أو شاشة",
+    "noMatches": "لا توجد نتائج مطابقة",
+    "groups": {
+      "project": "المشاريع",
+      "tool": "أدوات المشروع",
+      "screen": "الشاشات"
+    },
+    "roleAdmin": "مسؤول",
+    "rolePlatformOwner": "مالك المنصة"
+  },
+  "trail": {
+    "label": "مسار التنقل",
+    "back": "رجوع",
+    "forward": "تقدّم",
+    "home": "الرئيسية",
+    "project": "المشروع",
+    "switchProject": "التبديل إلى مشروع آخر",
+    "filterProjects": "تصفية المشاريع",
+    "noProjects": "لا توجد مشاريع أخرى"
   },
   "preview": {
     "title": "ما هو قادم",
