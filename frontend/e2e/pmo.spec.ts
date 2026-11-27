@@ -368,9 +368,12 @@ test("developer fit: an employer project shows the employer's cost words", async
   await expect(a.getByRole("status").filter({ hasText: "Role saved." })).toBeVisible();
   await saveSettings(a, developerId, { currency: "SAR", erpSystem: m.developer.erp_system });
   await a.goto(pmo(developerId, "overview"));
-  await expect(
-    a.locator("main header").filter({ hasText: `Employer villas ${TAG}` }),
-  ).toContainText("Developer (employer)");
+  // the Overview's hero: the project's name as the page's h1, with our role as its pill
+  const title = a.getByRole("heading", { level: 1, name: `Employer villas ${TAG}` });
+  await expect(title).toBeVisible();
+  const hero = a.locator("section").filter({ has: title }).last();
+  await expect(hero.getByText("Developer", { exact: true })).toBeVisible();
+  await expect(hero).toContainText("Developer (employer)");
 
   const { page } = pat;
   await upload(page, developerId, {
