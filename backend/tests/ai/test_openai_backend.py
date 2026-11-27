@@ -170,7 +170,7 @@ async def test_match_uses_the_claude_item_lists_and_parser() -> None:
     assert result.status == "done"
     assert result.pairs == _matched_pairs(reply, req)
     assert [(p.left_key, p.right_key) for p in result.pairs] == [("a", "y"), ("b", "x")]
-    assert (result.model, result.input_tokens, result.output_tokens) == ("stub-model-1", 120, 30)
+    assert (result.model, result.input_tokens, result.output_tokens) == ("m-configured", 120, 30)
     assert stub.system_text() == "Match activities to costs."
     assert stub.user_text() == _match_text(req)
 
@@ -260,13 +260,13 @@ async def test_ask_with_correct_quotes_returns_cited_parts() -> None:
         f"The Employer pays within 56 days.\n@@quote 1 2 {Q2}\n\n"
         f"The Works take 365 days.\n@@quote 1 1 “{Q1}”\n@@quote 1 2 {Q1}"
     )
-    stub = StubProvider(chat(reply, model="provider-model-7"))
+    stub = StubProvider(chat(reply, model="m-configured-0711"))
     req = _ask()
     result = await _backend(stub).ask(req)
     assert result.status == "answered"
     assert result.verification == "quotes"
     assert (result.model, result.input_tokens, result.output_tokens) == (
-        "provider-model-7",
+        "m-configured-0711",
         120,
         30,
     )
@@ -604,7 +604,7 @@ async def test_extract_keeps_quoted_records_and_counts_the_rest() -> None:
         "@@quote 1 3 Clause 3: Any dispute shall be referred to the Board\n"  # not on the page
         "@@quote 1 3 referred to the Dispute Adjudication Board first\n@@end"
     )
-    stub = StubProvider(chat(reply, model="provider-model-7"))
+    stub = StubProvider(chat(reply, model="m-configured-0711"))
     req = _extract()
     result = await _backend(stub).extract(req)
     assert result.status == "done"
@@ -622,7 +622,7 @@ async def test_extract_keeps_quoted_records_and_counts_the_rest() -> None:
         Q2,
     )
     assert [c.start_page for c in result.records[1].citations] == [3, 3]
-    assert (result.model, result.input_tokens) == ("provider-model-7", 120)
+    assert (result.model, result.input_tokens) == ("m-configured-0711", 120)
     assert stub.user_text().rstrip().endswith(EXTRACT_USER_TEXT)
 
 
@@ -652,12 +652,12 @@ async def test_extract_two_documents_two_requests_merged_in_order() -> None:
     doc_b = _doc([P3, P4], title="Letter")
     first = chat(
         f"@@record\nduty: Pay.\n@@quote 1 2 {Q2}\n@@end\n@@record\nduty: Unquoted.\n@@end",
-        model="model-a",
+        model="m-configured-a",
         usage={"prompt_tokens": 100, "completion_tokens": 10},
     )
     second = chat(
         f"@@record\nduty: Refer disputes.\n@@quote 1 1 {Q3}\n@@end",
-        model="model-b",
+        model="m-configured-b",
         usage={"prompt_tokens": 200, "completion_tokens": 20},
     )
     stub = StubProvider(first, second)
@@ -675,7 +675,7 @@ async def test_extract_two_documents_two_requests_merged_in_order() -> None:
     ]
     assert result.records[1].citations[0].document_title == "Letter"
     assert result.uncited_count == 1
-    assert (result.model, result.input_tokens, result.output_tokens) == ("model-b", 300, 30)
+    assert (result.model, result.input_tokens, result.output_tokens) == ("m-configured-b", 300, 30)
 
 
 async def test_extract_second_request_failing_fails_the_whole_result() -> None:
@@ -701,3 +701,143 @@ async def test_extract_stops_at_max_records() -> None:
     result = await _backend(stub).extract(_extract(_doc(), _doc(), max_records=2))
     assert len(result.records) == 2
     assert len(stub.requests) == 1  # full after the first document: no second call
+
+
+# --- fix round 1 -------------------------------------------------------------------------
+
+
+async def test_text_after_a_quote_line_is_a_new_part_needing_its_own_quote() -> None:
+    reply = f"Claim A.\n@@quote 1 1 {Q1}\nThe contractor is not liable for any delay."
+    result = await _backend(StubProvider(chat(reply))).ask(_ask())
+    assert (result.status, result.error_code, result.parts) == ("error", "answer_not_verified", [])
+
+
+async def test_text_quote_text_quote_in_one_paragraph_gives_two_parts() -> None:
+    reply = f"The Works take 365 days.\n@@quote 1 1 {Q1}\nPayment is due.\n@@quote 1 2 {Q2}"
+    result = await _backend(StubProvider(chat(reply))).ask(_ask())
+    assert result.status == "answered"
+    assert [p.text for p in result.parts] == ["The Works take 365 days.", "Payment is due."]
+    assert [[c.start_page for c in p.citations] for p in result.parts] == [[1], [2]]
+
+
+async def test_a_long_quote_line_parses_fast() -> None:
+    import time
+
+    from app.ai.openai_backend import _quote_line
+
+    for line in ("@@quote 1 1 a" + " " * 40000 + "x", "@@quote 1 1 " + "a " * 20000 + "!"):
+        started = time.perf_counter()
+        assert _quote_line(line) == (True, None)  # over the length cap: ignored
+        assert time.perf_counter() - started < 0.1
+    started = time.perf_counter()
+    is_quote, quote = _quote_line("@@quote 1 1 a" + " " * 3000 + "x   ")
+    assert time.perf_counter() - started < 0.1
+    assert is_quote and quote is not None and quote.text.endswith("x")
+
+
+async def test_unencodable_request_makes_no_request_and_is_not_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(openai_backend, "page_texts", lambda _: [P1 + " \ud800 lone surrogate"])
+    stub = StubProvider(chat("x"))
+    result = await _backend(stub).ask(_ask())
+    assert (result.error_code, result.retryable) == ("ai_unavailable", False)
+    assert stub.requests == []
+
+
+@pytest.mark.parametrize(
+    ("exc", "retryable"),
+    [
+        (httpx.ConnectError("x"), True),
+        (httpx.ReadError("x"), True),
+        (httpx.WriteTimeout("x"), True),
+        (httpx.PoolTimeout("x"), True),
+        (httpx.UnsupportedProtocol("x"), False),
+        (httpx.InvalidURL("x"), False),
+        (RuntimeError("x"), False),
+        (UnicodeEncodeError("ascii", "é", 0, 1, "x"), False),
+    ],
+)
+async def test_only_transport_errors_are_retryable(exc: Exception, retryable: bool) -> None:
+    result = await _backend(StubProvider(exc)).ask(_ask())
+    assert (result.error_code, result.retryable) == ("ai_unavailable", retryable)
+
+
+async def test_invalid_url_and_closed_client_are_not_retryable() -> None:
+    stub = StubProvider(chat("x"))
+    bad = _backend(stub, base_url="https://provider.test/\x00v1")  # httpx.InvalidURL
+    result = await bad.ask(_ask())
+    assert (result.error_code, result.retryable) == ("ai_unavailable", False)
+    closed = _backend(stub)
+    await closed.aclose()
+    result = await closed.ask(_ask())
+    assert (result.error_code, result.retryable) == ("ai_unavailable", False)
+    assert stub.requests == []
+
+
+@pytest.mark.parametrize(
+    ("reported", "shown"),
+    [
+        ("m-configured", "m-configured"),
+        ("m-configured-2024-08-06", "m-configured-2024-08-06"),
+        ("other-model", "m-configured"),
+        (f"Bearer {KEY}", "m-configured"),
+        ("m-configured" + "x" * 300, "m-configured"),
+    ],
+)
+async def test_reported_model_is_used_only_when_it_extends_the_configured_one(
+    reported: str, shown: str
+) -> None:
+    def echo(request: httpx.Request) -> httpx.Response:
+        content = f"Paid in 56 days.\n@@quote 1 2 {Q2}"
+        model = reported.replace(f"Bearer {KEY}", request.headers["authorization"])
+        return chat(content, model=model)
+
+    result = await _backend(StubProvider(echo)).ask(_ask())
+    assert result.status == "answered"
+    assert result.model == shown
+    assert KEY not in repr(result)
+
+
+async def test_total_deadline_is_retryable() -> None:
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(5)
+        return chat("late")
+
+    backend = OpenAICompatibleBackend(
+        base_url=BASE,
+        api_key=KEY,
+        model="m",
+        context_tokens=100_000,
+        transport=httpx.MockTransport(slow),
+        deadline_seconds=0.05,
+    )
+    started = asyncio.get_running_loop().time()
+    result = await backend.ask(_ask())
+    assert asyncio.get_running_loop().time() - started < 2
+    assert (result.error_code, result.retryable) == ("ai_unavailable", True)
+    assert await backend.ping() == "connection_error"
+
+
+async def test_oversized_response_body_is_refused() -> None:
+    big = chat("x" * 5000)
+
+    async def chunks() -> Any:
+        for _ in range(10):
+            yield b"x" * 500
+
+    unsized = httpx.Response(200, content=chunks())
+    for reply in (big, unsized):
+        stub = StubProvider(reply)
+        result = await _backend(stub, max_response_bytes=1000).ask(_ask())
+        assert (result.error_code, result.retryable) == ("ai_unavailable", False)
+    small = chat(f"Paid in 56 days.\n@@quote 1 2 {Q2}")
+    result = await _backend(StubProvider(small), max_response_bytes=10_000).ask(_ask())
+    assert result.status == "answered"
+
+
+async def test_4xx_logs_status_and_error_type(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    await _backend(StubProvider(status(401, "nope SECRET-BODY"))).ask(_ask())
+    assert "401" in caplog.text and "authentication_error" in caplog.text
+    assert "SECRET-BODY" not in caplog.text

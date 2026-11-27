@@ -12,8 +12,22 @@ PDF bytes, a document or tenant id, or who is asking.
 
 What is logged: an HTTP status and an error type. Never a request or response body, a header,
 the key, a prompt or document text, nor an exception (whose message may carry any of them).
+
+Behaviour worth knowing:
+- A reply without ``finish_reason`` is treated as ``stop`` (complete); any other value is an
+  answer cut off.
+- A citation's ``cited_text`` is the model's copy of the quote, not the page's text. It can
+  differ from the page in case, quote marks, hyphens between letters, digit style and Arabic
+  letter variants, which the check (``app.ai.verify``) treats as equal.
+- The connector makes one attempt per request. Retries and the fallback provider belong to the
+  router, which reads ``retryable`` on the result.
+- ``extract`` answered with ``@@refuse`` is ``done`` with no records from that document: finding
+  nothing is a normal outcome for a register or a letter, not a failure.
+- The model reported in a response is used only when it is the configured model or a version of
+  it (a name starting with it); otherwise the configured name is recorded.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -74,6 +88,10 @@ NOT_VERIFIED_MESSAGE: Final = "The answer could not be verified against the docu
 # wait to connect. The console's test button waits less and does not retry.
 CALL_TIMEOUT: Final = httpx.Timeout(600.0, connect=10.0)
 PING_TIMEOUT: Final = httpx.Timeout(15.0)
+# A total limit on one call, however slowly the provider trickles its answer.
+CALL_DEADLINE_SECONDS: Final = 600.0
+PING_DEADLINE_SECONDS: Final = 15.0
+MAX_RESPONSE_BYTES: Final = 8 * 1024 * 1024  # a chat reply is far smaller; more is not read
 CHARS_PER_TOKEN: Final = 3  # a cautious estimate: most text is 3-4 characters per token
 _MAX_MODEL_NAME = 200
 
@@ -86,7 +104,10 @@ _ERROR_TYPE_BY_STATUS: Final = {
 
 # A quote line, once list markers, block quotes and backticks around it are removed. Numbers are
 # capped in length: int() refuses very long digit strings.
-_QUOTE_LINE = re.compile(r"^\s*@@quote\s+(\d{1,6})\s+(\d{1,6})\s+(.+?)\s*$", re.IGNORECASE)
+# Matched on the already right-stripped line, with a greedy tail (a lazy tail before ``\s*$``
+# is quadratic on long runs of spaces); longer lines are ignored as unparseable.
+_QUOTE_LINE = re.compile(r"^\s*@@quote\s+(\d{1,6})\s+(\d{1,6})\s+(\S.*)$", re.IGNORECASE)
+_MAX_QUOTE_LINE = 4000
 _QUOTE_TAG = re.compile(r"^\s*@@quote", re.IGNORECASE)
 _LINE_NOISE = re.compile(r"^\s*(?:>\s*)*(?:(?:[-*+•]|\d{1,3}[.)])\s+)?`*")
 _FENCE = re.compile(r"^\s*(?:```|~~~)[\w+-]*\s*$")
@@ -115,6 +136,19 @@ class _Reply:
 
 
 @dataclass
+class _Response:
+    status: int
+    content: bytes  # read only for a 200
+
+
+@dataclass
+class _NoResponse:
+    """No usable response: not sent, not answered, too slow or too large."""
+
+    retryable: bool
+
+
+@dataclass
 class _Failure:
     code: str
     message: str
@@ -135,8 +169,20 @@ def _unavailable(retryable: bool = False) -> _Failure:
     return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE, retryable=retryable)
 
 
-def _model_name_ok(name: str) -> bool:
-    return 0 < len(name) <= _MAX_MODEL_NAME and name.isprintable()
+def _status_type(status: int) -> str:
+    """The error type of a non-200 status, as ``ping`` reports it."""
+    if 400 <= status < 500:
+        return _ERROR_TYPE_BY_STATUS.get(status, "invalid_request_error")
+    if status >= 500:
+        return "api_error"
+    return "unexpected_response"  # 1xx, other 2xx, and redirects, which are not followed
+
+
+def _json(content: bytes) -> object:
+    try:
+        return json.loads(content)
+    except (ValueError, RecursionError):
+        return None
 
 
 def _count(value: object) -> int | None:
@@ -151,6 +197,8 @@ def _quote_line(line: str) -> tuple[bool, _Quote | None]:
     cleaned = _LINE_NOISE.sub("", line, count=1).rstrip().rstrip("`")
     if not _QUOTE_TAG.match(cleaned):
         return False, None
+    if len(cleaned) > _MAX_QUOTE_LINE:
+        return True, None
     found = _QUOTE_LINE.match(cleaned)
     if found is None:
         return True, None
@@ -210,12 +258,24 @@ def _verified(
 def _answer_parts(
     text: str, documents: list[SourceDocument], pages: list[list[str]]
 ) -> list[AnswerPart] | None:
-    """The answer split at blank lines, each part with its verified quotes; ``None`` when
-    there is no part or any part has no verified quote."""
+    """The answer split into parts, each with its verified quotes; ``None`` when there is no
+    part or any part has no verified quote.
+
+    A part ends at a blank line, and also where text follows a quote line: the quotes support
+    the text above them, never text written after them."""
     parts: list[tuple[str, list[_Quote]]] = []
+
+    def close(kept: list[str], quotes: list[_Quote]) -> None:
+        body = "\n".join(kept).strip()
+        if body:
+            parts.append((body, quotes))
+        elif parts:  # quotes set apart by a blank line belong to the paragraph before
+            parts[-1][1].extend(quotes)
+
     for chunk in _BLANK_LINE.split(text):
         kept: list[str] = []
         quotes: list[_Quote] = []
+        after_quote = False
         for line in chunk.split("\n"):
             if _FENCE.match(line):
                 continue
@@ -223,13 +283,13 @@ def _answer_parts(
             if is_quote:
                 if quote is not None:
                     quotes.append(quote)
+                after_quote = True
                 continue
+            if after_quote and line.strip():
+                close(kept, quotes)
+                kept, quotes, after_quote = [], [], False
             kept.append(line)
-        body = "\n".join(kept).strip()
-        if body:
-            parts.append((body, quotes))
-        elif parts:  # quotes set apart by a blank line belong to the paragraph before
-            parts[-1][1].extend(quotes)
+        close(kept, quotes)
     if not parts:
         return None
     answer: list[AnswerPart] = []
@@ -293,10 +353,14 @@ class OpenAICompatibleBackend:
         model: str,
         context_tokens: int,
         transport: httpx.AsyncBaseTransport | None = None,
+        deadline_seconds: float = CALL_DEADLINE_SECONDS,
+        max_response_bytes: int = MAX_RESPONSE_BYTES,
     ) -> None:
         self._url = f"{base_url}/chat/completions"
         self._model = model
         self._context_tokens = context_tokens
+        self._deadline = deadline_seconds
+        self._max_bytes = max_response_bytes
         self._headers = {"Content-Type": "application/json"}
         if api_key:
             self._headers["Authorization"] = f"Bearer {api_key}"
@@ -307,19 +371,51 @@ class OpenAICompatibleBackend:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def _post(self, body: dict[str, Any], timeout: httpx.Timeout) -> httpx.Response | str:
-        """The response, or ``"connection_error"`` when none came. Only the exception's type
-        is logged: its message may hold the address, a header or the body."""
+    async def _post(
+        self, body: dict[str, Any], timeout: httpx.Timeout, deadline: float
+    ) -> _Response | _NoResponse:
+        """Send one request and read at most ``max_response_bytes`` of a 200 body, within
+        ``deadline`` seconds in all. Only an exception's type is logged: its message may hold
+        the address, a header or the body."""
         try:
-            return await self._client.post(
-                self._url,
-                content=json.dumps(body, ensure_ascii=False).encode(),
-                headers=self._headers,
-                timeout=timeout,
-            )
+            payload = json.dumps(body, ensure_ascii=False).encode()
+        except Exception as exc:  # e.g. a lone surrogate in extracted page text
+            logger.warning("Provider request could not be encoded: %s", type(exc).__name__)
+            return _NoResponse(retryable=False)
+        try:
+            async with asyncio.timeout(deadline):
+                return await self._exchange(payload, timeout)
+        except TimeoutError:
+            logger.warning("Provider request failed: deadline of %ss passed", deadline)
+            return _NoResponse(retryable=True)
         except Exception as exc:  # any failure to get a response, transport bugs included
             logger.warning("Provider request failed: %s", type(exc).__name__)
-            return "connection_error"
+            retryable = isinstance(exc, httpx.TransportError) and not isinstance(
+                exc, httpx.UnsupportedProtocol
+            )
+            return _NoResponse(retryable=retryable)
+
+    async def _exchange(self, payload: bytes, timeout: httpx.Timeout) -> _Response | _NoResponse:
+        stream = self._client.stream(
+            "POST", self._url, content=payload, headers=self._headers, timeout=timeout
+        )
+        async with stream as response:
+            status = response.status_code
+            if status != 200:
+                return _Response(status, b"")  # an error body is never read
+            declared = response.headers.get("content-length", "")
+            if declared.isdigit() and int(declared) > self._max_bytes:
+                logger.warning("Provider reply is larger than %s bytes", self._max_bytes)
+                return _NoResponse(retryable=False)
+            chunks: list[bytes] = []
+            size = 0
+            async for chunk in response.aiter_bytes():
+                size += len(chunk)
+                if size > self._max_bytes:
+                    logger.warning("Provider reply is larger than %s bytes", self._max_bytes)
+                    return _NoResponse(retryable=False)
+                chunks.append(chunk)
+            return _Response(status, b"".join(chunks))
 
     async def ping(self) -> str | None:
         """One ``max_tokens=1`` call. None when the provider answered as expected, otherwise an
@@ -330,26 +426,32 @@ class OpenAICompatibleBackend:
             "max_tokens": 1,
             "stream": False,
         }
-        response = await self._post(body, PING_TIMEOUT)
-        if isinstance(response, str):
-            return response
-        status = response.status_code
+        deadline = min(self._deadline, PING_DEADLINE_SECONDS)
+        response = await self._post(body, PING_TIMEOUT, deadline)
+        if isinstance(response, _NoResponse):
+            return "connection_error"
+        status = response.status
         if status == 200:
-            try:
-                data = json.loads(response.content)
-            except (ValueError, RecursionError):
-                data = None
+            data = _json(response.content)
             if isinstance(data, dict) and "choices" in data:
                 return None
             code = "unexpected_response"
-        elif 400 <= status < 500:
-            code = _ERROR_TYPE_BY_STATUS.get(status, "invalid_request_error")
-        elif status >= 500:
-            code = "api_error"
         else:
-            code = "unexpected_response"  # 1xx, other 2xx, and redirects, which are not followed
+            code = _status_type(status)
         logger.warning("Provider ping failed with status %s (%s)", status, code)
         return code
+
+    def _answering_model(self, reported: object) -> str:
+        """The response's model when it is the configured one or a version of it
+        (``gpt-4o`` -> ``gpt-4o-2024-08-06``); otherwise the configured model."""
+        if (
+            isinstance(reported, str)
+            and reported.startswith(self._model)
+            and len(reported) <= _MAX_MODEL_NAME
+            and reported.isprintable()
+        ):
+            return reported
+        return self._model
 
     async def _call(self, system: str, user: str) -> _Reply | _Failure:
         """One chat call; maps every failure. Answers stopped early are failures."""
@@ -362,18 +464,17 @@ class OpenAICompatibleBackend:
             "stream": False,
             "temperature": 0,
         }
-        response = await self._post(body, CALL_TIMEOUT)
-        if isinstance(response, str):
-            return _unavailable(retryable=True)
-        status = response.status_code
+        response = await self._post(body, CALL_TIMEOUT, self._deadline)
+        if isinstance(response, _NoResponse):
+            return _unavailable(retryable=response.retryable)
+        status = response.status
         if status != 200:
             retryable = status == 429 or status >= 500
-            logger.warning("Provider request failed with status %s", status)
+            logger.warning(
+                "Provider request failed with status %s (%s)", status, _status_type(status)
+            )
             return _unavailable(retryable=retryable)
-        try:
-            data = json.loads(response.content)
-        except (ValueError, RecursionError):
-            data = None
+        data = _json(response.content)
         choice = None
         if isinstance(data, dict):
             choices = data.get("choices")
@@ -383,9 +484,7 @@ class OpenAICompatibleBackend:
             logger.warning("Provider reply was not a chat completion (status 200)")
             return _unavailable()
 
-        model = data.get("model")
-        if not isinstance(model, str) or not _model_name_ok(model):
-            model = self._model
+        model = self._answering_model(data.get("model"))
         usage = data.get("usage")
         usage = usage if isinstance(usage, dict) else {}
         input_tokens = _count(usage.get("prompt_tokens"))

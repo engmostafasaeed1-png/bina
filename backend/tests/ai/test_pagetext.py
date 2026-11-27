@@ -1,5 +1,6 @@
 """``page_texts`` / ``all_pages_have_text``: per-page PDF text, blank for a page without text."""
 
+import logging
 from io import BytesIO
 
 import pytest
@@ -89,3 +90,19 @@ def test_real_arabic_pdf_extracts_in_logical_order() -> None:
     pages = page_texts(data)
     assert len(pages) == 1
     assert find_quote("يلتزم المقاول بإنجاز الأعمال خلال مئة يوم", pages, 1) == (1, 1)
+
+
+def test_a_failing_page_logs_only_the_exception_type(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from pypdf import PageObject
+
+    def broken(self: PageObject, *args: object, **kwargs: object) -> str:
+        raise ValueError("could not decode: The Employer shall pay SECRET-PAGE-TEXT")
+
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr(PageObject, "extract_text", broken)
+    assert page_texts(_pdf([_P1, _P2])) == ["", ""]
+    assert "ValueError" in caplog.text
+    assert "SECRET-PAGE-TEXT" not in caplog.text and "Employer" not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)

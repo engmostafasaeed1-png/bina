@@ -63,6 +63,8 @@ def check_address(base_url: str) -> str | None:
         return INVALID_ADDRESS
     if parts.fragment or "#" in base_url:
         return INVALID_ADDRESS
+    if parts.query or "?" in base_url:  # the connector appends /chat/completions to it
+        return INVALID_ADDRESS
     if _is_never_allowed(host):
         return INVALID_ADDRESS
     if parts.scheme == "http" and not _http_host_allowed(host):

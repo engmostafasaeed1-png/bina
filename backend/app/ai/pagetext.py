@@ -30,8 +30,9 @@ def page_texts(pdf_bytes: bytes) -> list[str]:
     for page in pages:
         try:
             text = page.extract_text() or ""
-        except Exception:  # one bad page must not lose the rest; it counts as a page without text
-            logger.warning("page text extraction failed", exc_info=True)
+        except Exception as exc:  # one bad page must not lose the rest; it counts as no text
+            # The type only: the exception's message could quote the page.
+            logger.warning("page text extraction failed: %s", type(exc).__name__)
             text = ""
         texts.append(text if len("".join(text.split())) >= _MIN_TEXT_CHARS else "")
     return texts

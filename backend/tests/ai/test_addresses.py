@@ -48,6 +48,10 @@ def test_allowed(url: str) -> None:
         "https://user@x.example/v1",
         "http://u:p@localhost/v1",
         "https://x.example/v1#frag",
+        "https://x.example/v1#",
+        "https://x.example/v1?key=abc",  # the connector appends /chat/completions
+        "https://x.example/v1?",
+        "http://localhost:11434/v1?x=1",
         "https://x.example\\@evil.com/v1",
         "https://x.example:notaport/v1",
         "https://169.254.169.254/latest",  # cloud metadata, even over https
