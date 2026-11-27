@@ -156,7 +156,9 @@ describe("project overview: the hero", () => {
     const { unmount } = renderPage(
       overview({ baseline_finish: "2027-03-01T17:00:00", earned_value: healthy }),
     );
-    expect(within(await hero()).getByText("on time")).toBeInTheDocument();
+    const onTime = within(await hero()).getByText("on time");
+    // the pill capitalises its first letter (the message stays lower case for the table)
+    expect(onTime.className).toContain("first-letter:uppercase");
     unmount();
     renderPage(
       overview({

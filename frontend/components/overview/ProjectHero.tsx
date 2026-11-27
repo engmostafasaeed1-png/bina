@@ -57,7 +57,10 @@ export function ProjectHero({
           <Pill tone="lapis">{t(`roles.${view.contract_role}`)}</Pill>
           {status.tone && status.wordsKey && (
             <Pill tone={status.tone} data-testid="schedule-status">
-              {ts(status.wordsKey, { days: status.days ?? 0 })}
+              {/* standing alone, the words start with a capital ("On time"); a block for ::first-letter */}
+              <span className="inline-block first-letter:uppercase">
+                {ts(status.wordsKey, { days: status.days ?? 0 })}
+              </span>
             </Pill>
           )}
         </>

@@ -17,6 +17,7 @@ import {
   type MailView,
   type Page,
 } from "@/lib/pmo-api";
+import { useFormKey } from "@/lib/useFormKey";
 import { useQueryState } from "@/lib/useQueryState";
 
 import { MailDetail } from "./MailDetail";
@@ -57,6 +58,8 @@ function Correspondence({ projectId, selectedId }: Props) {
   const [error, setError] = useState<ErrorNotice | null>(null);
 
   const filterText = JSON.stringify(FILTER_KEYS.map((k) => values[k] ?? ""));
+  // The form is drawn again from the address on Back and Forward, not after its own Apply.
+  const form = useFormKey(filterText);
   const filters = useMemo<Filters>(() => {
     const list = JSON.parse(filterText) as string[];
     return Object.fromEntries(
@@ -90,11 +93,12 @@ function Correspondence({ projectId, selectedId }: Props) {
       <div className={selectedId && !emptyList ? "hidden lg:block" : ""}>
         {/* Keyed by the address's filters: Back and Forward re-read them into the form. */}
         <MailFilters
-          key={filterText}
+          key={form.key}
           initial={filters}
-          onApply={(f) =>
-            set({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, f[k] ?? null])), offset: null })
-          }
+          onApply={(f) => {
+            form.markApplied(JSON.stringify(FILTER_KEYS.map((k) => f[k] || "")));
+            set({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, f[k] ?? null])), offset: null });
+          }}
         />
       </div>
       {error && <Notice notice={error} />}

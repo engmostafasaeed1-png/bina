@@ -146,9 +146,7 @@ describe("PMO correspondence", () => {
       limit: "50",
     });
 
-    // the form is drawn again from the address once applied: find it anew
-    const applied = screen.getByRole("form", { name: en.pmo.mail.filters.title });
-    await userEvent.click(within(applied).getByRole("button", { name: en.pmo.filters.clear }));
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.clear }));
     await waitFor(() => expect(urls()).toHaveLength(3));
     expect([...urls()[2].searchParams.keys()]).toEqual(["limit"]);
   });
@@ -314,6 +312,29 @@ describe("PMO correspondence", () => {
       expect(within(form()).getByLabelText(f.category)).toHaveValue("instruction"),
     );
     expect(within(form()).getByLabelText(f.fromOrg)).toHaveValue("");
+  });
+
+  it("Apply and Clear keep the form, its focus and what was typed", async () => {
+    window.history.replaceState(null, "", "/projects/p1/correspondence");
+    const list = vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    mockMailDetails();
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("mail-row");
+    const f = en.pmo.mail.filters;
+    const form = screen.getByRole("form", { name: f.title });
+    await userEvent.type(within(form).getByLabelText(f.fromOrg), "Gulf");
+    const apply = within(form).getByRole("button", { name: en.pmo.filters.apply });
+    await userEvent.click(apply);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { from_org: "Gulf" }, 0));
+    expect(apply).toBeInTheDocument();
+    expect(apply).toHaveFocus();
+    expect(within(form).getByLabelText(f.fromOrg)).toHaveValue("Gulf");
+    const clear = within(form).getByRole("button", { name: en.pmo.filters.clear });
+    await userEvent.click(clear);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}, 0));
+    expect(clear).toBeInTheDocument();
+    expect(clear).toHaveFocus();
+    expect(screen.getByRole("form", { name: f.title })).toBe(form);
   });
 
   it("a failed reload keeps the register under the notice", async () => {
@@ -723,6 +744,31 @@ describe("PMO change records", () => {
     view.rerender(at("status=Approved"));
     await waitFor(() => expect(status()).toHaveValue("Approved"));
     expect(search()).toHaveValue("");
+  });
+
+  it("Apply and Clear keep the record filter form, its focus and what was typed", async () => {
+    window.history.replaceState(null, "", "/projects/p1/change-records");
+    const list = vi
+      .spyOn(pmoApi, "listChangeRecords")
+      .mockResolvedValue({ items: [record()], total: 1 });
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("change-row");
+    const f = en.pmo.changes.filters;
+    const form = screen.getByRole("form", { name: f.title });
+    const status = within(form).getByLabelText(f.status, { exact: false });
+    await userEvent.type(status, "Open");
+    const apply = within(form).getByRole("button", { name: en.pmo.filters.apply });
+    await userEvent.click(apply);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { status: "Open" }, 0));
+    expect(apply).toBeInTheDocument();
+    expect(apply).toHaveFocus();
+    expect(status).toHaveValue("Open");
+    const clear = within(form).getByRole("button", { name: en.pmo.filters.clear });
+    await userEvent.click(clear);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}, 0));
+    expect(clear).toBeInTheDocument();
+    expect(clear).toHaveFocus();
+    expect(screen.getByRole("form", { name: f.title })).toBe(form);
   });
 
   it("a chosen record not on this page is said, with no card current and a way to clear it", async () => {
