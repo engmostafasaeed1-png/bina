@@ -131,6 +131,7 @@ class PortfolioRow(BaseModel):
     spi: Decimal | None | Unavailable
     cpi: Decimal | None | Unavailable
     days_late: int | None | Unavailable  # latest finish minus baseline finish, whole days
+    has_schedule: bool | Unavailable  # at least one schedule update was imported
     theirs_received: int | Unavailable  # the other side's notices received
     waiting: Waiting  # a part whose module is not licensed counts 0
 
@@ -575,6 +576,7 @@ async def get_portfolio_table(
                 spi=NOT_LICENSED,
                 cpi=NOT_LICENSED,
                 days_late=NOT_LICENSED,
+                has_schedule=NOT_LICENSED,
                 theirs_received=counts.watching.received if notices else NOT_LICENSED,
                 waiting=Waiting(
                     deadlines=counts.deadlines.overdue + counts.deadlines.d30,
@@ -588,6 +590,7 @@ async def get_portfolio_table(
                 baseline, latest = _baseline_finish(updates), updates[-1] if updates else None
                 row.spi = ev.spi
                 row.cpi = ev.cpi if cost_visible else NOT_PERMITTED
+                row.has_schedule = bool(updates)
                 row.days_late = (
                     (latest.finish_date - baseline).days
                     if baseline and latest and latest.finish_date and len(updates) > 1

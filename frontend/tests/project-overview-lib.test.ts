@@ -97,13 +97,14 @@ const NOTHING: Partial<ProjectOverview> = {
 describe("daysLate", () => {
   it("is the latest finish minus the baseline in whole days", () => {
     expect(daysLate(view())).toBe(45);
-    expect(scheduleStatus(view())).toEqual({ kind: "behind", days: 45 });
+    expect(scheduleStatus(view())).toEqual({ tone: "red", wordsKey: "late", days: 45 });
   });
 
   it("is unknown with one schedule update only", () => {
     const one = view({ finish_trend: [{ data_date: "2026-09-01", finish: "2027-02-24T17:00:00" }] });
     expect(daysLate(one)).toBeNull();
-    expect(scheduleStatus(one)).toBeNull();
+    // lateness unknown: the index alone speaks (0.91 is behind plan)
+    expect(scheduleStatus(one)).toEqual({ tone: "red", wordsKey: "behindPlan" });
   });
 
   it("is unknown without a schedule, a baseline or a latest finish", () => {
@@ -117,13 +118,19 @@ describe("daysLate", () => {
     ).toBeNull();
   });
 
-  it("is negative when ahead and zero on the day, both on schedule", () => {
-    const ahead = view({ baseline_finish: "2027-03-01T17:00:00" });
+  it("is negative when ahead and zero on the day, both on time with a healthy index", () => {
+    const healthy = { ...EV, spi: "1.02" };
+    const ahead = view({ baseline_finish: "2027-03-01T17:00:00", earned_value: healthy });
     expect(daysLate(ahead)).toBe(-5);
-    expect(scheduleStatus(ahead)).toEqual({ kind: "onSchedule" });
-    const same = view({ baseline_finish: "2027-02-24T17:00:00" });
+    expect(scheduleStatus(ahead)).toEqual({ tone: "green", wordsKey: "onTime" });
+    const same = view({ baseline_finish: "2027-02-24T17:00:00", earned_value: healthy });
     expect(daysLate(same)).toBe(0);
-    expect(scheduleStatus(same)).toEqual({ kind: "onSchedule" });
+    expect(scheduleStatus(same)).toEqual({ tone: "green", wordsKey: "onTime" });
+    // a red index is never on time
+    expect(scheduleStatus(view({ baseline_finish: "2027-03-01T17:00:00" }))).toEqual({
+      tone: "red",
+      wordsKey: "behindPlan",
+    });
   });
 
   it("floors a part day as the backend does", () => {
@@ -181,36 +188,51 @@ describe("tile figures", () => {
   it("schedule: SPI with days late, on time, SPI alone, or nothing imported", () => {
     expect(toolFigure("schedule", view())).toEqual([
       { id: "spi", value: "0.91" },
-      { id: "late", count: 45 },
+      { id: "schedule", status: "late", days: 45 },
     ]);
+    const healthy = { ...EV, spi: "1.02" };
+    expect(
+      toolFigure("schedule", view({ baseline_finish: "2027-03-01T17:00:00", earned_value: healthy })),
+    ).toEqual([
+      { id: "spi", value: "1.02" },
+      { id: "schedule", status: "onTime", days: undefined },
+    ]);
+    // a red index with no lateness is behind plan, never on time
     expect(toolFigure("schedule", view({ baseline_finish: "2027-03-01T17:00:00" }))).toEqual([
       { id: "spi", value: "0.91" },
-      { id: "onTime" },
+      { id: "schedule", status: "behindPlan", days: undefined },
     ]);
-    const one = view({ finish_trend: [{ data_date: "2026-09-01", finish: "2027-02-24T17:00:00" }] });
-    expect(toolFigure("schedule", one)).toEqual([{ id: "spi", value: "0.91" }]);
+    const one = view({
+      finish_trend: [{ data_date: "2026-09-01", finish: "2027-02-24T17:00:00" }],
+      earned_value: healthy,
+    });
+    expect(toolFigure("schedule", one)).toEqual([{ id: "spi", value: "1.02" }]);
     expect(
       toolFigure("schedule", view({ finish_trend: [], baseline_finish: null, earned_value: { ...EV, spi: null } })),
-    ).toEqual([{ id: "noSchedule" }]);
+    ).toEqual([{ id: "schedule", status: "noSchedule", days: undefined }]);
     expect(toolFigure("schedule", view(NOTHING))).toBeNull();
   });
 
   it("schedule: No schedule imported only for an empty trend", () => {
     const noEv = { ...EV, spi: null };
     expect(toolFigure("schedule", view({ finish_trend: [], earned_value: noEv }))).toEqual([
-      { id: "noSchedule" },
+      { id: "schedule", status: "noSchedule", days: undefined },
     ]);
     // one update, no SPI: imported, no earned value yet
     const one = view({
       finish_trend: [{ data_date: "2026-09-01", finish: "2027-02-24T17:00:00" }],
       earned_value: noEv,
     });
-    expect(toolFigure("schedule", one)).toEqual([{ id: "noEarnedValue" }]);
+    expect(toolFigure("schedule", one)).toEqual([
+      { id: "schedule", status: "noEarnedValue", days: undefined },
+    ]);
     // two updates: lateness alone, or on time alone
-    expect(toolFigure("schedule", view({ earned_value: noEv }))).toEqual([{ id: "late", count: 45 }]);
+    expect(toolFigure("schedule", view({ earned_value: noEv }))).toEqual([
+      { id: "schedule", status: "late", days: 45 },
+    ]);
     expect(
       toolFigure("schedule", view({ earned_value: noEv, baseline_finish: "2027-03-01T17:00:00" })),
-    ).toEqual([{ id: "onTime" }]);
+    ).toEqual([{ id: "schedule", status: "onTime", days: undefined }]);
   });
 
   it("cost: CPI, no cost data, and no line for a viewer", () => {
@@ -294,7 +316,7 @@ describe("tile figures", () => {
     for (const tool of ["schedule", "cost", "change-records", "correspondence", "deadlines", "imports"] as const) {
       expect(toolFigure(tool, all)).toBeNull();
     }
-    expect(scheduleStatus(all)).toBeNull();
+    expect(scheduleStatus(all).tone).toBeNull();
     expect(waitingTotal(all)).toBeNull();
   });
 });

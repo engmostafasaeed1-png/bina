@@ -141,6 +141,28 @@ async def test_days_late(
     assert rows["Single"]["days_late"] is None
 
 
+async def test_has_schedule(
+    client: httpx.AsyncClient,
+    table_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = table_tenants[0]
+    admin = _bearer(tenant, "admin")
+    updated = await _project(tenant, "Updated")
+    await _project(tenant, "Bare")
+    await _update(
+        owner_engine, tenant, updated, datetime(2026, 1, 1), datetime(2026, 3, 1), baseline=True
+    )
+    rows = _by_name(await _rows(client, admin))
+    assert rows["Updated"]["has_schedule"] is True
+    assert rows["Bare"]["has_schedule"] is False
+
+    monkeypatch.setattr(state, "load_entitlements", _only("notices_claims"))
+    rows = _by_name(await _rows(client, admin))
+    assert rows["Updated"]["has_schedule"] == rows["Bare"]["has_schedule"] == NOT_LICENSED
+
+
 async def test_sort_worst_first(
     client: httpx.AsyncClient, table_tenants: list[uuid.UUID], owner_engine: AsyncEngine
 ) -> None:

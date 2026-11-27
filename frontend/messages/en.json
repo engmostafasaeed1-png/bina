@@ -62,15 +62,20 @@
     "title": "Coming soon",
     "body": "This area is not available yet. Contracts is the first module."
   },
+  "scheduleStatus": {
+    "withIndex": "{index} · {words}",
+    "late": "{days, plural, one {# day} other {# days}} late",
+    "behindPlan": "behind plan",
+    "slightlyBehind": "slightly behind plan",
+    "onTime": "on time",
+    "noEarnedValue": "Schedule imported · no earned value yet",
+    "noSchedule": "No schedule imported"
+  },
   "projectOverview": {
     "roles": {
       "employer": "Developer",
       "employer_agent": "PMC",
       "contractor": "Contractor"
-    },
-    "status": {
-      "behind": "{days, plural, one {# day behind schedule} other {# days behind schedule}}",
-      "onSchedule": "On schedule"
     },
     "figures": {
       "spi": "Schedule (SPI)",
@@ -107,10 +112,6 @@
       "sep": " · ",
       "spi": "SPI {value}",
       "cpi": "CPI {value}",
-      "late": "{count, plural, one {# day late} other {# days late}}",
-      "onTime": "on time",
-      "noSchedule": "No schedule imported",
-    "noEarnedValue": "Schedule imported · no earned value yet",
     "noCpi": "No CPI yet",
       "noCost": "No cost data",
       "open": "{count, plural, other {# open}}",
@@ -1960,14 +1961,9 @@
         "employer_agent": "PMC",
         "contractor": "Contractor"
       },
-      "noSchedule": "No schedule imported",
       "noCost": "No cost data",
-      "late": "{index} · {days, plural, one {# day} other {# days}} late",
-      "onTime": "{index} · on time",
       "overBudget": "{index} · over budget",
-      "nothing": "Nothing",
-      "behindPlan": "{index} · behind plan",
-      "slightlyBehind": "{index} · slightly behind plan"
+      "nothing": "Nothing"
     }
   }
 }

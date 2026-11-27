@@ -62,15 +62,20 @@
     "title": "قريباً",
     "body": "هذا القسم غير متاح بعد. العقود هي الوحدة الأولى."
   },
+  "scheduleStatus": {
+    "withIndex": "{index} · {words}",
+    "late": "متأخر {days, plural, zero {# يوم} one {# يوم} two {# يومان} few {# أيام} many {# يومًا} other {# يوم}}",
+    "behindPlan": "متأخر عن الخطة",
+    "slightlyBehind": "متأخر قليلًا عن الخطة",
+    "onTime": "في الموعد",
+    "noEarnedValue": "تم استيراد الجدول · لا قيمة مكتسبة بعد",
+    "noSchedule": "لم يُستورد أي جدول زمني"
+  },
   "projectOverview": {
     "roles": {
       "employer": "مطوّر",
       "employer_agent": "إدارة المشروع",
       "contractor": "مقاول"
-    },
-    "status": {
-      "behind": "متأخر عن الجدول {days, plural, zero {# يوم} one {# يوم} two {# يومان} few {# أيام} many {# يومًا} other {# يوم}}",
-      "onSchedule": "وفق الجدول"
     },
     "figures": {
       "spi": "الجدول (SPI)",
@@ -107,10 +112,6 @@
       "sep": " · ",
       "spi": "SPI {value}",
       "cpi": "CPI {value}",
-      "late": "متأخر {count, plural, zero {# يوم} one {# يوم} two {# يومان} few {# أيام} many {# يومًا} other {# يوم}}",
-      "onTime": "في الموعد",
-      "noSchedule": "لم يُستورد أي جدول زمني",
-    "noEarnedValue": "تم استيراد الجدول · لا قيمة مكتسبة بعد",
     "noCpi": "لا مؤشر CPI بعد",
       "noCost": "لا توجد بيانات تكلفة",
       "open": "{count, plural, other {مفتوحة: #}}",
@@ -1960,14 +1961,9 @@
         "employer_agent": "إدارة المشروع",
         "contractor": "مقاول"
       },
-      "noSchedule": "لم يُستورد جدول بعد",
       "noCost": "لا توجد بيانات تكلفة",
-      "late": "{index} · متأخر {days, plural, zero {# يوم} one {# يوم} two {# يومان} few {# أيام} many {# يومًا} other {# يوم}}",
-      "onTime": "{index} · في الموعد",
       "overBudget": "{index} · تجاوز الميزانية",
-      "nothing": "لا شيء",
-      "behindPlan": "{index} · متأخر عن الخطة",
-      "slightlyBehind": "{index} · متأخر قليلًا عن الخطة"
+      "nothing": "لا شيء"
     }
   }
 }

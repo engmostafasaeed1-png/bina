@@ -13,6 +13,7 @@ import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
 import { entitlements, withEntitlements } from "./helpers/entitlements";
+import { SCHEDULE_CASES } from "./helpers/schedule-cases";
 
 const nav = vi.hoisted(() => ({ push: vi.fn(), profile: { name: "Mostafa Salem" } as unknown }));
 
@@ -54,6 +55,7 @@ const row = (over: Partial<PortfolioRow> = {}): PortfolioRow => ({
   spi: "1.02",
   cpi: "1.00",
   days_late: 0,
+  has_schedule: true,
   theirs_received: 0,
   waiting: waiting(),
   ...over,
@@ -239,6 +241,7 @@ describe("Portfolio table", () => {
         spi: null,
         cpi: null,
         days_late: null,
+        has_schedule: false,
       }),
     ]);
     await screen.findByRole("table");
@@ -265,6 +268,32 @@ describe("Portfolio table", () => {
     expect(pill(`0.97 ${DOT} slightly behind plan`).className).toContain("bg-tint-amber");
     expect(pill(`1.02 ${DOT} on time`).className).toContain("bg-tint-green");
     expect(within(table()).getByText("1.02")).toBeInTheDocument();
+  });
+
+  it.each(SCHEDULE_CASES)("words and tints the schedule as the project overview does: $name", async (c) => {
+    renderPage([
+      row({ project_id: "c", name: "Case", spi: c.spi, days_late: c.daysLate, has_schedule: c.hasSchedule }),
+    ]);
+    await screen.findByRole("table");
+    const text = c.spi === null ? c.words : `${Number(c.spi).toFixed(2)} ${DOT} ${c.words}`;
+    const status = within(table()).getByText(text);
+    if (c.tint) expect(status.className).toContain(c.tint);
+    else expect(status.className).not.toMatch(/bg-tint-/);
+    // a red index is never on time
+    if (c.spi !== null && Number(c.spi) < 0.95) expect(table()).not.toHaveTextContent(/on time/);
+  });
+
+  it("counts a late project with no index as behind, and lists it as needing attention", async () => {
+    const user = userEvent.setup({ advanceTimers: () => {} });
+    renderPage([
+      row({ project_id: "late", name: "Late", spi: null, days_late: 12 }),
+      row({ project_id: "fine", name: "Fine" }),
+    ]);
+    await screen.findByRole("table");
+    expect(within(table()).getByText("12 days late").className).toContain("bg-tint-red");
+    expect(within(table()).queryByText("No schedule imported")).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Needs attention" }));
+    expect(names()).toEqual(["Late"]);
   });
 
   it("says what is waiting in words, or Nothing", async () => {

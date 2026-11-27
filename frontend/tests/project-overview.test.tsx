@@ -13,6 +13,7 @@ import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
 import { entitlements, withEntitlements } from "./helpers/entitlements";
+import { SCHEDULE_CASES } from "./helpers/schedule-cases";
 
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
@@ -141,7 +142,7 @@ describe("project overview: the hero", () => {
     const h = await hero();
     expect(within(h).getByRole("heading", { level: 1 })).toHaveTextContent("Tower A");
     expect(within(h).getByText("Developer")).toBeInTheDocument();
-    expect(within(h).getByText("45 days behind schedule")).toBeInTheDocument();
+    expect(within(h).getByText("45 days late")).toBeInTheDocument();
     expect(h).toHaveTextContent("TA-01");
     expect(figure(h, "Schedule (SPI)")).toBe("0.91");
     expect(figure(h, "Cost (CPI)")).toBe("0.98");
@@ -150,16 +151,57 @@ describe("project overview: the hero", () => {
     expect(figure(h, "Waiting on you")).toBe("8");
   });
 
-  it("says on schedule when the finish is not past the baseline, and nothing when unknown", async () => {
-    const { unmount } = renderPage(overview({ baseline_finish: "2027-03-01T17:00:00" }));
-    expect(await screen.findByText("On schedule")).toBeInTheDocument();
+  it("says on time when the finish is not past the baseline, and nothing when unknown", async () => {
+    const healthy = { ...EV, spi: "1.02" };
+    const { unmount } = renderPage(
+      overview({ baseline_finish: "2027-03-01T17:00:00", earned_value: healthy }),
+    );
+    expect(within(await hero()).getByText("on time")).toBeInTheDocument();
     unmount();
     renderPage(
-      overview({ finish_trend: [{ data_date: "2026-09-01", finish: "2027-02-24T17:00:00" }] }),
+      overview({
+        finish_trend: [{ data_date: "2026-09-01", finish: "2027-02-24T17:00:00" }],
+        earned_value: healthy,
+      }),
     );
     await hero();
-    expect(screen.queryByText("On schedule")).toBeNull();
-    expect(screen.queryByText(/behind schedule/)).toBeNull();
+    expect(screen.queryByTestId("schedule-status")).toBeNull();
+    expect(screen.queryByText("on time")).toBeNull();
+    expect(screen.queryByText(/days? late/)).toBeNull();
+  });
+
+  it.each(SCHEDULE_CASES)("words and tints the schedule as the portfolio does: $name", async (c) => {
+    const baseline = "2027-01-10T17:00:00";
+    const plus = (days: number) =>
+      new Date(Date.parse(`${baseline}Z`) + days * 86_400_000).toISOString().slice(0, 19);
+    const finish_trend = !c.hasSchedule
+      ? []
+      : c.daysLate === null
+        ? [{ data_date: "2026-09-01T08:00:00", finish: baseline }]
+        : [
+            { data_date: "2026-09-01T08:00:00", finish: baseline },
+            { data_date: "2026-10-01T08:00:00", finish: plus(c.daysLate) },
+          ];
+    renderPage(
+      overview({
+        finish_trend,
+        baseline_finish: c.hasSchedule ? baseline : null,
+        earned_value: { ...EV, spi: c.spi },
+      }),
+    );
+    const h = await hero();
+    const pill = within(h).queryByTestId("schedule-status");
+    if (c.tint) {
+      expect(pill).toHaveTextContent(c.words);
+      expect(pill!.className).toContain(c.tint);
+    } else {
+      expect(pill).toBeNull();
+    }
+    const tile = c.spi === null ? c.words : `SPI ${c.spi} · ${c.words}`;
+    expect(tileFigure("Schedule")).toBe(tile);
+    if (c.spi !== null && Number(c.spi) < 0.95) {
+      expect(document.body).not.toHaveTextContent(/on time|On schedule/);
+    }
   });
 
   it("names the role in the tag: developer, PMC, contractor", async () => {

@@ -43,6 +43,8 @@ export type PortfolioRow = {
   cpi: OrUnavailable<string | null>;
   /** Latest finish minus baseline finish, whole days. */
   days_late: OrUnavailable<number | null>;
+  /** At least one schedule update was imported. */
+  has_schedule: OrUnavailable<boolean>;
   /** The other side's notices received. */
   theirs_received: OrUnavailable<number>;
   waiting: Waiting;

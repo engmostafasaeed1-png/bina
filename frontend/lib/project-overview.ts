@@ -1,5 +1,6 @@
 import type { ProjectTool } from "@/lib/nav";
 import { isUnavailable, type ProjectOverview } from "@/lib/overview-api";
+import { scheduleStatus as sharedScheduleStatus, type ScheduleStatus } from "@/lib/status";
 
 /**
  * What the project's Overview shows, worked out from one `ProjectOverview` response (nothing
@@ -67,42 +68,30 @@ export function theirNotices(view: ProjectOverview): number | null {
   return isUnavailable(view.watching) ? null : view.watching.received;
 }
 
-export type StatusPill = { kind: "behind"; days: number } | { kind: "onSchedule" };
+/** Whether a schedule update was imported; false when the schedule block is not available. */
+export function hasSchedule(view: ProjectOverview): boolean {
+  return !isUnavailable(view.finish_trend) && view.finish_trend.length > 0;
+}
 
-/** The schedule status for the hero: behind (with days), on schedule, or null when unknown. */
-export function scheduleStatus(view: ProjectOverview): StatusPill | null {
-  const late = daysLate(view);
-  if (late === null) return null;
-  return late > 0 ? { kind: "behind", days: late } : { kind: "onSchedule" };
+/** The project's one schedule status (`scheduleStatus` of `lib/status`), for the hero and the Schedule tile. */
+export function scheduleStatus(view: ProjectOverview): ScheduleStatus {
+  return sharedScheduleStatus({
+    spi: spiOf(view),
+    daysLate: daysLate(view),
+    hasSchedule: hasSchedule(view),
+  });
 }
 
 /** A piece of a tile's figure line; the component writes it in the reader's language. */
 export type FigurePart =
   | { id: "spi" | "cpi"; value: string }
   | {
-      id:
-        | "late"
-        | "open"
-        | "approved"
-        | "awaiting"
-        | "mailOverdue"
-        | "overdue"
-        | "due7"
-        | "due14"
-        | "due30";
+      id: "open" | "approved" | "awaiting" | "mailOverdue" | "overdue" | "due7" | "due14" | "due30";
       count: number;
     }
+  | { id: "schedule"; status: Exclude<ScheduleStatus["wordsKey"], null>; days?: number }
   | {
-      id:
-        | "onTime"
-        | "noSchedule"
-        | "noEarnedValue"
-        | "noCpi"
-        | "noCost"
-        | "noChanges"
-        | "nothingWaiting"
-        | "nothingDue"
-        | "neverImported";
+      id: "noCpi" | "noCost" | "noChanges" | "nothingWaiting" | "nothingDue" | "neverImported";
     }
   | { id: "lastImport"; at: string }
   | { id: "role"; role: ProjectOverview["contract_role"] };
@@ -110,13 +99,11 @@ export type FigurePart =
 function scheduleFigure(view: ProjectOverview): FigurePart[] | null {
   if (isUnavailable(view.finish_trend)) return null;
   const spi = spiOf(view);
-  const late = daysLate(view);
+  const { wordsKey, days } = scheduleStatus(view);
   const parts: FigurePart[] = [];
   if (spi !== null) parts.push({ id: "spi", value: spi });
-  if (late !== null) parts.push(late > 0 ? { id: "late", count: late } : { id: "onTime" });
-  if (parts.length > 0) return parts;
-  // a schedule is there (one update, no earned value yet) unless no update was imported
-  return [{ id: view.finish_trend.length === 0 ? "noSchedule" : "noEarnedValue" }];
+  if (wordsKey !== null) parts.push({ id: "schedule", status: wordsKey, days });
+  return parts;
 }
 
 function hasCostData(view: ProjectOverview): boolean {

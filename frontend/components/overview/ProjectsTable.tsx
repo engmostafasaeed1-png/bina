@@ -63,26 +63,27 @@ export function ProjectsTable({
 }) {
   const t = useTranslations("portfolio.table");
   const tw = useTranslations("portfolio.waiting");
+  const ts = useTranslations("scheduleStatus");
   const shown = filterRows(rows, filter);
   const cols = shownColumns(rows);
 
   const scheduleCell = (r: PortfolioRow) => {
+    if (isUnavailable(r.spi)) return MUTED;
     const spi = spiOf(r);
-    if (spi === null) {
-      return isUnavailable(r.spi) ? MUTED : <span className="text-muted">{t("noSchedule")}</span>;
-    }
-    const tone = indexTone(indexString(r.spi));
     const index = indexText(r.spi);
     const status = scheduleStatus(r);
-    const figure: React.ReactNode =
-      status.tone && status.wordsKey ? (
-        <Pill tone={status.tone}>{t(status.wordsKey, { index, days: status.days ?? 0 })}</Pill>
-      ) : (
-        index
-      );
+    const words = status.wordsKey ? ts(status.wordsKey, { days: status.days ?? 0 }) : null;
+    const text = words === null ? index : index ? ts("withIndex", { index, words }) : words;
+    const figure: React.ReactNode = status.tone ? (
+      <Pill tone={status.tone}>{text}</Pill>
+    ) : spi === null ? (
+      <span className="text-muted">{text}</span>
+    ) : (
+      text
+    );
     return (
       <span className="inline-flex items-center tabular-nums">
-        <Bar index={spi} tone={tone} />
+        {spi !== null && <Bar index={spi} tone={indexTone(indexString(r.spi))} />}
         {figure}
       </span>
     );

@@ -36,6 +36,7 @@ const row = (over: Partial<PortfolioRow> = {}): PortfolioRow => ({
   spi: "1.02",
   cpi: "1.00",
   days_late: 0,
+  has_schedule: true,
   theirs_received: 0,
   waiting: waiting(),
   ...over,
@@ -225,5 +226,24 @@ describe("scheduleStatus", () => {
     ["0.91", 45, { tone: "red", wordsKey: "late", days: 45 }],
   ] as const)("spi %s, days_late %s", (spi, late, expected) => {
     expect(status(spi, late)).toEqual(expected);
+  });
+  it("reads a null SPI by the lateness and whether a schedule was imported", () => {
+    expect(scheduleStatus(row({ spi: null, days_late: 12 }))).toEqual({
+      tone: "red",
+      wordsKey: "late",
+      days: 12,
+    });
+    expect(scheduleStatus(row({ spi: null, days_late: null, has_schedule: true }))).toEqual({
+      tone: null,
+      wordsKey: "noEarnedValue",
+    });
+    expect(scheduleStatus(row({ spi: null, days_late: null, has_schedule: false }))).toEqual({
+      tone: null,
+      wordsKey: "noSchedule",
+    });
+    expect(scheduleStatus(row({ spi: NL, days_late: NL, has_schedule: NL }))).toEqual({
+      tone: null,
+      wordsKey: "noSchedule",
+    });
   });
 });

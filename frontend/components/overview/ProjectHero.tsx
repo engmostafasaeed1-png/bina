@@ -29,6 +29,7 @@ export function ProjectHero({
 }) {
   const t = useTranslations("projectOverview");
   const tp = useTranslations("pmo.roles");
+  const ts = useTranslations("scheduleStatus");
   const status = scheduleStatus(view);
   const spi = spiOf(view);
   const cpi = cpiOf(view);
@@ -54,8 +55,11 @@ export function ProjectHero({
       tags={
         <>
           <Pill tone="lapis">{t(`roles.${view.contract_role}`)}</Pill>
-          {status?.kind === "behind" && <Pill tone="red">{t("status.behind", { days: status.days })}</Pill>}
-          {status?.kind === "onSchedule" && <Pill tone="green">{t("status.onSchedule")}</Pill>}
+          {status.tone && status.wordsKey && (
+            <Pill tone={status.tone} data-testid="schedule-status">
+              {ts(status.wordsKey, { days: status.days ?? 0 })}
+            </Pill>
+          )}
         </>
       }
       description={description}
