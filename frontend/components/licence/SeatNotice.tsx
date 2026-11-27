@@ -2,6 +2,7 @@
 
 import { useTranslations } from "next-intl";
 
+import { NOTICE } from "@/components/ui/notice";
 import type { ModuleKey } from "@/lib/entitlements";
 
 import { useEntitlements } from "./EntitlementsProvider";
@@ -12,11 +13,7 @@ export function SeatNotice({ module }: { module: ModuleKey }) {
   const needsSeat = useEntitlements().data?.modules.find((m) => m.key === module)?.needs_seat;
   if (!needsSeat) return null;
   return (
-    <p
-      role="status"
-      data-testid="seat-notice"
-      className="rounded-sm border-s-4 border-s-amber bg-surface p-4 text-sm font-medium"
-    >
+    <p role="status" data-testid="seat-notice" className={`font-medium ${NOTICE.warn}`}>
       <span aria-hidden="true">ⓘ </span>
       {t("seatNotice")}
     </p>
