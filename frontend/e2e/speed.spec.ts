@@ -63,10 +63,46 @@ async function speedProject(page: Page, n: number): Promise<ProjectView> {
 }
 
 /**
+ * Waits until the page has asked the API for nothing for half a second (at most 15 s, then it
+ * fails). Not Playwright's "networkidle": under `next dev` the dev server keeps connections
+ * open, so that state never arrives on CI, and the API is what these budgets are about.
+ */
+async function settle(page: Page): Promise<void> {
+  let inFlight = 0;
+  let lastChange = Date.now();
+  const isApi = (url: string) => url.includes("/api/");
+  const started = (r: { url(): string }) => {
+    if (!isApi(r.url())) return;
+    inFlight += 1;
+    lastChange = Date.now();
+  };
+  const ended = (r: { url(): string }) => {
+    if (!isApi(r.url())) return;
+    inFlight = Math.max(0, inFlight - 1);
+    lastChange = Date.now();
+  };
+  page.on("request", started);
+  page.on("requestfinished", ended);
+  page.on("requestfailed", ended);
+  try {
+    await expect
+      .poll(() => inFlight === 0 && Date.now() - lastChange >= 500, {
+        timeout: 15_000,
+        message: "the page kept asking the API for more than 15 s",
+      })
+      .toBe(true);
+  } finally {
+    page.off("request", started);
+    page.off("requestfinished", ended);
+    page.off("requestfailed", ended);
+  }
+}
+
+/**
  * What "warm" means here: the routes about to be timed have each been visited once, so
  * `next dev` has compiled them (the first visit compiles a route on demand and would be
  * measured instead of the app), the shell, entitlements and project list are loaded, the API
- * has answered, and the network is idle. The timed interaction then starts from a quiet page.
+ * has answered, and the page has stopped asking the API for anything. The timed interaction then starts from a quiet page.
  */
 async function warm(page: Page, projectId?: string): Promise<void> {
   const routes = ["/en/portfolio"];
@@ -77,12 +113,12 @@ async function warm(page: Page, projectId?: string): Promise<void> {
   for (const route of routes) {
     await page.goto(route);
     await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-    await page.waitForLoadState("networkidle");
+    await settle(page);
   }
   await apiAs(page).get("/overview/portfolio/table");
   await page.goto("/en/documents"); // the starting point of the Portfolio click
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await page.waitForLoadState("networkidle");
+  await settle(page);
 }
 
 function median(values: number[]): number {
@@ -130,7 +166,7 @@ test.describe("speed with 20 projects", () => {
     expect(await table.getByRole("row").count()).toBeGreaterThanOrEqual(PROJECTS + 1);
 
     // let anything slower than the table show itself before counting
-    await page.waitForLoadState("networkidle");
+    await settle(page);
     expect(overviewCalls, "the Portfolio makes one Overview request").toHaveLength(1);
     expect(overviewCalls[0]).toContain("/api/overview/portfolio/table");
   });
@@ -144,7 +180,7 @@ test.describe("speed with 20 projects", () => {
     await warm(page, project.id);
     await page.goto(`/en/projects/${encodeURIComponent(project.id)}/cost`);
     await expect(page.getByRole("heading", { level: 1, name: "Cost" })).toBeVisible();
-    await page.waitForLoadState("networkidle"); // the starting screen has shown, the page is idle
+    await settle(page); // the starting screen has shown, the page is quiet
 
     const started = Date.now();
     await page
