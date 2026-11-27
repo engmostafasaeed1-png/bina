@@ -1,0 +1,54 @@
+import type { ReactNode } from "react";
+
+import { Link } from "@/i18n/navigation";
+
+/**
+ * One selectable card of a list-and-detail screen's list: a link to the record, marked
+ * `aria-current` when it is the record shown beside the list. The title truncates on one line
+ * (its full text in `title`); the sub line and any extra lines sit under it.
+ */
+export function ListCard({
+  href,
+  selected = false,
+  leading,
+  title,
+  sub,
+  trailing,
+  children,
+  borderClass = "border-line",
+  testId,
+}: {
+  href: string;
+  selected?: boolean;
+  leading?: ReactNode;
+  title: string;
+  sub?: ReactNode;
+  trailing?: ReactNode;
+  /** Further lines under the sub line (warnings, flags). */
+  children?: ReactNode;
+  /** The border when not selected (selection always shows the lapis border). */
+  borderClass?: string;
+  testId?: string;
+}) {
+  return (
+    <li data-testid={testId} className="list-none">
+      <Link
+        href={href}
+        aria-current={selected ? "true" : undefined}
+        className={`relative flex min-h-11 items-center gap-3 overflow-hidden rounded-[var(--radius-ctl)] border p-3 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
+          selected ? "border-lapis bg-lapis/8" : `${borderClass} bg-surface hover:bg-surface-2`
+        }`}
+      >
+        {leading ? <span className="flex flex-none items-center">{leading}</span> : null}
+        <span className="min-w-0 flex-1">
+          <span dir="auto" title={title} className="block truncate font-medium">
+            {title}
+          </span>
+          {sub ? <span className="block text-xs text-muted">{sub}</span> : null}
+          {children}
+        </span>
+        {trailing ? <span className="flex flex-none items-center">{trailing}</span> : null}
+      </Link>
+    </li>
+  );
+}

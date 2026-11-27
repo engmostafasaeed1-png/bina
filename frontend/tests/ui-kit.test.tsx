@@ -5,9 +5,12 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { DataTable } from "@/components/ui/DataTable";
+import { DetailHeader } from "@/components/ui/DetailHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Hero } from "@/components/ui/Hero";
 import { KpiCard } from "@/components/ui/KpiCard";
+import { ListCard } from "@/components/ui/ListCard";
+import { ListSearch, matchesSearch } from "@/components/ui/ListSearch";
 import { MasterDetail } from "@/components/ui/MasterDetail";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pill } from "@/components/ui/Pill";
@@ -264,6 +267,14 @@ describe("EmptyState", () => {
   });
 });
 
+describe("EmptyState without a body", () => {
+  it("renders the title alone", () => {
+    const { container } = render(<EmptyState title="No mail matches." />);
+    expect(screen.getByRole("heading", { name: "No mail matches." })).toBeInTheDocument();
+    expect(container.querySelector("p")).toBeNull();
+  });
+});
+
 describe("Skeleton", () => {
   it("is hidden from assistive tech and renders the requested lines", () => {
     const { container } = render(<Skeleton lines={3} />);
@@ -278,6 +289,131 @@ describe("MasterDetail", () => {
     render(<MasterDetail listLabel="Projects" list={<p>list</p>} detail={<p>detail</p>} />);
     expect(within(screen.getByRole("region", { name: "Projects" })).getByText("list")).toBeInTheDocument();
     expect(screen.getByText("detail")).toBeInTheDocument();
+  });
+});
+
+describe("MasterDetail on narrow screens", () => {
+  it("hides the detail below lg when the list is the narrow pane", () => {
+    render(
+      <MasterDetail listLabel="Mail" narrow="list" list={<p>list</p>} detail={<p>detail</p>} />,
+    );
+    expect(screen.getByRole("region", { name: "Mail" })).not.toHaveClass("hidden");
+    expect(screen.getByText("detail").parentElement).toHaveClass("hidden", "lg:block");
+  });
+
+  it("hides the list below lg and shows the back link when the detail is the narrow pane", () => {
+    render(
+      <MasterDetail
+        listLabel="Mail"
+        narrow="detail"
+        back={<button type="button">Back to list</button>}
+        list={<p>list</p>}
+        detail={<p>detail</p>}
+      />,
+    );
+    expect(screen.getByRole("region", { name: "Mail" })).toHaveClass("hidden", "lg:flex");
+    const back = screen.getByRole("button", { name: "Back to list" });
+    expect(back.parentElement).toHaveClass("lg:hidden");
+    expect(screen.getByText("detail").parentElement).not.toHaveClass("hidden");
+  });
+
+  it("shows no back link on the list pane", () => {
+    render(
+      <MasterDetail
+        listLabel="Mail"
+        narrow="list"
+        back={<button type="button">Back to list</button>}
+        list={<p>list</p>}
+        detail={<p>detail</p>}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Back to list" })).toBeNull();
+  });
+});
+
+describe("ListCard", () => {
+  it("is a link with title, sub line and slots, marked current when selected", () => {
+    render(
+      <ul>
+        <ListCard
+          href="/mail/m1"
+          selected
+          testId="card-m1"
+          leading={<span>3d</span>}
+          title="A very long subject that will not fit"
+          sub="Gulf Engineering"
+          trailing={<span>2</span>}
+        />
+        <ListCard href="/mail/m2" title="Other" />
+      </ul>,
+    );
+    const [first, second] = screen.getAllByRole("link");
+    expect(first).toHaveAttribute("href", "/mail/m1");
+    expect(first).toHaveAttribute("aria-current", "true");
+    expect(first).toHaveClass("min-h-11", "border-lapis", "bg-lapis/8");
+    expect(first).toHaveTextContent("3d");
+    expect(first).toHaveTextContent("Gulf Engineering");
+    expect(first).toHaveTextContent("2");
+    expect(screen.getByText("A very long subject that will not fit")).toHaveAttribute(
+      "title",
+      "A very long subject that will not fit",
+    );
+    expect(screen.getByText("A very long subject that will not fit")).toHaveClass("truncate");
+    expect(screen.getByTestId("card-m1").tagName).toBe("LI");
+    expect(second).not.toHaveAttribute("aria-current");
+    expect(second).toHaveClass("border-line");
+    expect(second).not.toHaveClass("border-lapis");
+  });
+
+  it("takes a border class when not selected", () => {
+    render(
+      <ul>
+        <ListCard href="/a" title="A" borderClass="border-coral" />
+        <ListCard href="/b" title="B" borderClass="border-coral" selected />
+      </ul>,
+    );
+    const [a, b] = screen.getAllByRole("link");
+    expect(a).toHaveClass("border-coral");
+    expect(b).not.toHaveClass("border-coral");
+  });
+});
+
+describe("ListSearch", () => {
+  it("is a labelled search box that reports what is typed", () => {
+    const onChange = vi.fn();
+    render(<ListSearch label="Find a deadline" value="" onChange={onChange} />);
+    const box = screen.getByRole("searchbox", { name: "Find a deadline" });
+    expect(box).toHaveClass("min-h-11");
+    expect(box).toHaveAttribute("placeholder", "Find a deadline");
+    fireEvent.change(box, { target: { value: "claim" } });
+    expect(onChange).toHaveBeenCalledWith("claim");
+  });
+
+  it("matches any of the card's words, case-insensitively; an empty search keeps all", () => {
+    expect(matchesSearch("", "Anything")).toBe(true);
+    expect(matchesSearch("  ", null)).toBe(true);
+    expect(matchesSearch("GULF", "Access", "Gulf Engineering")).toBe(true);
+    expect(matchesSearch("slab", "Access", null, undefined)).toBe(false);
+  });
+});
+
+describe("DetailHeader", () => {
+  it("renders an h2 title with pills, meta and actions in a card", () => {
+    render(
+      <DetailHeader
+        title="Notice of claim"
+        titleText="20.2.1 Notice of claim"
+        pills={<span>Running</span>}
+        meta="Due 30 Mar 2027"
+        actions={<button>Mark sent</button>}
+      />,
+    );
+    const h2 = screen.getByRole("heading", { level: 2, name: "Notice of claim" });
+    expect(h2).toHaveAttribute("title", "20.2.1 Notice of claim");
+    expect(screen.getByText("Running")).toBeInTheDocument();
+    expect(screen.getByText("Due 30 Mar 2027")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark sent" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
   });
 });
 
