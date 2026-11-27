@@ -10,9 +10,18 @@ const TONE: Record<Tone, string> = {
   grey: "bg-tint-grey text-on-grey",
 };
 
-export function Pill({ tone, children }: { tone: Tone; children: ReactNode }) {
+export function Pill({
+  tone,
+  children,
+  "data-testid": testId,
+}: {
+  tone: Tone;
+  children: ReactNode;
+  "data-testid"?: string;
+}) {
   return (
     <span
+      data-testid={testId}
       className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${TONE[tone]}`}
     >
       {children}

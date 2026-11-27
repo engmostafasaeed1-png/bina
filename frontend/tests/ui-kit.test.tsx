@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -7,7 +9,8 @@ import { Card } from "@/components/ui/Card";
 import { DataTable } from "@/components/ui/DataTable";
 import { DetailHeader } from "@/components/ui/DetailHeader";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Field } from "@/components/ui/Field";
+import { Field, FIELD_BASE, FIELD_CLASS, FIELD_TEXTAREA } from "@/components/ui/Field";
+import { field as pmoField } from "@/components/pmo/ui";
 import { Hero } from "@/components/ui/Hero";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { LinkTabs, pickTab } from "@/components/ui/LinkTabs";
@@ -618,5 +621,79 @@ describe("DataTable row test ids", () => {
     );
     expect(screen.getByTestId("row-a")).toBeInTheDocument();
     expect(screen.getByTestId("row-b")).toBeInTheDocument();
+  });
+});
+
+describe("field styling", () => {
+  it("shows a focus-visible outline: the outline utilities, never outline-none", () => {
+    for (const cls of [FIELD_BASE, FIELD_CLASS, FIELD_TEXTAREA]) {
+      expect(cls).toContain("focus-visible:outline-2");
+      expect(cls).toContain("focus-visible:outline-lapis");
+      expect(cls).toContain("focus-visible:outline-offset-2");
+      expect(cls).not.toMatch(/(^|\s)outline-(none|hidden)(\s|$)/);
+    }
+  });
+
+  it("no kit component combines outline-none with a focus-visible outline", () => {
+    const dir = join(process.cwd(), "components", "ui");
+    for (const name of readdirSync(dir).filter((n) => n.endsWith(".tsx"))) {
+      const src = readFileSync(join(dir, name), "utf8");
+      expect(/(^|[\s"'`])outline-none/.test(src) && src.includes("outline-2"), name).toBe(false);
+    }
+  });
+
+  it("the shared strings carry no invalid styling; only Field with an error is red", () => {
+    expect(FIELD_BASE).not.toContain("invalid");
+    expect(FIELD_BASE).not.toContain("border-on-red");
+    expect(pmoField).not.toContain("border-on-red");
+    render(<input aria-label="bare" className={pmoField} aria-invalid="true" />);
+    expect(screen.getByLabelText("bare").className).not.toMatch(/on-red|invalid/);
+    render(<Field label="With error" error="Required" />);
+    expect(screen.getByLabelText("With error")).toHaveClass("border-on-red");
+    render(<Field label="Pristine" />);
+    expect(screen.getByLabelText("Pristine")).not.toHaveClass("border-on-red");
+  });
+
+  it("announces an error, and gives textareas vertical padding", () => {
+    render(<Field label="Code" error="Required" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Required");
+    render(<Field as="textarea" label="Notes" />);
+    expect(screen.getByLabelText("Notes")).toHaveClass("py-2");
+    expect(FIELD_TEXTAREA).toContain("py-2");
+  });
+});
+
+describe("Card as, EmptyState compact, Pill test id", () => {
+  it("renders a named section or a list item", () => {
+    render(
+      <>
+        <Card as="section" aria-labelledby="h" id="s">
+          <h2 id="h">Heading</h2>
+        </Card>
+        <ul>
+          <Card as="li" data-testid="li">
+            x
+          </Card>
+        </ul>
+      </>,
+    );
+    expect(screen.getByRole("region", { name: "Heading" }).tagName).toBe("SECTION");
+    expect(screen.getByTestId("li").tagName).toBe("LI");
+  });
+
+  it("a compact empty state is a paragraph with no card and no heading", () => {
+    render(<EmptyState compact title="Nothing here." />);
+    expect(screen.getByText("Nothing here.").tagName).toBe("P");
+    expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.getByText("Nothing here.").parentElement).not.toHaveClass("border");
+  });
+
+  it("a pill passes its test id", () => {
+    render(
+      <Pill tone="lapis" data-testid="p">
+        Draft
+      </Pill>,
+    );
+    expect(screen.getByTestId("p")).toHaveTextContent("Draft");
   });
 });

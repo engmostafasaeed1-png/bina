@@ -25,7 +25,7 @@ export function ListSearch({
         value={value}
         placeholder={label}
         onChange={(e) => onChange(e.target.value)}
-        className="min-h-11 w-full rounded-[var(--radius-ctl)] border border-line bg-surface px-3 outline-none focus:border-lapis focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
+        className="min-h-11 w-full rounded-[var(--radius-ctl)] border border-line bg-surface px-3 focus:border-lapis focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
       />
     </label>
   );
