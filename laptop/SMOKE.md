@@ -62,39 +62,42 @@ PASS. `laptop-smoke.spec.ts` 4/4, and the five carried checks all hold (below).
    runs `probe_provisioning.py` in the cli container against a throwaway user (deleted afterwards).
    The ps1 reads every role id as the realm's master admin (this client cannot list roles) and
    the probe tries to grant **every** `realm-management` client role and **every** realm role,
-   enumerated from Keycloak, and asserts the outcome (exit code 1 on any difference):
+   enumerated from Keycloak, and asserts the outcome (exit code 1 on any difference).
+   The provisioning secret can mint a `platform_owner` or a company `admin`: that is its job
+   (`owner create`, `company create`), so the security boundary is where the secret is held,
+   only in the one-off `cli` container and in the owner's `laptop\.env.local` (ruling T12-R3).
 
-| Call | Role | Status | Expected |
-|---|---|---|---|
-| grant realm-management | `create-client` | 403 | 403 |
-| grant realm-management | `impersonation` | 403 | 403 |
-| grant realm-management | `manage-authorization` | 403 | 403 |
-| grant realm-management | `manage-clients` | 403 | 403 |
-| grant realm-management | `manage-events` | 403 | 403 |
-| grant realm-management | `manage-identity-providers` | 403 | 403 |
-| grant realm-management | `manage-realm` | 403 | 403 |
-| grant realm-management | `manage-users` | 204 | 204 |
-| grant realm-management | `query-clients` | 204 | 204 |
-| grant realm-management | `query-groups` | 204 | 204 |
-| grant realm-management | `query-realms` | 204 | 204 |
-| grant realm-management | `query-users` | 204 | 204 |
-| grant realm-management | `realm-admin` | 403 | 403 |
-| grant realm-management | `view-authorization` | 403 | 403 |
-| grant realm-management | `view-clients` | 403 | 403 |
-| grant realm-management | `view-events` | 403 | 403 |
-| grant realm-management | `view-identity-providers` | 403 | 403 |
-| grant realm-management | `view-realm` | 204 | 204 |
-| grant realm-management | `view-users` | 204 | 204 |
-| grant realm role | `admin` | 204 | 204 |
-| grant realm role | `contracts_manager` | 204 | 204 |
-| grant realm role | `default-roles-manara` | 204 | 204 |
-| grant realm role | `offline_access` | 204 | 204 |
-| grant realm role | `platform_owner` | 204 | 204 |
-| grant realm role | `project_user` | 204 | 204 |
-| grant realm role | `uma_authorization` | 204 | 204 |
-| grant realm role | `viewer` | 204 | 204 |
-| create realm role | `smoke-x` | 403 | 403 |
-| update realm | `manara` | 403 | 403 |
+   | Call | Role | Status | Expected |
+   |---|---|---|---|
+   | grant realm-management | `create-client` | 403 | 403 |
+   | grant realm-management | `impersonation` | 403 | 403 |
+   | grant realm-management | `manage-authorization` | 403 | 403 |
+   | grant realm-management | `manage-clients` | 403 | 403 |
+   | grant realm-management | `manage-events` | 403 | 403 |
+   | grant realm-management | `manage-identity-providers` | 403 | 403 |
+   | grant realm-management | `manage-realm` | 403 | 403 |
+   | grant realm-management | `manage-users` | 204 | 204 |
+   | grant realm-management | `query-clients` | 204 | 204 |
+   | grant realm-management | `query-groups` | 204 | 204 |
+   | grant realm-management | `query-realms` | 204 | 204 |
+   | grant realm-management | `query-users` | 204 | 204 |
+   | grant realm-management | `realm-admin` | 403 | 403 |
+   | grant realm-management | `view-authorization` | 403 | 403 |
+   | grant realm-management | `view-clients` | 403 | 403 |
+   | grant realm-management | `view-events` | 403 | 403 |
+   | grant realm-management | `view-identity-providers` | 403 | 403 |
+   | grant realm-management | `view-realm` | 204 | 204 |
+   | grant realm-management | `view-users` | 204 | 204 |
+   | grant realm role | `admin` | 204 | 204 |
+   | grant realm role | `contracts_manager` | 204 | 204 |
+   | grant realm role | `default-roles-manara` | 204 | 204 |
+   | grant realm role | `offline_access` | 204 | 204 |
+   | grant realm role | `platform_owner` | 204 | 204 |
+   | grant realm role | `project_user` | 204 | 204 |
+   | grant realm role | `uma_authorization` | 204 | 204 |
+   | grant realm role | `viewer` | 204 | 204 |
+   | create realm role | `smoke-x` | 403 | 403 |
+   | update realm | `manara` | 403 | 403 |
 
    Reading the table:
    - 403 for `realm-admin`, every `manage-*` except the one it holds, `impersonation`,
@@ -166,10 +169,20 @@ which asks, then runs the equivalent of:
 New-NetFirewallRule -DisplayName 'Manara HTTPS (TCP 443, Private networks)' -Direction Inbound -Protocol TCP -LocalPort 443 -Profile Private -Action Allow
 ```
 
-Docker Desktop may add its
-own inbound rule for `com.docker.backend` on the **Public** profile when the stack first
-publishes port 443; if the Wi-Fi is set to Public, customer devices are blocked until the
-network is switched to Private or the owner allows it deliberately.
+That rule only adds: it restricts nothing. Docker Desktop's backend (`com.docker.backend`) is
+what listens on 443, and Windows lets a connection in when **any** allow rule matches. If an
+allow rule for Docker Desktop covers the Public (or Any) profile, from an earlier Windows prompt
+or the Docker install, Manara is reachable on every network, café, hotel and guest Wi-Fi
+included, whatever the kit's rule says. So before customers connect:
+
+- set the Wi-Fi network to Private;
+- in Windows Defender Firewall (`wf.msc`, Inbound Rules), limit any Docker Desktop allow rule to
+  Private;
+- `manara.ps1 status` and `up` warn in red when the active network is Public or a Docker
+  Desktop allow rule covers Public or Any. They only read the rules; the kit changes none
+  except adding its own, when the owner says yes;
+- for no customer devices at all, set `MANARA_BIND_IP=127.0.0.1` in `laptop\.env.local` and run
+  `up`: Caddy then listens on this laptop only (the default, `0.0.0.0`, is every interface).
 
 ## Notes from the run (nothing fixed here)
 

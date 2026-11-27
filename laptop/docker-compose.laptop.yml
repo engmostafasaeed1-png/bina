@@ -203,7 +203,9 @@ services:
     mem_limit: 64m
     logging: *logging
     ports:
-      - "443:443"
+      # MANARA_BIND_IP (optional, in laptop/.env.local): 0.0.0.0 serves the LAN; 127.0.0.1 keeps
+      # Manara on this laptop only, whatever the network profile or Docker's firewall rule.
+      - "${MANARA_BIND_IP:-0.0.0.0}:443:443"
     volumes:
       # Written by manara.ps1 from Caddyfile.tmpl and the address.
       - ./.state/caddy:/etc/caddy:ro

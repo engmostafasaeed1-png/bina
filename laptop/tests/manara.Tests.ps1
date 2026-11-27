@@ -154,6 +154,24 @@ Describe 'Compose file' {
             $LASTEXITCODE | Should Not Be 0
         } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }
     }
+
+    It 'publishes 443 on MANARA_BIND_IP, all interfaces by default' {
+        $compose = Get-Content -Raw $composePath
+        $compose | Should Match ([regex]::Escape('"${MANARA_BIND_IP:-0.0.0.0}:443:443"'))
+        Initialize-DockerPath
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) "manara-test-$([guid]::NewGuid()).env"
+        try {
+            $envLocal = New-EnvLocal -Address 'localhost'
+            $ErrorActionPreference = 'Continue'
+            [IO.File]::WriteAllText($tmp, (ConvertTo-EnvText $envLocal))
+            (& docker compose -f $composePath --env-file $tmp config caddy 2>$null) -join "`n" |
+                Should Match 'host_ip: 0\.0\.0\.0'
+            $envLocal['MANARA_BIND_IP'] = '127.0.0.1'
+            [IO.File]::WriteAllText($tmp, (ConvertTo-EnvText $envLocal))
+            (& docker compose -f $composePath --env-file $tmp config caddy 2>$null) -join "`n" |
+                Should Match 'host_ip: 127\.0\.0\.1'
+        } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }
+    }
 }
 
 Describe 'Get-MemoryBudget' {
@@ -184,6 +202,98 @@ Describe 'Get-FirewallRule' {
         $rule.LocalPort | Should Be 443
         $rule.Profile | Should Be 'Private'
         $rule.Action | Should Be 'Allow'
+    }
+}
+
+Describe 'Get-ExposureWarnings' {
+    $private = [pscustomobject]@{ Name = 'Office'; NetworkCategory = 'Private' }
+    $public = [pscustomobject]@{ Name = 'Cafe Wi-Fi'; NetworkCategory = 'Public' }
+    function New-Rule([string]$Name, [string]$Profile, [string]$Enabled = 'True') {
+        [pscustomobject]@{ DisplayName = $Name; Profile = $Profile; Enabled = $Enabled; Direction = 'Inbound'; Action = 'Allow' }
+    }
+
+    It 'is quiet on a Private network with Docker allowed on Private only' {
+        (Get-ExposureWarnings @($private) @(New-Rule 'Docker Desktop Backend' 'Private')).Count | Should Be 0
+    }
+
+    It 'warns when the active network is Public' {
+        $warnings = Get-ExposureWarnings @($private, $public) @()
+        $warnings.Count | Should Be 1
+        $warnings[0] | Should Match "'Cafe Wi-Fi' is set to Public"
+    }
+
+    It 'warns when a Docker Desktop allow rule covers Public or Any' {
+        foreach ($profile in @('Public', 'Any', 'Private, Public', 'Domain, Private, Public')) {
+            $warnings = Get-ExposureWarnings @($private) @(New-Rule 'Docker Desktop Backend' $profile)
+            $warnings.Count | Should Be 1
+            $warnings[0] | Should Match 'Docker Desktop Backend'
+        }
+    }
+
+    It 'ignores disabled rules and rules that are not Docker' {
+        $rules = @((New-Rule 'Docker Desktop Backend' 'Public' 'False'), (New-Rule 'Some Game' 'Public'))
+        (Get-ExposureWarnings @($private) $rules).Count | Should Be 0
+    }
+}
+
+Describe 'Get-FirewallExposure' {
+    It 'reads the profiles and rules, never changes a rule' {
+        Mock Get-NetConnectionProfile { [pscustomobject]@{ Name = 'Hotel'; NetworkCategory = 'Public' } }
+        Mock Get-NetFirewallRule {
+            [pscustomobject]@{ DisplayName = 'Docker Desktop Backend'; Profile = 'Any'; Enabled = 'True'; Direction = 'Inbound'; Action = 'Allow' }
+            [pscustomobject]@{ DisplayName = 'Manara HTTPS (TCP 443, Private networks)'; Profile = 'Private'; Enabled = 'True'; Direction = 'Inbound'; Action = 'Allow' }
+        }
+        Mock New-NetFirewallRule { throw 'must not add rules' }
+        Mock Set-NetFirewallRule { throw 'must not change rules' }
+        Mock Remove-NetFirewallRule { throw 'must not remove rules' }
+        Mock Disable-NetFirewallRule { throw 'must not disable rules' }
+
+        $warnings = Get-FirewallExposure
+        $warnings.Count | Should Be 2
+        ($warnings -join ' ') | Should Match 'Hotel'
+        ($warnings -join ' ') | Should Match 'Docker Desktop Backend'
+        Assert-MockCalled Get-NetFirewallRule -Times 1
+        Assert-MockCalled New-NetFirewallRule -Times 0
+        Assert-MockCalled Set-NetFirewallRule -Times 0
+        Assert-MockCalled Remove-NetFirewallRule -Times 0
+        Assert-MockCalled Disable-NetFirewallRule -Times 0
+    }
+
+    It 'says so when the rules cannot be read' {
+        Mock Get-NetConnectionProfile { throw 'access denied' }
+        Mock Get-NetFirewallRule { @() }
+        $warnings = Get-FirewallExposure
+        $warnings.Count | Should Be 1
+        $warnings[0] | Should Match 'Could not read'
+    }
+}
+
+Describe 'Invoke-Demo worker check' {
+    It 'Test-WorkerReady accepts only a running, healthy worker' {
+        Test-WorkerReady 'running healthy' | Should Be $true
+        Test-WorkerReady "running healthy`n" | Should Be $true
+        Test-WorkerReady 'running unhealthy' | Should Be $false
+        Test-WorkerReady 'running starting' | Should Be $false
+        Test-WorkerReady 'exited ' | Should Be $false
+        Test-WorkerReady '' | Should Be $false
+    }
+
+    It 'refuses before the CLI runs when the heartbeat is stale' {
+        Mock Initialize-DockerPath {}
+        Mock Get-ComposeOutput { 'running unhealthy' }
+        Mock Invoke-Cli { throw 'the CLI must not run' }
+        { Invoke-Demo @('reset') } | Should Throw 'not running with a fresh heartbeat'
+        Assert-MockCalled Invoke-Cli -Times 0
+    }
+
+    It 'runs the CLI when the worker is healthy' {
+        Mock Initialize-DockerPath {}
+        Mock Get-ComposeOutput { 'running healthy' }
+        Mock Invoke-Cli {}
+        Invoke-Demo @('reset', '--force')
+        Assert-MockCalled Invoke-Cli -Times 1 -ParameterFilter {
+            $Module -eq 'app.demo' -and ($Arguments -join ' ') -eq 'reset --users-json laptop/.state/demo-users.json --force'
+        }
     }
 }
 

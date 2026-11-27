@@ -51,9 +51,9 @@ powershell -ExecutionPolicy Bypass -File laptop\manara.ps1 demo seed
 |---|---|
 | `up` (`up --build` after a code update) | starts everything, runs migrations, waits until healthy |
 | `down` | stops everything; the data stays in the volumes |
-| `status` | health of each service, the URL to share, and the build (a **dev build**: development licences only, not for production) |
+| `status` | health of each service, the URL to share, the build (a **dev build**: development licences only, not for production), and a red warning when the network or a Docker firewall rule exposes Manara beyond Private networks |
 | `logs [service]` | follows the logs, e.g. `logs api` |
-| `demo seed` / `demo reset [--force]` | seeds the demo company, or wipes and seeds it again |
+| `demo seed` / `demo reset [--force]` | seeds the demo company, or wipes and seeds it again (refused, with nothing changed, unless the worker is up and healthy) |
 | `company list`, `company create --name N --admin-email E [--country SA]`, `company user add ...`, `company wipe ...` | passed to `python -m app.platform` |
 | `owner create --email E`, `demo-users` | the same CLI |
 
@@ -71,7 +71,20 @@ Devices on the same Wi-Fi or LAN open `https://<address>`. On the first visit th
 - accept the browser's warning.
 
 The firewall rule (`firewall`, also offered by `setup`) allows TCP 443 inbound on **Private**
-networks only. Windows asks for administrator approval. Set the Wi-Fi network to Private.
+networks only; Windows asks for administrator approval. That rule only adds: Windows lets a
+connection in when **any** allow rule matches, and Docker Desktop (`com.docker.backend`) is what
+listens on 443. An allow rule for Docker Desktop on the Public (or Any) profile makes Manara
+reachable on every network, café, hotel and guest Wi-Fi included. So:
+
+- set the Wi-Fi network to Private;
+- in Windows Defender Firewall (`wf.msc`, Inbound Rules), limit any Docker Desktop allow rule to
+  Private;
+- `status` and `up` warn in red when the active network is Public or a Docker Desktop allow
+  rule covers Public or Any. They only read the rules and never change one.
+
+`MANARA_BIND_IP` (optional, a line in `laptop\.env.local`) is the address Caddy publishes 443
+on. The default `0.0.0.0` serves every interface; `MANARA_BIND_IP=127.0.0.1` keeps Manara on
+this laptop only, whatever the network or the firewall rules. Run `up` after changing it.
 
 ## Changing the address
 
@@ -137,7 +150,8 @@ Limits per container (`Get-MemoryBudget` in `manara.ps1`; a test keeps the compo
 - Arguments for `company ...`, `owner ...` and `demo ...` travel to the container as JSON in an
   environment variable, so quotes in a company name cannot split them.
 - Windows may ask whether Docker Desktop may accept connections. Allow it on **Private**
-  networks only, or cancel: the kit's own rule already opens 443 for Private networks.
+  networks only, never Public: an allow on Public opens Manara on every network, whatever the
+  kit's own rule says (see Customer devices). Or cancel: the kit's rule opens 443 for Private.
 - The mail container (reminder emails) is not reachable from outside Docker.
 
 ## Tests

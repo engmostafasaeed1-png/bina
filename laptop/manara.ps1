@@ -229,6 +229,48 @@ function Get-FirewallRule {
     }
 }
 
+function Get-ExposureWarnings($Profiles, $Rules) {
+    <# What makes Manara reachable beyond a Private network, read-only (review C-I1). Windows
+       allows a connection when ANY allow rule matches: a Docker Desktop rule on Public or Any
+       opens 443 on every network, whatever the kit's own Private-only rule says. #>
+    $warnings = @()
+    foreach ($p in @($Profiles)) {
+        if ($null -ne $p -and "$($p.NetworkCategory)" -eq 'Public') {
+            $warnings += "The network '$($p.Name)' is set to Public. Set it to Private (Windows Settings > Network) before customers connect, or keep Manara on this laptop only (MANARA_BIND_IP=127.0.0.1)."
+        }
+    }
+    foreach ($r in @($Rules)) {
+        if ($null -eq $r) { continue }
+        $enabled = "$($r.Enabled)" -in @('True', '1')
+        $inboundAllow = "$($r.Direction)" -eq 'Inbound' -and "$($r.Action)" -eq 'Allow'
+        if ($enabled -and $inboundAllow -and "$($r.DisplayName)" -match 'docker' -and "$($r.Profile)" -match 'Public|Any') {
+            $warnings += "The firewall rule '$($r.DisplayName)' allows Docker Desktop on $($r.Profile) networks, so Manara is reachable on any network, Public Wi-Fi included. Limit that rule to Private in Windows Defender Firewall (wf.msc), or set MANARA_BIND_IP=127.0.0.1."
+        }
+    }
+    return ,$warnings
+}
+
+function Get-FirewallExposure {
+    <# Reads the active network profiles and Docker's inbound rules; it never changes a rule. #>
+    try {
+        $profiles = @(Get-NetConnectionProfile -ErrorAction Stop)
+        $rules = @(Get-NetFirewallRule -Direction Inbound -Action Allow -Enabled True -ErrorAction Stop |
+            Where-Object { $_.DisplayName -match 'docker' })
+    } catch {
+        return ,@("Could not read the network profile or the firewall rules ($($_.Exception.Message)). Check by hand that the Wi-Fi is Private and that no Docker Desktop rule allows Public networks.")
+    }
+    return ,(Get-ExposureWarnings $profiles $rules)
+}
+
+function Write-ExposureWarnings {
+    foreach ($warning in (Get-FirewallExposure)) { Write-Host "WARNING: $warning" -ForegroundColor Red }
+}
+
+function Test-WorkerReady([string]$PsLine) {
+    <# "running healthy" from docker compose ps: the worker's heartbeat is fresh. #>
+    return ($PsLine.Trim() -eq 'running healthy')
+}
+
 # --- Docker and files ---------------------------------------------------------------------------
 
 function Initialize-DockerPath {
@@ -541,6 +583,7 @@ function Show-Status {
     Write-Host "CA certificate:     $origin/manara-ca.crt  (also laptop\.state\manara-ca.crt)"
     Write-Host '  Customer devices either install that certificate as a trusted root, or accept'
     Write-Host '  the browser warning on the first visit.'
+    Write-ExposureWarnings
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     $composeArgs = Get-ComposeArgs
@@ -624,6 +667,12 @@ function Invoke-Demo([string[]]$Arguments) {
     if (-not $Arguments -or $Arguments[0] -notin @('seed', 'reset')) { throw 'Usage: manara.ps1 demo seed|reset [--force]' }
     Initialize-DockerPath
     $rest = if ($Arguments.Count -gt 1) { $Arguments[1..($Arguments.Count - 1)] } else { @() }
+    # The seed waits on the worker for every step: with no live worker a reset would wipe and then
+    # hang for ten minutes, leaving the demo empty. Its healthcheck reads the heartbeat file.
+    $worker = Get-ComposeOutput ps --all --format '{{.State}} {{.Health}}' worker
+    if (-not (Test-WorkerReady $worker)) {
+        throw "The worker is not running with a fresh heartbeat ($($worker.Trim())). Run manara.ps1 up, wait until manara.ps1 status shows it healthy, then try again. Nothing was changed."
+    }
     # The seed queues jobs and waits for the worker container to run them (no in-process drain).
     Invoke-Cli 'app.demo' (@($Arguments[0], '--users-json', $script:DemoUsersFile) + $rest)
 }
