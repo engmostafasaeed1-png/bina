@@ -176,6 +176,9 @@ test.describe("speed with 20 projects", () => {
   }) => {
     await requireOverview(page);
     await page.goto("/en/documents");
+    // The portal renews an expired access token before it shows the screen; the API helper
+    // reads the token from the page, so wait for the screen before calling the API.
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     const project = await speedProject(page, 1);
     await warm(page, project.id);
     await page.goto(`/en/projects/${encodeURIComponent(project.id)}/cost`);
