@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 
 import { Link } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import type { MailDetail } from "@/lib/pmo-api";
 
 import { DualDate } from "./DualDate";
@@ -48,7 +49,7 @@ export function MailThread({
                   </span>
                 ) : (
                   <Link
-                    href={`/pmo/${encodeURIComponent(projectId)}/correspondence/${encodeURIComponent(m.id)}`}
+                    href={`${projectHref(projectId, "correspondence")}/${encodeURIComponent(m.id)}`}
                     className="font-medium tabular-nums underline underline-offset-2"
                     dir="auto"
                   >

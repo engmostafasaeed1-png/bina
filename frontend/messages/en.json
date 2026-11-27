@@ -1016,7 +1016,10 @@
       "cost": "Cost",
       "imports": "Imports",
       "links": "Links",
-      "settings": "Settings"
+      "settings": "Settings",
+      "overview": "Overview",
+      "contract": "Contract & letters",
+      "deadlines": "Deadlines"
     },
     "back": "All PMO projects",
     "loading": "Loading…",
@@ -1652,6 +1655,9 @@
         "created": "Link created and confirmed.",
         "exists": "These two records are already linked. Status of that link: {status}."
       }
+    },
+    "importsTabs": {
+      "label": "Imports and links"
     }
   },
   "platform": {
@@ -1775,5 +1781,15 @@
       "refused": "The file cannot be read: {reason}",
       "warning": "Note: {warning}"
     }
+  },
+  "contract": {
+    "tabs": {
+      "label": "Contract screens",
+      "documents": "Documents",
+      "register": "Register",
+      "letters": "Letters"
+    },
+    "picker": "Contract",
+    "noContract": "This project has no contract yet. Add one under Documents to read its register."
   }
 }

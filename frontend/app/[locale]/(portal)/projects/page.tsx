@@ -7,6 +7,7 @@ import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { useCoreAccess } from "@/components/licence/useAccess";
 import { Link } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import { formatDualTimestamp } from "@/lib/hijri";
 import { noticesApi, useNoticeError, type ProjectView } from "@/lib/notices-api";
 
@@ -161,7 +162,7 @@ export default function ProjectsPage() {
                 <tr key={p.id} className="border-b border-line last:border-b-0">
                   <td className="px-4 py-3">
                     <Link
-                      href={`/projects/${p.id}`}
+                      href={projectHref(p.id, "overview")}
                       dir="auto"
                       className="font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-lapis"
                     >

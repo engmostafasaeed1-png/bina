@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 
 import { Link } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import type { ImportSummary } from "@/lib/pmo-api";
 
 import { DualDate } from "./DualDate";
@@ -64,7 +65,7 @@ export function ImportHistory({
               </td>
               <td className={cell}>
                 <Link
-                  href={`/pmo/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(i.id)}`}
+                  href={`${projectHref(projectId, "imports")}/${encodeURIComponent(i.id)}`}
                   className="underline"
                 >
                   {t("open")}

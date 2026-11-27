@@ -987,7 +987,7 @@ describe("strings and navigation", () => {
       buildNavItems((k) => k, undefined, FULL_LICENCE).find((i) => i.key === "overview"),
     ).toMatchObject({
       enabled: false,
-      href: "/overview",
+      href: "/portfolio",
     });
     expect(COMING_SOON_SLUGS).not.toContain("overview"); // its own page (admins only)
     expect(activeKeyForPath("/")).toBe("notices");

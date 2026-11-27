@@ -23,8 +23,8 @@ import {
  * The project's cost by element (labels by our contract role), the lines left out of the
  * totals, an element's lines, and earned value.
  */
-export default function PmoCostPage({ params }: { params: Promise<{ projectId: string }> }) {
-  const { projectId } = use(params);
+export default function PmoCostPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: projectId } = use(params);
   const t = useTranslations("pmo.cost");
   const toNotice = usePmoErrorNotice();
   const { project, error: projectError } = useCurrentPmoProject(projectId);

@@ -16,12 +16,8 @@ import {
 } from "@/lib/pmo-api";
 
 /** The project's Unifier change records, filtered and a page at a time, newest first. */
-export default function PmoChangeRecordsPage({
-  params,
-}: {
-  params: Promise<{ projectId: string }>;
-}) {
-  const { projectId } = use(params);
+export default function PmoChangeRecordsPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: projectId } = use(params);
   const t = useTranslations("pmo.changes");
   const toNotice = usePmoErrorNotice();
   const [filters, setFilters] = useState<Filters>({});

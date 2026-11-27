@@ -71,7 +71,8 @@ test("notices: register, letter, clock, reminder email, draft, mark sent, follow
   await page.screenshot({ path: shot("notices-register-ar"), fullPage: true });
 
   // --- pat (project user) uploads a letter -------------------------------------------------
-  const pat = await signInAs(browser, "pat", `/en/projects/${seeded.projectId}/letters`);
+  const pat = await signInAs(browser, "pat", `/en/projects/${seeded.projectId}/contract`);
+  await pat.page.goto(`/en/projects/${seeded.projectId}/contract?tab=letters`);
   const letterTitle = `${script.letter_title} ${seeded.contractId.slice(0, 8)}`;
   await pat.page.getByLabel("Letter (PDF)").setInputFiles(uniquePdf("letter.pdf", letterTitle));
   await pat.page.getByLabel("Title (optional)").fill(letterTitle);

@@ -10,15 +10,16 @@ import { MailThread } from "@/components/pmo/MailThread";
 import { usePmoErrorNotice, usePmoText } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
 import { Link } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import { pmoApi, replyOverdue, todayIso, type MailDetail } from "@/lib/pmo-api";
 
 /** One mail: its fields, its PDFs (opening the document viewer) and its thread. */
 export default function PmoMailPage({
   params,
 }: {
-  params: Promise<{ projectId: string; mailId: string }>;
+  params: Promise<{ id: string; mailId: string }>;
 }) {
-  const { projectId, mailId } = use(params);
+  const { id: projectId, mailId } = use(params);
   const t = useTranslations("pmo.mail");
   const td = useTranslations("pmo.directions");
   const say = usePmoText();
@@ -74,7 +75,7 @@ export default function PmoMailPage({
   return (
     <div className="space-y-4">
       <Link
-        href={`/pmo/${encodeURIComponent(projectId)}/correspondence`}
+        href={projectHref(projectId, "correspondence")}
         className="text-sm underline-offset-2 hover:underline"
       >
         {t("detail.back")}

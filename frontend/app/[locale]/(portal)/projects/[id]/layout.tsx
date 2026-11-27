@@ -8,23 +8,24 @@ import { Notice } from "@/components/pmo/ui";
 import { PmoProjectContext, usePmoProject } from "@/components/pmo/usePmoProject";
 import { Link } from "@/i18n/navigation";
 
-/** One PMO project: its name, our role, and the section tabs above the section. */
-export default function PmoProjectLayout({
+/** One project: its name, our role, and the tool tabs above the tool. */
+export default function ProjectLayout({
   params,
   children,
 }: {
-  params: Promise<{ projectId: string }>;
+  params: Promise<{ id: string }>;
   children: React.ReactNode;
 }) {
-  const { projectId } = use(params);
+  const { id: projectId } = use(params);
   const t = useTranslations("pmo");
+  const tp = useTranslations("projects");
   const state = usePmoProject(projectId);
   const { project, error } = state;
 
   return (
     <section className="space-y-4">
-      <Link href="/pmo" className="text-sm underline-offset-2 hover:underline">
-        {t("back")}
+      <Link href="/projects" className="text-sm underline-offset-2 hover:underline">
+        {tp("back")}
       </Link>
       {error && <Notice notice={error} />}
       {project === null && <Notice notice={{ text: t("notFound"), signInAgain: false }} />}

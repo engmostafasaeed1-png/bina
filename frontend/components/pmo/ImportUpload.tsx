@@ -5,6 +5,7 @@ import { useId, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Link } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import { ApiError } from "@/lib/api";
 import {
   BP_CATEGORIES,
@@ -281,7 +282,7 @@ export function ImportUpload({
           data-testid="erp-settings-first"
           className="rounded-sm border-s-4 border-s-amber p-2 text-sm"
         >
-          <Link href={`/pmo/${encodeURIComponent(projectId)}/settings`} className="underline">
+          <Link href={projectHref(projectId, "settings")} className="underline">
             {t("upload.settingsFirst")}
           </Link>
         </p>
@@ -384,7 +385,7 @@ export function ImportUpload({
         <p role="status" className="text-sm">
           {t("upload.done")}{" "}
           <Link
-            href={`/pmo/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(result.importId)}`}
+            href={`${projectHref(projectId, "imports")}/${encodeURIComponent(result.importId)}`}
             className="underline"
           >
             {t("upload.openImport")}
@@ -396,7 +397,7 @@ export function ImportUpload({
           <Notice notice={result.notice} />
           {result.earlier && (
             <Link
-              href={`/pmo/${encodeURIComponent(projectId)}/imports/${encodeURIComponent(result.earlier)}`}
+              href={`${projectHref(projectId, "imports")}/${encodeURIComponent(result.earlier)}`}
               className="text-sm underline"
             >
               {t("upload.openEarlier")}

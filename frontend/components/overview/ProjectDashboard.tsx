@@ -11,6 +11,7 @@ import { Money } from "@/components/pmo/Money";
 import { usePmoText } from "@/components/pmo/reasonText";
 import { cell } from "@/components/pmo/ui";
 import { Link } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import {
   isUnavailable,
   type ChangeRecordCounts,
@@ -187,7 +188,7 @@ function DataHealth({
  */
 export function ProjectDashboard({ view }: { view: ProjectOverview }) {
   const t = useTranslations("overview.tiles");
-  const pmo = (path: string) => `/pmo/${encodeURIComponent(view.project_id)}/${path}`;
+  const tool = (name: Parameters<typeof projectHref>[1]) => projectHref(view.project_id, name);
   // The Deadlines list kept to this project, with every notice received (ruling T8-R1)
   const deadlinesHref = `/notices?project=${encodeURIComponent(view.project_id)}`;
   const trend: TrendPoint[] | null = isUnavailable(view.finish_trend)
@@ -212,7 +213,7 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
         name="finish"
         title={t("finish.title")}
         screen={t("finish.screen")}
-        href={pmo("schedule")}
+        href={tool("schedule")}
         unavailable={trend === null}
         wide
       >
@@ -226,7 +227,7 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
         name="earnedValue"
         title={t("earnedValue.title")}
         screen={t("earnedValue.screen")}
-        href={pmo("cost")}
+        href={tool("cost")}
         unavailable={isUnavailable(view.earned_value)}
       >
         {!isUnavailable(view.earned_value) && (
@@ -237,7 +238,7 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
         name="cost"
         title={t("cost.title")}
         screen={t("cost.screen")}
-        href={pmo("cost")}
+        href={tool("cost")}
         unavailable={isUnavailable(view.cost)}
       >
         {!isUnavailable(view.cost) && <CostFigures cost={view.cost} role={view.contract_role} />}
@@ -288,7 +289,7 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
         name="correspondence"
         title={t("correspondence.title")}
         screen={t("correspondence.screen")}
-        href={pmo("correspondence")}
+        href={tool("correspondence")}
         unavailable={isUnavailable(mail)}
       >
         {!isUnavailable(mail) && (
@@ -311,7 +312,7 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
         name="changeRecords"
         title={t("changeRecords.title")}
         screen={t("changeRecords.screen")}
-        href={pmo("change-records")}
+        href={tool("change-records")}
         unavailable={isUnavailable(view.change_records)}
       >
         {!isUnavailable(view.change_records) && <ChangeRecords records={view.change_records} />}
@@ -320,12 +321,16 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
         name="dataHealth"
         title={t("dataHealth.title")}
         screen={t("dataHealth.screen")}
-        href={pmo("imports")}
+        href={tool("imports")}
         unavailable={isUnavailable(view.data_health) || isUnavailable(view.links)}
         wide
       >
         {!isUnavailable(view.data_health) && !isUnavailable(view.links) && (
-          <DataHealth sources={view.data_health} links={view.links} linksHref={pmo("links")} />
+          <DataHealth
+            sources={view.data_health}
+            links={view.links}
+            linksHref={`${tool("imports")}?tab=links`}
+          />
         )}
       </Tile>
     </div>

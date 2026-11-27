@@ -10,6 +10,7 @@ import { MappingEditor } from "@/components/pmo/MappingEditor";
 import { usePmoErrorNotice, usePmoText } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
 import { Link } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import { useOwnerNames } from "@/lib/notices-api";
 import { formatDualTimestamp } from "@/lib/hijri";
 import {
@@ -28,9 +29,9 @@ import {
 export default function PmoImportPage({
   params,
 }: {
-  params: Promise<{ projectId: string; importId: string }>;
+  params: Promise<{ id: string; importId: string }>;
 }) {
-  const { projectId, importId } = use(params);
+  const { id: projectId, importId } = use(params);
   const t = useTranslations("pmo.detail");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const say = usePmoText();
@@ -94,7 +95,7 @@ export default function PmoImportPage({
   return (
     <div className="space-y-4">
       <Link
-        href={`/pmo/${encodeURIComponent(projectId)}/imports`}
+        href={projectHref(projectId, "imports")}
         className="text-sm underline-offset-2 hover:underline"
       >
         {t("back")}

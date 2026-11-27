@@ -19,8 +19,8 @@ import {
 } from "@/lib/pmo-api";
 
 /** The project's P6 updates, the finish-date trend and the latest critical path. */
-export default function PmoSchedulePage({ params }: { params: Promise<{ projectId: string }> }) {
-  const { projectId } = use(params);
+export default function PmoSchedulePage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: projectId } = use(params);
   const t = useTranslations("pmo.schedule");
   const toNotice = usePmoErrorNotice();
   const { upload } = usePmoAccess();

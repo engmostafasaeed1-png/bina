@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { use, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { usePmoAccess } from "@/components/licence/useAccess";
@@ -27,8 +27,7 @@ import {
  * confirm or reject selected links, make a link by hand, and ask for proposals again; while a
  * proposal job runs the screen asks for news every few seconds.
  */
-export default function PmoLinksPage({ params }: { params: Promise<{ projectId: string }> }) {
-  const { projectId } = use(params);
+export function LinksPanel({ projectId }: { projectId: string }) {
   const t = useTranslations("pmo.links");
   const codes = useTranslations("pmo.codes");
   const tf = useTranslations("pmo.filters");

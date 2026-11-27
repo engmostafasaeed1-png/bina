@@ -10,8 +10,8 @@ import { Notice } from "@/components/pmo/ui";
 import { useCurrentPmoProject } from "@/components/pmo/usePmoProject";
 import { pmoApi, type PmoSettings } from "@/lib/pmo-api";
 
-export default function PmoSettingsPage({ params }: { params: Promise<{ projectId: string }> }) {
-  const { projectId } = use(params);
+export default function PmoSettingsPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: projectId } = use(params);
   const t = useTranslations("pmo");
   const toNotice = usePmoErrorNotice();
   const { project, setProject, error: projectError } = useCurrentPmoProject(projectId);

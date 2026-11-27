@@ -18,12 +18,8 @@ import {
 } from "@/lib/pmo-api";
 
 /** The project's Aconex mail register, filtered and a page at a time, newest first. */
-export default function PmoCorrespondencePage({
-  params,
-}: {
-  params: Promise<{ projectId: string }>;
-}) {
-  const { projectId } = use(params);
+export default function PmoCorrespondencePage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: projectId } = use(params);
   const t = useTranslations("pmo.mail");
   const toNotice = usePmoErrorNotice();
   const [filters, setFilters] = useState<Filters>({});

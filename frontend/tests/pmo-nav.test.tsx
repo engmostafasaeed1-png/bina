@@ -12,7 +12,11 @@ const pmoItem = (ent: Parameters<typeof buildNavItems>[2]) =>
 
 describe("PMO navigation", () => {
   it("nav shows PMO only when pmo readable", () => {
-    expect(pmoItem(entitlements())).toMatchObject({ href: "/pmo", enabled: true, label: "PMO" });
+    expect(pmoItem(entitlements())).toMatchObject({
+      href: "/projects",
+      enabled: true,
+      label: "PMO",
+    });
     expect(
       pmoItem(entitlements({}, { pmo: { licensed: false, readable: false } })),
     ).toBeUndefined();
@@ -34,5 +38,8 @@ describe("PMO navigation", () => {
     expect(ar.nav.pmo).toBe("مكتب إدارة المشاريع");
     expect(activeKeyForPath("/pmo")).toBe("pmo");
     expect(activeKeyForPath("/pmo/p1/imports")).toBe("pmo");
+    // every /projects address is one item (Contracts, which comes first), never two
+    expect(activeKeyForPath("/projects")).toBe("contracts");
+    expect(activeKeyForPath("/projects/p1/imports")).toBe("contracts");
   });
 });

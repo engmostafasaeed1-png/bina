@@ -4,11 +4,10 @@ import { NextIntlClientProvider } from "next-intl";
 import { Suspense } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import PmoProjectsPage from "@/app/[locale]/(portal)/pmo/page";
-import PmoImportPage from "@/app/[locale]/(portal)/pmo/[projectId]/imports/[importId]/page";
-import PmoImportsPage from "@/app/[locale]/(portal)/pmo/[projectId]/imports/page";
-import PmoProjectLayout from "@/app/[locale]/(portal)/pmo/[projectId]/layout";
-import PmoSettingsPage from "@/app/[locale]/(portal)/pmo/[projectId]/settings/page";
+import PmoImportPage from "@/app/[locale]/(portal)/projects/[id]/imports/[importId]/page";
+import PmoImportsPage from "@/app/[locale]/(portal)/projects/[id]/imports/page";
+import PmoProjectLayout from "@/app/[locale]/(portal)/projects/[id]/layout";
+import PmoSettingsPage from "@/app/[locale]/(portal)/projects/[id]/settings/page";
 import { ImportReport } from "@/components/pmo/ImportReport";
 import { MappingEditor } from "@/components/pmo/MappingEditor";
 import { Money } from "@/components/pmo/Money";
@@ -38,7 +37,7 @@ vi.mock("@/i18n/navigation", () => ({
       {children}
     </a>
   ),
-  usePathname: () => "/pmo/p1/imports",
+  usePathname: () => "/projects/p1/imports",
 }));
 vi.mock("@/lib/auth", () => ({
   getAccessToken: vi.fn(async () => "test-token"),
@@ -205,7 +204,7 @@ function mockImportsScreen(s: PmoSettings = settings()) {
 function renderImports(locale: Locale = "en", ent?: Entitlements) {
   return wrap(
     <Suspense fallback={null}>
-      <PmoImportsPage params={params({ projectId: "p1" })} />
+      <PmoImportsPage params={params({ id: "p1" })} />
     </Suspense>,
     locale,
     ent,
@@ -229,7 +228,7 @@ describe("PMO settings and contract role", () => {
     const user = userEvent.setup();
     const { unmount } = wrap(
       <Suspense fallback={null}>
-        <PmoSettingsPage params={params({ projectId: "p1" })} />
+        <PmoSettingsPage params={params({ id: "p1" })} />
       </Suspense>,
     );
     expect(await screen.findByText("Our role on this contract")).toBeInTheDocument();
@@ -242,7 +241,7 @@ describe("PMO settings and contract role", () => {
 
     wrap(
       <Suspense fallback={null}>
-        <PmoSettingsPage params={params({ projectId: "p1" })} />
+        <PmoSettingsPage params={params({ id: "p1" })} />
       </Suspense>,
       "ar",
     );
@@ -262,7 +261,7 @@ describe("PMO settings and contract role", () => {
       project({ contract_role: "employer_agent" }),
     );
     const user = userEvent.setup();
-    const p = params({ projectId: "p1" });
+    const p = params({ id: "p1" });
     wrap(
       <Suspense fallback={null}>
         <PmoProjectLayout params={p}>
@@ -283,29 +282,13 @@ describe("PMO settings and contract role", () => {
     expect(pmoApi.listProjects).toHaveBeenCalledTimes(1); // the page uses the layout's project
   });
 
-  it("the project list shows our role on each project", async () => {
-    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([
-      project(),
-      project({ id: "p2", name: "Tower B", code: "TB", contract_role: "employer_agent" }),
-    ]);
-    wrap(<PmoProjectsPage />, "ar");
-    const rows = await screen.findAllByTestId("pmo-project");
-    expect(rows[0]).toHaveTextContent("المقاول");
-    expect(rows[1]).toHaveTextContent("استشاري إدارة المشروع أو المهندس عن المطوّر");
-    expect(within(rows[1]).getByRole("link", { name: "Tower B" })).toHaveAttribute(
-      "href",
-      "/pmo/p2/schedule",
-    );
-    expect(screen.getByRole("link", { name: "إنشاء مشروع" })).toHaveAttribute("href", "/projects");
-  });
-
   it("a project user sees the settings and role read-only", async () => {
     signedInAs("project_user");
     vi.spyOn(pmoApi, "listProjects").mockResolvedValue([project({ contract_role: "employer" })]);
     vi.spyOn(pmoApi, "getPmoSettings").mockResolvedValue(settings());
     wrap(
       <Suspense fallback={null}>
-        <PmoSettingsPage params={params({ projectId: "p1" })} />
+        <PmoSettingsPage params={params({ id: "p1" })} />
       </Suspense>,
     );
     expect(await screen.findByTestId("contract-role")).toHaveTextContent("Developer (employer)");
@@ -326,7 +309,7 @@ describe("PMO settings and contract role", () => {
     const user = userEvent.setup();
     wrap(
       <Suspense fallback={null}>
-        <PmoSettingsPage params={params({ projectId: "p1" })} />
+        <PmoSettingsPage params={params({ id: "p1" })} />
       </Suspense>,
       "ar",
     );
@@ -367,7 +350,7 @@ describe("imports screen", () => {
     });
     expect(await screen.findByRole("link", { name: en.pmo.upload.openImport })).toHaveAttribute(
       "href",
-      "/pmo/p1/imports/imp-9",
+      "/projects/p1/imports/imp-9",
     );
   });
 
@@ -514,7 +497,7 @@ describe("imports screen", () => {
     renderImports();
     await user.selectOptions(await screen.findByLabelText(en.pmo.upload.source), "erp");
     const link = await screen.findByRole("link", { name: "Set project currency and ERP first" });
-    expect(link).toHaveAttribute("href", "/pmo/p1/settings");
+    expect(link).toHaveAttribute("href", "/projects/p1/settings");
     expect(screen.queryByLabelText(en.pmo.upload.profile)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: en.pmo.upload.submit })).not.toBeInTheDocument();
   });
@@ -533,7 +516,7 @@ describe("imports screen", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(ar.pmo.codes.already_imported);
     expect(screen.getByRole("link", { name: ar.pmo.upload.openEarlier })).toHaveAttribute(
       "href",
-      "/pmo/p1/imports/imp-0",
+      "/projects/p1/imports/imp-0",
     );
   });
 
@@ -597,7 +580,7 @@ describe("imports screen", () => {
     expect(rows[1]).toHaveTextContent(en.documents.errors.codes.module_not_licensed);
     expect(within(rows[1]).getByRole("link", { name: en.pmo.history.open })).toHaveAttribute(
       "href",
-      "/pmo/p1/imports/imp-2",
+      "/projects/p1/imports/imp-2",
     );
   });
 
@@ -716,7 +699,7 @@ describe("import detail", () => {
   function renderDetail() {
     return wrap(
       <Suspense fallback={null}>
-        <PmoImportPage params={params({ projectId: "p1", importId: "imp-1" })} />
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
       </Suspense>,
     );
   }

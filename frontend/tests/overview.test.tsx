@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import OverviewPage from "@/app/[locale]/(portal)/overview/page";
+import OverviewPage from "@/app/[locale]/(portal)/portfolio/page";
 import { formatDual } from "@/lib/hijri";
 import { buildNavItems, COMING_SOON_SLUGS } from "@/lib/nav";
 import {
@@ -24,7 +24,7 @@ vi.mock("@/i18n/navigation", () => ({
       {children}
     </a>
   ),
-  usePathname: () => "/overview",
+  usePathname: () => "/portfolio",
 }));
 vi.mock("@/lib/auth", () => ({
   getAccessToken: vi.fn(async () => "test-token"),
@@ -283,18 +283,18 @@ describe("Overview screen", () => {
       ]),
     );
     expect(hrefs).toEqual({
-      finish: "/pmo/p1/schedule",
-      earnedValue: "/pmo/p1/cost",
-      cost: "/pmo/p1/cost",
+      finish: "/projects/p1/schedule",
+      earnedValue: "/projects/p1/cost",
+      cost: "/projects/p1/cost",
       deadlines: "/notices?project=p1",
       watching: "/notices?project=p1",
-      correspondence: "/pmo/p1/correspondence",
-      changeRecords: "/pmo/p1/change-records",
-      dataHealth: "/pmo/p1/imports",
+      correspondence: "/projects/p1/correspondence",
+      changeRecords: "/projects/p1/change-records",
+      dataHealth: "/projects/p1/imports",
     });
     expect(within(tile("dataHealth")).getByTestId("links-link")).toHaveAttribute(
       "href",
-      "/pmo/p1/links",
+      "/projects/p1/imports?tab=links",
     );
   });
 
@@ -403,8 +403,8 @@ describe("Overview navigation", () => {
     );
 
   it("is open for admins and Soon for everyone else", () => {
-    expect(overviewItem(true)).toMatchObject({ href: "/overview", enabled: true });
-    expect(overviewItem(false)).toMatchObject({ href: "/overview", enabled: false });
+    expect(overviewItem(true)).toMatchObject({ href: "/portfolio", enabled: true });
+    expect(overviewItem(false)).toMatchObject({ href: "/portfolio", enabled: false });
     expect(buildNavItems(t, undefined, null).find((i) => i.key === "overview")?.enabled).toBe(
       false,
     );

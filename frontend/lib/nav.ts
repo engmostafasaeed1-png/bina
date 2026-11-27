@@ -1,5 +1,24 @@
 import { isReadable, type Entitlements, type ModuleKey } from "@/lib/entitlements";
 
+/** The tools of one project, each at `/[locale]/projects/[id]/<tool>`. */
+export const PROJECT_TOOLS = [
+  "overview",
+  "schedule",
+  "cost",
+  "change-records",
+  "correspondence",
+  "contract",
+  "deadlines",
+  "imports",
+  "settings",
+] as const;
+export type ProjectTool = (typeof PROJECT_TOOLS)[number];
+
+/** The locale-less address of a project's tool (for the locale-aware `Link` and `useRouter`). */
+export function projectHref(id: string, tool: ProjectTool): string {
+  return `/projects/${encodeURIComponent(id)}/${tool}`;
+}
+
 export type NavItem = {
   key: string;
   label: string;
@@ -9,7 +28,8 @@ export type NavItem = {
 };
 
 // `also`: other path prefixes that belong to the item (projects, registers and letters are
-// Contracts).
+// Contracts: the first item to claim a prefix wins, so /projects, which the PMO item also
+// links to for now, is Contracts).
 const ITEMS: readonly {
   key: string;
   href: string;
@@ -22,7 +42,7 @@ const ITEMS: readonly {
   /** The platform console: shown to the platform owner, and to no one else. */
   platform?: boolean;
 }[] = [
-  { key: "overview", href: "/overview", enabled: "admin" },
+  { key: "overview", href: "/portfolio", enabled: "admin" },
   { key: "tenders", href: "/tenders", enabled: false, module: "tender_analysis" },
   {
     key: "contracts",
@@ -32,7 +52,7 @@ const ITEMS: readonly {
   },
   { key: "notices", href: "/notices", enabled: true, module: "notices_claims" },
   { key: "quotes", href: "/quotes", enabled: false, module: "quote_levelling" },
-  { key: "pmo", href: "/pmo", enabled: true, module: "pmo" },
+  { key: "pmo", href: "/projects", enabled: true, module: "pmo", also: ["/pmo"] },
   { key: "preview", href: "/preview", enabled: true, adminOnly: true },
   { key: "admin", href: "/admin/licence", enabled: true, adminOnly: true },
   { key: "platformAi", href: "/platform/ai", enabled: true, platform: true },

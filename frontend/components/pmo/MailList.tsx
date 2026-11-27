@@ -3,6 +3,7 @@
 import { useLocale, useTranslations } from "next-intl";
 
 import { Link } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import { replyOverdue, type MailView } from "@/lib/pmo-api";
 
 import { DualDate } from "./DualDate";
@@ -75,7 +76,7 @@ export function MailList({
             <tr key={m.id} data-testid="mail-row" className="border-b border-line last:border-b-0">
               <td className={`${cell} tabular-nums`}>
                 <Link
-                  href={`/pmo/${encodeURIComponent(projectId)}/correspondence/${encodeURIComponent(m.id)}`}
+                  href={`${projectHref(projectId, "correspondence")}/${encodeURIComponent(m.id)}`}
                   className="underline underline-offset-2"
                   dir="auto"
                 >

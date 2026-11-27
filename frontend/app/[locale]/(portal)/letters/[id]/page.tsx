@@ -10,6 +10,7 @@ import { useNoticesAccess } from "@/components/licence/useAccess";
 import { EventCard } from "@/components/notices/EventReview";
 import { LetterStatusBadge } from "@/components/notices/LetterUpload";
 import { Link } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import { ApiError } from "@/lib/api";
 import { isLicenceCode } from "@/lib/entitlements";
 import { formatDualTimestamp } from "@/lib/hijri";
@@ -113,7 +114,7 @@ export default function LetterPage({ params }: { params: Promise<{ id: string }>
       <SeatNotice module="notices_claims" />
       {letter && (
         <Link
-          href={`/projects/${letter.project_id}/letters`}
+          href={`${projectHref(letter.project_id, "contract")}?tab=letters`}
           className="text-sm underline-offset-2 hover:underline"
         >
           {t("backToLetters")}

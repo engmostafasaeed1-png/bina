@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import PmoCostPage from "@/app/[locale]/(portal)/pmo/[projectId]/cost/page";
+import PmoCostPage from "@/app/[locale]/(portal)/projects/[id]/cost/page";
 import { EarnedValuePanel } from "@/components/pmo/EarnedValuePanel";
 import { LeftOutNotice } from "@/components/pmo/LeftOutNotice";
 import { formatDual } from "@/lib/hijri";
@@ -27,7 +27,7 @@ vi.mock("@/i18n/navigation", () => ({
       {children}
     </a>
   ),
-  usePathname: () => "/pmo/p1/cost",
+  usePathname: () => "/projects/p1/cost",
 }));
 vi.mock("@/lib/auth", () => ({
   getAccessToken: vi.fn(async () => "test-token"),
@@ -154,8 +154,7 @@ function mockApi(
   vi.spyOn(pmoApi, "getEarnedValue").mockResolvedValue(ev);
 }
 
-const page = (locale: Locale = "en") =>
-  wrap(<PmoCostPage params={params({ projectId: "p1" })} />, locale);
+const page = (locale: Locale = "en") => wrap(<PmoCostPage params={params({ id: "p1" })} />, locale);
 
 const headers = () =>
   within(screen.getByRole("table", { name: en.pmo.cost.tableCaption }))

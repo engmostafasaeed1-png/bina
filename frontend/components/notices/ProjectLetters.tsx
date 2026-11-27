@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { use, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
@@ -37,8 +37,12 @@ function Alert({ notice }: { notice: ErrorNotice }) {
 const link =
   "text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis";
 
-export default function LettersPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
+/**
+ * A project's letters: upload, the list, events waiting for a decision. `embedded` (the Letters
+ * tab of the Contract screen) leaves out the link back to the project, which the screen's own
+ * header and tabs replace.
+ */
+export function ProjectLetters({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const t = useTranslations("letters");
   const tp = useTranslations("projects");
   const te = useTranslations("events");
@@ -114,9 +118,11 @@ export default function LettersPage({ params }: { params: Promise<{ id: string }
   return (
     <section className="space-y-6">
       <SeatNotice module="notices_claims" />
-      <Link href={`/projects/${id}`} className="text-sm underline-offset-2 hover:underline">
-        {t("backToProject")}
-      </Link>
+      {!embedded && (
+        <Link href={`/projects/${id}`} className="text-sm underline-offset-2 hover:underline">
+          {t("backToProject")}
+        </Link>
+      )}
       {error && <Alert notice={error} />}
       {!error && project === null && (
         <Alert notice={{ text: tp("notFound"), signInAgain: false }} />
@@ -144,7 +150,10 @@ export default function LettersPage({ params }: { params: Promise<{ id: string }
             />
           )}
           {filed && (
-            <p role="status" className="rounded-sm border-s-4 border-s-green bg-surface p-3 text-sm">
+            <p
+              role="status"
+              className="rounded-sm border-s-4 border-s-green bg-surface p-3 text-sm"
+            >
               {t("upload.done")}{" "}
               <Link href={`/letters/${filed.letter_id}`} className={link}>
                 {t("upload.openLetter")}

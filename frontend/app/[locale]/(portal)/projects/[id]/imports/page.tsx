@@ -1,20 +1,61 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { use, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, use, useCallback, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { usePmoAccess } from "@/components/licence/useAccess";
 import { ImportHistory } from "@/components/pmo/ImportHistory";
 import { ImportUpload } from "@/components/pmo/ImportUpload";
+import { LinksPanel } from "@/components/pmo/LinksPanel";
+import { pickTab, QueryTabs } from "@/components/pmo/QueryTabs";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
+import { projectHref } from "@/lib/nav";
 import { useOwnerNames } from "@/lib/notices-api";
 import { pmoApi, type ImportSummary, type PmoSettings, type ProfileView } from "@/lib/pmo-api";
 
+/**
+ * Imports | Links, chosen by `?tab=imports|links` (imports by default). Imports: upload a file
+ * (users who may upload) and the project's import history (everyone). Links: the links between
+ * what the imports hold.
+ */
+export default function PmoImportsPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: projectId } = use(params);
+  return (
+    <Suspense fallback={null}>
+      <ImportsAndLinks projectId={projectId} />
+    </Suspense>
+  );
+}
+
+function ImportsAndLinks({ projectId }: { projectId: string }) {
+  const t = useTranslations("pmo");
+  const tabs = [
+    { key: "imports", label: t("tabs.imports") },
+    { key: "links", label: t("tabs.links") },
+  ] as const;
+  const current = pickTab(tabs, useSearchParams()?.get("tab"));
+  return (
+    <div className="space-y-4">
+      <QueryTabs
+        label={t("importsTabs.label")}
+        basePath={projectHref(projectId, "imports")}
+        tabs={tabs}
+        current={current}
+      />
+      {current === "links" ? (
+        <LinksPanel projectId={projectId} />
+      ) : (
+        <Imports projectId={projectId} />
+      )}
+    </div>
+  );
+}
+
 /** Upload a file (users who may upload) and the project's import history (everyone). */
-export default function PmoImportsPage({ params }: { params: Promise<{ projectId: string }> }) {
-  const { projectId } = use(params);
+function Imports({ projectId }: { projectId: string }) {
   const t = useTranslations("pmo.history");
   const toNotice = usePmoErrorNotice();
   const { upload } = usePmoAccess();

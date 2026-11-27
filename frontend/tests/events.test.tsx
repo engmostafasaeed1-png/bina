@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import LetterPage from "@/app/[locale]/(portal)/letters/[id]/page";
-import LettersPage from "@/app/[locale]/(portal)/projects/[id]/letters/page";
+import { ProjectLetters } from "@/components/notices/ProjectLetters";
 import { EventCard } from "@/components/notices/EventReview";
 import { LetterUpload } from "@/components/notices/LetterUpload";
 import { ManualEvent } from "@/components/notices/ManualEvent";
@@ -668,7 +668,7 @@ describe("letters page", () => {
     vi.spyOn(noticesApi, "listEvents").mockResolvedValue(pending);
     return wrap(
       <Suspense fallback={null}>
-        <LettersPage params={thenable({ id: "p1" })} />
+        <ProjectLetters id="p1" />
       </Suspense>,
     );
   }
@@ -736,7 +736,7 @@ describe("pending events", () => {
     const list = vi.spyOn(noticesApi, "listEvents").mockResolvedValue(pending);
     const view = wrap(
       <Suspense fallback={null}>
-        <LettersPage params={thenable({ id: "p1" })} />
+        <ProjectLetters id="p1" />
       </Suspense>,
     );
     return { list, ...view };
@@ -787,7 +787,7 @@ describe("pending events", () => {
     vi.spyOn(noticesApi, "listLetters").mockResolvedValue([]);
     wrap(
       <Suspense fallback={null}>
-        <LettersPage params={thenable({ id: "p1" })} />
+        <ProjectLetters id="p1" />
       </Suspense>,
     );
     expect(await screen.findByText(en.letters.empty)).toBeInTheDocument();
@@ -869,6 +869,6 @@ describe("helpers and strings", () => {
   it("letters belong to Contracts", async () => {
     const { activeKeyForPath } = await import("@/lib/nav");
     expect(activeKeyForPath("/letters/l1")).toBe("contracts");
-    expect(activeKeyForPath("/projects/p1/letters")).toBe("contracts");
+    expect(activeKeyForPath("/projects/p1/contract")).toBe("contracts");
   });
 });

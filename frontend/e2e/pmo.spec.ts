@@ -35,8 +35,11 @@ let developerId: string;
 let cji3: PdfFile;
 let cji3ImportUrl: string;
 
-const pmo = (projectId: string, tab: string, locale = "en") =>
-  `/${locale}/pmo/${encodeURIComponent(projectId)}/${tab}`;
+/** A project tool's address; Links is a tab of Imports. */
+const pmo = (projectId: string, tab: string, locale = "en") => {
+  const path = tab === "links" ? "imports?tab=links" : tab;
+  return `/${locale}/projects/${encodeURIComponent(projectId)}/${path}`;
+};
 
 /** As ali: a new project (the projects screen has no PMO fields, so through the API). */
 async function createProject(page: Page, name: string): Promise<string> {
@@ -105,7 +108,7 @@ async function finishImport(page: Page, map?: (page: Page) => Promise<void>) {
 }
 
 async function signIn(browser: Browser, who: "ali" | "pat" | "vic") {
-  return signInAs(browser, who, "/en/pmo");
+  return signInAs(browser, who, "/en/projects");
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -300,7 +303,7 @@ test("screenshots of Imports, Schedule, Correspondence, Cost and Links in EN and
     await expect(page.getByTestId("ev-bac")).toBeVisible();
     await shoot("cost");
     await page.goto(pmo(mainId, "links", locale));
-    await page.getByRole("tab").nth(1).click(); // Confirmed
+    await page.getByRole("tab").nth(3).click(); // Confirmed (after Imports, Links, Proposed)
     await expect(page.getByTestId("link-row").first()).toBeVisible();
     await shoot("links");
   }
@@ -334,7 +337,7 @@ test("vic (viewer) sees every screen and no upload or confirm button", async ({ 
     await expect(page.getByTestId("ev-bac")).toBeVisible();
 
     await page.goto(pmo(mainId, "links"));
-    await expect(page.getByRole("tablist")).toBeVisible();
+    await expect(page.getByRole("tablist").first()).toBeVisible();
     await page.getByRole("tab", { name: "Confirmed" }).click();
     await expect(page.getByTestId("link-row").first()).toBeVisible();
     await expect(page.getByRole("checkbox")).toHaveCount(0);
@@ -359,10 +362,10 @@ test("developer fit: an employer project shows the employer's cost words", async
   await a.getByRole("button", { name: "Save role" }).click();
   await expect(a.getByRole("status").filter({ hasText: "Role saved." })).toBeVisible();
   await saveSettings(a, developerId, { currency: "SAR", erpSystem: m.developer.erp_system });
-  await a.goto("/en/pmo");
-  await expect(a.getByRole("row").filter({ hasText: `Employer villas ${TAG}` })).toContainText(
-    "Developer (employer)",
-  );
+  await a.goto(pmo(developerId, "overview"));
+  await expect(
+    a.locator("main header").filter({ hasText: `Employer villas ${TAG}` }),
+  ).toContainText("Developer (employer)");
 
   const { page } = pat;
   await upload(page, developerId, {
