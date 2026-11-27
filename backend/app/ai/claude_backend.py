@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+PING_TIMEOUT_SECONDS = 15.0
 UNAVAILABLE_MESSAGE = "The AI service is unavailable. Try again in a few minutes."
 TOO_LARGE_MESSAGE = (
     "This document is too large or complex for the AI to read. Split it into smaller PDFs."
@@ -219,7 +220,9 @@ class ClaudeBackend:
         try:
             # No ``thinking``: it cannot be switched off on Opus 5.5, and max_tokens 1 is enough
             # (a 200 that stopped at max_tokens is a working key).
-            await self._client.messages.create(
+            # A short wait and no retries: the owner is waiting on the console button.
+            client = self._client.with_options(timeout=PING_TIMEOUT_SECONDS, max_retries=0)
+            await client.messages.create(
                 model=self._model,
                 max_tokens=1,
                 messages=[{"role": "user", "content": "ping"}],

@@ -21,6 +21,9 @@ from app.notices.router import router as notices_router
 from app.overview.api import router as overview_router
 from app.platform.ai_settings_api import router as platform_ai_router
 from app.platform.ai_settings_api import secrets_error_handler
+from app.platform.companies_api import router as platform_companies_router
+from app.platform.import_check_api import router as platform_import_check_router
+from app.platform.import_check_api import upload_router as platform_import_upload_router
 from app.platform.secrets import SecretsKeyMissing, SecretUnreadable
 from app.pmo.api import pmo_error_handler
 from app.pmo.api import router as pmo_router
@@ -80,6 +83,9 @@ def create_app() -> FastAPI:
     app.include_router(notices_router)
     app.include_router(overview_router)
     app.include_router(platform_ai_router)
+    app.include_router(platform_companies_router)
+    app.include_router(platform_import_check_router)
+    app.include_router(platform_import_upload_router)
     app.include_router(pmo_router)
     app.include_router(projects_router)
     app.include_router(qa_router)

@@ -250,9 +250,17 @@ async def test_ping_maps_provider_errors_to_their_type(
             raise outcome[0]
         return object()
 
-    monkeypatch.setattr(backend._client.messages, "create", create)
+    options: list[dict[str, Any]] = []
+
+    def with_options(**kwargs: Any) -> object:
+        options.append(kwargs)
+        return SimpleNamespace(messages=SimpleNamespace(create=create))
+
+    monkeypatch.setattr(backend._client, "with_options", with_options)
     try:
         assert await backend.ping() is None
+        # A short wait and no retries: the console button answers within about 15 seconds.
+        assert options[0] == {"timeout": 15.0, "max_retries": 0}
         assert calls[0]["max_tokens"] == 1
         assert "thinking" not in calls[0]
 

@@ -152,3 +152,13 @@ async def test_no_licence_and_read_only(
 
 async def test_sign_in_required(client: httpx.AsyncClient) -> None:
     assert (await client.get("/me/entitlements")).status_code == 401
+
+
+async def test_platform_owner_flag_and_no_licence_needed(
+    client: httpx.AsyncClient, lic_tenants: list[uuid.UUID]
+) -> None:
+    """The owner's Platform tenant has no licence: /me answers, and says it is the owner."""
+    owner = await me(client, lic_tenants[0], "o1", "platform_owner")
+    assert (owner["status"], owner["is_platform_owner"], owner["is_admin"]) == ("none", True, False)
+    admin = await me(client, lic_tenants[0], "a1", "admin")
+    assert admin["is_platform_owner"] is False

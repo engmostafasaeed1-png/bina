@@ -11,7 +11,10 @@
     "quotes": "Quotes",
     "pmo": "PMO",
     "soon": "Soon",
-    "admin": "Licence & seats"
+    "admin": "Licence & seats",
+    "platformAi": "AI settings",
+    "platformCompanies": "Companies",
+    "platformImportCheck": "Import check"
   },
   "topbar": {
     "switcher": "Company and project",
@@ -1643,6 +1646,128 @@
         "created": "Link created and confirmed.",
         "exists": "These two records are already linked. Status of that link: {status}."
       }
+    }
+  },
+  "platform": {
+    "ownerOnly": "This page is for the Manara platform owner.",
+    "ai": {
+      "title": "AI settings",
+      "intro": "The AI that every customer company on this installation uses. The key is saved encrypted and is never shown again.",
+      "demoNote": "The demo company always uses the scripted AI: it never calls Claude, needs no key and adds nothing to this month's spend.",
+      "loading": "Loading the AI settings…",
+      "status": "Status",
+      "statuses": {
+        "ok": "Ready",
+        "no_key": "No key",
+        "cap_reached": "Monthly limit reached",
+        "off": "Off"
+      },
+      "statusHelp": {
+        "ok": "Customer companies can use the AI.",
+        "no_key": "Customer companies cannot use the AI until a key is saved.",
+        "cap_reached": "Customer companies cannot use the AI until next month, or until the limit is raised.",
+        "off": "The AI is switched off for customer companies."
+      },
+      "provider": "Provider: Anthropic (Claude)",
+      "key": "API key",
+      "keySaved": "Saved key: {masked}",
+      "noKey": "No key is saved.",
+      "replaceKey": "Replace key",
+      "addKey": "Add a key",
+      "newKey": "New key",
+      "newKeyHint": "Paste a key that starts with sk-ant-. It is saved encrypted and is never shown again.",
+      "saveKey": "Save key",
+      "cancel": "Cancel",
+      "removeKey": "Remove key",
+      "removeConfirm": "Remove the saved key? Customer companies cannot use the AI until a new key is saved.",
+      "removeKeyConfirm": "Yes, remove the key",
+      "model": "Model",
+      "enabled": "AI on for customer companies",
+      "cap": "Monthly spend limit (USD)",
+      "spend": "Spent this month",
+      "spendOf": "{spend} of {cap}",
+      "spendNote": "An estimate from the tokens each call used, at Anthropic's list prices.",
+      "save": "Save settings",
+      "saving": "Saving…",
+      "saved": "Saved.",
+      "test": "Test connection",
+      "testing": "Testing…",
+      "testOk": "The connection works: the key and the model answered.",
+      "testFailed": "The connection test did not go through: {reason}",
+      "codes": {
+        "no_ai_key": "No key is saved.",
+        "invalid_api_key": "The key does not look like an Anthropic key (it starts with sk-ant- and has at least 40 characters).",
+        "authentication_error": "Anthropic did not accept the key.",
+        "permission_error": "The key has no access to this model.",
+        "not_found_error": "Anthropic did not find this model for the key.",
+        "rate_limit_error": "Anthropic is limiting requests for this key. Try again in a minute.",
+        "overloaded_error": "Anthropic is busy. Try again in a few minutes.",
+        "connection_error": "Anthropic could not be reached. Check the internet connection.",
+        "api_error": "Anthropic answered with an error. Try again later.",
+        "secrets_key_missing": "This installation has no encryption key (BINA_SECRETS_KEY). Run the set-up again.",
+        "secret_unreadable": "The saved key cannot be read with this installation's encryption key. Save the key again."
+      },
+      "unknownCode": "error code {code}"
+    },
+    "companies": {
+      "title": "Companies",
+      "intro": "Every company on this installation. This list is read-only: companies are created and wiped only from the command line on this laptop.",
+      "loading": "Loading the companies…",
+      "empty": "No companies yet.",
+      "name": "Company",
+      "tenantId": "Tenant id",
+      "users": "Users",
+      "projects": "Projects",
+      "licence": "Licence",
+      "licenceTo": "Until {date}",
+      "noLicence": "No licence",
+      "usersUnknown": "Not available",
+      "usersUnknownNote": "The user counts could not be read from the sign-in service.",
+      "labels": {
+        "platform": "Platform",
+        "demo": "Demo"
+      },
+      "wipeThis": "Wipe command",
+      "commands": {
+        "title": "Commands",
+        "intro": "Run these in PowerShell in the Manara laptop folder. Replace the values in angle brackets. Passwords are asked for at the prompt, never typed into the command.",
+        "create": "Create a company and its first administrator",
+        "addUser": "Add a user to a company",
+        "list": "List the companies",
+        "wipe": "Wipe a company, with its data, files and users. This cannot be undone.",
+        "cleanup": "Remove the sign-in users left over from a removed company"
+      },
+      "copy": "Copy",
+      "copied": "Copied"
+    },
+    "importCheck": {
+      "title": "Import check",
+      "intro": "Check a mapping profile against a real export before a customer imports it. The file is read once and is not stored.",
+      "profile": "Mapping profile",
+      "chooseProfile": "Choose a profile",
+      "file": "File (CSV or Excel)",
+      "sheet": "Worksheet (Excel only, optional)",
+      "run": "Check the file",
+      "running": "Checking…",
+      "headerRow": "Header row: {row}",
+      "mapping": "Proposed mapping",
+      "field": "Field",
+      "column": "Column",
+      "need": "Need",
+      "required": "Required",
+      "optional": "Optional",
+      "noColumn": "No column",
+      "missing": "Required fields with no column: {fields}",
+      "missingNone": "Every required field has a column.",
+      "rowsNotChecked": "The rows are checked once every required field has a column.",
+      "rows": "Rows read: {read}. Readable: {readable}. Skipped: {skipped}.",
+      "skips": "First rows that cannot be read",
+      "row": "Row",
+      "reason": "Reason",
+      "passed": "The profile reads every row of this file.",
+      "notPassed": "Adjust the profile or the file, then check again.",
+      "refused": "The file cannot be read: {reason}",
+      "warning": "Note: {warning}"
     }
   }
 }

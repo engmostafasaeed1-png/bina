@@ -17,13 +17,13 @@ from app import auth
 from app.config import get_settings
 from app.main import create_app
 from app.platform import ai_settings_api, secrets
-from app.platform.secrets import decrypt
+from app.platform.secrets import decrypt, encrypt
 from tests.jwt_helpers import AUDIENCE, ISSUER, JWKS, make_token
 
 pytestmark = pytest.mark.usefixtures("app_engine_reset", "oidc_and_secrets", "restore_settings")
 
-KEY = "sk-ant-api03-test-key-not-real-WXYZ"
-OTHER_KEY = "sk-ant-other-test-key-1234"
+KEY = "sk-ant-api03-test-key-not-real-padding-WXYZ"
+OTHER_KEY = "sk-ant-other-test-key-not-real-padx-1234"
 ACTOR = "owner@platform.test"
 _COLUMNS = (
     "model",
@@ -291,3 +291,47 @@ async def test_stored_key_from_another_secrets_key_is_unreadable(
     get_settings.cache_clear()
     r = await client.post("/platform/ai/test", headers=owner())
     assert (r.status_code, r.json()["code"]) == (500, "secret_unreadable")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "x" * 48,  # not an Anthropic key
+        "sk-ant-" + "a" * 32,  # 39 characters: too short for the last 4 to stay a small part
+        "sk-ant-" + "é" * 40,  # not ASCII: it could never be sent in a header
+        "sk-ant-" + "a" * 20 + " " + "a" * 20,
+    ],
+)
+async def test_key_must_look_like_an_anthropic_key(
+    client: AsyncClient, owner_engine: AsyncEngine, bad: str
+) -> None:
+    await _put(client, api_key=KEY)
+    r = await _put(client, api_key=bad)
+    assert (r.status_code, r.json()["code"]) == (422, "invalid_api_key")
+    assert bad not in r.text
+    assert (await _stored(owner_engine)).api_key_last4 == "WXYZ"  # unchanged
+
+    ok = "sk-ant-" + "b" * 29 + "LAST"  # exactly 40
+    r = await _put(client, api_key=ok)
+    assert (r.status_code, r.json()["key_masked"]) == (200, "sk-ant-…LAST")
+
+
+async def test_non_ascii_stored_key_fails_cleanly(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, owner_engine: AsyncEngine
+) -> None:
+    """A key stored before the format check (or edited in the database) never reaches the
+    HTTP client, where a non-ASCII header would raise: the test call answers a code, not 500."""
+    monkeypatch.setattr(ai_settings_api, "ClaudeBackend", _FakeClaude)
+    _FakeClaude.made = []
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update platform_settings set api_key_encrypted = :k, api_key_last4 = 'ééé1' "
+                "where id = 1"
+            ),
+            {"k": encrypt("sk-ant-" + "é" * 40 + "ééé1")},
+        )
+    r = await client.post("/platform/ai/test", headers=owner())
+    assert r.status_code == 200
+    assert r.json() == {"ok": False, "code": "invalid_api_key"}
+    assert _FakeClaude.made == []

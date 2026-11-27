@@ -25,7 +25,10 @@ from app.platform.secrets import SecretsKeyMissing, SecretUnreadable, decrypt, e
 MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
 KEY_MASK_PREFIX = "sk-ant-…"
 CLEAR_KEY = "-"
-_KEY_MIN, _KEY_MAX = 8, 512
+INVALID_API_KEY = "invalid_api_key"
+KEY_PREFIX = "sk-ant-"
+# At least 40 characters, so the last 4 shown in the mask are a small part of the key.
+_KEY_MIN, _KEY_MAX = 40, 512
 
 router = APIRouter(prefix="/platform/ai", tags=["platform"])
 
@@ -63,6 +66,18 @@ class AiSettingsIn(BaseModel):
 class AiTestResult(BaseModel):
     ok: bool
     code: str | None = None
+
+
+def looks_like_key(key: str) -> bool:
+    """An Anthropic API key: ``sk-ant-``, printable ASCII with no spaces, 40-512 characters.
+    ASCII matters: the key travels in an HTTP header, which cannot carry anything else."""
+    return (
+        key.startswith(KEY_PREFIX)
+        and _KEY_MIN <= len(key) <= _KEY_MAX
+        and key.isascii()
+        and key.isprintable()
+        and not any(c.isspace() for c in key)
+    )
 
 
 def _error(status: int, code: str, detail: str) -> JSONResponse:
@@ -121,12 +136,12 @@ async def get_ai_settings(user: Owner) -> AiSettingsView:
 @router.put("", response_model=AiSettingsView)
 async def put_ai_settings(body: AiSettingsIn, user: Owner) -> AiSettingsView | JSONResponse:
     key = (body.api_key or "").strip()
-    if (
-        key
-        and key != CLEAR_KEY
-        and (not _KEY_MIN <= len(key) <= _KEY_MAX or any(c.isspace() for c in key))
-    ):
-        return _error(422, "invalid_api_key", "The API key does not look like a key.")
+    if key and key != CLEAR_KEY and not looks_like_key(key):
+        return _error(
+            422,
+            INVALID_API_KEY,
+            "The API key does not look like an Anthropic key (sk-ant-…, at least 40 characters).",
+        )
 
     async with _session() as session, session.begin():
         row = await _load(session, for_update=True)
@@ -172,7 +187,12 @@ async def check_ai_connection(user: Owner) -> AiTestResult:
         stored, model = row.api_key_encrypted, row.model
     if stored is None:
         return AiTestResult(ok=False, code="no_ai_key")
-    backend = ClaudeBackend(api_key=decrypt(stored), model=model)
+    api_key = decrypt(stored)
+    if not looks_like_key(api_key):
+        # Stored before the format check, or edited in the database: a non-ASCII key would
+        # raise in the HTTP client. Say so instead of answering 500.
+        return AiTestResult(ok=False, code=INVALID_API_KEY)
+    backend = ClaudeBackend(api_key=api_key, model=model)
     try:
         code = await backend.ping()
     finally:
