@@ -1,35 +1,41 @@
-#!/bin/sh
+#!/bin/bash
 # Encrypted backup of the laptop stack, run inside the db container by `manara.ps1 backup`:
-#   sh /manara/backup.sh <folder-name>   (MANARA_BACKUP_PASSPHRASE in the environment)
-# Writes /backups/<folder-name>/manara-backup.tar.gz.enc (pg_dump of the bina and keycloak
-# databases plus the object storage files, AES-256 with a PBKDF2 key from the passphrase) and a
-# SHA-256 checksum. manara.ps1 stops s3, api and worker first so the files are consistent.
-# Decrypt by hand: openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in <file> -out backup.tar.gz
-set -eu
+#   bash /manara/backup.sh <folder-name>  < laptop/.env.local
+#   (MANARA_BACKUP_PASSPHRASE in the environment, never on a command line)
+# Writes /backups/<folder-name>/ with four parts, each AES-256-GCM in chunks by manara_backup.py
+# and tagged with one random backup id:
+#   env.local.mbk      laptop/.env.local (all the secrets; read from stdin)
+#   bina.dump.mbk      pg_dump -Fc of the bina database
+#   keycloak.dump.mbk  pg_dump -Fc of the keycloak database (users survive)
+#   s3-data.tar.mbk    the object storage files
+# Everything is streamed: no plaintext copy is written anywhere. manara.ps1 stops s3, api and
+# worker first so the files are consistent. On any failure the folder is removed again.
+set -euo pipefail
 
 name="${1:-}"
-case "$name" in
-  '' | .* | *[!A-Za-z0-9_.-]*) echo "backup: bad folder name" >&2; exit 2 ;;
-esac
-if [ -z "${MANARA_BACKUP_PASSPHRASE:-}" ]; then
+if [[ -z "$name" || "$name" == .* || "$name" =~ [^A-Za-z0-9_.-] ]]; then
+  echo "backup: bad folder name" >&2
+  exit 2
+fi
+if [[ -z "${MANARA_BACKUP_PASSPHRASE:-}" ]]; then
   echo "backup: no passphrase given" >&2
   exit 2
 fi
 out="/backups/$name"
-if [ -e "$out" ]; then
+if [[ -e "$out" ]]; then
   echo "backup: $name exists already" >&2
   exit 1
 fi
 
-stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
-pg_dump -U "$POSTGRES_USER" -Fc -d bina -f "$stage/bina.dump"
-pg_dump -U "$POSTGRES_USER" -Fc -d keycloak -f "$stage/keycloak.dump"
-tar -C /s3-data -cf "$stage/s3-data.tar" .
-tar -C "$stage" -czf "$stage/backup.tar.gz" bina.dump keycloak.dump s3-data.tar
-
 mkdir -p "$out"
-openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:MANARA_BACKUP_PASSPHRASE \
-  -in "$stage/backup.tar.gz" -out "$out/manara-backup.tar.gz.enc"
-(cd "$out" && sha256sum manara-backup.tar.gz.enc > manara-backup.sha256)
-echo "backup: $(du -h "$out/manara-backup.tar.gz.enc" | cut -f1) written"
+finished=no
+trap '[[ $finished == yes ]] || rm -rf "$out"' EXIT
+id="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+seal() { python3 /manara/manara_backup.py encrypt --part "$1" --backup-id "$id" > "$out/$1.mbk"; }
+
+seal env.local
+pg_dump -U "$POSTGRES_USER" -Fc -d bina | seal bina.dump
+pg_dump -U "$POSTGRES_USER" -Fc -d keycloak | seal keycloak.dump
+tar -C /s3-data -cf - . | seal s3-data.tar
+finished=yes
+echo "backup: $(du -sh "$out" | cut -f1) written (backup id $id)"

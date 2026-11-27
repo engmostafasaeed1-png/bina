@@ -71,16 +71,17 @@ function New-Secret([int]$Bytes = 24) {
 function Test-ManaraAddress([string]$Address) {
     <# A host name (e.g. laptop.local) or an IPv4 address; no scheme, port or path. #>
     if ([string]::IsNullOrWhiteSpace($Address)) { return $false }
-    if ($Address -match '^[0-9.]+$') {
+    # \A and \z: .NET's $ also matches before a final newline (review M-3).
+    if ($Address -match '\A[0-9.]+\z') {
         $parts = $Address.Split('.')
         if ($parts.Count -ne 4) { return $false }
         foreach ($part in $parts) {
-            if ($part -notmatch '^\d{1,3}$' -or [int]$part -gt 255) { return $false }
+            if ($part -notmatch '\A\d{1,3}\z' -or [int]$part -gt 255) { return $false }
         }
         return $true
     }
     $label = '[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
-    return ($Address.Length -le 253) -and ($Address -match "^$label(\.$label)*$")
+    return ($Address.Length -le 253) -and ($Address -match "\A$label(\.$label)*\z")
 }
 
 function Get-AddressSettings([string]$Address) {
@@ -163,7 +164,8 @@ function Get-KcadmAddressScript([string]$Origin) {
     return @(
         'set -eu',
         "trap 'rm -f /tmp/kcadm-manara.config' EXIT",
-        "$kc config credentials --server http://localhost:8080/auth --realm master --user admin --password ""`$KC_BOOTSTRAP_ADMIN_PASSWORD"" $cfg",
+        # kcadm reads the password from KC_CLI_PASSWORD: never in a process's argv (review M-1).
+        "KC_CLI_PASSWORD=""`$KC_BOOTSTRAP_ADMIN_PASSWORD"" $kc config credentials --server http://localhost:8080/auth --realm master --user admin $cfg",
         "id=`$($kc get clients -r $script:Realm -q clientId=$script:WebClientId --fields id --format csv --noquotes $cfg)",
         "test -n ""`$id""",
         "$kc update ""clients/`$id"" -r $script:Realm $cfg -s 'redirectUris=[""$Origin/*""]' -s 'webOrigins=[""$Origin""]' -s 'attributes.""post.logout.redirect.uris""=$Origin/*'",
@@ -263,9 +265,32 @@ function Write-TextFile([string]$Path, [string]$Text) {
     [System.IO.File]::WriteAllText($Path, $Text, $script:Utf8NoBom)
 }
 
+function Assert-EnvLocal($EnvLocal, [string]$Source = 'laptop\.env.local') {
+    <# Every value New-EnvLocal makes must be there and non-empty (review M-2). #>
+    $missing = @((New-EnvLocal -Address 'check.local').Keys | Where-Object { -not $EnvLocal[$_] })
+    if ($missing.Count -gt 0) { throw "$Source lacks $($missing -join ', '). Run manara.ps1 setup, or restore a backup." }
+}
+
 function Read-EnvLocal {
     if (-not (Test-Path $script:EnvFile)) { throw 'laptop\.env.local is missing: run manara.ps1 setup first.' }
-    return ConvertFrom-EnvText ([System.IO.File]::ReadAllText($script:EnvFile))
+    $envLocal = ConvertFrom-EnvText ([System.IO.File]::ReadAllText($script:EnvFile))
+    Assert-EnvLocal $envLocal
+    return $envLocal
+}
+
+function Get-ComposeOutput {
+    <# Like Invoke-Compose, but returns stdout as one string (stderr still shows). #>
+    $flat = @()
+    foreach ($a in $args) { $flat += $a }
+    $composeArgs = (Get-ComposeArgs) + $flat
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = & docker @composeArgs
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $previous }
+    if ($code -ne 0) { throw "$(Get-ComposeLabel $flat) failed (exit $code); see the messages above." }
+    return (@($lines) -join "`n")
 }
 
 function Write-EnvLocal($EnvLocal) { Write-TextFile $script:EnvFile (ConvertTo-EnvText $EnvLocal) }
@@ -337,13 +362,35 @@ function Export-CaCertificate {
     catch { Write-Host 'The CA certificate is not ready yet; run status again in a minute.' -ForegroundColor Yellow }
 }
 
+function Get-CliInvocation([string]$Module, [string[]]$Arguments = @(), [switch]$NoTty) {
+    <# How to run `python -m <Module> <Arguments>` in the cli container with the arguments intact.
+       Windows PowerShell 5.1 does not escape embedded double quotes for native commands, so a
+       value such as  x" --country EG "y  would be split into extra arguments (review M-4). The
+       arguments therefore travel as JSON in MANARA_CLI_ARGS (docker compose run -e NAME reads
+       it from this process); the docker command line holds constants only. #>
+    if ($Module -notin @('app.platform', 'app.demo')) { throw "Not a Manara CLI module: $Module" }
+    $json = ConvertTo-Json -InputObject @($Arguments | ForEach-Object { [string]$_ }) -Compress
+    if ($Arguments.Count -eq 0) { $json = '[]' }
+    $runner = "import json, os, runpy, sys; sys.argv = ['$Module'] + json.loads(os.environ['MANARA_CLI_ARGS']); runpy.run_module('$Module', run_name='__main__', alter_sys=True)"
+    $argv = @('run', '--rm', '--no-deps', '-e', 'MANARA_CLI_ARGS')
+    if ($NoTty) { $argv += '-T' }
+    $argv += @('cli', 'python', '-c', $runner)
+    return [pscustomobject]@{ Module = $Module; Argv = $argv; ArgsJson = $json }
+}
+
+function Invoke-Cli([string]$Module, [string[]]$Arguments, [string]$InputText) {
+    $withInput = $PSBoundParameters.ContainsKey('InputText')
+    $call = Get-CliInvocation -Module $Module -Arguments $Arguments -NoTty:$withInput
+    $env:MANARA_CLI_ARGS = $call.ArgsJson
+    try {
+        if ($withInput) { Invoke-ComposeWithInput $InputText $call.Argv }
+        else { Invoke-Compose $call.Argv }
+    } finally { Remove-Item Env:\MANARA_CLI_ARGS -ErrorAction SilentlyContinue }
+}
+
 function Invoke-Platform([string[]]$Arguments, [string]$InputText) {
-    $run = @('run', '--rm', '--no-deps')
-    if ($PSBoundParameters.ContainsKey('InputText')) {
-        Invoke-ComposeWithInput $InputText ($run + @('-T', 'cli', 'python', '-m', 'app.platform') + $Arguments)
-    } else {
-        Invoke-Compose ($run + @('cli', 'python', '-m', 'app.platform') + $Arguments)
-    }
+    if ($PSBoundParameters.ContainsKey('InputText')) { Invoke-Cli 'app.platform' $Arguments $InputText }
+    else { Invoke-Cli 'app.platform' $Arguments }
 }
 
 function Add-FirewallRule {
@@ -403,7 +450,7 @@ function Invoke-Setup {
     Write-EnvLocal $envLocal
     Write-RuntimeFiles $envLocal | Out-Null
     Write-Host 'Building the images (the first time takes several minutes)...'
-    Invoke-Compose build api frontend
+    Invoke-Compose build db api frontend
     Start-Stack
     if ($moved) { Update-KeycloakAddress $envLocal }
 
@@ -422,7 +469,7 @@ function Invoke-Up([string[]]$Arguments) {
     Initialize-DockerPath
     Write-RuntimeFiles (Read-EnvLocal) | Out-Null
     # --build: new images first, so the migrations run with the new code.
-    if ($Arguments -contains '--build') { Invoke-Compose build api frontend }
+    if ($Arguments -contains '--build') { Invoke-Compose build db api frontend }
     Start-Stack @($Arguments | Where-Object { $_ -ne '--build' })
     Show-Status
 }
@@ -479,7 +526,9 @@ function Invoke-Backup {
     Invoke-Compose stop api worker s3
     try {
         $env:MANARA_BACKUP_PASSPHRASE = $passphrase
-        Invoke-Compose exec -T -e MANARA_BACKUP_PASSPHRASE db sh /manara/backup.sh $name
+        # laptop/.env.local goes in on stdin and is encrypted with the rest (review M-5).
+        $envText = [System.IO.File]::ReadAllText($script:EnvFile)
+        Invoke-ComposeWithInput $envText @('exec', '-T', '-e', 'MANARA_BACKUP_PASSPHRASE', 'db', 'bash', '/manara/backup.sh', $name)
     } finally {
         Remove-Item Env:\MANARA_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue
         Invoke-Compose up -d --wait s3 api worker
@@ -494,26 +543,43 @@ function Invoke-Restore([string]$Folder) {
     $root = $envLocal['MANARA_BACKUP_ROOT'] -replace '/', '\'
     $name = Split-Path -Leaf $Folder.TrimEnd('\', '/')
     $dir = Join-Path $root $name
-    if (-not (Test-Path (Join-Path $dir 'manara-backup.tar.gz.enc'))) {
+    if (-not (Test-Path (Join-Path $dir 'bina.dump.mbk'))) {
         throw "No Manara backup in $dir (restore reads backups from $root)."
     }
-    Write-Host "This replaces ALL current data (companies, users, files) with the backup $name." -ForegroundColor Yellow
+    Write-Host "This replaces ALL current data (companies, users, files) and laptop\.env.local with the backup $name." -ForegroundColor Yellow
     if ((Read-Host 'Type RESTORE to go on') -cne 'RESTORE') { Write-Host 'Nothing changed.'; return }
     $passphrase = Read-Secret 'Backup passphrase' 1 -Once
     Invoke-Compose up -d --wait db
+    $stopped = $false
     try {
         $env:MANARA_BACKUP_PASSPHRASE = $passphrase
-        # Checksum and passphrase first, while everything still runs: a mistake changes nothing.
-        Invoke-Compose exec -T -e MANARA_BACKUP_PASSPHRASE db sh /manara/restore.sh --check $name
+        # Every chunk of every part is authenticated first, while everything still runs: a wrong
+        # passphrase or a changed byte stops here and changes nothing.
+        Invoke-Compose exec -T -e MANARA_BACKUP_PASSPHRASE db bash /manara/restore.sh --check $name
+        $restored = ConvertFrom-EnvText (Get-ComposeOutput exec -T -e MANARA_BACKUP_PASSPHRASE db bash /manara/restore.sh --env $name)
+        Assert-EnvLocal $restored 'The backed-up .env.local'
+        $stopped = $true
         Invoke-Compose stop caddy frontend api worker keycloak s3
-        Invoke-Compose exec -T -e MANARA_BACKUP_PASSPHRASE db sh /manara/restore.sh $name
+        Invoke-Compose exec -T -e MANARA_BACKUP_PASSPHRASE db bash /manara/restore.sh $name
     } catch {
-        Write-Host 'The restore did not complete. If services were stopped they stay stopped: fix the cause and run restore again.' -ForegroundColor Red
+        if ($stopped) {
+            Write-Host 'The restore did not complete; the services stay stopped. Fix the cause and run restore again.' -ForegroundColor Red
+        } else {
+            Write-Host 'Nothing was changed; Manara keeps running.' -ForegroundColor Red
+        }
         throw
     } finally {
         Remove-Item Env:\MANARA_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue
     }
+    # The databases and Keycloak expect the backup's secrets. This laptop keeps its own address
+    # and backup folder; init-manara.sh (in Start-Stack) resets the database passwords to match.
+    $moved = $restored['MANARA_ADDRESS'] -ne $envLocal['MANARA_ADDRESS']
+    if ($moved) { $restored = (Set-Address -EnvLocal $restored -Address $envLocal['MANARA_ADDRESS'] -CaddyTemplate '').EnvLocal }
+    $restored['MANARA_BACKUP_ROOT'] = $envLocal['MANARA_BACKUP_ROOT']
+    Write-EnvLocal $restored
+    Write-RuntimeFiles $restored | Out-Null
     Start-Stack
+    if ($moved) { Update-KeycloakAddress $restored }
     Show-Status
 }
 
@@ -522,7 +588,7 @@ function Invoke-Demo([string[]]$Arguments) {
     Initialize-DockerPath
     $rest = if ($Arguments.Count -gt 1) { $Arguments[1..($Arguments.Count - 1)] } else { @() }
     # The seed queues jobs and waits for the worker container to run them (no in-process drain).
-    Invoke-Compose (@('run', '--rm', '--no-deps', 'cli', 'python', '-m', 'app.demo', $Arguments[0], '--users-json', $script:DemoUsersFile) + $rest)
+    Invoke-Cli 'app.demo' (@($Arguments[0], '--users-json', $script:DemoUsersFile) + $rest)
 }
 
 function Show-Help { Get-Help $PSCommandPath -Detailed | Out-Host }

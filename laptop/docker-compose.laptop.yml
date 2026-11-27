@@ -3,7 +3,8 @@
 #
 # Its own project name and named volumes: it never touches the dev stack (docker-compose.yml at
 # the repo root, project ai-construction) or its database (ruling T1-R1).
-# Only Caddy publishes a port (443). Memory limits total 3 GB, the cli one-off included; they
+# Every secret and address value is required (${VAR:?...}): without laptop/.env.local nothing
+# starts with blank passwords. Only Caddy publishes a port (443). Memory limits total 3 GB, the cli one-off included; they
 # match Get-MemoryBudget in manara.ps1 (ruling F31), and a Pester test keeps them equal.
 name: manara-laptop
 
@@ -16,42 +17,45 @@ x-logging: &logging
 # The api and worker settings. No owner database URL and no provisioning secret here: only the
 # one-off cli container gets those (ruling F20).
 x-backend-env: &backend-env
-  BINA_DATABASE_URL: postgresql+asyncpg://bina_app:${BINA_APP_DB_PASSWORD}@db:5432/bina
+  BINA_DATABASE_URL: postgresql+asyncpg://bina_app:${BINA_APP_DB_PASSWORD:?run laptop/manara.ps1 setup}@db:5432/bina
   BINA_S3_ENDPOINT: http://s3:8333
   BINA_S3_BUCKET: bina-documents
-  BINA_S3_ACCESS_KEY: ${S3_ACCESS_KEY}
-  BINA_S3_SECRET_KEY: ${S3_SECRET_KEY}
+  BINA_S3_ACCESS_KEY: ${S3_ACCESS_KEY:?run laptop/manara.ps1 setup}
+  BINA_S3_SECRET_KEY: ${S3_SECRET_KEY:?run laptop/manara.ps1 setup}
   # Tokens carry the public issuer; the containers reach Keycloak inside the network (F14).
-  BINA_OIDC_ISSUER: ${BINA_OIDC_ISSUER}
+  BINA_OIDC_ISSUER: ${BINA_OIDC_ISSUER:?run laptop/manara.ps1 setup}
   BINA_OIDC_AUDIENCE: bina-web
   BINA_OIDC_INTERNAL_URL: http://keycloak:8080/auth
   BINA_DIRECTORY_CLIENT_ID: bina-directory
-  BINA_DIRECTORY_CLIENT_SECRET: ${BINA_DIRECTORY_CLIENT_SECRET}
-  BINA_PUBLIC_APP_URL: ${BINA_PUBLIC_APP_URL}
+  BINA_DIRECTORY_CLIENT_SECRET: ${BINA_DIRECTORY_CLIENT_SECRET:?run laptop/manara.ps1 setup}
+  BINA_PUBLIC_APP_URL: ${BINA_PUBLIC_APP_URL:?run laptop/manara.ps1 setup}
   BINA_SMTP_HOST: mail
   BINA_SMTP_PORT: "1025"
   BINA_SMTP_FROM: Manara <reminders@manara.local>
   BINA_AI_BACKEND: settings
   BINA_EDITION: saas
-  BINA_SECRETS_KEY: ${BINA_SECRETS_KEY}
+  BINA_SECRETS_KEY: ${BINA_SECRETS_KEY:?run laptop/manara.ps1 setup}
 
 services:
   db:
-    image: pgvector/pgvector:pg16
+    # pgvector/pgvector:pg16 plus python3-cryptography for the backup encryption (db/Dockerfile).
+    image: manara-laptop/db:local
+    build:
+      context: ./db
     restart: unless-stopped
     mem_limit: 512m
     logging: *logging
     environment:
       POSTGRES_USER: bina
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run laptop/manara.ps1 setup}
       POSTGRES_DB: bina
       # For init-manara.sh: the runtime role and Keycloak's database.
-      BINA_APP_DB_PASSWORD: ${BINA_APP_DB_PASSWORD}
-      KC_DB_PASSWORD: ${KC_DB_PASSWORD}
+      BINA_APP_DB_PASSWORD: ${BINA_APP_DB_PASSWORD:?run laptop/manara.ps1 setup}
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:?run laptop/manara.ps1 setup}
     volumes:
       - db-data:/var/lib/postgresql/data
       - ./db/init-manara.sh:/docker-entrypoint-initdb.d/10-manara.sh:ro
-      # backup.sh and restore.sh run here: pg_dump, tar and openssl are in this image.
+      # backup.sh, restore.sh and manara_backup.py run here (pg_dump, pg_restore, tar, python3).
       - ./db:/manara:ro
       - s3-data:/s3-data
       - ${MANARA_BACKUP_ROOT:-./backups}:/backups
@@ -73,8 +77,8 @@ services:
         "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" > /tmp/s3.json
         && exec weed server -dir=/data -volume.max=64 -s3 -s3.port=8333 -s3.config=/tmp/s3.json
     environment:
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
-      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?run laptop/manara.ps1 setup}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?run laptop/manara.ps1 setup}
     volumes:
       - s3-data:/data
     healthcheck:
@@ -96,7 +100,7 @@ services:
       - --import-realm
       - --http-enabled=true
       - --proxy-headers=xforwarded
-      - --hostname=${KC_HOSTNAME}
+      - --hostname=${KC_HOSTNAME:?run laptop/manara.ps1 setup}
       - --http-relative-path=/auth
       - --hostname-backchannel-dynamic=true
       - --health-enabled=true
@@ -104,14 +108,14 @@ services:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://db:5432/keycloak
       KC_DB_USERNAME: keycloak
-      KC_DB_PASSWORD: ${KC_DB_PASSWORD}
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:?run laptop/manara.ps1 setup}
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?run laptop/manara.ps1 setup}
       JAVA_OPTS_KC_HEAP: "-Xms64m -Xmx512m"
       # Placeholders in realm-manara.json, read at the first import only.
-      BINA_DIRECTORY_CLIENT_SECRET: ${BINA_DIRECTORY_CLIENT_SECRET}
-      MANARA_PROVISIONING_CLIENT_SECRET: ${MANARA_PROVISIONING_CLIENT_SECRET}
-      MANARA_ORIGIN: ${MANARA_ORIGIN}
+      BINA_DIRECTORY_CLIENT_SECRET: ${BINA_DIRECTORY_CLIENT_SECRET:?run laptop/manara.ps1 setup}
+      MANARA_PROVISIONING_CLIENT_SECRET: ${MANARA_PROVISIONING_CLIENT_SECRET:?run laptop/manara.ps1 setup}
+      MANARA_ORIGIN: ${MANARA_ORIGIN:?run laptop/manara.ps1 setup}
     volumes:
       - ./keycloak/realm-manara.json:/opt/keycloak/data/import/realm-manara.json:ro
     depends_on:
@@ -162,18 +166,22 @@ services:
     mem_limit: 384m
     logging: *logging
     command: ["python", "-m", "app.worker"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      BINA_WORKER_HEARTBEAT_FILE: /tmp/manara-worker.heartbeat
     depends_on:
       db:
         condition: service_healthy
       s3:
         condition: service_healthy
     healthcheck:
-      # The worker has no port: healthy means its process is running.
-      test: ["CMD", "python", "-c", "import os; os.kill(1, 0)"]
+      # The worker touches its heartbeat file at the start of every round (app/worker/heartbeat.py).
+      # Unhealthy when no round has started for 15 minutes: longer than any one job may take.
+      test: ["CMD", "python", "-c", "import os, sys, time; p = '/tmp/manara-worker.heartbeat'; sys.exit(0 if os.path.exists(p) and time.time() - os.path.getmtime(p) < 900 else 1)"]
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 30s
 
   frontend:
     image: manara-laptop/frontend:local
@@ -222,9 +230,9 @@ services:
     logging: *logging
     environment:
       <<: *backend-env
-      BINA_DATABASE_OWNER_URL: postgresql+asyncpg://bina:${POSTGRES_PASSWORD}@db:5432/bina
+      BINA_DATABASE_OWNER_URL: postgresql+asyncpg://bina:${POSTGRES_PASSWORD:?run laptop/manara.ps1 setup}@db:5432/bina
       BINA_PROVISIONING_CLIENT_ID: manara-provisioning
-      BINA_PROVISIONING_CLIENT_SECRET: ${MANARA_PROVISIONING_CLIENT_SECRET}
+      BINA_PROVISIONING_CLIENT_SECRET: ${MANARA_PROVISIONING_CLIENT_SECRET:?run laptop/manara.ps1 setup}
       BINA_DEV_LICENCE_KEY_FILE: /run/manara/dev-licence.pem
     volumes:
       - ../backend/tests/fixtures/licence-dev-keys/dev-private.pem:/run/manara/dev-licence.pem:ro

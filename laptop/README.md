@@ -87,12 +87,31 @@ powershell -ExecutionPolicy Bypass -File laptop\manara.ps1 backup
 powershell -ExecutionPolicy Bypass -File laptop\manara.ps1 restore 2026-11-27_183000
 ```
 
-`backup` asks for a passphrase (it is not stored: without it the backup cannot be restored)
-and writes `D:\ManaraBackups\<date>_<time>\manara-backup.tar.gz.enc` plus a checksum: both
-databases (`bina` and `keycloak`, so users survive) and the object storage files, AES-256
-encrypted. The app pauses for the copy. `restore` checks the checksum and the passphrase first,
-then replaces **all** current data with the backup (it asks you to type `RESTORE`). The backup
-folder is `MANARA_BACKUP_ROOT` in `.env.local`.
+`backup` asks for a passphrase at a prompt. There is no `-Passphrase` parameter, because it
+would land in the process list and the PowerShell history. The passphrase is not stored, and
+without it the backup cannot be restored. It writes `D:\ManaraBackups\<date>_<time>\` with
+four parts:
+
+| File | Holds |
+|---|---|
+| `env.local.mbk` | `laptop\.env.local`: every secret, so a restore onto a fresh setup works |
+| `bina.dump.mbk` | the `bina` database |
+| `keycloak.dump.mbk` | the `keycloak` database (users and their passwords) |
+| `s3-data.tar.mbk` | the object storage files |
+
+Each part is AES-256-GCM in 1 MiB chunks, with a key derived from the passphrase by scrypt
+(`db/manara_backup.py`). The data streams from `pg_dump` and `tar`, so no plaintext copy is
+written anywhere. The app pauses for the copy.
+
+`restore` first authenticates every chunk of every part while Manara keeps running. A wrong
+passphrase, a changed byte, or a missing or swapped part changes nothing. Then it asks you to
+type `RESTORE` and replaces **all** current data and `laptop\.env.local` with the backup. This
+laptop keeps its own address and backup folder. The backup folder is `MANARA_BACKUP_ROOT` in
+`.env.local`.
+
+To decrypt one part by hand, in any Python with `cryptography`, with the passphrase in
+`MANARA_BACKUP_PASSPHRASE`:
+`python3 laptop/db/manara_backup.py decrypt --part bina.dump < bina.dump.mbk > bina.dump`.
 
 ## Memory
 
@@ -106,15 +125,28 @@ Limits per container (`Get-MemoryBudget` in `manara.ps1`; a test keeps the compo
 
 - The api and worker never get the database owner's URL or the user-provisioning secret; only
   the one-off `cli` container does, with the development licence key mounted read-only.
-- Keycloak's admin console and the `master` realm return 404 through Caddy.
+- Under `/auth`, Caddy passes only the `manara` realm, `/auth/resources/*` and
+  `/auth/robots.txt` to Keycloak. Everything else returns 404, including the admin console and
+  the `master` realm, and so does any path with `;`, encoded separators or dot segments.
+- Passwords never appear on a command line, on the host or in a container: psql reads them
+  with `\getenv`, kcadm with `KC_CLI_PASSWORD`, the CLIs from stdin, and backups from the
+  environment.
+- Arguments for `company ...`, `owner ...` and `demo ...` travel to the container as JSON in an
+  environment variable, so quotes in a company name cannot split them.
+- Windows may ask whether Docker Desktop may accept connections. Allow it on **Private**
+  networks only, or cancel: the kit's own rule already opens 443 for Private networks.
 - The mail container (reminder emails) is not reachable from outside Docker.
 
 ## Tests
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-Pester laptop\tests"
-docker compose -f laptop/docker-compose.laptop.yml config -q
+docker compose -f laptop/docker-compose.laptop.yml --env-file laptop/.env.local --profile cli config -q
 ```
+
+Without `--env-file` the compose file refuses to render, because every secret is required.
+The backup encryption has its own pytest tests, `laptop/tests/test_manara_backup.py`, which
+run in Linux.
 
 The Pester tests cover the pure functions of `manara.ps1` and run on the Pester 3.4 that ships
 with Windows PowerShell 5.1.

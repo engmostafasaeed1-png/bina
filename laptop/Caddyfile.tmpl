@@ -15,12 +15,23 @@ https://{{ADDRESS}} {
 	tls internal
 
 	handle /auth/* {
-		# Keycloak's admin console and the master realm are never reachable from the network;
-		# manara.ps1 uses kcadm inside the keycloak container instead. (respond runs before
-		# reverse_proxy inside a handle block.)
-		@keycloak_admin path /auth/admin /auth/admin/* /auth/realms/master /auth/realms/master/*
-		respond @keycloak_admin 404
-		reverse_proxy keycloak:8080
+		# An allow-list (ruling T11-R2): only the manara realm (sign-in, tokens, keys, account),
+		# static resources and robots.txt reach Keycloak. Everything else under /auth answers 404:
+		# the admin console and API, the master realm, health and metrics, and any other path.
+		# manara.ps1 manages Keycloak with kcadm inside its container instead.
+		@keycloak_public path /auth/realms/manara/* /auth/resources/* /auth/robots.txt
+		# Matrix parameters (;), encoded slashes, backslashes, semicolons or dots, and dot segments
+		# in the raw path could be read differently by Keycloak than by this matcher: refused.
+		@keycloak_odd vars_regexp {http.request.orig_uri} "(?i)^[^?]*(;|%2f|%5c|%3b|%2e|/\.\.?(/|\?|$))"
+		handle @keycloak_odd {
+			respond 404
+		}
+		handle @keycloak_public {
+			reverse_proxy keycloak:8080
+		}
+		handle {
+			respond 404
+		}
 	}
 
 	# Straight to the API with the /api prefix removed (the frontend's build-time rewrites do

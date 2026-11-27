@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     # Most model calls one link proposal job may make (BINA_PMO_AI_MATCH_MAX_CALLS): a hard cap
     # on live-model cost per import, whatever the size of the project.
     pmo_ai_match_max_calls: int = Field(default=40, ge=0)
+    # The worker touches this file at the start of every round (BINA_WORKER_HEARTBEAT_FILE); a
+    # container health check reads its age. Empty: no heartbeat file.
+    worker_heartbeat_file: str = ""
 
     @model_validator(mode="after")
     def _claude_needs_a_key(self) -> Self:

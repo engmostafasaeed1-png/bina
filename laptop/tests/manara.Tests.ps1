@@ -53,6 +53,13 @@ Describe 'Test-ManaraAddress' {
         Test-ManaraAddress '' | Should Be $false
         Test-ManaraAddress '999.1.1.1' | Should Be $false
     }
+
+    It 'refuses a trailing newline (anchored with \z, not $)' {
+        Test-ManaraAddress "10.0.0.7`n" | Should Be $false
+        Test-ManaraAddress "manara.local`n" | Should Be $false
+        Test-ManaraAddress "manara.local`r`n" | Should Be $false
+        { Get-AddressSettings "manara.local`n" } | Should Throw
+    }
 }
 
 Describe 'Set-Address' {
@@ -71,12 +78,14 @@ Describe 'Set-Address' {
         $result.EnvLocal['POSTGRES_PASSWORD'] | Should Be $before
         $envLocal['MANARA_ADDRESS'] | Should Be 'old-name.local'  # the input is not changed
 
-        # Caddy: the new site address, nothing of the old one, and the admin console blocked.
+        # Caddy: the new site address, nothing of the old one, and an allow-list under /auth
+        # (ruling T11-R2): only the manara realm, static resources and robots.txt reach Keycloak.
         $result.Caddyfile | Should Match '(?m)^https://10\.0\.0\.7 \{'
         $result.Caddyfile | Should Not Match 'old-name'
         $result.Caddyfile | Should Not Match '\{\{'
-        $result.Caddyfile | Should Match '@keycloak_admin path /auth/admin /auth/admin/\*'
-        $result.Caddyfile | Should Match 'respond @keycloak_admin 404'
+        $result.Caddyfile | Should Match '@keycloak_public path /auth/realms/manara/\* /auth/resources/\* /auth/robots\.txt'
+        $result.Caddyfile | Should Not Match '/auth/admin'
+        $result.Caddyfile | Should Not Match 'realms/master'
 
         # config.json for the frontend.
         $config = $result.ConfigJson | ConvertFrom-Json
@@ -86,7 +95,9 @@ Describe 'Set-Address' {
         # Keycloak: bina-web's redirect URIs and web origins through kcadm (ruling F15).
         $kc = $result.KcadmScript
         $kc | Should Match 'kcadm\.sh config credentials --server http://localhost:8080/auth --realm master'
-        $kc | Should Match '"\$KC_BOOTSTRAP_ADMIN_PASSWORD"'
+        # The admin password reaches kcadm through its environment, never its argv (M-1).
+        $kc | Should Match 'KC_CLI_PASSWORD="\$KC_BOOTSTRAP_ADMIN_PASSWORD"'
+        $kc | Should Not Match '--password'
         $kc | Should Match "get clients -r manara -q clientId=bina-web"
         $kc | Should Match ([regex]::Escape("-s 'redirectUris=[""https://10.0.0.7/*""]'"))
         $kc | Should Match ([regex]::Escape("-s 'webOrigins=[""https://10.0.0.7""]'"))
@@ -97,6 +108,51 @@ Describe 'Set-Address' {
     It 'refuses an address that is not a host name or IP' {
         $envLocal = New-EnvLocal -Address 'manara.local'
         { Set-Address -EnvLocal $envLocal -Address 'https://x' -CaddyTemplate '' } | Should Throw
+    }
+}
+
+Describe 'Get-CliInvocation' {
+    It 'passes arguments with quotes and spaces intact (JSON in the environment, M-4)' {
+        $tricky = @('company', 'create', '--name', 'x" --country EG "y', '--admin-email', "a b`t@c.d", '')
+        $call = Get-CliInvocation -Module 'app.platform' -Arguments $tricky
+        # Only constants on the docker command line: no user text, so no quoting to get wrong.
+        foreach ($arg in $call.Argv) { $arg | Should Not Match 'country|a b' }
+        ($call.Argv -join ' ') | Should Not Match '"'
+        $call.Argv -contains 'MANARA_CLI_ARGS' | Should Be $true
+        $call.ArgsJson | Should Match '^\['
+        # PS 5.1's ConvertFrom-Json emits a JSON array as one object: enumerate it explicitly.
+        $back = @(($call.ArgsJson | ConvertFrom-Json) | ForEach-Object { $_ })
+        $back.Count | Should Be $tricky.Count
+        for ($i = 0; $i -lt $tricky.Count; $i++) { $back[$i] | Should BeExactly $tricky[$i] }
+    }
+
+    It 'refuses a module that is not one of the CLIs' {
+        { Get-CliInvocation -Module 'os' -Arguments @() } | Should Throw
+    }
+}
+
+Describe 'Compose file' {
+    $composePath = Join-Path $laptop 'docker-compose.laptop.yml'
+
+    It 'refuses to start without a secret (M-2)' {
+        $compose = Get-Content -Raw $composePath
+        foreach ($key in $secretKeys) {
+            $compose | Should Match ([regex]::Escape('${' + $key + ':?'))
+            $compose | Should Not Match ([regex]::Escape('${' + $key + '}'))
+        }
+    }
+
+    It 'validates with a generated .env.local and refuses without one' {
+        Initialize-DockerPath
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) "manara-test-$([guid]::NewGuid()).env"
+        try {
+            [IO.File]::WriteAllText($tmp, (ConvertTo-EnvText (New-EnvLocal -Address 'manara.local')))
+            $ErrorActionPreference = 'Continue'
+            & docker compose -f $composePath --env-file $tmp --profile cli config -q 2>$null
+            $LASTEXITCODE | Should Be 0
+            & docker compose -f $composePath config -q 2>$null
+            $LASTEXITCODE | Should Not Be 0
+        } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }
     }
 }
 
