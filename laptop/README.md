@@ -1,0 +1,120 @@
+# Manara on this laptop
+
+The laptop run kit: Manara for customer demos and proofs of concept, on one HTTPS address on
+the local network. Everything runs in Docker (project `manara-laptop`, its own volumes; the dev
+stack in the repo root is never touched). Only Caddy's port 443 is published.
+
+| Path | What it is |
+|---|---|
+| `https://<address>/` | the app (Next.js production build) |
+| `https://<address>/api` | the API (Caddy routes it straight to the api container) |
+| `https://<address>/auth` | Keycloak, realm `manara` (its admin console is blocked from the network) |
+| `https://<address>/config.json` | sign-in settings the app reads at runtime |
+| `https://<address>/manara-ca.crt` | Caddy's local CA certificate, for customer devices |
+
+## Before you start
+
+- Docker Desktop is installed and running.
+- About 3 GB of free memory for the containers (close other heavy apps before a session).
+- Run the commands from the repo root in PowerShell:
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File laptop\manara.ps1 <command>
+  ```
+
+## First time: `setup`
+
+`setup` asks for:
+
+- the address customers type: by default `<this computer's name>.local` (mDNS), or the laptop's IP;
+- your email and password (the platform owner's account: AI settings and the companies
+  console, no company access);
+- one password for the three demo users `demo-admin`, `demo-planner` and `demo-viewer`.
+
+It then generates `laptop\.env.local` (all secrets: database, Keycloak, S3, the client
+secrets and the key that encrypts the stored AI key), builds the images, creates the
+databases, runs the migrations, starts everything, creates the accounts and offers to add
+the firewall rule. The secrets are never printed. `laptop\.env.local` is git-ignored: keep it,
+because the database, Keycloak and the stored AI key only work with these values. Running
+`setup` again keeps the secrets.
+
+Then load the demo company:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File laptop\manara.ps1 demo seed
+```
+
+## Every day
+
+| Command | Does |
+|---|---|
+| `up` (`up --build` after a code update) | starts everything, runs migrations, waits until healthy |
+| `down` | stops everything; the data stays in the volumes |
+| `status` | health of each service, the URL to share, and the build (a **dev build**: development licences only, not for production) |
+| `logs [service]` | follows the logs, e.g. `logs api` |
+| `demo seed` / `demo reset [--force]` | seeds the demo company, or wipes and seeds it again |
+| `company list`, `company create --name N --admin-email E [--country SA]`, `company user add ...`, `company wipe ...` | passed to `python -m app.platform` |
+| `owner create --email E`, `demo-users` | the same CLI |
+
+Passwords are asked for at a prompt (or read from stdin with `--password-stdin`). They are
+never command-line arguments.
+
+## Customer devices
+
+Devices on the same Wi-Fi or LAN open `https://<address>`. On the first visit they either:
+
+- install the CA certificate from `https://<address>/manara-ca.crt` (also saved as
+  `laptop\.state\manara-ca.crt`) as a trusted root certificate, or
+- accept the browser's warning.
+
+The firewall rule (`firewall`, also offered by `setup`) allows TCP 443 inbound on **Private**
+networks only. Windows asks for administrator approval. Set the Wi-Fi network to Private.
+
+## Changing the address
+
+```powershell
+powershell -ExecutionPolicy Bypass -File laptop\manara.ps1 address 192.168.1.20
+```
+
+It rewrites `.env.local`, the Caddy config and `config.json`, updates the Keycloak hostname
+and the app's redirect URIs (through `kcadm` inside the Keycloak container), and restarts what
+needs it. No frontend rebuild. Customer devices that installed the CA keep trusting it.
+
+## Backups
+
+```powershell
+powershell -ExecutionPolicy Bypass -File laptop\manara.ps1 backup
+powershell -ExecutionPolicy Bypass -File laptop\manara.ps1 restore 2026-11-27_183000
+```
+
+`backup` asks for a passphrase (it is not stored: without it the backup cannot be restored)
+and writes `D:\ManaraBackups\<date>_<time>\manara-backup.tar.gz.enc` plus a checksum: both
+databases (`bina` and `keycloak`, so users survive) and the object storage files, AES-256
+encrypted. The app pauses for the copy. `restore` checks the checksum and the passphrase first,
+then replaces **all** current data with the backup (it asks you to type `RESTORE`). The backup
+folder is `MANARA_BACKUP_ROOT` in `.env.local`.
+
+## Memory
+
+Limits per container (`Get-MemoryBudget` in `manara.ps1`; a test keeps the compose file equal):
+
+| keycloak | db | api | worker | cli (one-off) | frontend | s3 | caddy | mail | total |
+|---|---|---|---|---|---|---|---|---|---|
+| 768 MB (heap 512) | 512 | 384 | 384 | 384 | 256 | 256 | 64 | 64 | 3072 MB |
+
+## Security notes
+
+- The api and worker never get the database owner's URL or the user-provisioning secret; only
+  the one-off `cli` container does, with the development licence key mounted read-only.
+- Keycloak's admin console and the `master` realm return 404 through Caddy.
+- The mail container (reminder emails) is not reachable from outside Docker.
+
+## Tests
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-Pester laptop\tests"
+docker compose -f laptop/docker-compose.laptop.yml config -q
+```
+
+The Pester tests cover the pure functions of `manara.ps1` and run on the Pester 3.4 that ships
+with Windows PowerShell 5.1.

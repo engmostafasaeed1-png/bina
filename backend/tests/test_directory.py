@@ -496,3 +496,15 @@ async def test_live_keycloak_directory_lists_tenant_a_users() -> None:
     assert "sara@tenant-b.test" in {u.email for u in users_b}
     ali = next(u for u in users_a if u.email == "ali@tenant-a.test")
     assert {"admin", "contracts_manager"} <= ali.roles
+
+
+def test_keycloak_directory_from_settings_prefers_the_internal_url() -> None:
+    settings = get_settings().model_copy(
+        update={
+            "oidc_issuer": "https://manara.local/auth/realms/manara",
+            "oidc_internal_url": "http://keycloak:8080/auth/",
+        }
+    )
+    directory = KeycloakDirectory.from_settings(settings)
+    assert directory.base_url == "http://keycloak:8080/auth"
+    assert directory.realm == "manara"

@@ -4,6 +4,8 @@ import createNextIntlPlugin from "next-intl/plugin";
 const withNextIntl = createNextIntlPlugin("./i18n/request.ts");
 
 const nextConfig: NextConfig = {
+  // A self-contained server (node server.js) for the laptop image, see frontend/Dockerfile.
+  output: "standalone",
   experimental: {
     // How long the /api proxy waits for the backend (Next's default is 30 s). The backend sends
     // nothing until the model has finished, and a cited answer over a long contract can take

@@ -1,0 +1,60 @@
+# Caddy for the laptop run kit. manara.ps1 writes laptop/.state/caddy/Caddyfile from this template
+# (the ADDRESS placeholder in double braces is the laptop's name or IP) at setup and on `manara.ps1 address`.
+# One HTTPS origin: the app at /, the API at /api, Keycloak at /auth, the sign-in settings at
+# /config.json, and Caddy's local CA certificate at /manara-ca.crt for customer devices.
+{
+	local_certs
+	skip_install_trust
+	# Only 443 is published: no HTTP listener, so no HTTP-to-HTTPS redirect either.
+	auto_https disable_redirects
+	# Browsers send no SNI when the address is an IP: serve that address's certificate then.
+	default_sni {{ADDRESS}}
+}
+
+https://{{ADDRESS}} {
+	tls internal
+
+	handle /auth/* {
+		# Keycloak's admin console and the master realm are never reachable from the network;
+		# manara.ps1 uses kcadm inside the keycloak container instead. (respond runs before
+		# reverse_proxy inside a handle block.)
+		@keycloak_admin path /auth/admin /auth/admin/* /auth/realms/master /auth/realms/master/*
+		respond @keycloak_admin 404
+		reverse_proxy keycloak:8080
+	}
+
+	# Straight to the API with the /api prefix removed (the frontend's build-time rewrites do
+	# not apply). Cited answers over long contracts can take minutes.
+	handle_path /api/* {
+		reverse_proxy api:8000 {
+			transport http {
+				response_header_timeout 10m
+			}
+		}
+	}
+
+	handle /config.json {
+		# laptop/.state/public holds only config.json (never the demo users file).
+		root * /srv/public
+		header Cache-Control "no-store"
+		file_server
+	}
+
+	handle /manara-ca.crt {
+		root * /data/caddy/pki/authorities/local
+		rewrite * /root.crt
+		header Content-Type "application/x-x509-ca-cert"
+		file_server
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+
+	encode gzip
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+}

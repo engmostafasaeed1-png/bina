@@ -1,0 +1,5 @@
+# Files that run or are read inside Linux containers keep LF endings on Windows checkouts.
+*.sh text eol=lf
+Caddyfile.tmpl text eol=lf
+keycloak/*.json text eol=lf
+docker-compose.laptop.yml text eol=lf

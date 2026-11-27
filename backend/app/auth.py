@@ -37,13 +37,33 @@ class SignInUnavailableError(Exception):
     """No signing keys could be obtained from the identity provider."""
 
 
-async def fetch_jwks(issuer: str) -> dict[str, Any]:
-    """Fetch the issuer's signing keys via OIDC discovery."""
+def backchannel_url(url: str, issuer: str, internal: str) -> str:
+    """``url`` with the issuer's Keycloak base replaced by ``internal`` (when one is set).
+
+    Inside the container network the public address (``https://<laptop>/auth``) neither resolves
+    nor has a trusted certificate, so the backend talks to Keycloak at ``BINA_OIDC_INTERNAL_URL``
+    (e.g. ``http://keycloak:8080/auth``). Only where it connects changes: tokens are still
+    checked against the public issuer.
+    """
+    internal = internal.strip().rstrip("/")
+    public_base = issuer.rstrip("/").rpartition("/realms/")[0]
+    if not internal or not public_base or not url.startswith(f"{public_base}/"):
+        return url
+    return internal + url[len(public_base) :]
+
+
+async def fetch_jwks(
+    issuer: str, *, transport: httpx.AsyncBaseTransport | None = None
+) -> dict[str, Any]:
+    """Fetch the issuer's signing keys via OIDC discovery, over the internal URL when set."""
     base = issuer.rstrip("/")
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        discovery = await client.get(f"{base}/.well-known/openid-configuration")
+    internal = get_settings().oidc_internal_url
+    async with httpx.AsyncClient(timeout=5.0, transport=transport) as client:
+        discovery = await client.get(
+            backchannel_url(f"{base}/.well-known/openid-configuration", base, internal)
+        )
         discovery.raise_for_status()
-        response = await client.get(discovery.json()["jwks_uri"])
+        response = await client.get(backchannel_url(discovery.json()["jwks_uri"], base, internal))
         response.raise_for_status()
         jwks: dict[str, Any] = response.json()
         return jwks
