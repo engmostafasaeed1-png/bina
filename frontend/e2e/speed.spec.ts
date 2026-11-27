@@ -62,11 +62,27 @@ async function speedProject(page: Page, n: number): Promise<ProjectView> {
   return project;
 }
 
-/** Warm: the shell, the entitlements and the project list are loaded; the API has answered. */
-async function warm(page: Page): Promise<void> {
-  await page.goto("/en/documents");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+/**
+ * What "warm" means here: the routes about to be timed have each been visited once, so
+ * `next dev` has compiled them (the first visit compiles a route on demand and would be
+ * measured instead of the app), the shell, entitlements and project list are loaded, the API
+ * has answered, and the network is idle. The timed interaction then starts from a quiet page.
+ */
+async function warm(page: Page, projectId?: string): Promise<void> {
+  const routes = ["/en/portfolio"];
+  if (projectId) {
+    const base = `/en/projects/${encodeURIComponent(projectId)}`;
+    routes.push(`${base}/cost`, `${base}/schedule`, `${base}/cost`); // end on the starting screen
+  }
+  for (const route of routes) {
+    await page.goto(route);
+    await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+    await page.waitForLoadState("networkidle");
+  }
   await apiAs(page).get("/overview/portfolio/table");
+  await page.goto("/en/documents"); // the starting point of the Portfolio click
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.waitForLoadState("networkidle");
 }
 
 function median(values: number[]): number {
@@ -123,13 +139,12 @@ test.describe("speed with 20 projects", () => {
     page,
   }) => {
     await requireOverview(page);
-    const project = await (async () => {
-      await page.goto("/en/documents");
-      return speedProject(page, 1);
-    })();
+    await page.goto("/en/documents");
+    const project = await speedProject(page, 1);
+    await warm(page, project.id);
     await page.goto(`/en/projects/${encodeURIComponent(project.id)}/cost`);
     await expect(page.getByRole("heading", { level: 1, name: "Cost" })).toBeVisible();
-    await page.waitForLoadState("networkidle"); // warm: Cost has shown, the shell is idle
+    await page.waitForLoadState("networkidle"); // the starting screen has shown, the page is idle
 
     const started = Date.now();
     await page
