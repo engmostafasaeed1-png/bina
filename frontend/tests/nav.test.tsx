@@ -8,6 +8,7 @@ import {
   buildNavItems,
   buildProjectTools,
   COMING_SOON_SLUGS,
+  homeFor,
   projectFromPath,
   switchProjectHref,
 } from "@/lib/nav";
@@ -189,5 +190,49 @@ describe("activeKeyForPath", () => {
     ["/platform/import-check", "platformImportCheck"],
   ])("%s is %s", (path, key) => {
     expect(activeKeyForPath(path)).toBe(key);
+  });
+});
+
+describe("activeKeyForPath home argument", () => {
+  it("highlights Portfolio on the home address when Portfolio is the home", () => {
+    expect(activeKeyForPath("/", "portfolio")).toBe("portfolio");
+    expect(activeKeyForPath("", "portfolio")).toBe("portfolio");
+    expect(activeKeyForPath("/", "deadlines")).toBe("deadlines");
+    expect(activeKeyForPath("/")).toBe("deadlines");
+  });
+  it("leaves other addresses alone", () => {
+    expect(activeKeyForPath("/documents", "portfolio")).toBe("documents");
+  });
+});
+
+describe("homeFor", () => {
+  const proj = (contract_role: "contractor" | "employer" | "employer_agent") => ({
+    id: "p",
+    name: "P",
+    code: "P",
+    contract_role,
+    created_at: "2026-11-01T00:00:00Z",
+  });
+  const noNotices = entitlements({}, { notices_claims: { licensed: false, readable: false } });
+
+  it("sends the platform owner to the platform console", () => {
+    expect(homeFor(entitlements({ is_platform_owner: true }), [proj("employer")])).toBe("platform");
+  });
+  it("shows Portfolio when any project is on the developer side", () => {
+    expect(homeFor(entitlements(), [proj("contractor"), proj("employer")])).toBe("portfolio");
+    expect(homeFor(entitlements(), [proj("employer_agent")])).toBe("portfolio");
+    expect(homeFor(noNotices, [proj("employer")])).toBe("portfolio");
+  });
+  it("shows Deadlines for contractor-only or no projects while notices is readable", () => {
+    expect(homeFor(entitlements(), [proj("contractor")])).toBe("deadlines");
+    expect(homeFor(entitlements(), [])).toBe("deadlines");
+  });
+  it("falls back to the rule without the project list (loading or failed)", () => {
+    expect(homeFor(entitlements(), null)).toBe("deadlines");
+    expect(homeFor(noNotices, null)).toBe("core");
+  });
+  it("is the Core landing without notices, or without entitlements", () => {
+    expect(homeFor(noNotices, [proj("contractor")])).toBe("core");
+    expect(homeFor(null, [proj("employer")])).toBe("core");
   });
 });

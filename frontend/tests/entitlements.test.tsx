@@ -9,8 +9,10 @@ import HomeGate from "@/app/[locale]/(portal)/HomeGate";
 import RegisterPage from "@/app/[locale]/(portal)/contracts/[id]/register/page";
 import ClockPage from "@/app/[locale]/(portal)/notices/[id]/page";
 import { EntitlementsProvider, useEntitlements } from "@/components/licence/EntitlementsProvider";
+import { ProjectsProvider } from "@/components/shell/useProjects";
 import { SeatNotice } from "@/components/licence/SeatNotice";
 import { api } from "@/lib/api";
+import { pmoApi } from "@/lib/pmo-api";
 import { getAccessToken } from "@/lib/auth";
 import { canMarkSent, canWrite, canWriteCore, isReadable } from "@/lib/entitlements";
 import {
@@ -392,48 +394,50 @@ describe("mark sent", () => {
 });
 
 describe("home", () => {
-  it("home shows upload card for admin without licence", () => {
-    wrap(
+  /** The home needs the company's project list: an empty one, so the old rule applies. */
+  function renderHome(ent: ReturnType<typeof entitlements>) {
+    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([]);
+    return wrap(
       withEntitlements(
-        <HomeGate />,
-        entitlements(
-          { status: "none", is_admin: true },
-          {
-            notices_claims: { licensed: false, readable: false },
-          },
-        ),
+        <ProjectsProvider>
+          <HomeGate />
+        </ProjectsProvider>,
+        ent,
       ),
     );
-    expect(screen.queryByText("deadlines-page")).toBeNull();
-    expect(screen.getByRole("link", { name: en.licence.home.upload })).toHaveAttribute(
+  }
+
+  it("home shows upload card for admin without licence", async () => {
+    renderHome(
+      entitlements(
+        { status: "none", is_admin: true },
+        {
+          notices_claims: { licensed: false, readable: false },
+        },
+      ),
+    );
+    expect(await screen.findByRole("link", { name: en.licence.home.upload })).toHaveAttribute(
       "href",
       "/admin/licence",
     );
+    expect(screen.queryByText("deadlines-page")).toBeNull();
   });
 
-  it("shows a Core landing, without the card, to a non-admin when notices is not readable", () => {
-    wrap(
-      withEntitlements(
-        <HomeGate />,
-        entitlements({ status: "none" }, { notices_claims: { licensed: false, readable: false } }),
-      ),
+  it("shows a Core landing, without the card, to a non-admin when notices is not readable", async () => {
+    renderHome(
+      entitlements({ status: "none" }, { notices_claims: { licensed: false, readable: false } }),
     );
-    expect(screen.queryByText("deadlines-page")).toBeNull();
-    expect(screen.queryByRole("link", { name: en.licence.home.upload })).toBeNull();
-    expect(screen.getByRole("link", { name: en.nav.contracts })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: en.nav.contracts })).toHaveAttribute(
       "href",
       "/documents",
     );
+    expect(screen.queryByText("deadlines-page")).toBeNull();
+    expect(screen.queryByRole("link", { name: en.licence.home.upload })).toBeNull();
   });
 
-  it("shows Deadlines when notices is readable, even if it was dropped", () => {
-    wrap(
-      withEntitlements(
-        <HomeGate />,
-        entitlements({}, { notices_claims: { licensed: false, readable: true } }),
-      ),
-    );
-    expect(screen.getByText("deadlines-page")).toBeInTheDocument();
+  it("shows Deadlines when notices is readable, even if it was dropped", async () => {
+    renderHome(entitlements({}, { notices_claims: { licensed: false, readable: true } }));
+    expect(await screen.findByText("deadlines-page")).toBeInTheDocument();
   });
 
   it("shows nothing until the entitlements load", () => {

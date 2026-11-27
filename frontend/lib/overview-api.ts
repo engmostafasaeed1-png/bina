@@ -2,12 +2,15 @@ import { request } from "@/lib/api";
 import type { ContractRole, CostAmounts, EarnedValue } from "@/lib/pmo-api";
 
 /**
- * The Overview API (backend `app/overview/api.py`): the admin's portfolio strip and one
+ * The Overview API (backend `app/overview/api.py`): the portfolio table and one
  * project's dashboard. Read-only; amounts are decimal strings, dates ISO strings.
  */
 
-/** A block of a module the company's licence does not include. */
-export type Unavailable = { unavailable: "not_licensed" };
+/**
+ * A block or figure the caller does not get: `not_licensed` (the company's licence lacks the
+ * module) or `not_permitted` (a read-only viewer does not see cost).
+ */
+export type Unavailable = { unavailable: "not_licensed" | "not_permitted" };
 
 /** A block (or a card's figure) that is either there or marked not licensed. */
 export type OrUnavailable<T> = T | Unavailable;
@@ -17,27 +20,32 @@ export function isUnavailable<T>(value: OrUnavailable<T>): value is Unavailable 
     typeof value === "object" &&
     value !== null &&
     !Array.isArray(value) &&
-    (value as Unavailable).unavailable === "not_licensed"
+    ["not_licensed", "not_permitted"].includes((value as Unavailable).unavailable)
   );
 }
 
-/** One card of `GET /overview/portfolio`. */
-export type PortfolioCard = {
+/** What is waiting on the user in one project. `next_due` is an ISO date (YYYY-MM-DD). */
+export type Waiting = {
+  deadlines: number;
+  mail: number;
+  change_records: number;
+  next_due: string | null;
+};
+
+/** One row of `GET /overview/portfolio/table`, already sorted worst-first. */
+export type PortfolioRow = {
   project_id: string;
   name: string;
+  code: string | null;
   contract_role: ContractRole;
-  /** The latest schedule update's finish (a naive P6 timestamp). */
-  forecast_finish: OrUnavailable<string | null>;
-  /** Days the finish moved against the update before; null for the first update. */
-  finish_moved_days: OrUnavailable<number | null>;
+  /** Decimal strings; null where the project has no schedule or cost data yet. */
   spi: OrUnavailable<string | null>;
   cpi: OrUnavailable<string | null>;
-  /** Our running deadlines due within 14 days (today included). */
-  ours_due_14d: OrUnavailable<number>;
-  /** Their notices received after their period ended. */
-  theirs_late: OrUnavailable<number>;
-  /** Links proposed and not yet decided. */
-  links_to_review: OrUnavailable<number>;
+  /** Latest finish minus baseline finish, whole days. */
+  days_late: OrUnavailable<number | null>;
+  /** The other side's notices received. */
+  theirs_received: OrUnavailable<number>;
+  waiting: Waiting;
 };
 
 export type OverviewTrendPoint = { data_date: string; finish: string | null };
@@ -93,8 +101,8 @@ export type ProjectOverview = {
 };
 
 export const overviewApi = {
-  getPortfolio(): Promise<PortfolioCard[]> {
-    return request("/overview/portfolio");
+  getPortfolioTable(): Promise<PortfolioRow[]> {
+    return request("/overview/portfolio/table");
   },
   getProjectOverview(projectId: string): Promise<ProjectOverview> {
     return request(`/projects/${encodeURIComponent(projectId)}/overview`);

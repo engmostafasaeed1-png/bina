@@ -170,6 +170,22 @@ describe("KpiCard", () => {
   });
 });
 
+describe("KpiCard as a filter button", () => {
+  it("is a toggle button that reports clicks and its pressed state", () => {
+    const onClick = vi.fn();
+    const { rerender } = render(
+      <KpiCard label="Late" value="2" dot="red" hint="A · B" onClick={onClick} pressed={false} />,
+    );
+    const button = screen.getByRole("button", { name: /Late/ });
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    rerender(<KpiCard label="Late" value="2" dot="red" onClick={onClick} pressed />);
+    expect(screen.getByRole("button", { name: /Late/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
 describe("Button", () => {
   it("has a 44px touch target", () => {
     render(<Button kind="brass">Save</Button>);

@@ -11,12 +11,17 @@ export function KpiCard({
   dot,
   hint,
   href,
+  onClick,
+  pressed,
 }: {
   label: string;
   value: ReactNode;
   dot: Tone;
   hint?: string;
   href?: string;
+  /** Makes the card a toggle button (a filter); `pressed` says whether it is on. */
+  onClick?: () => void;
+  pressed?: boolean;
 }) {
   const body = (
     <>
@@ -30,6 +35,20 @@ export function KpiCard({
   );
   const hover =
     "transition duration-150 hover:-translate-y-0.5 hover:shadow-[var(--shadow-hover)] motion-reduce:transition-none motion-reduce:hover:translate-y-0";
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-pressed={pressed === true}
+        className={`block min-h-11 w-full cursor-pointer rounded-[var(--radius-card)] border bg-surface p-4 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
+          pressed ? "border-lapis ring-1 ring-lapis" : "border-line"
+        } ${hover}`}
+      >
+        {body}
+      </button>
+    );
+  }
   if (href) {
     return (
       <Link

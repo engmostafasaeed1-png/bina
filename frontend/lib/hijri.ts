@@ -135,6 +135,12 @@ export function formatDual(isoDate: string, locale: DualLocale): string {
   return `${g.day} ${GREGORIAN_EN[g.month - 1]} ${g.year} (${h.day} ${HIJRI_EN[h.month - 1]} ${h.year})`;
 }
 
+/** "6 Jumada al-Akhirah" in English, "6 جمادى الآخرة" in Arabic: the Hijri day and month only. */
+export function formatHijriDayMonth(isoDate: string, locale: DualLocale): string {
+  const h = toHijri(isoDate);
+  return `${h.day} ${(locale === "ar" ? HIJRI_AR : HIJRI_EN)[h.month - 1]}`;
+}
+
 /** A timestamp's calendar day where the user is, in both calendars. */
 export function formatDualTimestamp(timestamp: string, locale: DualLocale): string {
   const d = new Date(timestamp);

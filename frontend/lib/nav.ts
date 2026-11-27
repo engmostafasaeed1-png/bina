@@ -1,4 +1,5 @@
 import { isReadable, type Entitlements, type ModuleKey } from "@/lib/entitlements";
+import type { PmoProjectView } from "@/lib/pmo-api";
 
 /** The tools of one project, each at `/[locale]/projects/[id]/<tool>`. */
 export const PROJECT_TOOLS = [
@@ -138,12 +139,29 @@ export function projectFromPath(pathname: string): { id: string; tool: ProjectTo
   return { id, tool };
 }
 
+export type Home = "platform" | "portfolio" | "deadlines" | "core";
+
 /**
- * Resolve the active nav key from a locale-less pathname. The home address is Deadlines for now
- * (it is today's home screen).
+ * Which screen is the home (`/`): the platform owner's console; else Portfolio when any project
+ * is on the developer side (employer or employer's agent); else Deadlines while the notices
+ * module is readable; else the Core landing. With no project list (still loading, or it
+ * failed) the Portfolio test cannot be made, so the old rule applies.
  */
-export function activeKeyForPath(pathname: string): string | undefined {
-  if (pathname === "/" || pathname === "") return "deadlines";
+export function homeFor(ent: Entitlements | null, projects: readonly PmoProjectView[] | null): Home {
+  if (ent?.is_platform_owner) return "platform";
+  if (ent && projects?.some((p) => p.contract_role !== "contractor")) return "portfolio";
+  return isReadable(ent, "notices_claims") ? "deadlines" : "core";
+}
+
+/**
+ * Resolve the active nav key from a locale-less pathname. The home address (`/`) belongs to
+ * whichever item is the home: Deadlines unless told it is Portfolio.
+ */
+export function activeKeyForPath(
+  pathname: string,
+  home: "portfolio" | "deadlines" = "deadlines",
+): string | undefined {
+  if (pathname === "/" || pathname === "") return home;
   const under = (prefix: string) => pathname === prefix || pathname.startsWith(prefix + "/");
   return ITEMS.find((i) => [i.href, ...(i.also ?? [])].some(under))?.key;
 }

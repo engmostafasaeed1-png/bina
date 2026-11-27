@@ -63,25 +63,8 @@
     "body": "This area is not available yet. Contracts is the first module."
   },
   "overview": {
-    "title": "Overview",
-    "intro": "Every project at a glance. Manara counts each figure from the same data as the screen behind it: open a tile for the detail.",
-    "asOf": "As of {date}",
-    "loading": "Loading the overview…",
-    "empty": "No projects yet.",
     "notLicensed": "Not in your licence",
-    "noValue": "None yet",
     "view": "View {screen}",
-    "portfolio": {
-      "title": "Projects",
-      "forecastFinish": "Forecast finish",
-      "noFinish": "No schedule update yet",
-      "spi": "SPI",
-      "cpi": "CPI",
-      "due14": "Our notices due within 14 days",
-      "theirsLate": "Their notices received after the period ended",
-      "linksToReview": "Links waiting for review"
-    },
-    "dashboard": "Dashboard of {name}",
     "tiles": {
       "finish": {
         "title": "Finish date trend",
@@ -1815,5 +1798,94 @@
     },
     "picker": "Contract",
     "noContract": "This project has no contract yet. Add one under Documents to read its register."
+  },
+  "portfolio": {
+    "greeting": {
+      "morning": "Good morning",
+      "afternoon": "Good afternoon",
+      "evening": "Good evening",
+      "named": "{greeting}, {name}"
+    },
+    "sub": "{date} · {hijri} · {projects}",
+    "projectCount": "{count, plural, one {# project} other {# projects}}",
+    "view": {
+      "label": "View",
+      "portfolio": "Portfolio",
+      "all": "All projects"
+    },
+    "loading": "Loading the portfolio…",
+    "empty": {
+      "title": "No projects yet",
+      "body": "Projects you create, or are added to, appear here with their schedule, cost and what is waiting on you.",
+      "action": "Go to projects"
+    },
+    "kpi": {
+      "label": "Portfolio figures",
+      "projects": "Projects",
+      "behind": "Behind schedule",
+      "over": "Over budget",
+      "waiting": "Waiting on you"
+    },
+    "hint": {
+      "asDeveloper": "{count} as developer",
+      "asContractor": "{count} as contractor",
+      "more": "+{count} more",
+      "none": "None",
+      "overdue": "{count} overdue",
+      "nextDue": "{days, plural, =0 {Next due today} one {Next due in # day} other {Next due in # days}}",
+      "nothing": "Nothing waiting"
+    },
+    "waiting": {
+      "title": "Waiting on you",
+      "sub": "Sorted by the nearest contract deadline.",
+      "empty": "Nothing is waiting on you.",
+      "showAll": "Show all",
+      "badge": "{days}d",
+      "noDate": "–",
+      "overdueBy": "{days, plural, one {Overdue by # day} other {Overdue by # days}}",
+      "dueToday": "Due today",
+      "dueIn": "{days, plural, one {Due in # day} other {Due in # days}}",
+      "parts": {
+        "deadlines": "{count, plural, one {# deadline} other {# deadlines}}",
+        "mail": "{count, plural, one {# letter to answer} other {# letters to answer}}",
+        "changes": "{count, plural, one {# change record to review} other {# change records to review}}"
+      }
+    },
+    "attention": {
+      "title": "Needs attention",
+      "empty": "No project needs attention.",
+      "behind": "<b>{name}</b> · {days, plural, one {# day} other {# days}} behind schedule",
+      "over": "<b>{name}</b> · over budget",
+      "spi": "SPI {value}",
+      "cpi": "CPI {value}",
+      "notices": "{count, plural, one {# notice} other {# notices}} from the other side"
+    },
+    "table": {
+      "title": "Projects",
+      "shown": "{shown} of {total}",
+      "filter": "Show projects",
+      "all": "All",
+      "attention": "Needs attention",
+      "caption": "Projects with schedule, cost, the other side's notices and what is waiting on you",
+      "empty": "No project matches this filter.",
+      "columns": {
+        "project": "Project",
+        "schedule": "Schedule (SPI)",
+        "cost": "Cost (CPI)",
+        "notices": "Other side’s notices",
+        "waiting": "Waiting on you"
+      },
+      "roles": {
+        "employer": "Developer",
+        "employer_agent": "PMC",
+        "contractor": "Contractor"
+      },
+      "noSchedule": "No schedule imported",
+      "noCost": "No cost data",
+      "late": "{index} · {days, plural, one {# day} other {# days}} late",
+      "onTime": "{index} · on time",
+      "overBudget": "{index} · over budget",
+      "nothing": "Nothing"
+    }
   }
 }

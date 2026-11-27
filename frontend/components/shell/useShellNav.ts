@@ -8,6 +8,7 @@ import {
   activeKeyForPath,
   buildNavItems,
   buildProjectTools,
+  homeFor,
   projectFromPath,
   type NavItem,
   type ProjectTool,
@@ -36,7 +37,8 @@ export function useShellNav(): ShellNav {
   const list = useProjects();
   const owner = ent?.is_platform_owner === true;
   const at = owner ? null : projectFromPath(pathname);
-  const items = buildNavItems((k) => t(k), at ? undefined : activeKeyForPath(pathname), ent);
+  const home = homeFor(ent, list) === "portfolio" ? "portfolio" : "deadlines";
+  const items = buildNavItems((k) => t(k), at ? undefined : activeKeyForPath(pathname, home), ent);
   const projects = list ?? [];
   const project = at && {
     ...at,
