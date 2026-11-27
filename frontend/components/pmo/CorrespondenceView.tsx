@@ -1,11 +1,10 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { ListSearch } from "@/components/ui/ListSearch";
 import { MasterDetail } from "@/components/ui/MasterDetail";
 import { SkeletonCards } from "@/components/ui/Skeleton";
 import { Link } from "@/i18n/navigation";
@@ -18,6 +17,7 @@ import {
   type MailView,
   type Page,
 } from "@/lib/pmo-api";
+import { useQueryState } from "@/lib/useQueryState";
 
 import { MailDetail } from "./MailDetail";
 import { MailFilters } from "./MailFilters";
@@ -26,25 +26,44 @@ import { usePmoErrorNotice } from "./reasonText";
 import { ToolHeader } from "./ToolHeader";
 import { Notice, Pager } from "./ui";
 
+const FILTER_KEYS = ["category", "direction", "from_org", "sent_from", "sent_to", "q"] as const;
+const KEYS = [...FILTER_KEYS, "offset"] as const;
+
+type Props = { projectId: string; selectedId?: string };
+
 /**
  * The project's Aconex mail register, filtered and a page at a time, newest first, beside the
  * chosen mail (`selectedId`, from the mail's address), or beside the page's first mail on the
- * list's address (wide screens only: narrow ones show the list alone).
+ * list's address (wide screens only: narrow ones show the list alone). The filters, the search
+ * and the page live in the address's query, which every card and the way back carry, so
+ * choosing a mail keeps the list as it was.
  */
-export function CorrespondenceView({
-  projectId,
-  selectedId,
-}: {
-  projectId: string;
-  selectedId?: string;
-}) {
+export function CorrespondenceView(props: Props) {
+  return (
+    <section className="space-y-3">
+      <ToolHeader tool="correspondence" />
+      <Suspense fallback={<SkeletonCards />}>
+        <Correspondence {...props} />
+      </Suspense>
+    </section>
+  );
+}
+
+function Correspondence({ projectId, selectedId }: Props) {
   const t = useTranslations("pmo.mail");
   const toNotice = usePmoErrorNotice();
-  const [filters, setFilters] = useState<Filters>({});
-  const [offset, setOffset] = useState(0);
+  const { values, set, query } = useQueryState(KEYS);
   const [page, setPage] = useState<Page<MailView> | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
-  const [search, setSearch] = useState("");
+
+  const filterText = JSON.stringify(FILTER_KEYS.map((k) => values[k] ?? ""));
+  const filters = useMemo<Filters>(() => {
+    const list = JSON.parse(filterText) as string[];
+    return Object.fromEntries(
+      FILTER_KEYS.flatMap((k, i) => (list[i] ? [[k, list[i]]] : [])),
+    ) as Filters;
+  }, [filterText]);
+  const offset = Number(values.offset ?? 0) || 0;
 
   useEffect(() => {
     let cancelled = false;
@@ -66,65 +85,64 @@ export function CorrespondenceView({
   const emptyList = page !== null && page.items.length === 0 && !selectedId;
 
   return (
-    <section className="space-y-3">
-      <ToolHeader tool="correspondence" />
+    <>
       {/* The list's filters: on a mail's address, narrow screens show the mail alone. */}
-      <div className={selectedId ? "hidden lg:block" : ""}>
+      <div className={selectedId && !emptyList ? "hidden lg:block" : ""}>
         <MailFilters
-          onApply={(f) => {
-            setFilters(f);
-            setOffset(0);
-          }}
+          initial={filters}
+          onApply={(f) =>
+            set({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, f[k] ?? null])), offset: null })
+          }
         />
       </div>
       {error && <Notice notice={error} />}
       {emptyList && <EmptyState title={t("empty")} />}
-      {!emptyList && (selectedId || !error) && (
+      {/* A failed reload keeps the list last loaded, under the notice. */}
+      {!emptyList && (selectedId || page !== null || !error) && (
         <MasterDetail
           listLabel={t("title")}
           narrow={selectedId ? "detail" : "list"}
           back={
-            <Link href={listHref} className="text-sm underline-offset-2 hover:underline">
+            <Link
+              href={`${listHref}${query}`}
+              className="text-sm underline-offset-2 hover:underline"
+            >
               {t("detail.back")}
             </Link>
           }
           list={
-            <>
-              <ListSearch label={t("find")} value={search} onChange={setSearch} />
-              {page === null ? (
-                !error && (
-                  <>
-                    <p role="status" className="sr-only">
-                      {t("loading")}
-                    </p>
-                    <SkeletonCards />
-                  </>
-                )
-              ) : (
+            page === null ? (
+              !error && (
                 <>
-                  <MailList
-                    mails={page.items}
-                    today={todayIso()}
-                    selectedId={detailId}
-                    selectedWide={!selectedId}
-                    search={search}
-                    hrefFor={(id) => `${listHref}/${encodeURIComponent(id)}`}
-                  />
-                  <Pager
-                    total={page.total}
-                    offset={offset}
-                    pageSize={PAGE_SIZE}
-                    onChange={setOffset}
-                  />
+                  <p role="status" className="sr-only">
+                    {t("loading")}
+                  </p>
+                  <SkeletonCards />
                 </>
-              )}
-            </>
+              )
+            ) : (
+              <>
+                <MailList
+                  mails={page.items}
+                  today={todayIso()}
+                  selectedId={detailId}
+                  selectedWide={!selectedId}
+                  hrefFor={(id) => `${listHref}/${encodeURIComponent(id)}${query}`}
+                />
+                <Pager
+                  total={page.total}
+                  offset={offset}
+                  pageSize={PAGE_SIZE}
+                  onChange={(o) => set({ offset: o ? String(o) : null })}
+                />
+              </>
+            )
           }
           detail={
             detailId ? <MailDetail key={detailId} projectId={projectId} mailId={detailId} /> : null
           }
         />
       )}
-    </section>
+    </>
   );
 }

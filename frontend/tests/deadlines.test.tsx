@@ -333,7 +333,9 @@ describe("deadlines home", () => {
     const region = await screen.findByRole("region", { name: en.deadlines.title });
     const cards = within(region).getAllByRole("link");
     expect(cards.map((c) => c.getAttribute("href"))).toEqual(["/notices/k3", "/notices/k20"]);
-    expect(cards[0]).toHaveAttribute("aria-current", "true");
+    // shown by default: looks chosen on wide screens, but is not current
+    expect(cards[0]).not.toHaveAttribute("aria-current");
+    expect(cards[0]).toHaveClass("lg:border-lapis");
     expect(cards[1]).not.toHaveAttribute("aria-current");
     // the clock page's header, actions and tabs, beside the list
     const pane = await detailPane();

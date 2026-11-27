@@ -1,18 +1,24 @@
 "use client";
 
-/** The search box above a list-and-detail screen's cards: filters them as the user types. */
+/**
+ * The search box of a list-and-detail screen. Above the cards its label is for screen readers
+ * only (the placeholder says it); inside a filter form, `showLabel` shows it like the form's
+ * other labels.
+ */
 export function ListSearch({
   label,
   value,
   onChange,
+  showLabel = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  showLabel?: boolean;
 }) {
   return (
-    <label className="block">
-      <span className="sr-only">{label}</span>
+    <label className={showLabel ? "flex flex-col gap-1" : "block"}>
+      <span className={showLabel ? "" : "sr-only"}>{label}</span>
       <input
         type="search"
         dir="auto"

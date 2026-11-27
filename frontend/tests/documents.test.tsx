@@ -455,7 +455,9 @@ describe("documents page", () => {
     const region = await screen.findByRole("region", { name: en.documents.title });
     const cards = within(region).getAllByRole("link");
     expect(cards).toHaveLength(2);
-    expect(cards[0]).toHaveAttribute("aria-current", "true");
+    // shown by default: looks chosen on wide screens, but is not current
+    expect(cards[0]).not.toHaveAttribute("aria-current");
+    expect(cards[0]).toHaveClass("lg:border-lapis");
     // choosing another card goes to its address
     expect(cards[1]).toHaveAttribute("href", "/documents/2");
     expect(cards[1]).not.toHaveAttribute("aria-current");

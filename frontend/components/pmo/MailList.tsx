@@ -4,10 +4,9 @@ import { Paperclip } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 
 import { ListCard } from "@/components/ui/ListCard";
-import { matchesSearch } from "@/components/ui/ListSearch";
 import { replyOverdue, type MailView } from "@/lib/pmo-api";
 
-import { dualDateText, DualDate } from "./DualDate";
+import { DualDate } from "./DualDate";
 import { usePmoText } from "./reasonText";
 
 /** "Overdue: no reply yet", in words with an icon (never colour alone). */
@@ -46,14 +45,13 @@ export function useMailName(): (mail: MailView) => string {
  * One page of the mail register as selectable cards, newest first as the API sends them: number
  * and subject (opening the mail), from and to organisations, sent date, reply-by date (with
  * "Overdue" in words when it has passed and nothing in the thread answers), and the number of
- * attachments. `search` keeps the cards whose words match.
+ * attachments.
  */
 export function MailList({
   mails,
   today,
   selectedId,
   selectedWide = false,
-  search,
   hrefFor,
 }: {
   mails: readonly MailView[];
@@ -62,32 +60,18 @@ export function MailList({
   selectedId: string | null;
   /** The selection is the default first one, shown beside the list on wide screens only. */
   selectedWide?: boolean;
-  search: string;
   hrefFor: (id: string) => string;
 }) {
   const t = useTranslations("pmo.mail");
-  const tl = useTranslations("listDetail");
   const locale = useLocale() === "ar" ? "ar" : "en";
-  const say = usePmoText();
   const name = useMailName();
-  const shown = mails.filter((m) =>
-    matchesSearch(
-      search,
-      name(m),
-      m.from_org,
-      say.list(m.to_orgs),
-      dualDateText(m.sent_on, locale),
-      replyOverdue(m, today) ? t("overdue") : null,
-    ),
-  );
-  if (shown.length === 0) return <p className="text-sm text-muted">{tl("noMatches")}</p>;
   return (
     <ul
       className="flex flex-col gap-2"
       dir={locale === "ar" ? "rtl" : "ltr"}
       data-testid="mail-list"
     >
-      {shown.map((m) => (
+      {mails.map((m) => (
         <ListCard
           key={m.id}
           testId="mail-row"

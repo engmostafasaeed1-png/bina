@@ -388,14 +388,14 @@ describe("ListCard", () => {
 });
 
 describe("ListCard shown by default on wide screens", () => {
-  it("is current, and looks selected from lg up only", () => {
+  it("is not current, and looks selected from lg up only", () => {
     render(
       <ul>
         <ListCard href="/a" title="A" selected="wide" />
       </ul>,
     );
     const card = screen.getByRole("link");
-    expect(card).toHaveAttribute("aria-current", "true");
+    expect(card).not.toHaveAttribute("aria-current");
     expect(card).toHaveClass("border-line", "lg:border-lapis", "lg:bg-lapis/8");
     expect(card).not.toHaveClass("border-lapis");
   });
@@ -410,6 +410,12 @@ describe("ListSearch", () => {
     expect(box).toHaveAttribute("placeholder", "Find a deadline");
     fireEvent.change(box, { target: { value: "claim" } });
     expect(onChange).toHaveBeenCalledWith("claim");
+  });
+
+  it("can show its label, as in a filter form", () => {
+    render(<ListSearch label="Number or subject" value="" onChange={() => {}} showLabel />);
+    expect(screen.getByText("Number or subject")).not.toHaveClass("sr-only");
+    expect(screen.getByRole("searchbox", { name: "Number or subject" })).toBeInTheDocument();
   });
 
   it("matches any of the card's words, case-insensitively; an empty search keeps all", () => {

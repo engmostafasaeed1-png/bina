@@ -108,6 +108,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.history.replaceState(null, "", "/");
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -213,7 +214,9 @@ describe("PMO correspondence", () => {
     const region = await screen.findByRole("region", { name: en.pmo.mail.title });
     const cards = within(region).getAllByRole("link");
     expect(cards).toHaveLength(2);
-    expect(cards[0]).toHaveAttribute("aria-current", "true");
+    // the first mail is shown by default: it looks chosen on wide screens, but is not current
+    expect(cards[0]).not.toHaveAttribute("aria-current");
+    expect(cards[0]).toHaveClass("lg:border-lapis");
     expect(cards[1]).not.toHaveAttribute("aria-current");
     // choosing another card goes to its address
     expect(cards[1]).toHaveAttribute("href", "/projects/p1/correspondence/m2");
@@ -236,18 +239,83 @@ describe("PMO correspondence", () => {
     expect(get).toHaveBeenCalledWith("m1");
   });
 
-  it("the search box filters the cards", async () => {
-    vi.spyOn(pmoApi, "listMail").mockResolvedValue({
-      items: [mail(), mail({ id: "m2", mail_number: "PRJ-COR-0002", subject: "Slab pour" })],
-      total: 2,
-    });
+  it("one search box: the server search, in the filter form", async () => {
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
     mockMailDetails();
     wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("mail-row");
+    const [box] = screen.getAllByRole("searchbox");
+    expect(screen.getAllByRole("searchbox")).toHaveLength(1);
+    const form = screen.getByRole("form", { name: en.pmo.mail.filters.title });
+    expect(within(form).getByRole("searchbox", { name: en.pmo.mail.filters.search })).toBe(box);
+    expect(box).toHaveClass("min-h-11");
+  });
+
+  it("the filters, search and page live in the address and survive choosing a mail", async () => {
+    window.history.replaceState(null, "", "/projects/p1/correspondence?category=notice&q=slab&offset=50");
+    const list = vi.spyOn(pmoApi, "listMail").mockResolvedValue({
+      items: [mail(), mail({ id: "m2", mail_number: "PRJ-COR-0002", subject: "Slab pour" })],
+      total: 120,
+    });
+    mockMailDetails();
+    const address = new URLSearchParams("category=notice&q=slab&offset=50");
+    const atAddress = (ui: React.ReactElement) => (
+      <SearchParamsContext.Provider value={address as never}>{ui}</SearchParamsContext.Provider>
+    );
+    const view = wrap(atAddress(<PmoCorrespondencePage params={params({ id: "p1" })} />));
     const region = await screen.findByRole("region", { name: en.pmo.mail.title });
-    await userEvent.type(within(region).getByRole("searchbox", { name: en.pmo.mail.find }), "SLAB");
+    expect(list).toHaveBeenCalledWith("p1", { category: "notice", q: "slab" }, 50);
+    const keep = "?category=notice&q=slab&offset=50";
     expect(within(region).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
-      "/projects/p1/correspondence/m2",
+      `/projects/p1/correspondence/m1${keep}`,
+      `/projects/p1/correspondence/m2${keep}`,
     ]);
+    // the form shows what is applied
+    const form = screen.getByRole("form", { name: en.pmo.mail.filters.title });
+    expect(within(form).getByLabelText(en.pmo.mail.filters.category)).toHaveValue("notice");
+    view.unmount();
+
+    // the mail's address, with the same query: the same list beside it, and the way back keeps it
+    list.mockClear();
+    wrap(atAddress(<PmoMailPage params={params({ id: "p1", mailId: "m2" })} />));
+    await screen.findByTestId("mail-detail");
+    expect(list).toHaveBeenCalledWith("p1", { category: "notice", q: "slab" }, 50);
+    expect(screen.getByRole("link", { name: en.pmo.mail.detail.back })).toHaveAttribute(
+      "href",
+      `/projects/p1/correspondence${keep}`,
+    );
+  });
+
+  it("a failed reload keeps the register under the notice", async () => {
+    const list = vi
+      .spyOn(pmoApi, "listMail")
+      .mockResolvedValueOnce({ items: [mail()], total: 120 })
+      .mockRejectedValue(new Error("offline"));
+    vi.spyOn(pmoApi, "getMail").mockResolvedValue({ ...mail(), attachments: [], thread: [] });
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("mail-row");
+    await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: en.pmo.mail.title })).getAllByTestId("mail-row"),
+    ).toHaveLength(1);
+  });
+
+  it("applying a filter or turning the page writes the address, the page back to 1 on a filter", async () => {
+    window.history.replaceState(null, "", "/projects/p1/correspondence");
+    const list = vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 120 });
+    mockMailDetails();
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("mail-row");
+    await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}, 50));
+    expect(window.location.search).toBe("?offset=50");
+    const form = screen.getByRole("form", { name: en.pmo.mail.filters.title });
+    await userEvent.selectOptions(within(form).getByLabelText(en.pmo.mail.filters.category), "notice");
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.apply }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { category: "notice" }, 0));
+    expect(window.location.search).toBe("?category=notice");
   });
 
   it("a mail's address shows the register and that mail together", async () => {
@@ -512,7 +580,9 @@ describe("PMO change records", () => {
     const cards = within(region).getAllByRole("link");
     expect(cards[0]).toHaveTextContent("CO-001 · Extra rebar at core");
     expect(cards[0]).toHaveTextContent("Approved");
-    expect(cards[0]).toHaveAttribute("aria-current", "true");
+    // shown by default: looks chosen on wide screens, but is not current
+    expect(cards[0]).not.toHaveAttribute("aria-current");
+    expect(cards[0]).toHaveClass("lg:border-lapis");
     expect(cards[1]).not.toHaveAttribute("aria-current");
     // choosing another card selects it on the same page
     expect(cards[1]).toHaveAttribute("href", "/projects/p1/change-records?record=r2");
