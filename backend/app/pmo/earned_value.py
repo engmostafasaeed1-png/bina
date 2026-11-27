@@ -26,14 +26,13 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Final, Literal
 
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.pmo.cost import ElementAmounts, element_amounts, element_amounts_many
-from app.pmo.links import LinkView, confirmed_links
-from app.pmo.models import PmoLink
+from app.pmo.cost import ElementAmounts, element_amounts_many
+from app.pmo.links import LinkView, confirmed_links_many
 from app.pmo.reasons import CpiReason, EvReason
-from app.pmo.schedule import current_baseline, latest_update
+from app.pmo.schedule import current_baselines_many, latest_updates_many
 
 BacSource = Literal["erp_budget", "p6_cost_loading"]
 ResultBacSource = Literal["erp_budget", "p6_cost_loading", "mixed"]
@@ -246,7 +245,7 @@ def _result_of(
     return result
 
 
-def _codes_by_element(links: Iterable[LinkView | PmoLink]) -> dict[uuid.UUID, list[str]]:
+def _codes_by_element(links: Iterable[LinkView]) -> dict[uuid.UUID, list[str]]:
     codes: dict[uuid.UUID, list[str]] = defaultdict(list)
     for link in links:
         assert link.cost_element_id is not None and link.activity_code is not None
@@ -258,58 +257,7 @@ def _codes_by_element(links: Iterable[LinkView | PmoLink]) -> dict[uuid.UUID, li
 async def earned_value(session: AsyncSession, project_id: uuid.UUID) -> EvResult:
     """The project's earned value on the latest update's data date, or why it is not shown:
     ``no_schedule``, ``no_links``, ``no_baseline``, ``no_budget``, the first that applies."""
-    latest = await latest_update(session, project_id)
-    if latest is None:
-        return _not_shown("no_schedule", None)
-    data_date: datetime = (
-        await session.execute(
-            text("select data_date from schedule_updates where id = :u"), {"u": latest}
-        )
-    ).scalar_one()
-    codes = _codes_by_element(await confirmed_links(session, project_id, "activity_cost_element"))
-    if not codes:
-        return _not_shown("no_links", data_date)
-    baseline = await current_baseline(session, project_id)
-    if baseline is None:
-        return _not_shown("no_baseline", data_date)
-    linked = sorted({code for element_codes in codes.values() for code in element_codes})
-    progress = {
-        row.code: row
-        for row in await session.execute(
-            text(
-                "select code, status, percent_complete from schedule_activities "
-                "where update_id = :u and code = any(:c)"
-            ),
-            {"u": latest, "c": linked},
-        )
-    }
-    planned = {
-        row.code: row
-        for row in await session.execute(
-            text(
-                "select code, coalesce(target_start, early_start) as bl_start, "
-                "coalesce(target_finish, early_finish) as bl_finish, original_duration_hours "
-                "from schedule_activities where update_id = :u and code = any(:c)"
-            ),
-            {"u": baseline, "c": linked},
-        )
-    }
-    loaded: dict[str, Decimal] = {
-        row.code: row.cost
-        for row in await session.execute(
-            text(
-                "select a.code, coalesce(sum(s.target_cost), 0) as cost "
-                "from schedule_assignments s join schedule_activities a "
-                "on a.update_id = s.update_id and a.source_id = s.activity_source_id "
-                "where s.update_id = :u and a.code = any(:c) group by a.code"
-            ),
-            {"u": latest, "c": linked},
-        )
-    }
-    amounts, lines_left_out = await element_amounts(
-        session, project_id, list(codes), data_date.date()
-    )
-    return _result_of(data_date, codes, progress, planned, loaded, amounts, lines_left_out)
+    return (await earned_values(session, [project_id]))[project_id]
 
 
 async def earned_values(
@@ -319,46 +267,15 @@ async def earned_values(
     whatever the number of projects (the portfolio table)."""
     ids = list(project_ids)
     results: dict[uuid.UUID, EvResult] = {}
-    latest = {
-        row.project_id: row
-        for row in await session.execute(
-            text(
-                "select distinct on (project_id) project_id, id, data_date from schedule_updates"
-                " where project_id = any(:ps) order by project_id, data_date desc"
-            ),
-            {"ps": ids},
-        )
-    }
+    latest = await latest_updates_many(session, ids)
     results.update({p: _not_shown("no_schedule", None) for p in ids if p not in latest})
-    linked_rows = (
-        await session.execute(
-            select(PmoLink)
-            .where(
-                PmoLink.project_id.in_(list(latest)),
-                PmoLink.kind == "activity_cost_element",
-                PmoLink.status == "confirmed",
-            )
-            .order_by(PmoLink.decided_at, PmoLink.id)
-        )
-    ).scalars()
-    by_project: dict[uuid.UUID, list[PmoLink]] = defaultdict(list)
-    for link in linked_rows:
-        by_project[link.project_id].append(link)
-    codes = {p: _codes_by_element(by_project.get(p, [])) for p in latest}
-    for p, row in latest.items():
+    links = await confirmed_links_many(session, list(latest), "activity_cost_element")
+    codes = {p: _codes_by_element(links[p]) for p in latest}
+    for p, newest in latest.items():
         if not codes[p]:
-            results[p] = _not_shown("no_links", row.data_date)
+            results[p] = _not_shown("no_links", newest.data_date)
     linked_projects = [p for p in latest if codes[p]]
-    baseline = {
-        row.project_id: row.id
-        for row in await session.execute(
-            text(
-                "select project_id, id from schedule_updates"
-                " where project_id = any(:ps) and is_baseline"
-            ),
-            {"ps": linked_projects},
-        )
-    }
+    baseline = await current_baselines_many(session, linked_projects)
     for p in linked_projects:
         if p not in baseline:
             results[p] = _not_shown("no_baseline", latest[p].data_date)

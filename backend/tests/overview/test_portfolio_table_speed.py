@@ -76,6 +76,7 @@ async def test_portfolio_table_is_quick_and_reads_once_per_request(
     for n in range(1, FEW):
         await seed_project(owner_engine, tenant, f"P-{n:02d}", today)
     engine = get_engine()
+    await _timed(client, admin)  # warm
     few, listener = _listen(engine)
     try:
         await _timed(client, admin)
