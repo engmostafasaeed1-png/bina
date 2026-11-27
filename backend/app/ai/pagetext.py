@@ -1,0 +1,36 @@
+"""Text of each page of a PDF, for checking that a quoted passage really is in the contract."""
+
+import io
+import logging
+
+from pypdf import PdfReader
+
+logger = logging.getLogger(__name__)
+
+# Same threshold as document intake: a page with fewer non-space characters has no text layer.
+_MIN_TEXT_CHARS = 20
+
+
+def page_texts(pdf_bytes: bytes) -> list[str]:
+    """One string per page; ``""`` for a page without text. ``[]`` for a PDF that cannot be read."""
+    try:
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        if reader.is_encrypted:
+            return []
+        pages = list(reader.pages)
+    except Exception:  # untrusted input: any parser failure (corrupt, encrypted) means unusable
+        return []
+    texts: list[str] = []
+    for page in pages:
+        try:
+            text = page.extract_text() or ""
+        except Exception:  # one bad page must not lose the rest; it counts as a page without text
+            logger.warning("page text extraction failed", exc_info=True)
+            text = ""
+        texts.append(text if len("".join(text.split())) >= _MIN_TEXT_CHARS else "")
+    return texts
+
+
+def all_pages_have_text(pages: list[str]) -> bool:
+    """False when there are no pages or any page is blank after stripping."""
+    return bool(pages) and all(page.strip() for page in pages)
