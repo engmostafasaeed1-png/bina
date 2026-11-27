@@ -435,6 +435,22 @@ describe("home", () => {
     expect(screen.queryByRole("link", { name: en.licence.home.upload })).toBeNull();
   });
 
+  it("the Core landing has exactly one h1, the intro, and its links as buttons", async () => {
+    renderHome(
+      entitlements(
+        { status: "none", is_admin: true },
+        { notices_claims: { licensed: false, readable: false } },
+      ),
+    );
+    await screen.findByRole("link", { name: en.nav.contracts });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(en.licence.home.title);
+    expect(screen.getByText(en.licence.home.intro)).toBeInTheDocument();
+    for (const name of [en.nav.contracts, en.projects.title, en.licence.home.upload]) {
+      expect(screen.getByRole("link", { name })).toHaveClass("min-h-11");
+    }
+  });
+
   it("shows Deadlines when notices is readable, even if it was dropped", async () => {
     renderHome(entitlements({}, { notices_claims: { licensed: false, readable: true } }));
     expect(await screen.findByText("deadlines-page")).toBeInTheDocument();

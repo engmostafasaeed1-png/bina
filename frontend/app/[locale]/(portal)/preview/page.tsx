@@ -4,6 +4,8 @@ import { useLocale, useTranslations } from "next-intl";
 
 import { useEntitlements } from "@/components/licence/EntitlementsProvider";
 import { ComingSoon } from "@/components/shell/ComingSoon";
+import { NOTICE } from "@/components/ui/notice";
+import { PageHeader } from "@/components/ui/PageHeader";
 
 /**
  * "Coming next": the analytics, predictions and models pages of the HTML demo, shown to admins
@@ -22,11 +24,11 @@ function AdminPreview() {
   const locale = useLocale() === "ar" ? "ar" : "en";
   return (
     <section data-testid="preview" className="flex flex-col gap-4">
-      <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
+      <PageHeader title={t("title")} />
       <p
         role="note"
         data-testid="preview-banner"
-        className="sticky top-0 z-10 rounded-sm border border-line border-s-4 border-s-lapis bg-surface px-4 py-2 text-sm font-medium"
+        className={`sticky top-0 z-10 font-medium ${NOTICE.info}`}
       >
         {t("banner")}
       </p>
@@ -34,7 +36,7 @@ function AdminPreview() {
         title={t("frameTitle")}
         src={`/preview/index.html?lang=${locale}&framed=1`}
         sandbox="allow-scripts"
-        className="h-[calc(100dvh-16rem)] min-h-[560px] w-full rounded-sm border border-line bg-surface"
+        className="h-[calc(100dvh-16rem)] min-h-[560px] w-full rounded-[var(--radius-card)] border border-line bg-surface"
       />
     </section>
   );

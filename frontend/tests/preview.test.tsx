@@ -55,6 +55,17 @@ describe("Coming next preview", () => {
     expect(screen.getByText(en.comingSoon.title)).toBeInTheDocument();
   });
 
+  it("has exactly one h1 for the admin preview and for the Coming soon placeholder", () => {
+    const admin = wrap("en");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(en.preview.title);
+    admin.unmount();
+    wrap("en", entitlements({ is_admin: false }));
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(en.comingSoon.title);
+    expect(screen.getByText(en.comingSoon.body)).toBeInTheDocument();
+  });
+
   it("menu item for admins only, never for the platform owner", () => {
     const keys = (ent: Parameters<typeof buildNavItems>[2]) =>
       buildNavItems(navT, undefined, ent).map((i) => i.key);

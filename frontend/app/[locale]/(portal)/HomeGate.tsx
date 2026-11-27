@@ -6,13 +6,15 @@ import { useEffect } from "react";
 import { useEntitlements } from "@/components/licence/EntitlementsProvider";
 import { useProjects } from "@/components/shell/useProjects";
 import { Link, useRouter } from "@/i18n/navigation";
+import { buttonClass } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { homeFor } from "@/lib/nav";
 
 import DeadlinesPage from "./notices/page";
 import PortfolioPage from "./portfolio/page";
 
-const link =
-  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis";
+const link = buttonClass("ghost");
 
 /** The platform owner has no company to show: their home is the AI settings page. */
 function PlatformHome() {
@@ -44,23 +46,14 @@ export default function HomeGate() {
   if (home === "deadlines") return <DeadlinesPage />;
   return (
     <section className="space-y-6">
-      <header className="space-y-1">
-        <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
-        <p className="text-sm text-muted">{t("intro")}</p>
-      </header>
+      <PageHeader title={t("title")} sub={t("intro")} />
       {ent?.status === "none" && ent.is_admin && (
-        <div
-          data-testid="upload-licence-card"
-          className="max-w-xl space-y-3 rounded-sm bg-surface p-6"
-        >
+        <Card data-testid="upload-licence-card" className="max-w-xl space-y-3 p-6">
           <p className="text-sm">{t("uploadBody")}</p>
-          <Link
-            href="/admin/licence"
-            className="inline-block rounded-sm bg-lapis px-4 py-2 text-sm font-medium text-white hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
-          >
+          <Link href="/admin/licence" className={buttonClass("brass")}>
             {t("upload")}
           </Link>
-        </div>
+        </Card>
       )}
       <p className="flex flex-wrap gap-2">
         <Link href="/documents" className={link}>

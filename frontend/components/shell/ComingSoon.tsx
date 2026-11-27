@@ -1,13 +1,16 @@
 import { useTranslations } from "next-intl";
 
+import { Card } from "@/components/ui/Card";
+import { PageHeader } from "@/components/ui/PageHeader";
+
 export function ComingSoon() {
   const t = useTranslations("comingSoon");
   return (
-    <div className="max-w-xl overflow-hidden rounded-sm bg-surface">
-      <div className="p-8">
-        <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
-        <p className="mt-2 text-muted">{t("body")}</p>
-      </div>
-    </div>
+    <>
+      <PageHeader title={t("title")} />
+      <Card className="max-w-xl p-8">
+        <p className="text-muted">{t("body")}</p>
+      </Card>
+    </>
   );
 }
