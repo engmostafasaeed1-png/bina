@@ -1,6 +1,7 @@
-"""What the platform AI APIs share: the owner dependency, the key rules and the error shape."""
+"""What the platform AI APIs share: the owner dependency, the key rules, the error shape and
+the server's AI mode."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends
 from fastapi.responses import JSONResponse
@@ -8,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import CurrentUser
+from app.config import get_settings
 from app.db import get_engine
 from app.platform.auth import require_platform_owner
 
@@ -44,3 +46,27 @@ def error(status: int, code: str, detail: str) -> JSONResponse:
 
 def open_session() -> AsyncSession:
     return AsyncSession(get_engine(), expire_on_commit=False)
+
+
+AiMode = Literal["claude", "fake", "settings"]
+ROUTING_NOT_ACTIVE = "routing_not_active"
+
+
+def ai_mode() -> AiMode:
+    """``BINA_AI_BACKEND``. Only ``settings`` routes calls by the providers, routing and pins;
+    ``claude`` and ``fake`` send every call to the server's fixed set-up."""
+    return get_settings().ai_backend
+
+
+def routing_not_active() -> JSONResponse | None:
+    """The refusal for a change that only routing would use (routing, pins, switching a
+    provider on) while the server runs in the ``claude`` mode; None otherwise. The ``fake``
+    mode (development and the end-to-end tests) does not refuse."""
+    if ai_mode() != "claude":
+        return None
+    return error(
+        409,
+        ROUTING_NOT_ACTIVE,
+        "This server sends every AI call to its fixed Claude set-up: routing, company pins "
+        "and switching providers on are not used.",
+    )

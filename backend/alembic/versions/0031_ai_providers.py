@@ -14,6 +14,9 @@ it meant when it was written, so it does not import them.
 
 ``platform_settings`` keeps all its columns. ``provider``, ``model`` and the key columns are no
 longer read; ``enabled`` and ``monthly_cap_usd`` still are.
+
+A downgrade drops the provider tables: every provider, key, routing, pin and accuracy result
+made after the upgrade is discarded (``platform_settings`` keeps what it held before it).
 """
 
 from collections.abc import Sequence

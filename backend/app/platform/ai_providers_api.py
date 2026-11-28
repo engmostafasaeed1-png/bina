@@ -5,6 +5,15 @@ thing keeping a company user away from the encrypted keys. A key is write-only: 
 Fernet-encrypted and shown only as a mask plus its last four characters (and not even those
 when the key is short enough for them to give it away). It is never returned, logged, put in a
 platform event or echoed in an error. Request bodies are never logged.
+
+A stored key belongs to the address it was given for. A change of address on a provider with
+a stored key is refused (``key_required_for_new_address``) unless the same request gives a new
+key or removes it (``"-"``) and carries ``confirmed: true``. Accuracy results are bound to the
+address too: one run against another address is not current (``app.ai.router``).
+
+Prices and scores are decimal strings, never floats. In the ``claude`` mode
+(``BINA_AI_BACKEND``) routing is not used, so switching a provider on is refused
+(``routing_not_active``).
 """
 
 import uuid
@@ -14,15 +23,15 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.addresses import INVALID_ADDRESS, check_address
 from app.ai.claude_backend import ClaudeBackend
-from app.ai.jobs import QV_PROMPT_VERSION
 from app.ai.openai_backend import OpenAICompatibleBackend
+from app.ai.router import LATEST_FIRST, result_is_current
 from app.platform.ai_common import (
     CLEAR_KEY,
     INVALID_API_KEY,
@@ -32,6 +41,7 @@ from app.platform.ai_common import (
     error,
     looks_like_key,
     open_session,
+    routing_not_active,
 )
 from app.platform.events import record_platform_event
 from app.platform.models import AiCompanyPin, AiEvalResult, AiProvider, AiRouting
@@ -51,7 +61,8 @@ _PING_CONTEXT_TOKENS = 1000
 Price = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=6)]
 Tokens = Annotated[int, Field(ge=1000, le=100_000_000)]
 Name = Annotated[str, Field(min_length=1, max_length=100)]
-Model = Annotated[str, Field(min_length=1, max_length=200)]
+# Trimmed, so a model name of spaces only is refused like an empty one.
+Model = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
 class ProviderIn(BaseModel):
@@ -104,7 +115,7 @@ class ProviderTestIn(BaseModel):
 class EvalView(BaseModel):
     job: str
     passed: bool
-    score: float
+    score: str  # a decimal string, never a float
     ran_at: datetime
     prompt_version: str
     current: bool
@@ -118,8 +129,9 @@ class ProviderView(BaseModel):
     model: str
     key_set: bool
     key_masked: str | None
-    price_in_usd: float
-    price_out_usd: float
+    # USD per million tokens, as decimal strings (like the usage API): never floats.
+    price_in_usd: str
+    price_out_usd: str
     context_tokens: int
     confirmed_by: str | None
     confirmed_at: datetime | None
@@ -137,6 +149,7 @@ class Refusal(Exception):
 
 
 _NAME_CONSTRAINT = "ai_providers_name_key"
+KEY_REQUIRED_FOR_NEW_ADDRESS = "key_required_for_new_address"
 
 
 def is_name_conflict(exc: IntegrityError) -> bool:
@@ -166,6 +179,17 @@ def _bad_address() -> JSONResponse:
         INVALID_ADDRESS,
         "The address must be https, or http to this machine or a private network address.",
     )
+
+
+# As stored: numeric(12, 6) prices, numeric(5, 4) scores. A row just written still holds the
+# request's Decimal, so the places are set here, not left to the database.
+_PRICE_PLACES = Decimal("0.000001")
+_SCORE_PLACES = Decimal("0.0001")
+
+
+def _decimal_text(value: Decimal, places: Decimal) -> str:
+    """Money and scores as decimal strings (like the usage API), never floats."""
+    return f"{Decimal(value).quantize(places):f}"
 
 
 def _mask(row: AiProvider) -> str | None:
@@ -205,13 +229,12 @@ async def ids_in_use(session: AsyncSession) -> set[uuid.UUID]:
 async def _results(
     session: AsyncSession, rows: list[AiProvider]
 ) -> dict[uuid.UUID, list[EvalView]]:
-    """The latest result per job for each provider; ``current`` when it was run on the
-    provider's present model and the present quote-and-verify prompt."""
+    """The latest result per job for each provider, ``current`` when it is current for the
+    provider. The order and the rule are the router's own (``LATEST_FIRST``,
+    ``result_is_current``), so the console and the accuracy gate never disagree."""
     by_id = {r.id: r for r in rows}
     found = await session.scalars(
-        select(AiEvalResult)
-        .where(AiEvalResult.provider_id.in_(by_id))
-        .order_by(AiEvalResult.ran_at.desc(), AiEvalResult.id)
+        select(AiEvalResult).where(AiEvalResult.provider_id.in_(by_id)).order_by(*LATEST_FIRST)
     )
     out: dict[uuid.UUID, dict[str, EvalView]] = {}
     for res in found:
@@ -221,11 +244,10 @@ async def _results(
         per_job[res.job] = EvalView(
             job=res.job,
             passed=res.passed,
-            score=float(res.score),
+            score=_decimal_text(res.score, _SCORE_PLACES),
             ran_at=res.ran_at,
             prompt_version=res.prompt_version,
-            current=res.model == by_id[res.provider_id].model
-            and res.prompt_version == QV_PROMPT_VERSION,
+            current=result_is_current(res, by_id[res.provider_id]),
         )
     return {pid: sorted(v.values(), key=lambda e: e.job) for pid, v in out.items()}
 
@@ -242,8 +264,8 @@ async def _views(session: AsyncSession, rows: list[AiProvider]) -> list[Provider
             model=r.model,
             key_set=r.api_key_encrypted is not None,
             key_masked=_mask(r),
-            price_in_usd=float(r.price_in_usd),
-            price_out_usd=float(r.price_out_usd),
+            price_in_usd=_decimal_text(r.price_in_usd, _PRICE_PLACES),
+            price_out_usd=_decimal_text(r.price_out_usd, _PRICE_PLACES),
             context_tokens=r.context_tokens,
             confirmed_by=r.confirmed_by,
             confirmed_at=r.confirmed_at,
@@ -271,6 +293,14 @@ def _needs_confirmation() -> JSONResponse:
         422,
         "confirmation_required",
         "Confirm the provider (tick the confirmation) before switching it on.",
+    )
+
+
+def _key_required() -> JSONResponse:
+    return error(
+        422,
+        KEY_REQUIRED_FOR_NEW_ADDRESS,
+        "A new address needs a new key (or the key removed) and the confirmation ticked again.",
     )
 
 
@@ -305,6 +335,8 @@ async def create_provider(body: ProviderIn, user: Owner) -> ProviderView | JSONR
         return _bad_key()
     if body.enabled and not body.confirmed:
         return _needs_confirmation()
+    if body.enabled and (refused := routing_not_active()) is not None:
+        return refused
 
     actor = user.email or user.user_id
     now = datetime.now(UTC)
@@ -428,13 +460,19 @@ async def change_provider(
                 raise Refusal(_bad_key())
 
             changed: list[str] = []
+            moved = False
             if "base_url" in body.model_fields_set:
                 base_url, failure = _clean_address(row.kind, body.base_url)
                 if failure is not None:
                     raise Refusal(failure)
                 if base_url != row.base_url:
+                    # The stored key was given for the old address: it is never sent to a new
+                    # one unless the owner gives a new key (or removes it) and confirms again.
+                    if row.api_key_encrypted is not None and not (key and body.confirmed):
+                        raise Refusal(_key_required())
                     row.base_url = base_url
                     changed.append("base_url")
+                    moved = True
             if body.name is not None and body.name != row.name:
                 if await _name_taken(session, body.name, besides=row.id):
                     raise Refusal(_name_conflict())
@@ -461,7 +499,11 @@ async def change_provider(
                 changed.append("api_key")
 
             confirmed = row.confirmed_at is not None
-            if body.confirmed is True and not confirmed:
+            if moved and body.confirmed is True and confirmed:
+                # confirmed again for the new address: by whom and when
+                row.confirmed_by, row.confirmed_at = actor, datetime.now(UTC)
+                changed.append("confirmed")
+            elif body.confirmed is True and not confirmed:
                 row.confirmed_by, row.confirmed_at = actor, datetime.now(UTC)
                 changed.append("confirmed")
             elif body.confirmed is False and confirmed:
@@ -473,6 +515,8 @@ async def change_provider(
             if body.enabled is not None and body.enabled != row.enabled:
                 if body.enabled and row.confirmed_at is None:
                     raise Refusal(_needs_confirmation())
+                if body.enabled and (refused := routing_not_active()) is not None:
+                    raise Refusal(refused)
                 if not body.enabled and not body.force and row.id in await ids_in_use(session):
                     raise Refusal(_in_use_error())
                 row.enabled = body.enabled

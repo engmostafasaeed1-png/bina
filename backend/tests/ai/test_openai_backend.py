@@ -712,6 +712,18 @@ async def test_text_after_a_quote_line_is_a_new_part_needing_its_own_quote() -> 
     assert (result.status, result.error_code, result.parts) == ("error", "answer_not_verified", [])
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        f"@@quote 1 1 {Q1}\nThe contractor is not liable for any delay.",
+        f"The Works take 365 days.\n@@quote 1 1 {Q1}\n\n@@quote 1 2 {Q2}\nNo delay damages.",
+    ],
+)
+async def test_a_quote_line_first_in_a_chunk_does_not_cite_the_text_after_it(reply: str) -> None:
+    result = await _backend(StubProvider(chat(reply))).ask(_ask())
+    assert (result.status, result.error_code, result.parts) == ("error", "answer_not_verified", [])
+
+
 async def test_text_quote_text_quote_in_one_paragraph_gives_two_parts() -> None:
     reply = f"The Works take 365 days.\n@@quote 1 1 {Q1}\nPayment is due.\n@@quote 1 2 {Q2}"
     result = await _backend(StubProvider(chat(reply))).ask(_ask())

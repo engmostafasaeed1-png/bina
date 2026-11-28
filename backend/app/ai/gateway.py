@@ -4,8 +4,11 @@
 
 - ``claude``: one process-wide Claude backend with the environment's key (``FixedBackends``).
   Every call is recorded in ``ai_usage`` as provider ``Claude``, priced with Claude's default
-  prices; no switch and no cap apply.
-- ``fake``: one process-wide fake backend; nothing is recorded.
+  prices; no switch and no cap apply. The providers, routing and pins are not read, so the
+  console refuses routing, pins and switching a provider on (``routing_not_active``).
+- ``fake``: one process-wide fake backend; nothing is recorded. Routing and pins are not read
+  either; the console still takes them (the end-to-end tests run in this mode) and says they
+  are not used.
 - ``settings``: chosen per company on every request (``SettingsBackends.for_tenant``):
 
   - the demo company gets the demo backend (``demo_backend_factory``, by default the scripted

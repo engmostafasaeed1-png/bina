@@ -53,6 +53,8 @@ from tests.ai.stub_provider import StubProvider, status
 PREFIX = "t5-"
 KEY = "sk-t5-secret-provider-key-NEVER-LOGGED-0042"
 LOCAL_URL = "http://localhost:11434/v1"
+# ``_result``'s default address: the provider's present one.
+PRESENT = "<present>"
 
 pytestmark = pytest.mark.usefixtures("secrets_key", "app_engine_reset", "platform_row", "routing")
 
@@ -201,12 +203,16 @@ async def _result(
     passed: bool = True,
     version: str = QV_PROMPT_VERSION,
     ran_at: datetime | None = None,
+    base_url: str | None = PRESENT,
 ) -> None:
+    """A result; by default run against the provider's present address."""
+    present = base_url == PRESENT
+    address = "(select base_url from ai_providers where id = :p)" if present else ":u"
     async with owner_engine.begin() as conn:
         await conn.execute(
             text(
                 "insert into ai_eval_results (provider_id, model, job, prompt_version, score, "
-                "passed, ran_at) values (:p, :m, :j, :v, :s, :ok, :at)"
+                f"passed, ran_at, base_url) values (:p, :m, :j, :v, :s, :ok, :at, {address})"
             ),
             {
                 "p": provider.id,
@@ -216,7 +222,8 @@ async def _result(
                 "s": Decimal("0.99") if passed else Decimal("0.5"),
                 "ok": passed,
                 "at": ran_at or datetime.now(UTC),
-            },
+            }
+            | ({} if present else {"u": base_url}),
         )
 
 
@@ -674,6 +681,14 @@ async def _gate_case(owner_engine: AsyncEngine, provider: P, case: str) -> None:
         await _result(owner_engine, provider, "questions", passed=False)
     elif case == "pass_for_another_job":
         await _result(owner_engine, provider, "links")
+    elif case == "pass_for_another_address":
+        await _result(owner_engine, provider, "questions", base_url="http://localhost:9999/v1")
+    elif case == "pass_with_no_address":  # recorded before migration 0033
+        await _result(owner_engine, provider, "questions", base_url=None)
+    elif case == "pass_and_fail_at_the_same_time":
+        at = datetime.now(UTC)
+        await _result(owner_engine, provider, "questions", ran_at=at)
+        await _result(owner_engine, provider, "questions", passed=False, ran_at=at)
 
 
 GATE_CASES = [
@@ -682,6 +697,9 @@ GATE_CASES = [
     "pass_for_another_model",
     "fail_after_an_older_pass",
     "pass_for_another_job",
+    "pass_for_another_address",
+    "pass_with_no_address",
+    "pass_and_fail_at_the_same_time",
 ]
 
 

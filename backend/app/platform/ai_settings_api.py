@@ -1,7 +1,8 @@
 """AI settings console API (platform owner only): the on/off switch and the monthly cap.
 
-Providers, their keys and the routing of jobs live in ``ai_providers_api``. This module also
-is also where the secrets-key fault handler lives.
+Providers, their keys and the routing of jobs live in ``ai_providers_api``. This module is
+also where the secrets-key fault handler lives. The view says the server's AI mode
+(``BINA_AI_BACKEND``): in ``claude`` and ``fake`` routing and pins are not used.
 """
 
 from datetime import UTC, datetime
@@ -14,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.usage import month_spend_usd
-from app.platform.ai_common import Owner, error, open_session
+from app.platform.ai_common import AiMode, Owner, ai_mode, error, open_session
 from app.platform.events import record_platform_event
 from app.platform.models import PlatformSettings
 from app.platform.secrets import SecretsKeyMissing, SecretUnreadable
@@ -29,6 +30,8 @@ class AiSettingsView(BaseModel):
     monthly_cap_usd: float
     month_spend_usd: float
     status: AiStatus
+    # BINA_AI_BACKEND: only "settings" uses the providers, routing and pins.
+    mode: AiMode
 
 
 class AiSettingsIn(BaseModel):
@@ -67,6 +70,7 @@ async def _view(session: AsyncSession, row: PlatformSettings) -> AiSettingsView:
         monthly_cap_usd=float(row.monthly_cap_usd),
         month_spend_usd=float(spend),
         status=_status(row, spend),
+        mode=ai_mode(),
     )
 
 

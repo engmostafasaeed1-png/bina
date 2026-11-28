@@ -219,3 +219,17 @@ async def test_database_enforces_kind_job_and_cascade(owner_engine: AsyncEngine)
             assert left == 0
         finally:
             await trans.rollback()
+
+
+async def test_0033_adds_a_nullable_address_to_results(owner_engine: AsyncEngine) -> None:
+    """Migration 0033: columns only; the runtime role still may only select and insert."""
+    async with owner_engine.connect() as conn:
+        column = (
+            await conn.execute(
+                text(
+                    "select data_type, is_nullable from information_schema.columns "
+                    "where table_name = 'ai_eval_results' and column_name = 'base_url'"
+                )
+            )
+        ).one()
+    assert (column.data_type, column.is_nullable) == ("text", "YES")

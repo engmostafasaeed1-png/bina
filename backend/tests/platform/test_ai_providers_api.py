@@ -144,7 +144,8 @@ async def _add_result(
         await conn.execute(
             text(
                 "insert into ai_eval_results (provider_id, model, job, prompt_version, score, "
-                "passed) values (:p, :m, :j, :v, 0.9, true)"
+                "passed, base_url) values (:p, :m, :j, :v, 0.9, true, "
+                "(select base_url from ai_providers where id = :p))"
             ),
             {"p": pid, "m": model, "j": job, "v": version},
         )
@@ -196,13 +197,13 @@ async def test_create_list_edit_delete(client: AsyncClient) -> None:
     assert (made["confirmed_by"], made["confirmed_at"]) == (None, None)
     assert made["in_use"] is False
     assert made["results"] == []
-    assert made["price_in_usd"] == 0.5 and made["context_tokens"] == 32000
+    assert made["price_in_usd"] == "0.500000" and made["context_tokens"] == 32000
     assert made["id"] in [p["id"] for p in await _list(client)]
 
     r = await _put(client, made["id"], model="llama-4", price_out_usd="2.25", confirmed=True)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert (body["model"], body["price_out_usd"]) == ("llama-4", 2.25)
+    assert (body["model"], body["price_out_usd"]) == ("llama-4", "2.250000")
     assert body["confirmed_by"] == ACTOR and body["confirmed_at"] is not None
 
     r = await client.delete(f"/platform/ai/providers/{made['id']}", headers=owner())
@@ -296,6 +297,8 @@ async def test_invalid_keys_and_validation_never_echo_input(client: AsyncClient)
         {"kind": "grok"},
         {"name": ""},
         {"model": ""},
+        {"model": "   "},  # whitespace only
+        {"model": "\t\n"},
     ],
 )
 async def test_field_rules_422(client: AsyncClient, over: dict[str, Any]) -> None:
@@ -305,11 +308,14 @@ async def test_field_rules_422(client: AsyncClient, over: dict[str, Any]) -> Non
 
 async def test_prices_and_context_boundaries(client: AsyncClient) -> None:
     made = await _make(client, price_in_usd="0", price_out_usd="0.000001", context_tokens=1000)
+    # prices are decimal strings, never floats
     assert (made["price_in_usd"], made["price_out_usd"], made["context_tokens"]) == (
-        0.0,
-        0.000001,
+        "0.000000",
+        "0.000001",
         1000,
     )
+    made = await _make(client, price_in_usd="123456.123456", price_out_usd="0.1")
+    assert (made["price_in_usd"], made["price_out_usd"]) == ("123456.123456", "0.100000")
 
 
 # --- address -----------------------------------------------------------------------------
@@ -329,7 +335,13 @@ async def test_address_rules_on_create_and_edit(client: AsyncClient) -> None:
     assert made["base_url"] == "https://api.x.ai/v1"  # trailing slash stripped
     r = await _put(client, made["id"], base_url="http://8.8.8.8/v1")
     assert (r.status_code, r.json()["code"]) == (422, "invalid_provider_address")
-    r = await _put(client, made["id"], base_url="http://192.168.1.5:8000/v1/")
+    r = await _put(
+        client,
+        made["id"],
+        base_url="http://192.168.1.5:8000/v1/",
+        api_key=LOCAL_KEY,
+        confirmed=True,
+    )
     assert (r.status_code, r.json()["base_url"]) == (200, "http://192.168.1.5:8000/v1")
 
     claude = (await _create(client, claude_body())).json()
@@ -774,13 +786,16 @@ async def test_refused_edit_applies_nothing(client: AsyncClient, owner_engine: A
     assert r.status_code == 409
     assert await _snapshot(owner_engine, inuse["id"]) == before
 
-    # unconfirmed: a rename and a new address with enabled=true are refused as a whole
+    # unconfirmed: a rename and a new model with enabled=true are refused as a whole
     plain = await _make(client)
     before = await _snapshot(owner_engine, plain["id"])
-    r = await _put(
-        client, plain["id"], name=_name(), base_url="http://192.168.1.9/v1", enabled=True
-    )
+    r = await _put(client, plain["id"], name=_name(), model="zzz", enabled=True)
     assert (r.status_code, r.json()["code"]) == (422, "confirmation_required")
+    assert await _snapshot(owner_engine, plain["id"]) == before
+
+    # a new address for the stored key: refused as a whole
+    r = await _put(client, plain["id"], name=_name(), base_url="http://192.168.1.9/v1")
+    assert (r.status_code, r.json()["code"]) == (422, "key_required_for_new_address")
     assert await _snapshot(owner_engine, plain["id"]) == before
 
     # a name conflict: nothing else in the request is applied
@@ -831,3 +846,178 @@ async def test_only_the_name_constraint_counts_as_a_name_conflict(
             await conn.rollback()
     assert ai_providers_api.is_name_conflict(caught["name"]) is True
     assert ai_providers_api.is_name_conflict(caught["fk"]) is False
+
+
+# --- a new address needs a new key (or none) and a new confirmation ----------------------
+
+
+async def _stored_key(owner_engine: AsyncEngine, pid: str) -> Any:
+    async with owner_engine.connect() as conn:
+        return (
+            await conn.execute(
+                text("select base_url, api_key_encrypted from ai_providers where id = :i"),
+                {"i": pid},
+            )
+        ).one()
+
+
+async def test_a_new_address_without_a_new_key_is_refused(
+    client: AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    made = await _make(client, confirmed=True)
+    before = await _snapshot(owner_engine, made["id"])
+    new = "http://192.168.1.20/v1"
+    for body in (
+        {"base_url": new},
+        {"base_url": new, "confirmed": True},  # a confirmation alone does not do
+        {"base_url": new, "api_key": OTHER_KEY},  # a key without a fresh confirmation
+        {"base_url": new, "api_key": "-"},
+        {"base_url": new, "api_key": "", "confirmed": True},  # "" keeps the key: refused
+    ):
+        r = await _put(client, made["id"], **body)
+        assert (r.status_code, r.json()["code"]) == (422, "key_required_for_new_address"), body
+        assert LOCAL_KEY not in r.text and OTHER_KEY not in r.text
+        assert await _snapshot(owner_engine, made["id"]) == before
+
+    # the same address again (with or without the slash) is not a change
+    r = await _put(client, made["id"], base_url=URL + "/")
+    assert r.status_code == 200, r.text
+
+
+async def test_a_new_address_with_a_new_key_and_confirmation_is_saved(
+    client: AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    made = await _make(client)
+    new = "http://192.168.1.21/v1"
+    r = await _put(client, made["id"], base_url=new, api_key=OTHER_KEY, confirmed=True)
+    assert r.status_code == 200, r.text
+    assert (r.json()["base_url"], r.json()["key_masked"]) == (new, "…1234")
+    assert r.json()["confirmed_by"] == ACTOR
+    row = await _stored_key(owner_engine, made["id"])
+    assert decrypt(bytes(row.api_key_encrypted)) == OTHER_KEY
+
+
+async def test_a_new_address_with_the_key_removed_and_confirmation_is_saved(
+    client: AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    made = await _make(client, confirmed=True)
+    new = "http://192.168.1.22/v1"
+    r = await _put(client, made["id"], base_url=new, api_key="-", confirmed=True)
+    assert r.status_code == 200, r.text
+    assert (r.json()["base_url"], r.json()["key_set"]) == (new, False)
+    row = await _stored_key(owner_engine, made["id"])
+    assert (row.base_url, row.api_key_encrypted) == (new, None)
+
+
+async def test_a_new_address_on_a_provider_without_a_key_needs_nothing_more(
+    client: AsyncClient,
+) -> None:
+    made = await _make(client, api_key=None)
+    r = await _put(client, made["id"], base_url="http://192.168.1.23/v1")
+    assert (r.status_code, r.json()["base_url"]) == (200, "http://192.168.1.23/v1")
+
+
+async def _gate(pid: str) -> bool:
+    """What the router's accuracy gate says for this provider on questions."""
+    from app.ai.router import has_current_pass
+    from app.db import get_engine
+
+    async with AsyncSession(get_engine()) as session, session.begin():
+        row = await session.get(AiProvider, uuid.UUID(pid))
+        assert row is not None
+        return await has_current_pass(session, row, "questions")
+
+
+async def test_a_pass_for_one_address_is_not_current_on_another(
+    client: AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    """The console's accuracy view and the router's gate say the same."""
+    made = await _make(client, model="m1", confirmed=True)
+    pid = made["id"]
+    await _add_result(owner_engine, pid, model="m1", job="questions", version=QV_PROMPT_VERSION)
+
+    view = next(p for p in await _list(client) if p["id"] == pid)
+    assert [r["current"] for r in view["results"]] == [True]
+    assert await _gate(pid) is True
+
+    r = await _put(
+        client, pid, base_url="http://192.168.1.24/v1", api_key=OTHER_KEY, confirmed=True
+    )
+    assert r.status_code == 200, r.text
+    assert [res["current"] for res in r.json()["results"]] == [False]
+    assert await _gate(pid) is False
+
+    # a result with no address (recorded before migration 0033) never counts
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into ai_eval_results (provider_id, model, job, prompt_version, score, "
+                "passed) values (:p, 'm1', 'questions', :v, 0.99, true)"
+            ),
+            {"p": pid, "v": QV_PROMPT_VERSION},
+        )
+    view = next(p for p in await _list(client) if p["id"] == pid)
+    assert [r["current"] for r in view["results"]] == [False]
+    assert await _gate(pid) is False
+
+
+async def test_a_pass_and_a_fail_at_the_same_time_count_as_not_passed(
+    client: AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    """The console uses the router's order: a tie counts as a fail."""
+    made = await _make(client, model="m1")
+    pid = made["id"]
+    async with owner_engine.begin() as conn:
+        for passed in (True, False, True):
+            await conn.execute(
+                text(
+                    "insert into ai_eval_results (provider_id, model, job, prompt_version, "
+                    "score, passed, ran_at, base_url) values (:p, 'm1', 'questions', :v, 0.9, "
+                    ":ok, '2026-11-01T00:00:00Z', :u)"
+                ),
+                {"p": pid, "v": QV_PROMPT_VERSION, "ok": passed, "u": URL},
+            )
+    view = next(p for p in await _list(client) if p["id"] == pid)
+    [result] = view["results"]
+    assert (result["passed"], result["score"]) == (False, "0.9000")  # a decimal string
+    assert await _gate(pid) is False
+
+
+async def test_whitespace_model_names_are_refused_and_names_are_trimmed(
+    client: AsyncClient,
+) -> None:
+    made = await _make(client, model="  llama-3  ")
+    assert made["model"] == "llama-3"
+    for bad in ("", "   ", "\t"):
+        r = await _put(client, made["id"], model=bad)
+        assert (r.status_code, r.json()["code"]) == (422, "invalid_request"), repr(bad)
+    r = await _put(client, made["id"], model=" llama-4 ")
+    assert r.json()["model"] == "llama-4"
+
+
+# --- BINA_AI_BACKEND=claude: routing is not used, so no provider is switched on ------------
+
+
+@pytest.fixture
+def claude_mode(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("BINA_AI_BACKEND", "claude")
+    monkeypatch.setenv("BINA_ANTHROPIC_API_KEY", "sk-ant-api03-mode-test-not-a-real-key-0000")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.usefixtures("claude_mode")
+async def test_claude_mode_refuses_switching_a_provider_on(
+    client: AsyncClient, owner_engine: AsyncEngine
+) -> None:
+    r = await _create(client, local_body(confirmed=True, enabled=True))
+    assert (r.status_code, r.json()["code"]) == (409, "routing_not_active")
+
+    made = await _make(client, confirmed=True)  # off: still allowed
+    before = await _snapshot(owner_engine, made["id"])
+    r = await _put(client, made["id"], enabled=True, model="zzz")
+    assert (r.status_code, r.json()["code"]) == (409, "routing_not_active")
+    assert await _snapshot(owner_engine, made["id"]) == before
+    r = await _put(client, made["id"], model="zzz", enabled=False)  # other edits are fine
+    assert r.status_code == 200, r.text

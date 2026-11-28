@@ -34,6 +34,9 @@ the provider row before it checks ``provider_in_use`` to switch one off or delet
 the switch-off comes first and this PUT sees the provider off, or this PUT comes first and the
 switch-off sees it in use.
 
+In the ``claude`` mode (``BINA_AI_BACKEND``) routing and pins are not used: the PUT answers
+409 ``routing_not_active`` and changes nothing. The ``fake`` mode does not refuse.
+
 One platform event per change that changed something (``ai_routing.changed``), naming only the
 jobs that changed and the companies pinned or unpinned; never a key, an address or a price.
 """
@@ -50,7 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.jobs import CITED_JOBS, GATE_JOB, JOBS, Job
 from app.ai.router import has_current_pass, needs_pass
-from app.platform.ai_common import Owner, error, open_session
+from app.platform.ai_common import Owner, error, open_session, routing_not_active
 from app.platform.ai_providers_api import Refusal
 from app.platform.events import record_platform_event
 from app.platform.models import AiCompanyPin, AiProvider, AiRouting, PlatformSettings
@@ -270,6 +273,9 @@ async def read_routing(user: Owner) -> RoutingView:
 
 @router.put("", response_model=RoutingView)
 async def change_routing(body: RoutingChange, user: Owner) -> RoutingView | JSONResponse:
+    refused = routing_not_active()
+    if refused is not None:
+        return refused
     failure = _check_body(body)
     if failure is not None:
         return failure

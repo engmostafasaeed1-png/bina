@@ -173,7 +173,8 @@ async def _passed(
             await conn.execute(
                 text(
                     "insert into ai_eval_results (provider_id, model, job, prompt_version, score, "
-                    "passed) values (:p, :m, :j, :v, :s, :ok)"
+                    "passed, base_url) values (:p, :m, :j, :v, :s, :ok, "
+                    "(select base_url from ai_providers where id = :p))"
                 ),
                 {
                     "p": provider.id,
@@ -719,3 +720,35 @@ async def test_routing_view_asks_the_gate_once_per_provider_and_job(
                 text("delete from ai_company_pins where tenant_id = any(:t)"), {"t": extra}
             )
             await conn.execute(text("delete from tenants where id = any(:t)"), {"t": extra})
+
+
+# --- BINA_AI_BACKEND=claude: routing and pins are not used --------------------------------
+
+
+@pytest.fixture
+def claude_mode(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("BINA_AI_BACKEND", "claude")
+    monkeypatch.setenv("BINA_ANTHROPIC_API_KEY", "sk-ant-api03-mode-test-not-a-real-key-0000")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.usefixtures("claude_mode")
+async def test_claude_mode_refuses_routing_and_pins_and_changes_nothing(
+    client: AsyncClient, owner_engine: AsyncEngine, state: State
+) -> None:
+    claude = await _provider(owner_engine, kind="claude")
+    routing = await _routing_rows(owner_engine)
+    pins = await _pins(owner_engine, state.companies)
+    events = await _events(owner_engine)
+    for body in (
+        {"jobs": _jobs(claude)},
+        {"pins": [{"tenant_id": str(state.companies[0]), "provider_id": str(claude.id)}]},
+    ):
+        r = await _put(client, **body)
+        assert (r.status_code, r.json()["code"]) == (409, "routing_not_active"), r.text
+    assert await _routing_rows(owner_engine) == routing
+    assert await _pins(owner_engine, state.companies) == pins
+    assert await _events(owner_engine) == events
+    assert (await client.get(ROUTING, headers=owner())).status_code == 200  # reading is fine

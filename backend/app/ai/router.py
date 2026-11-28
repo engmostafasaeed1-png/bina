@@ -30,8 +30,9 @@ that one call cost; the next call is refused.
 
 The gate: a cited job (``CITED_JOBS``) on a provider that is not of kind ``claude`` needs a
 current pass on ``GATE_JOB[job]``: the latest result for that provider and job must have
-passed, on the provider's present model and with the present ``QV_PROMPT_VERSION``. An older
-pass behind a later fail does not count.
+passed, on the provider's present model and address and with the present
+``QV_PROMPT_VERSION``. An older pass behind a later fail does not count, nor a pass tied in
+time with a fail.
 
 Every attempt on which the connector was invoked is one ``ai_usage`` row with that provider's
 name, the model that answered, the tokens, the outcome, and that provider's row prices (a
@@ -260,23 +261,37 @@ def needs_pass(provider: AiProvider, job: Job) -> bool:
 _gated = needs_pass  # the old private name, kept for code that still imports it
 
 
+# Newest first; of two results at the same time the fail comes first, so a tie counts as a
+# fail. The console's accuracy view uses the same order.
+LATEST_FIRST: Final = (AiEvalResult.ran_at.desc(), AiEvalResult.passed.asc(), AiEvalResult.id)
+
+
+def result_is_current(result: AiEvalResult, provider: AiProvider) -> bool:
+    """Whether ``result`` was run on what ``provider`` is now: its model, the present prompt
+    version and, for a provider that is not Claude, its address (a result with no address,
+    recorded before migration 0033, never is). The console's accuracy view uses this too."""
+    return (
+        result.model == provider.model
+        and result.prompt_version == QV_PROMPT_VERSION
+        and (
+            provider.kind == CLAUDE
+            or (result.base_url is not None and result.base_url == provider.base_url)
+        )
+    )
+
+
 async def has_current_pass(session: AsyncSession, provider: AiProvider, job: Job) -> bool:
-    """Whether the latest result of ``provider`` on ``GATE_JOB[job]`` is a pass on its present
-    model and the present prompt version. Two results at the same time count as a fail."""
+    """Whether the latest result of ``provider`` on ``GATE_JOB[job]`` is a pass that is current
+    (``result_is_current``). Two results at the same time count as a fail."""
     latest = (
-        await session.execute(
-            select(AiEvalResult.passed, AiEvalResult.model, AiEvalResult.prompt_version)
+        await session.scalars(
+            select(AiEvalResult)
             .where(AiEvalResult.provider_id == provider.id, AiEvalResult.job == GATE_JOB[job])
-            .order_by(AiEvalResult.ran_at.desc(), AiEvalResult.passed.asc())
+            .order_by(*LATEST_FIRST)
             .limit(1)
         )
     ).one_or_none()
-    return (
-        latest is not None
-        and latest.passed
-        and latest.model == provider.model
-        and latest.prompt_version == QV_PROMPT_VERSION
-    )
+    return latest is not None and latest.passed and result_is_current(latest, provider)
 
 
 async def read_route(session: AsyncSession, tenant_id: UUID, job: Job) -> Route | str:

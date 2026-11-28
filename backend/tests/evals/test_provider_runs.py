@@ -113,7 +113,8 @@ async def _results(owner_engine: AsyncEngine, name: str) -> list[Any]:
             (
                 await conn.execute(
                     text(
-                        "select r.model, r.job, r.prompt_version, r.score, r.passed, r.detail "
+                        "select r.model, r.base_url, r.job, r.prompt_version, r.score, "
+                        "r.passed, r.detail "
                         "from ai_eval_results r join ai_providers p on p.id = r.provider_id "
                         "where p.name = :n order by r.ran_at"
                     ),
@@ -236,8 +237,10 @@ async def test_a_passing_questions_run_stores_a_pass_the_gate_reads(
     assert row.detail["errors"] == 0
     assert row.detail["min_pass"] == 0.95
     assert row.detail["input_tokens"] == 100 * n and row.detail["output_tokens"] == 20 * n
-    usd = float((Decimal("1.5") * 100 * n + Decimal(6) * 20 * n) / 1_000_000)
-    assert row.detail["usd_estimate"] == pytest.approx(usd)
+    usd = (Decimal("1.5") * 100 * n + Decimal(6) * 20 * n) / 1_000_000
+    # a decimal string, as the usage API gives money: never a float
+    assert row.detail["usd_estimate"] == f"{usd.quantize(Decimal('0.000001')):f}"
+    assert row.base_url == ADDRESS  # the address the run was sent to
     stored = json.dumps(row.detail)
     _no_secrets(stored)
     assert not any(c.question in stored for c in cases)
@@ -382,7 +385,7 @@ async def test_backend_fake_stores_nothing(
     assert await _results(owner_engine, name) == []
 
 
-@pytest.mark.parametrize("mark", ["0.9", "0.5", "0.9499"])
+@pytest.mark.parametrize("mark", ["0.9", "0.5", "0.9499", "nan", "NaN", "inf", "Infinity"])
 async def test_a_questions_mark_below_the_standard_is_refused(
     owner_engine: AsyncEngine,
     install: Callable[[Any], dict[str, Any]],
@@ -498,10 +501,47 @@ async def test_a_model_changed_during_the_run_stores_nothing(
     assert await _results(owner_engine, name) == []
 
 
+async def test_an_address_changed_during_the_run_stores_nothing(
+    owner_engine: AsyncEngine, install: Callable[[Any], dict[str, Any]]
+) -> None:
+    name = await _provider(owner_engine)
+    cases = _questions()
+
+    class Moves(questions_run.OracleBackend):
+        async def ask(self, req: AskRequest) -> AskResult:
+            if req.question == cases[0].question:
+                async with owner_engine.begin() as conn:
+                    await conn.execute(
+                        text(
+                            "update ai_providers set base_url = 'http://localhost:9999/v1' "
+                            "where name = :n"
+                        ),
+                        {"n": name},
+                    )
+            return await super().ask(req)
+
+    install(Stub(Moves(cases)))
+
+    assert await questions_run.main(["--provider", name, "--yes"]) == 1
+    assert await _results(owner_engine, name) == []
+
+
+async def test_a_claude_provider_result_stores_no_address(
+    owner_engine: AsyncEngine, install: Callable[[Any], dict[str, Any]]
+) -> None:
+    name = await _provider(owner_engine, kind="claude", model="claude-opus-5-5")
+    install(Stub(questions_run.OracleBackend(_questions())))
+    assert await questions_run.main(["--provider", name, "--yes"]) == 0
+    [row] = await _results(owner_engine, name)
+    assert row.base_url is None
+
+
 def test_record_result_refuses_text_in_detail() -> None:
-    with pytest.raises(ValueError):
-        providers.check_figures({"cases": 3, "answer": "the contractor shall"})
+    for text_value in ("the contractor shall", "1.5 USD", "1e5", "nan", "-1", "", "1."):
+        with pytest.raises(ValueError):
+            providers.check_figures({"cases": 3, "answer": text_value})
     providers.check_figures({"cases": 3, "rate": 0.5, "ok": True, "links": {"a:b": {"n": 1}}})
+    providers.check_figures({"usd_estimate": "0.000270"})  # a decimal string is a figure
 
 
 # --- the notices run ----------------------------------------------------------------------
@@ -633,7 +673,14 @@ async def test_a_notices_run_on_a_custom_set_stores_nothing(
 
 
 @pytest.mark.parametrize(
-    "flags", [["--min-recall", "0.9"], ["--min-precision", "0.5"], ["--min-recall", "0.94"]]
+    "flags",
+    [
+        ["--min-recall", "0.9"],
+        ["--min-precision", "0.5"],
+        ["--min-recall", "0.94"],
+        ["--min-recall", "nan"],
+        ["--min-precision", "inf"],
+    ],
 )
 async def test_a_notices_mark_below_the_standard_is_refused(
     owner_engine: AsyncEngine,

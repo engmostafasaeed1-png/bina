@@ -99,7 +99,7 @@ async def test_get_returns_reduced_shape(client: AsyncClient) -> None:
     r = await client.get("/platform/ai", headers=owner())
     assert r.status_code == 200
     body = r.json()
-    assert set(body) == {"enabled", "monthly_cap_usd", "month_spend_usd", "status"}
+    assert set(body) == {"enabled", "monthly_cap_usd", "month_spend_usd", "status", "mode"}
     assert body["enabled"] is True
     assert body["monthly_cap_usd"] == 1000.0
     assert isinstance(body["month_spend_usd"], float)
@@ -166,3 +166,17 @@ async def test_routes_need_platform_owner(client: AsyncClient) -> None:
 async def test_cap_must_not_be_negative_422(client: AsyncClient) -> None:
     r = await _put(client, monthly_cap_usd="-1")
     assert (r.status_code, r.json()["code"]) == (422, "invalid_request")
+
+
+@pytest.mark.parametrize("mode", ["claude", "fake", "settings"])
+async def test_view_says_the_servers_ai_mode(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """The console needs it: in ``claude`` and ``fake`` modes routing and pins are not used."""
+    monkeypatch.setenv("BINA_AI_BACKEND", mode)
+    monkeypatch.setenv("BINA_ANTHROPIC_API_KEY", "sk-ant-api03-mode-test-not-a-real-key-0000")
+    get_settings.cache_clear()
+    r = await client.get("/platform/ai", headers=owner())
+    assert (r.status_code, r.json()["mode"]) == (200, mode)
+    r = await _put(client, enabled=True)
+    assert (r.status_code, r.json()["mode"]) == (200, mode)

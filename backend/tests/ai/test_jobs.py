@@ -57,3 +57,42 @@ def test_every_task_in_the_app_has_a_job() -> None:
         except UnknownTask:
             missing[task] = str(path)
     assert missing == {}
+
+
+def _prompt_texts() -> str:
+    """Every prompt text of the features the accuracy gate covers: the module-level strings,
+    tuples of strings and string tables of ``app.qa.prompts`` and ``app.notices.prompts``."""
+    import json
+
+    from app.notices import prompts as notices_prompts
+    from app.qa import prompts as qa_prompts
+
+    texts: dict[str, object] = {}
+    for module in (qa_prompts, notices_prompts):
+        for name, value in sorted(vars(module).items()):
+            if name.startswith("__"):
+                continue
+            if isinstance(value, str):
+                texts[f"{module.__name__}.{name}"] = value
+            elif isinstance(value, tuple | frozenset) and all(isinstance(v, str) for v in value):
+                texts[f"{module.__name__}.{name}"] = (
+                    sorted(value) if isinstance(value, frozenset) else list(value)
+                )
+            elif isinstance(value, dict) and all(isinstance(v, str) for v in value.values()):
+                texts[f"{module.__name__}.{name}"] = {str(k): v for k, v in value.items()}
+    return json.dumps(texts, sort_keys=True, ensure_ascii=False)
+
+
+def test_feature_prompts_match_the_recorded_hash() -> None:
+    """A pass is bound to ``QV_PROMPT_VERSION``. Changing a feature prompt changes what a pass
+    measured: bump ``QV_PROMPT_VERSION``, then record the new hash in ``FEATURE_PROMPTS_SHA256``
+    (both in ``app/ai/jobs.py``)."""
+    import hashlib
+
+    from app.ai.jobs import FEATURE_PROMPTS_SHA256
+
+    found = hashlib.sha256(_prompt_texts().encode()).hexdigest()
+    assert found == FEATURE_PROMPTS_SHA256, (
+        f"the feature prompts changed (sha256 {found}): bump QV_PROMPT_VERSION and record the "
+        "new hash in FEATURE_PROMPTS_SHA256"
+    )

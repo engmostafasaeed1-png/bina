@@ -130,7 +130,8 @@ async def _pinned_provider(owner_engine: AsyncEngine, tenant: uuid.UUID, kind: s
             await conn.execute(
                 text(
                     "insert into ai_eval_results (provider_id, model, job, prompt_version, score, "
-                    "passed) values (:p, 'm1', :j, :v, 0.99, true)"
+                    "passed, base_url) values (:p, 'm1', :j, :v, 0.99, true, "
+                    "(select base_url from ai_providers where id = :p))"
                 ),
                 {"p": pid, "j": job, "v": QV_PROMPT_VERSION},
             )

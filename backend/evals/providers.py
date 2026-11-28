@@ -10,20 +10,29 @@ Before anything is sent, the provider's name, kind, model, prices, the number of
 estimated cost are printed, and ``Continue? [y/N]`` is asked; stdin that is not a terminal
 counts as "no" unless ``--yes`` was given. Never the key or the address.
 
-A completed run stores one ``ai_eval_results`` row: the provider's model as read at the start
-(the row must still have that model when the result is stored, or nothing is stored), the job,
-the score, whether it passed, ``QV_PROMPT_VERSION`` and ``detail``. ``detail`` holds figures
-only (counts, rates, thresholds, tokens, the estimated cost): ``check_figures`` refuses any
-text. A run that stops before every case ran stores nothing. A call that raises is counted as
-a failure and reported by the exception's type only: its message may quote the key, the
-address or a document.
+A completed run stores one ``ai_eval_results`` row: the provider's model and address as read
+at the start (the row must still have both when the result is stored, or nothing is stored),
+the job, the score, whether it passed, ``QV_PROMPT_VERSION`` and ``detail``. ``detail`` holds
+figures only (counts, rates, thresholds, tokens, the estimated cost as a decimal string):
+``check_figures`` refuses any other text.
+
+Accuracy runs are not counted in token use: they write no ``ai_usage`` rows, so they show on
+neither the Token use screen nor the monthly spend cap. Their tokens and estimated cost are in
+the result's ``detail`` only.
+
+A run that stops before every case ran stores nothing. A call that raises is counted as a
+failure and reported by the exception's type only: its message may quote the key, the address
+or a document.
 
 A stored pass always means the standard bar: with ``--provider`` a mark below
-``STANDARD_MIN`` (0.95) is refused before anything runs (exit 2), a higher one is allowed, and a
+``STANDARD_MIN`` (0.95), or one that is not a finite number (``nan``, ``inf``), is refused
+before anything runs (exit 2), a higher one is allowed, and a
 run on a custom set (not the bundled one) prints its figures and stores nothing
 (``not recorded: custom set``; the exit code follows the marks).
 """
 
+import math
+import re
 import sys
 from collections.abc import Awaitable, Mapping
 from decimal import Decimal
@@ -69,19 +78,28 @@ __all__ = [
 
 OPENAI_COMPATIBLE: Final = "openai_compatible"
 _SCORE_PLACES: Final = Decimal("0.0001")
+# As ``ai_usage.usd_estimate`` (numeric(12, 6)).
+_USD_PLACES: Final = Decimal("0.000001")
+# A decimal string such as "0.000270": the one kind of text ``detail`` may hold (money).
+_DECIMAL_TEXT: Final = re.compile(r"\d{1,12}\.\d{1,6}|\d{1,12}")
 # The standard bar a stored pass means. With --provider a mark may be raised, never lowered.
 STANDARD_MIN: Final = 0.95
 NOT_RECORDED_CUSTOM_SET: Final = "not recorded: custom set"
 
 
 def lowered_marks(**marks: float) -> str | None:
-    """A one-line refusal when any mark is below the standard bar, else None. ``marks`` are
-    the option names (``min_pass=...``) and their values."""
-    low = [f"--{n.replace('_', '-')} {v}" for n, v in marks.items() if v < STANDARD_MIN]
+    """A one-line refusal when any mark is below the standard bar or not a finite number
+    (``nan`` compares false with everything, so it would slip past a plain ``<``), else None.
+    ``marks`` are the option names (``min_pass=...``) and their values."""
+    low = [
+        f"--{n.replace('_', '-')} {v}"
+        for n, v in marks.items()
+        if not (math.isfinite(v) and v >= STANDARD_MIN)
+    ]
     if not low:
         return None
     return (
-        f"{', '.join(low)} is below the standard bar {STANDARD_MIN} "
+        f"{', '.join(low)} is not a number at or above the standard bar {STANDARD_MIN} "
         "(with --provider a mark can be raised, not lowered)"
     )
 
@@ -254,53 +272,60 @@ async def open_run(
 
 
 def check_figures(detail: Mapping[str, Any]) -> None:
-    """Refuse a ``detail`` holding anything but figures: numbers, booleans, None, and nested
-    mappings of them (keys are labels). No text, so no document, question, answer, key or
-    address can be stored."""
+    """Refuse a ``detail`` holding anything but figures: numbers, booleans, None, decimal
+    strings (money, such as ``"0.000270"``), and nested mappings of them (keys are labels). No
+    other text, so no document, question, answer, key or address can be stored."""
     for key, value in detail.items():
         if not isinstance(key, str):
             raise ValueError("detail keys must be labels")
         if isinstance(value, Mapping):
             check_figures(value)
+        elif isinstance(value, str):
+            if _DECIMAL_TEXT.fullmatch(value) is None:
+                raise ValueError(f"detail {key!r} is not a figure")
         elif value is not None and not isinstance(value, int | float | bool):
             raise ValueError(f"detail {key!r} is not a figure")
 
 
 def usage_figures(provider: AiProvider, backend: MeteredBackend) -> dict[str, Any]:
-    """The tokens the run used and their estimated cost at the provider's prices."""
+    """The tokens the run used and their estimated cost at the provider's prices (a decimal
+    string, like the usage API: money is never a float)."""
     usd = estimate_run_usd(provider, backend.input_tokens, backend.output_tokens)
     return {
         "calls": backend.calls,
         "failed_calls": backend.failures,
         "input_tokens": backend.input_tokens,
         "output_tokens": backend.output_tokens,
-        "usd_estimate": float(usd),
+        "usd_estimate": f"{usd.quantize(_USD_PLACES):f}",
     }
 
 
 async def record_result(
     provider: AiProvider, job: Job, score: Decimal, passed: bool, detail: dict[str, Any]
 ) -> None:
-    """Store one result for ``provider`` on ``job``, with the model it was run on and the
-    present prompt version. Nothing is stored when the provider was removed or its model
-    changed since the run started."""
+    """Store one result for ``provider`` on ``job``, with the model and address it was run on
+    and the present prompt version. Nothing is stored when the provider was removed, or its
+    model or address changed, since the run started: the row is read ``FOR SHARE`` so neither
+    can change until the result is stored."""
     check_figures(detail)
     async with AsyncSession(get_engine()) as session, session.begin():
-        model = (
+        now = (
             await session.execute(
-                select(AiProvider.model)
+                select(AiProvider.model, AiProvider.base_url)
                 .where(AiProvider.id == provider.id)
                 .with_for_update(read=True)
             )
-        ).scalar_one_or_none()
-        if model != provider.model:
+        ).one_or_none()
+        if now is None or (now.model, now.base_url) != (provider.model, provider.base_url):
             raise ProviderRunError(
-                "the provider was removed or its model changed during the run; nothing was recorded"
+                "the provider was removed or its model or address changed during the run; "
+                "nothing was recorded"
             )
         session.add(
             AiEvalResult(
                 provider_id=provider.id,
                 model=provider.model,
+                base_url=provider.base_url,
                 job=job,
                 prompt_version=QV_PROMPT_VERSION,
                 score=score.quantize(_SCORE_PLACES),

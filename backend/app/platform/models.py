@@ -96,6 +96,8 @@ class AiEvalResult(Base):
         ForeignKey("ai_providers.id", ondelete="CASCADE")
     )
     model: Mapped[str] = mapped_column(Text)
+    # The provider's address when the result was recorded (migration 0033); null on older rows.
+    base_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     job: Mapped[str] = mapped_column(Text)
     prompt_version: Mapped[str] = mapped_column(Text)
     score: Mapped[Decimal] = mapped_column(Numeric(5, 4))
