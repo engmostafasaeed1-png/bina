@@ -658,6 +658,8 @@
     "intro": "Notice clocks, soonest due first. Dates are shown in both calendars.",
     "loading": "Loading deadlines…",
     "find": "Find a deadline",
+    "summaryLabel": "Deadlines at a glance",
+    "dateRange": "Due between",
     "empty": "No running deadlines. A clock starts when a contracts manager confirms an event.",
     "needsConfirmation": "Needs confirmation",
     "needConfirmationCount": "{count, plural, one {# needs confirmation} other {# need confirmation}}",
@@ -2265,6 +2267,12 @@
     }
   },
   "summary": {
+    "deadlines": {
+      "overdue": "Overdue",
+      "d7": "Due in 7 days",
+      "d30": "Due in 30 days",
+      "failed": "Reminders failed"
+    },
     "projects": {
       "total": "Projects",
       "contractor": "As contractor",

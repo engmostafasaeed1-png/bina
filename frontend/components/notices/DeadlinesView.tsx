@@ -15,11 +15,14 @@ import { PmoProjectContext } from "@/components/pmo/usePmoProject";
 import { buttonClass } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { DateRange } from "@/components/ui/DateRange";
+import { FilterBar } from "@/components/ui/FilterBar";
 import { ListSearch, matchesSearch } from "@/components/ui/ListSearch";
 import { MasterDetail } from "@/components/ui/MasterDetail";
 import { NOTICE } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SkeletonCards } from "@/components/ui/Skeleton";
+import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
 import { projectHref } from "@/lib/nav";
@@ -31,7 +34,9 @@ import {
   type ClockDetail,
   type DeadlineView,
 } from "@/lib/notices-api";
-import { useQueryState, withQuery } from "@/lib/useQueryState";
+import { DEADLINE_FILTERS, filterDeadlines, summariseDeadlines } from "@/lib/summaries/deadlines";
+import { useListFilters } from "@/lib/useListFilters";
+import { withQuery } from "@/lib/useQueryState";
 
 type Props = {
   /** A project's own Deadlines screen: that project's list whatever the query says. */
@@ -73,14 +78,15 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
   const words = useDeadlineWords();
   const [deadlines, setDeadlines] = useState<DeadlineView[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
-  // The search is in the address (`?q=`), so choosing a card keeps it.
-  const { values: searchValues, set: setSearchValues } = useQueryState(["q"] as const);
-  const search = searchValues.q ?? "";
+  // The filters are in the address, so choosing a card keeps them.
+  const { filters, set } = useListFilters(DEADLINE_FILTERS);
+  const search = filters.q ?? "";
+  const tSummary = useTranslations("summary.deadlines");
   const locale = useLocale();
   // Said here, not on the card: the reload moves a confirmed card out of its group.
   const [note, setNote] = useState<string | null>(null);
   const query = useSearchParams();
-  const queryProject = query?.get("project") || null;
+  const queryProject = filters.project ?? null;
   const projectId = fixedProjectId ?? queryProject;
   const chosen = selectedId ?? (fixedProjectId ? query?.get("clock") || null : null);
   const fixedProjectName = useContext(PmoProjectContext)?.project?.name;
@@ -137,11 +143,7 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
     };
   }, [lookUpName, projectId]);
 
-  // Next syncs a replaced address into useSearchParams, so the filter clears from it.
-  const clearProject = () => {
-    const { pathname, search: current } = window.location;
-    window.history.replaceState(null, "", `${pathname}${withQuery(current, { project: null })}`);
-  };
+  const clearProject = () => set({ project: null });
 
   const proposed = deadlines?.filter((d) => d.status === "proposed") ?? [];
   const placed = deadlines?.filter((d) => d.status !== "proposed") ?? [];
@@ -173,17 +175,61 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
       }),
     );
 
-  const found = (clocks: DeadlineView[]) =>
-    clocks.filter((c) => matchesSearch(search, ...words(c, ownerNames[c.owner_user_id])));
+  const matchesQ = (c: DeadlineView) =>
+    matchesSearch(search, ...words(c, ownerNames[c.owner_user_id]));
+  const found = (clocks: DeadlineView[]) => filterDeadlines(clocks, filters, matchesQ);
   const shownOurs = found(ours);
   const shownWatching = found(watching);
   const shownReceived = found(received);
+  // The project is the list request's own (a chip), not one of these filters.
+  const narrowed = Object.keys(filters).some((k) => k !== "project");
   const nothingFound =
-    search.trim() !== "" && shownOurs.length + shownWatching.length + shownReceived.length === 0;
+    narrowed && shownOurs.length + shownWatching.length + shownReceived.length === 0;
+
+  // Our cards: each ignores its own filter and follows the others, so a card's figure is the
+  // number of rows the list shows once it is chosen.
+  const noDue = summariseDeadlines(filterDeadlines(placed, filters, matchesQ, "due"), "ours");
+  const noFailed = summariseDeadlines(filterDeadlines(placed, filters, matchesQ, "failed"), "ours");
+  const toggle = (key: "due" | "failed", value: string) => () =>
+    set({ [key]: filters[key] === value ? null : value });
+  const cards: SummaryCard[] = [
+    {
+      key: "overdue",
+      label: tSummary("overdue"),
+      value: noDue.overdue,
+      tone: "red",
+      pressed: filters.due === "overdue",
+      onToggle: toggle("due", "overdue"),
+    },
+    {
+      key: "d7",
+      label: tSummary("d7"),
+      value: noDue.d7,
+      tone: "amber",
+      pressed: filters.due === "7d",
+      onToggle: toggle("due", "7d"),
+    },
+    {
+      key: "d30",
+      label: tSummary("d30"),
+      value: noDue.d30,
+      tone: "lapis",
+      pressed: filters.due === "30d",
+      onToggle: toggle("due", "30d"),
+    },
+    {
+      key: "failed",
+      label: tSummary("failed"),
+      value: noFailed.failed,
+      tone: "red",
+      pressed: filters.failed === "1",
+      onToggle: toggle("failed", "1"),
+    },
+  ];
 
   // Selection keeps the user where they are: in the project, or on the filtered list, with the
   // search they typed.
-  const keep = withQuery("", { project: fixedProjectId ? null : queryProject, q: search });
+  const keep = withQuery("", { ...filters, project: fixedProjectId ? null : queryProject });
   const listHref = fixedProjectId
     ? `${projectHref(fixedProjectId, "deadlines")}${keep}`
     : `/notices${keep}`;
@@ -208,11 +254,7 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
           >
             {t("projectNotFound")}
             {!fixedProjectId && (
-              <button
-                type="button"
-                onClick={clearProject}
-                className={buttonClass("ghost")}
-              >
+              <button type="button" onClick={clearProject} className={buttonClass("ghost")}>
                 {t("clearProject")}
               </button>
             )}
@@ -237,7 +279,11 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
         )}
         {error && <Alert notice={error} />}
         {note && (
-          <p role="status" data-testid="confirmed-note" className="text-sm font-medium text-on-green">
+          <p
+            role="status"
+            data-testid="confirmed-note"
+            className="text-sm font-medium text-on-green"
+          >
             {note}
           </p>
         )}
@@ -259,6 +305,22 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
         )}
       </div>
 
+      {!error && !projectMissing && (
+        <div className="mb-4 space-y-3">
+          <SummaryStrip cards={cards} loading={deadlines === null} label={t("summaryLabel")} />
+          <FilterBar
+            active={narrowed}
+            onClear={() => set({ due: null, failed: null, from: null, to: null, q: null })}
+          >
+            <DateRange
+              label={t("dateRange")}
+              from={filters.from}
+              to={filters.to}
+              onChange={(range) => set(range)}
+            />
+          </FilterBar>
+        </div>
+      )}
       {emptyList && <EmptyState title={t("empty")} />}
       {/* A failed reload keeps the list last loaded, under the notice. */}
       {!emptyList && (chosen || deadlines !== null || (!error && !projectMissing)) && (
@@ -275,7 +337,7 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
               <ListSearch
                 label={t("find")}
                 value={search}
-                onChange={(q) => setSearchValues({ q })}
+                onChange={(q) => set({ q: q || null })}
               />
               {deadlines === null ? (
                 !error &&
@@ -290,7 +352,7 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
               ) : (
                 <>
                   {nothingFound && <p className="text-sm text-muted">{tl("noMatches")}</p>}
-                  {(search.trim() === "" || shownOurs.length > 0) && (
+                  {(!narrowed || shownOurs.length > 0) && (
                     <section aria-labelledby="our-deadlines" className="space-y-2">
                       <h2 id="our-deadlines" className="font-display text-lg font-medium">
                         {t("ours")}
