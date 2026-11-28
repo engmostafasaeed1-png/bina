@@ -63,3 +63,7 @@ The owner reviews this list and reverses anything they disagree with.
 - Native Arabic review of the new wording.
 - Release note: non-Claude providers need a new accuracy run after 0033 before they can do cited jobs.
 - Merge order: #2, #3, #4, #5, then this branch.
+
+## Owner review
+
+- 2026-11-28: the owner approved every ruling above as written. None is reversed.

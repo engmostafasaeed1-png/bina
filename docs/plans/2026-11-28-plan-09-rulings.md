@@ -49,3 +49,7 @@ These are the decisions the controller made while building Plan 09 (screen dashb
 
 - The two demo tests that fail locally (`test_seed_twice_refuses_reset_is_idempotent`, `test_wipe_refuses_the_platform_and_demo_tenants`) fail because the dev DB keeps the demo company. That is expected.
 - Import-job tests sometimes failed when the e2e worker container was running. The worker shares the test database and picks up the tests' import jobs. The full backend run was done with the e2e containers stopped.
+
+## Owner review
+
+- 2026-11-28: the owner approved every ruling above as written. None is reversed.
