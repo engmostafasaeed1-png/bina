@@ -158,6 +158,9 @@ export type RoutingChange = {
   pins?: { tenant_id: string; provider_id: string | null }[];
 };
 
+/** Jobs whose answers carry citations (backend `CITED_JOBS`): their provider needs a pass. */
+export const CITED_JOBS: readonly AiJob[] = ["questions", "reading", "drafting"];
+
 /** The job whose accuracy result gates a job (backend `GATE_JOB`): drafting uses reading. */
 export const GATE_JOB: Record<AiJob, AiJob> = {
   questions: "questions",
@@ -185,7 +188,7 @@ export function blockReason(
   if (!p.enabled) return "off";
   if (p.kind === "claude") return null;
   if (job === "pin") {
-    return AI_JOBS.every((j) => j === "links" || passed(p, j)) ? null : "notPassed";
+    return AI_JOBS.every((j) => !CITED_JOBS.includes(j) || passed(p, j)) ? null : "notPassed";
   }
   return cited && !passed(p, job) ? "notPassed" : null;
 }

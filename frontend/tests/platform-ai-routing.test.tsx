@@ -247,8 +247,122 @@ describe("AI console: routing", () => {
     await user.selectOptions(primary(links), "p-good");
     await user.click(screen.getByRole("button", { name: R.save }));
     expect(await screen.findByText(P.codes.provider_not_passed)).toBeInTheDocument();
-    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
     expect(primary(links).value).toBe("p-free");
+  });
+});
+
+describe("AI console: routing saved over newer changes", () => {
+  it("another job's newer server value is kept (two tabs)", async () => {
+    const fresh = routing();
+    fresh.jobs.questions = job({ primary_id: "p-good", fallback_id: null });
+    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings);
+    vi.spyOn(platformApi, "listProviders").mockResolvedValue(PROVIDERS);
+    vi.spyOn(platformApi, "getRouting").mockResolvedValue(fresh).mockResolvedValueOnce(routing());
+    const put = vi.spyOn(platformApi, "putRouting").mockResolvedValue(fresh);
+    const user = userEvent.setup();
+    wrap();
+    const links = await group(P.jobs.links);
+    await user.selectOptions(primary(links), "p-good");
+    await user.click(screen.getByRole("button", { name: R.save }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(put).toHaveBeenCalledWith({
+      jobs: {
+        ...FULL_JOBS,
+        questions: { primary_id: "p-good", fallback_id: null },
+        links: { primary_id: "p-good", fallback_id: null },
+      },
+    });
+  });
+
+  it("editing only a primary keeps the server's current fallback", async () => {
+    const fresh = routing();
+    fresh.jobs.reading = job({ fallback_id: "p-claude2", fallback_ok: true });
+    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings);
+    vi.spyOn(platformApi, "listProviders").mockResolvedValue(PROVIDERS);
+    vi.spyOn(platformApi, "getRouting").mockResolvedValue(fresh).mockResolvedValueOnce(routing());
+    const put = vi.spyOn(platformApi, "putRouting").mockResolvedValue(fresh);
+    const user = userEvent.setup();
+    wrap();
+    const reading = await group(P.jobs.reading);
+    await user.selectOptions(primary(reading), "p-good");
+    await user.click(screen.getByRole("button", { name: R.save }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect(put.mock.calls[0][0].jobs?.reading).toEqual({
+      primary_id: "p-good",
+      fallback_id: "p-claude2",
+    });
+  });
+
+  it("an edit to a choice changed elsewhere is not saved", async () => {
+    const fresh = routing();
+    fresh.jobs.links = job({ cited: false, primary_id: "p-claude" });
+    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings);
+    vi.spyOn(platformApi, "listProviders").mockResolvedValue(PROVIDERS);
+    vi.spyOn(platformApi, "getRouting").mockResolvedValue(fresh).mockResolvedValueOnce(routing());
+    const put = vi.spyOn(platformApi, "putRouting");
+    const user = userEvent.setup();
+    wrap();
+    const links = await group(P.jobs.links);
+    await user.selectOptions(primary(links), "p-good");
+    await user.click(screen.getByRole("button", { name: R.save }));
+    expect(await screen.findByText(R.changedElsewhere)).toBeInTheDocument();
+    expect(put).not.toHaveBeenCalled();
+    await waitFor(() => expect(primary(links).value).toBe("p-claude"));
+  });
+
+  it("a stored choice the API would refuse is marked on its select and nothing is sent", async () => {
+    const r = routing();
+    r.jobs.reading = job({ primary_id: "p-free", primary_ok: false });
+    mockApi(r);
+    const put = vi.spyOn(platformApi, "putRouting");
+    const user = userEvent.setup();
+    wrap();
+    const links = await group(P.jobs.links);
+    await user.selectOptions(primary(links), "p-good");
+    await user.click(screen.getByRole("button", { name: R.save }));
+    const reading = await group(P.jobs.reading);
+    const sentence = R.chooseOtherFirst.replace("{job}", P.jobs.reading);
+    expect(await within(reading).findByRole("alert")).toHaveTextContent(sentence);
+    expect(primary(reading)).toHaveAttribute("aria-invalid", "true");
+    expect(primary(reading)).toHaveFocus();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("both forms are blocked while a save is in flight", async () => {
+    mockApi();
+    let finish: (r: Routing) => void = () => {};
+    vi.spyOn(platformApi, "putRouting").mockReturnValue(
+      new Promise<Routing>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    wrap();
+    const links = await group(P.jobs.links);
+    await user.selectOptions(primary(links), "p-good");
+    await user.click(screen.getByRole("button", { name: R.save }));
+    const form = screen.getByRole("form", { name: R.pins.addTitle });
+    await waitFor(() =>
+      expect(within(form).getByRole("button", { name: R.pins.pin })).toBeDisabled(),
+    );
+    finish(routing());
+    await waitFor(() =>
+      expect(within(form).getByRole("button", { name: R.pins.pin })).toBeEnabled(),
+    );
+  });
+
+  it("with no provider at all, points to the Providers tab", async () => {
+    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings);
+    vi.spyOn(platformApi, "listProviders").mockResolvedValue([]);
+    vi.spyOn(platformApi, "getRouting").mockResolvedValue(routing({ pins: [] }));
+    wrap();
+    expect(await screen.findByText(R.noProviders)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: R.noProvidersLink })).toHaveAttribute(
+      "href",
+      "/platform/ai",
+    );
+    expect(screen.queryByRole("button", { name: R.save })).toBeNull();
   });
 });
 
@@ -261,7 +375,7 @@ describe("AI console: company pins", () => {
     const company = within(form).getByLabelText(R.pins.company) as HTMLSelectElement;
     expect(Array.from(company.options).map((o) => o.textContent)).toEqual([
       R.pins.chooseCompany,
-      "Al-Bayt Contracting",
+      R.pins.companyPinned.replace("{name}", "Al-Bayt Contracting").replace("{provider}", "Claude"),
       "Najd Developers",
     ]);
     const prov = within(form).getByLabelText(R.pins.provider) as HTMLSelectElement;
@@ -360,6 +474,36 @@ describe("AI console: company pins", () => {
     const table = await screen.findByRole("table", { name: R.pins.tableCaption });
     expect(within(table).getByText(R.notAllowedPill)).toBeInTheDocument();
     expect(within(table).getByText(R.notAllowed.off)).toBeInTheDocument();
+  });
+
+  it("says so when no company is pinned", async () => {
+    mockApi(routing({ pins: [] }));
+    wrap();
+    expect(await screen.findByText(R.pins.empty)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: R.pins.tableCaption })).toBeNull();
+  });
+
+  it("a pin whose company no longer exists renders and can be unpinned", async () => {
+    mockApi(
+      routing({
+        pins: [{ tenant_id: "t-gone", tenant_name: null, provider_id: "p-claude", ok: true }],
+      }),
+    );
+    const put = vi.spyOn(platformApi, "putRouting").mockResolvedValue(routing({ pins: [] }));
+    const user = userEvent.setup();
+    wrap();
+    const table = await screen.findByRole("table", { name: R.pins.tableCaption });
+    expect(within(table).getByText(R.pins.goneCompany)).toBeInTheDocument();
+    await user.click(
+      within(table).getByRole("button", {
+        name: R.pins.unpinNamed.replace("{name}", R.pins.goneCompany),
+      }),
+    );
+    await user.click(within(table).getByRole("button", { name: R.pins.unpinYes }));
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith({ pins: [{ tenant_id: "t-gone", provider_id: null }] }),
+    );
+    expect(await screen.findByText(R.pins.empty)).toBeInTheDocument();
   });
 
   it("a pinning answer for the demo company shows its sentence", async () => {

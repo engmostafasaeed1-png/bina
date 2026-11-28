@@ -1959,12 +1959,15 @@
         "fixJob": "Choose another provider and save.",
         "primaryRequired": "Choose a primary provider.",
         "sameProvider": "The fallback must be another provider than the primary.",
-        "fixErrors": "Correct the marked choices, then save.",
         "save": "Save routing",
         "saving": "Saving…",
         "saved": "Routing saved.",
         "reloaded": "Nothing was changed. The screen shows the routing as it is saved.",
         "loading": "Loading the routing…",
+        "changedElsewhere": "The routing was changed elsewhere since this screen was loaded. Nothing was saved. Check the choices shown now and save again.",
+        "chooseOtherFirst": "Choose another provider for {job} first.",
+        "noProviders": "No provider is set up yet. Add one on the Providers tab, then choose it here.",
+        "noProvidersLink": "Go to the Providers tab",
         "pins": {
           "title": "Pinned companies",
           "intro": "A pinned company's AI work goes only to this provider. There is no fallback.",
@@ -1993,7 +1996,8 @@
           "unpinConfirm": "Unpin {name}? Its AI work then follows the routing above.",
           "unpinYes": "Yes, unpin",
           "cancel": "Cancel",
-          "unpinned": "{name} is unpinned."
+          "unpinned": "{name} is unpinned.",
+          "companyPinned": "{name} (pinned to {provider})"
         }
       },
       "usage": {

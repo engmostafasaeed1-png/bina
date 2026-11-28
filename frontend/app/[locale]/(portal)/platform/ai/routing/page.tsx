@@ -8,13 +8,16 @@ import { CompanyPins } from "@/components/platform/ai/CompanyPins";
 import { JobRouting } from "@/components/platform/ai/JobRouting";
 import { Notice } from "@/components/pmo/ui";
 import { Card } from "@/components/ui/Card";
+import { NOTICE } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Link } from "@/i18n/navigation";
 import { platformApi, type Provider, type Routing } from "@/lib/platform-api";
 
 /**
  * The Routing tab of the AI console: which provider does each job (primary and fallback), and
  * the companies pinned to one provider. The routing and the providers are read together; after
- * a refused or failed save both are read again, so the screen shows what is stored.
+ * a refused or failed save both are read again, so the screen shows what is stored. While one
+ * save is in flight, both forms wait. With no provider at all, it points to the Providers tab.
  */
 export default function PlatformAiRoutingPage() {
   const t = useTranslations("platform.ai.routing");
@@ -22,6 +25,7 @@ export default function PlatformAiRoutingPage() {
   const [routing, setRouting] = useState<Routing | null>(null);
   const [providers, setProviders] = useState<Provider[] | null>(null);
   const [loadError, setLoadError] = useState<ErrorNotice | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -50,11 +54,33 @@ export default function PlatformAiRoutingPage() {
     );
   }
 
+  if (providers.length === 0) {
+    return (
+      <p className={NOTICE.info}>
+        {t("noProviders")}{" "}
+        <Link
+          href="/platform/ai"
+          className="inline-flex min-h-11 items-center underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
+        >
+          {t("noProvidersLink")}
+        </Link>
+      </p>
+    );
+  }
+
+  const shared = {
+    routing,
+    providers,
+    onSaved: setRouting,
+    reload: load,
+    locked: saving,
+    onBusy: setSaving,
+  };
   return (
     <div className="space-y-6">
       {loadError && <Notice notice={loadError} />}
-      <JobRouting routing={routing} providers={providers} onSaved={setRouting} reload={load} />
-      <CompanyPins routing={routing} providers={providers} onSaved={setRouting} reload={load} />
+      <JobRouting {...shared} />
+      <CompanyPins {...shared} />
     </div>
   );
 }

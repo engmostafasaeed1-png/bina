@@ -35,11 +35,16 @@ export function CompanyPins({
   providers,
   onSaved,
   reload,
+  locked,
+  onBusy,
 }: {
   routing: Routing;
   providers: Provider[];
   onSaved: (r: Routing) => void;
   reload: () => Promise<void>;
+  /** Another save on the page is in flight. */
+  locked: boolean;
+  onBusy: (busy: boolean) => void;
 }) {
   const t = useTranslations("platform.ai.routing");
   const { failure } = useAiCodes();
@@ -73,6 +78,7 @@ export function CompanyPins({
   const send = async (change: RoutingChange, said: (r: Routing) => string): Promise<boolean> => {
     setDone(null);
     setError(null);
+    onBusy(true);
     try {
       const r = await platformApi.putRouting(change);
       onSaved(r);
@@ -82,6 +88,8 @@ export function CompanyPins({
       setError(failure(err));
       await reload();
       return false;
+    } finally {
+      onBusy(false);
     }
   };
 
@@ -163,7 +171,7 @@ export function CompanyPins({
             kind="ghost"
             className="text-sm"
             data-focus={`unpin-${p.tenant_id}`}
-            disabled={busy !== null}
+            disabled={busy !== null || locked}
             onClick={() => {
               setDone(null);
               setConfirm(p.tenant_id);
@@ -179,7 +187,7 @@ export function CompanyPins({
                 <Button
                   kind="dark"
                   data-focus={`unpinYes-${p.tenant_id}`}
-                  disabled={busy !== null}
+                  disabled={busy !== null || locked}
                   onClick={() => void unpin(p)}
                 >
                   {t("pins.unpinYes")}
@@ -262,11 +270,19 @@ export function CompanyPins({
               }}
             >
               <option value="">{t("pins.chooseCompany")}</option>
-              {routing.companies.map((c) => (
-                <option key={c.tenant_id} value={c.tenant_id}>
-                  {c.name}
-                </option>
-              ))}
+              {routing.companies.map((c) => {
+                const pinned = routing.pins.find((p) => p.tenant_id === c.tenant_id);
+                return (
+                  <option key={c.tenant_id} value={c.tenant_id}>
+                    {pinned
+                      ? t("pins.companyPinned", {
+                          name: c.name,
+                          provider: providerName(pinned.provider_id),
+                        })
+                      : c.name}
+                  </option>
+                );
+              })}
             </Field>
             <Field
               as="select"
@@ -284,7 +300,7 @@ export function CompanyPins({
             </Field>
           </div>
           <p>
-            <Button kind="brass" type="submit" disabled={busy !== null}>
+            <Button kind="brass" type="submit" disabled={busy !== null || locked}>
               {busy === "pin" ? t("pins.pinning") : t("pins.pin")}
             </Button>
           </p>
