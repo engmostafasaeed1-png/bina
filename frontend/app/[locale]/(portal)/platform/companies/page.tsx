@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { CopyCommand, OwnerGate } from "@/components/platform/OwnerGate";
@@ -9,17 +9,30 @@ import { Notice } from "@/components/pmo/ui";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { DataTable, type Column } from "@/components/ui/DataTable";
+import { FilterBar } from "@/components/ui/FilterBar";
+import { ListSearch } from "@/components/ui/ListSearch";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pill } from "@/components/ui/Pill";
-import { Skeleton } from "@/components/ui/Skeleton";
+import { Skeleton, SkeletonCards } from "@/components/ui/Skeleton";
+import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { formatDual } from "@/lib/hijri";
 import { COMMANDS, platformApi, wipeCommand, type CompanyRow } from "@/lib/platform-api";
+import { todayIso } from "@/lib/pmo-api";
+import {
+  COMPANY_FILTERS,
+  filterCompanies,
+  summariseCompanies,
+  type CompanyStatus,
+} from "@/lib/summaries/companies";
+import { useListFilters } from "@/lib/useListFilters";
 
 /** The companies of this installation, read-only, and the commands that change them. */
 export default function PlatformCompaniesPage() {
   return (
     <OwnerGate>
-      <CompaniesScreen />
+      <Suspense fallback={<SkeletonCards />}>
+        <CompaniesScreen />
+      </Suspense>
     </OwnerGate>
   );
 }
@@ -32,6 +45,8 @@ function CompaniesScreen() {
   const toNotice = useErrorNotice();
   const [rows, setRows] = useState<CompanyRow[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
+  const tSummary = useTranslations("summary.companies");
+  const { filters, set, clear, active } = useListFilters(COMPANY_FILTERS);
 
   useEffect(() => {
     let cancelled = false;
@@ -43,6 +58,28 @@ function CompaniesScreen() {
       cancelled = true;
     };
   }, [toNotice]);
+
+  const today = todayIso();
+  const shown = filterCompanies(rows ?? [], filters, today);
+  // The status cards ignore the status filter and follow the search, so each shows the number of
+  // rows the table holds once it is chosen; the total and the users describe the rows shown.
+  const counts = summariseCompanies(filterCompanies(rows ?? [], filters, today, "status"), today);
+  const figures = summariseCompanies(shown, today);
+  const statusCard = (status: Exclude<CompanyStatus, "active">, tone: "amber" | "red") =>
+    ({
+      key: status,
+      label: tSummary(status),
+      value: counts[status],
+      tone,
+      pressed: filters.status === status,
+      onToggle: () => set({ status: filters.status === status ? null : status }),
+    }) satisfies SummaryCard;
+  const cards: SummaryCard[] = [
+    { key: "total", label: tSummary("total"), value: figures.total, tone: "lapis" },
+    statusCard("ending", "amber"),
+    statusCard("ended", "red"),
+    { key: "users", label: tSummary("users"), value: figures.users, tone: "grey" },
+  ];
 
   const usersUnknown = rows?.some((r) => r.users === null) ?? false;
   const columns: Column<CompanyRow>[] = [
@@ -114,12 +151,29 @@ function CompaniesScreen() {
           <EmptyState compact title={t("empty")} />
         </Card>
       )}
-      {rows && rows.length > 0 && (
+      {rows && (
+        <>
+          <SummaryStrip cards={cards} label={t("summaryLabel")} />
+          {rows.length > 0 && (
+            <FilterBar active={active} onClear={clear}>
+              <ListSearch
+                label={t("find")}
+                value={filters.q ?? ""}
+                onChange={(q) => set({ q: q || null })}
+              />
+            </FilterBar>
+          )}
+        </>
+      )}
+      {rows && rows.length > 0 && shown.length === 0 && (
+        <p className="text-muted">{t("noMatches")}</p>
+      )}
+      {rows && shown.length > 0 && (
         <Card className="overflow-hidden">
           <DataTable
             caption={t("tableCaption")}
             columns={columns}
-            rows={rows}
+            rows={shown}
             rowKey={(row) => row.tenant_id}
           />
         </Card>
