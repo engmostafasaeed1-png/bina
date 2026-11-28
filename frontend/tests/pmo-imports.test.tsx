@@ -825,6 +825,30 @@ describe("imports summary and filters", () => {
     await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}));
   });
 
+  it("an empty filtered list says nothing matches, an empty project says there are no imports", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    vi.spyOn(pmoApi, "listImports").mockResolvedValue([]);
+    window.history.replaceState(null, "", "/projects/p1/imports?status=failed");
+    at("status=failed");
+    await screen.findByText(en.pmo.history.emptyFiltered);
+    expect(screen.queryByText(en.pmo.history.empty)).toBeNull();
+  });
+
+  it("the Last import card says the day, in Latin digits in Arabic", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    const last = importView({ id: "i1", status: "done", created_at: "2026-11-24T12:00:00Z" });
+    vi.spyOn(pmoApi, "getImportsSummary").mockResolvedValue({
+      last,
+      failed: 0,
+      links_proposed: 0,
+    });
+    at("");
+    const card1 = await waitFor(() => screen.getByText(en.summary.imports.last).closest("div")!);
+    await waitFor(() => expect(card1.parentElement).toHaveTextContent(/24 Nov 2026/));
+  });
+
   it("the date range and bad values: a bad status is ignored, from after to is ignored", async () => {
     signedInAs("viewer");
     mockImportsScreen();

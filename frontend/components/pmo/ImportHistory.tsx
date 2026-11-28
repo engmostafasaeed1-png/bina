@@ -16,15 +16,18 @@ export function ImportHistory({
   projectId,
   imports,
   names,
+  filtered = false,
 }: {
   projectId: string;
   imports: ImportSummary[];
   /** User names by id; an unknown id is shown as it is. */
   names: Record<string, string>;
+  /** A filter is set: an empty list then says nothing matches, not that there are no imports. */
+  filtered?: boolean;
 }) {
   const t = useTranslations("pmo.history");
   const say = usePmoText();
-  if (imports.length === 0) return <EmptyState compact title={t("empty")} />;
+  if (imports.length === 0) return <EmptyState compact title={t(filtered ? "emptyFiltered" : "empty")} />;
   const columns: Column<ImportSummary>[] = [
     { key: "source", header: t("columns.source"), cell: (i) => say.source(i.source_kind) },
     {

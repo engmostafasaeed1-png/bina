@@ -902,7 +902,7 @@ describe("localised strings", () => {
 describe("documents dashboard and filters", () => {
   const mixed = [
     ...docs,
-    { ...docs[0], id: "3", title: "Second contract", uploaded_at: "2026-11-10T10:00:00Z" },
+    { ...docs[0], id: "3", title: "Second contract", uploaded_at: "2026-11-10T12:00:00Z" },
     { ...docs[0], id: "4", title: "Letter", kind: "correspondence", has_text_layer: false },
   ];
   const open = async (query = "") => {

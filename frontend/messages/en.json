@@ -1227,6 +1227,7 @@
       "title": "Import history",
       "loading": "Loading imports…",
       "empty": "No imports yet.",
+      "emptyFiltered": "No imports match these filters.",
       "columns": {
         "source": "Source",
         "file": "File",
@@ -1541,6 +1542,9 @@
         "fromOrg": "From organisation",
         "sentFrom": "Sent from",
         "sentTo": "Sent to",
+        "status": "Status",
+        "statusAwaiting": "Waiting for our reply",
+        "statusReplied": "Replied",
         "search": "Number or subject"
       },
       "columns": {
@@ -2309,7 +2313,7 @@
     "deadlines": {
       "overdue": "Overdue",
       "d7": "Due in 7 days",
-      "d30": "Due in 30 days",
+      "d30": "Due in 8–30 days",
       "failed": "Reminders failed"
     },
     "register": {
@@ -2322,7 +2326,8 @@
       "free": "Seats free",
       "daysLeft": "Days left",
       "modules": "Modules on",
-      "ended": "The licence has ended"
+      "ended": "The licence has ended",
+      "endsToday": "The licence ends today"
     },
     "documents": {
       "total": "Documents",

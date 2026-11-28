@@ -12,15 +12,13 @@ const SOON = 30;
 export function LicenceCards({
   licence,
   seats,
-  today,
 }: {
   licence: LicenceStatusView;
   seats: SeatsView;
-  today: string;
 }) {
   const t = useTranslations("summary.licence");
   const tAdmin = useTranslations("licence.admin");
-  const { used, free, daysLeft, modulesOn } = summariseLicence(licence, seats, today);
+  const { used, free, daysLeft, modulesOn } = summariseLicence(licence, seats);
   const ended = daysLeft !== null && daysLeft < 0;
   const cards: SummaryCard[] = [
     { key: "used", label: t("used"), value: used, tone: "lapis" },
@@ -30,7 +28,7 @@ export function LicenceCards({
       label: t("daysLeft"),
       value: daysLeft === null ? "—" : Math.max(0, daysLeft),
       tone: daysLeft === null ? "grey" : ended ? "red" : daysLeft <= SOON ? "amber" : "green",
-      hint: ended ? t("ended") : undefined,
+      hint: ended ? t("ended") : daysLeft === 0 ? t("endsToday") : undefined,
     },
     { key: "modules", label: t("modules"), value: modulesOn, tone: "lapis" },
   ];

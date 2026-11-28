@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { Suspense, use, useCallback, useEffect, useMemo, useState } from "react";
 
@@ -73,6 +73,17 @@ function ImportsAndLinks({ projectId }: { projectId: string }) {
   );
 }
 
+/** "24 Nov 2026" / "24 نوفمبر 2026": the import's day, Latin digits, in the reader's language. */
+function importDay(value: string, locale: "en" | "ar"): string {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return new Intl.DateTimeFormat(`${locale === "ar" ? "ar" : "en-GB"}-u-nu-latn`, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(d);
+}
+
 function lastTone(last: ImportSummary | null): Tone {
   if (!last) return "grey";
   if (last.status === "failed") return "red";
@@ -91,6 +102,7 @@ function Imports({ projectId }: { projectId: string }) {
   const tSummary = useTranslations("summary.imports");
   const tFilters = useTranslations("filters");
   const say = usePmoText();
+  const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = usePmoErrorNotice();
   const { upload } = usePmoAccess();
   const names = useOwnerNames();
@@ -172,7 +184,9 @@ function Imports({ projectId }: { projectId: string }) {
       key: "last",
       label: tSummary("last"),
       value: summary?.last ? say.status(summary.last.status) : tSummary("none"),
-      hint: summary?.last ? say.source(summary.last.source_kind) : undefined,
+      hint: summary?.last
+        ? `${say.source(summary.last.source_kind)} · ${importDay(summary.last.created_at, locale)}`
+        : undefined,
       tone: lastTone(summary?.last ?? null),
     },
     {
@@ -244,7 +258,7 @@ function Imports({ projectId }: { projectId: string }) {
             </>
           )}
         </div>
-        {imports && <ImportHistory projectId={projectId} imports={imports} names={names} />}
+        {imports && <ImportHistory projectId={projectId} imports={imports} names={names} filtered={active} />}
       </Card>
     </div>
   );

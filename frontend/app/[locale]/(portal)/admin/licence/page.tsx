@@ -16,7 +16,6 @@ import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ApiError } from "@/lib/api";
-import { todayIso } from "@/lib/pmo-api";
 import {
   assignSeat,
   freeSeat,
@@ -115,7 +114,7 @@ export default function LicencePage() {
       {loadErrors.map((e) => (
         <Notice key={e.text} notice={e} />
       ))}
-      {licence && seats && <LicenceCards licence={licence} seats={seats} today={todayIso()} />}
+      {licence && seats && <LicenceCards licence={licence} seats={seats} />}
       {licence && <LicenceSummary licence={licence} />}
       {seats && <SeatUsageTable seats={seats} />}
       {seatError && <Notice notice={{ ...seatError, signInAgain: false }} />}

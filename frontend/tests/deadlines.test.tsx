@@ -1812,7 +1812,7 @@ describe("deadlines dashboard and filters", () => {
     await screen.findByTestId("deadline-list");
     expect(card("Overdue")).toHaveTextContent("1");
     expect(card("Due in 7 days")).toHaveTextContent("2");
-    expect(card("Due in 30 days")).toHaveTextContent("1");
+    expect(card("Due in 8–30 days")).toHaveTextContent("1");
     expect(card("Reminders failed")).toHaveTextContent("1");
 
     await userEvent.click(card("Overdue"));
@@ -1834,7 +1834,17 @@ describe("deadlines dashboard and filters", () => {
     window.history.replaceState(null, "", "/notices?due=30d");
     page();
     await waitFor(() => expect(ids()).toEqual(["deadline-k20"]));
-    expect(card("Due in 30 days")).toHaveAttribute("aria-pressed", "true");
+    expect(card("Due in 8–30 days")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("opens the first row the filters show, never a hidden clock", async () => {
+    window.history.replaceState(null, "", "/notices?due=30d");
+    page();
+    await waitFor(() => expect(ids()).toEqual(["deadline-k20"]));
+    await detailPane();
+    const asked = vi.mocked(noticesApi.getClock).mock.calls.map((c) => c[0]);
+    expect(asked).toContain("k20");
+    expect(asked).not.toContain("k-2");
   });
 
   it("old project links work", async () => {

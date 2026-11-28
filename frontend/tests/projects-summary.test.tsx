@@ -130,6 +130,15 @@ describe("Projects cards", () => {
     expect(bodyRows()).toHaveLength(6);
   });
 
+  it("the role filter calls the developer side Developer, as Portfolio does", async () => {
+    mockApis({ project_ids: [] });
+    renderPage();
+    await screen.findByRole("table");
+    const options = screen.getAllByRole("option").map((o) => o.textContent);
+    expect(options).toContain("Developer");
+    expect(options).not.toContain("Developer (employer)");
+  });
+
   it("with ?behind=1 the role cards count only late projects and match the rows", async () => {
     // late: Tower A (contractor), Road C (contractor), Mall D (developer)
     mockApis({ project_ids: ["1", "3", "4"] });

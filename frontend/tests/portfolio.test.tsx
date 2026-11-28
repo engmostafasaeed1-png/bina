@@ -653,4 +653,19 @@ describe("Portfolio filters in the address", () => {
     expect(get).toHaveBeenCalledTimes(1);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it("keeps the Behind and Over cards when the scope matches no project", async () => {
+    renderPage(ROWS, "en", "?q=zzzz");
+    await screen.findByRole("group", { name: en.portfolio.kpi.label });
+    expect(screen.getByRole("button", { name: /Behind schedule/ })).toHaveTextContent("0");
+    expect(screen.getByRole("button", { name: /Over budget/ })).toHaveTextContent("0");
+  });
+
+  it("narrows the waiting and attention lists with the role filter", async () => {
+    renderPage(ROWS, "en", "?role=contractor");
+    await screen.findByRole("table");
+    expect(screen.queryAllByTestId("attention-behind")).toHaveLength(0);
+    expect(screen.getAllByTestId("waiting-line")).toHaveLength(1);
+    expect(screen.getByTestId("waiting-line")).toHaveTextContent("Villas Phase 2");
+  });
 });

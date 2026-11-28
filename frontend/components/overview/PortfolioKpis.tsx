@@ -21,18 +21,22 @@ const DOT = " · ";
  */
 export function PortfolioKpis({
   rows,
+  allRows = rows,
   filter,
   onFilter,
   now,
 }: {
+  /** The rows the figures count (after the role and search filters). */
   rows: readonly PortfolioRow[];
+  /** Every row: which cards exist follows these, so a narrow scope never removes a card. */
+  allRows?: readonly PortfolioRow[];
   filter: TableFilter;
   onFilter: (filter: TableFilter) => void;
   now: Date;
 }) {
   const t = useTranslations("portfolio");
   const k = kpiFigures(rows);
-  const cols = shownColumns(rows);
+  const cols = shownColumns(allRows);
   const summary = waitingSummary(rows, now);
 
   const roles = [

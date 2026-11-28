@@ -386,14 +386,9 @@ describe("licence cards", () => {
   const strip = (messages: typeof en | typeof ar = en) =>
     screen.getByRole("region", { name: messages.licence.admin.cardsLabel });
   const card = (name: string) => within(strip()).getByText(name).closest("div")!.parentElement!;
-  const pinned = (day: string) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date(`${day}T12:00:00`));
-  };
-  afterEach(() => vi.useRealTimers());
 
   it("summarises 7 of 10 seats, 12 days ahead and 2 modules", () => {
-    expect(summariseLicence(statusView(), sevenOfTen(), "2026-12-19")).toEqual({
+    expect(summariseLicence(statusView({ days_left: 12 }), sevenOfTen())).toEqual({
       used: 7,
       free: 3,
       daysLeft: 12,
@@ -402,9 +397,9 @@ describe("licence cards", () => {
   });
 
   it("counts days from the end date, negative once ended, null without a licence", () => {
-    expect(summariseLicence(statusView(), sevenOfTen(), "2026-12-31").daysLeft).toBe(0);
-    expect(summariseLicence(statusView(), sevenOfTen(), "2027-01-03").daysLeft).toBe(-3);
-    expect(summariseLicence(statusView({ current: null }), sevenOfTen(), "2026-12-19")).toEqual({
+    expect(summariseLicence(statusView({ days_left: 0 }), sevenOfTen()).daysLeft).toBe(0);
+    expect(summariseLicence(statusView({ days_left: -3 }), sevenOfTen()).daysLeft).toBe(-3);
+    expect(summariseLicence(statusView({ current: null }), sevenOfTen())).toEqual({
       used: 7,
       free: 3,
       daysLeft: null,
@@ -419,12 +414,11 @@ describe("licence cards", () => {
         { seat_key: "tender_analysis", used: 1, allowed: 3, over_by: 0 },
       ],
     });
-    expect(summariseLicence(statusView(), seats, "2026-12-19")).toMatchObject({ used: 7, free: 2 });
+    expect(summariseLicence(statusView(), seats)).toMatchObject({ used: 7, free: 2 });
   });
 
   it("the page shows 7, 3, 12 and 2, display-only", async () => {
-    pinned("2026-12-19");
-    mockApi({ seats: { body: sevenOfTen() } });
+    mockApi({ licence: { body: statusView({ days_left: 12 }) }, seats: { body: sevenOfTen() } });
     screenFor();
     await loaded();
     expect(card(en.summary.licence.used)).toHaveTextContent("7");
@@ -436,16 +430,36 @@ describe("licence cards", () => {
   });
 
   it("says the licence has ended instead of showing a bare negative figure", async () => {
-    pinned("2027-01-03");
-    mockApi({ seats: { body: sevenOfTen() } });
+    mockApi({ licence: { body: statusView({ days_left: -3 }) }, seats: { body: sevenOfTen() } });
     screenFor();
     await loaded();
     expect(card(en.summary.licence.daysLeft)).toHaveTextContent(en.summary.licence.ended);
   });
 
+  it("follows the backend's days left, not the browser's clock", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2031-06-01T12:00:00"));
+    try {
+      mockApi({ licence: { body: statusView({ days_left: 5 }) }, seats: { body: sevenOfTen() } });
+      screenFor();
+      await loaded();
+      expect(card(en.summary.licence.daysLeft)).toHaveTextContent("5");
+      expect(card(en.summary.licence.daysLeft)).not.toHaveTextContent(en.summary.licence.ended);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says the licence ends today when 0 days are left", async () => {
+    mockApi({ licence: { body: statusView({ days_left: 0 }) }, seats: { body: sevenOfTen() } });
+    screenFor();
+    await loaded();
+    expect(card(en.summary.licence.daysLeft)).toHaveTextContent(en.summary.licence.endsToday);
+    expect(card(en.summary.licence.daysLeft)).not.toHaveTextContent(en.summary.licence.ended);
+  });
+
   it("shows Latin digits in Arabic", async () => {
-    pinned("2026-12-19");
-    mockApi({ seats: { body: sevenOfTen() } });
+    mockApi({ licence: { body: statusView({ days_left: 12 }) }, seats: { body: sevenOfTen() } });
     screenFor("ar");
     await loaded();
     const text = strip(ar).textContent ?? "";

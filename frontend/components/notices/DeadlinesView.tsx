@@ -151,16 +151,24 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
   // The other side's periods: running ones first, then their notices received lately.
   const watching = byDueDate(placed.filter((d) => isTheirs(d) && d.status !== "received"));
   const received = placed.filter((d) => isTheirs(d) && d.status === "received");
-  const first = ours[0] ?? watching[0] ?? received[0] ?? null;
+  const matchesQ = (c: DeadlineView) =>
+    matchesSearch(search, ...words(c, ownerNames[c.owner_user_id]));
+  const found = (clocks: DeadlineView[]) => filterDeadlines(clocks, filters, matchesQ);
+  const shownOurs = found(ours);
+  const shownWatching = found(watching);
+  const shownReceived = found(received);
+  // The default clock is the first one the list shows, never a row the filters hide.
+  const first = shownOurs[0] ?? shownWatching[0] ?? shownReceived[0] ?? null;
   // The default clock is pinned once found: a reload (which may reorder the list after an
   // action) never swaps the clock being worked on for another one. A new filter starts over.
   const [pinned, setPinned] = useState<{ projectId: string | null; id: string } | null>(null);
   const pinnedId = pinned && pinned.projectId === projectId ? pinned.id : null;
+  const shownIds = new Set([...shownOurs, ...shownWatching, ...shownReceived].map((d) => d.id));
   const firstId = first?.id ?? null;
   useEffect(() => {
     if (!chosen && !pinnedId && firstId) setPinned({ projectId, id: firstId });
   }, [chosen, pinnedId, firstId, projectId]);
-  const detailId = chosen ?? pinnedId ?? firstId;
+  const detailId = chosen ?? (pinnedId && shownIds.has(pinnedId) ? pinnedId : firstId);
 
   // Follow-ons the open clock offers to confirm show there only, not also in the group.
   const [detailFollowOns, setDetailFollowOns] = useState<string[]>([]);
@@ -175,12 +183,6 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
       }),
     );
 
-  const matchesQ = (c: DeadlineView) =>
-    matchesSearch(search, ...words(c, ownerNames[c.owner_user_id]));
-  const found = (clocks: DeadlineView[]) => filterDeadlines(clocks, filters, matchesQ);
-  const shownOurs = found(ours);
-  const shownWatching = found(watching);
-  const shownReceived = found(received);
   // The project is the list request's own (a chip), not one of these filters.
   const narrowed = Object.keys(filters).some((k) => k !== "project");
   const nothingFound =
