@@ -9,24 +9,68 @@ import { ChangeRecordFilters, ChangeRecordList } from "@/components/pmo/ChangeRe
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { Notice, Pager } from "@/components/pmo/ui";
+import { Money } from "@/components/pmo/Money";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { MasterDetail } from "@/components/ui/MasterDetail";
 import { SkeletonCards } from "@/components/ui/Skeleton";
+import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
 import { projectHref } from "@/lib/nav";
 import {
+  CHANGE_RECORD_OPEN,
   PAGE_SIZE,
   pmoApi,
   type ChangeRecordFilters as Filters,
+  type ChangeRecordSummary,
   type ChangeRecordView,
+  type CurrencyAmount,
   type Page,
 } from "@/lib/pmo-api";
 import { useFormKey } from "@/lib/useFormKey";
+import { isDate } from "@/lib/useListFilters";
 import { useQueryState, withQuery } from "@/lib/useQueryState";
 
-const FILTER_KEYS = ["bp_type", "category", "status", "q"] as const;
+const FILTER_KEYS = [
+  "bp_type",
+  "category",
+  "status",
+  "q",
+  "overdue",
+  "created_from",
+  "created_to",
+] as const;
+type FilterKey = (typeof FILTER_KEYS)[number];
 const KEYS = [...FILTER_KEYS, "offset", "record"] as const;
+/** What the cards' figures follow: the other filters are the cards' own. */
+const SUMMARY_KEYS = ["bp_type", "category", "q", "created_from", "created_to"] as const;
+/** The cards' filters: a card sets its own and clears the other's. */
+const CARD_KEYS = ["status", "overdue"] as const;
+
+/**
+ * The address's filters as the list takes them: a flag other than "1", a malformed date and a
+ * range that ends before it starts are ignored as if absent.
+ */
+function cleaned(values: Partial<Record<FilterKey, string>>): string[] {
+  const v = (k: FilterKey) => values[k] ?? "";
+  const range = isDate(v("created_from")) && isDate(v("created_to")) && v("created_from") > v("created_to");
+  const date = (k: FilterKey) => (isDate(v(k)) && !range ? v(k) : "");
+  return FILTER_KEYS.map((k) =>
+    k === "overdue" ? (v(k) === "1" ? "1" : "") : k.startsWith("created_") ? date(k) : v(k),
+  );
+}
+
+/** The money of one card: an amount per currency, or a plain 0 when there is none. */
+function Amounts({ list }: { list: CurrencyAmount[] }) {
+  if (list.length === 0) return <>0</>;
+  return (
+    <span className="flex flex-col text-2xl">
+      {list.map((a) => (
+        <Money key={a.currency ?? ""} amount={a.amount} currency={a.currency} />
+      ))}
+    </span>
+  );
+}
 
 /**
  * The project's Unifier change records, filtered and a page at a time, newest first, beside the
@@ -48,14 +92,17 @@ export default function PmoChangeRecordsPage({ params }: { params: Promise<{ id:
 
 function ChangeRecords({ projectId }: { projectId: string }) {
   const t = useTranslations("pmo.changes");
+  const tSummary = useTranslations("summary.changes");
   const toNotice = usePmoErrorNotice();
   const { values, set, query } = useQueryState(KEYS);
   const chosen = values.record ?? null;
   const [page, setPage] = useState<Page<ChangeRecordView> | null>(null);
+  const [summary, setSummary] = useState<ChangeRecordSummary | null>(null);
+  const [summaryFailed, setSummaryFailed] = useState(false);
   const [bpTypes, setBpTypes] = useState<string[]>([]);
   const [error, setError] = useState<ErrorNotice | null>(null);
 
-  const filterText = JSON.stringify(FILTER_KEYS.map((k) => values[k] ?? ""));
+  const filterText = JSON.stringify(cleaned(values));
   // The form is drawn again from the address on Back and Forward, not after its own Apply.
   const form = useFormKey(filterText);
   const filters = useMemo<Filters>(() => {
@@ -65,6 +112,10 @@ function ChangeRecords({ projectId }: { projectId: string }) {
     ) as Filters;
   }, [filterText]);
   const offset = Number(values.offset ?? 0) || 0;
+  const summaryFilters = useMemo<Filters>(
+    () => Object.fromEntries(SUMMARY_KEYS.flatMap((k) => (filters[k] ? [[k, filters[k]]] : []))),
+    [filters],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -81,6 +132,63 @@ function ChangeRecords({ projectId }: { projectId: string }) {
       cancelled = true;
     };
   }, [projectId, filters, offset, toNotice]);
+
+  // The cards run beside the list and follow only the filters they do not own.
+  useEffect(() => {
+    let cancelled = false;
+    pmoApi
+      .getChangeRecordSummary(projectId, summaryFilters)
+      .then((s) => {
+        if (cancelled) return;
+        setSummary(s);
+        setSummaryFailed(false);
+      })
+      .catch(() => !cancelled && setSummaryFailed(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, summaryFilters]);
+
+  const isPressed = (own: Record<string, string>) =>
+    CARD_KEYS.every((k) => (filters[k] ?? "") === (own[k] ?? ""));
+  // A card sets exactly its own filter and clears the other card's, so the list shows its figure.
+  const choose = (own: Record<string, string>) => () =>
+    set({
+      ...Object.fromEntries(CARD_KEYS.map((k) => [k, null])),
+      ...(isPressed(own) ? {} : own),
+      offset: null,
+      record: null,
+    });
+  const toggle = (
+    key: string,
+    value: number | undefined,
+    tone: SummaryCard["tone"],
+    own: Record<string, string>,
+  ): SummaryCard => ({
+    key,
+    label: tSummary(key),
+    value: value ?? 0,
+    tone,
+    pressed: isPressed(own),
+    onToggle: choose(own),
+  });
+  // The money cards are figures only: no filter of the list gives their sums.
+  const cards: SummaryCard[] = [
+    toggle("open", summary?.open, "amber", { status: CHANGE_RECORD_OPEN }),
+    toggle("overdue", summary?.overdue, "red", { overdue: "1" }),
+    {
+      key: "claimed",
+      label: tSummary("claimed"),
+      value: <Amounts list={summary?.claimed ?? []} />,
+      tone: "lapis",
+    },
+    {
+      key: "approved",
+      label: tSummary("approved"),
+      value: <Amounts list={summary?.approved ?? []} />,
+      tone: "green",
+    },
+  ];
 
   const listHref = projectHref(projectId, "change-records");
   // The list's own query, without the chosen record: the way back, and what cards build on.
@@ -111,6 +219,9 @@ function ChangeRecords({ projectId }: { projectId: string }) {
           }}
         />
       </div>
+      {!summaryFailed && (
+        <SummaryStrip cards={cards} loading={summary === null} label={t("summaryLabel")} />
+      )}
       {error && <Notice notice={error} />}
       {page === null && !error && (
         <>

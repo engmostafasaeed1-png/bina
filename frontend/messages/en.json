@@ -1575,6 +1575,7 @@
       "empty": "No change records match.",
       "backToList": "All change records",
       "notOnPage": "This record is not on this page of results.",
+      "summaryLabel": "Change records at a glance",
       "filters": {
         "title": "Filter the records",
         "bpType": "Business process type",
@@ -1582,7 +1583,9 @@
         "category": "Category",
         "status": "Status",
         "statusHint": "The whole status, as in Unifier.",
-        "search": "Number or title"
+        "search": "Number or title",
+        "createdFrom": "Created from",
+        "createdTo": "Created to"
       },
       "columns": {
         "number": "Record",
@@ -2275,6 +2278,12 @@
       "due7d": "Reply due in 7 days",
       "inMonth": "Received this month",
       "outMonth": "Sent this month"
+    },
+    "changes": {
+      "open": "Open",
+      "overdue": "Overdue",
+      "claimed": "Claimed",
+      "approved": "Approved"
     },
     "deadlines": {
       "overdue": "Overdue",

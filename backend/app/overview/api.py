@@ -27,7 +27,6 @@ readable, and otherwise marks each block of a module that is not as
 ``{"unavailable": "not_licensed"}``. Readable means what a GET through ``module_guard`` allows.
 """
 
-import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -49,6 +48,7 @@ from app.licensing.enforce import LicenceDenied
 from app.notices import clocks
 from app.notices.models import Clock, NoticeDuty
 from app.pmo import cost
+from app.pmo.change_status import CurrencyAmount, is_approved
 from app.pmo.cost_api import CostTotals
 from app.pmo.earned_value import EvResult, earned_value, earned_values, without_cost
 from app.pmo.mail_api import AWAITING_REPLY
@@ -63,11 +63,6 @@ router = APIRouter(tags=["overview"])
 
 READERS: Final = require_roles(*CAN_READ)  # admin passes every role check
 OVERVIEW_MODULES: Final[tuple[ModuleKey, ...]] = ("pmo", "notices_claims")
-# A change record is approved when its normalised status (``normalised_status``) starts with
-# "approved" ("Approved with Comments") or is "closed approved" ("Closed - Approved").
-APPROVED_PREFIX: Final = "approved"
-APPROVED_EXACT: Final = frozenset({"closed approved"})
-_NOT_WORD: Final = re.compile(r"[\W_]+")
 DEADLINE_DAYS: Final = {"d7": 7, "d14": 14, "d30": 30}
 
 
@@ -145,11 +140,6 @@ class CorrespondenceCounts(BaseModel):
 
     awaiting_reply: int
     overdue: int
-
-
-class CurrencyAmount(BaseModel):
-    currency: str | None
-    amount: Decimal
 
 
 class StatusCount(BaseModel):
@@ -362,16 +352,6 @@ async def _correspondence_all(
         project_id: CorrespondenceCounts(awaiting_reply=int(waiting), overdue=int(overdue))
         for project_id, waiting, overdue in rows
     }
-
-
-def normalised_status(status_raw: str | None) -> str:
-    """Lower case, with each run of punctuation and white space made one space, trimmed."""
-    return _NOT_WORD.sub(" ", (status_raw or "").lower()).strip()
-
-
-def is_approved(status_raw: str | None) -> bool:
-    status = normalised_status(status_raw)
-    return status.startswith(APPROVED_PREFIX) or status in APPROVED_EXACT
 
 
 def _fold_change_records(

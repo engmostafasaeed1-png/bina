@@ -335,11 +335,30 @@ export type MailSummary = {
   month_to: string;
 };
 
+/** The one status value the address may carry for the Open card: records not yet approved. */
+export const CHANGE_RECORD_OPEN = "open";
+
 export type ChangeRecordFilters = {
   bp_type?: string;
   category?: string;
+  /** The whole status as exported (any case), or "open": every record not yet approved. */
   status?: string;
   q?: string;
+  /** "1": open records due before the company's today. */
+  overdue?: string;
+  created_from?: string;
+  created_to?: string;
+};
+
+/** One currency's total; the amount is a decimal string. */
+export type CurrencyAmount = { currency: string | null; amount: string };
+
+/** The change records' cards: records not yet approved, overdue ones, and money of approved ones. */
+export type ChangeRecordSummary = {
+  open: number;
+  overdue: number;
+  claimed: CurrencyAmount[];
+  approved: CurrencyAmount[];
 };
 
 export type ChangeRecordView = {
@@ -682,6 +701,18 @@ export const pmoApi = {
     return request(
       `/projects/${id(projectId)}/pmo/change-records?${listQuery(filters, offset, limit)}`,
     );
+  },
+  /** The cards' figures: they follow `bp_type`, `category`, `q` and the created dates only. */
+  getChangeRecordSummary(
+    projectId: string,
+    filters: Pick<ChangeRecordFilters, "bp_type" | "category" | "q" | "created_from" | "created_to">,
+  ): Promise<ChangeRecordSummary> {
+    const query = new URLSearchParams();
+    for (const [name, value] of Object.entries(filters)) {
+      if (value?.trim()) query.set(name, value.trim());
+    }
+    const text = query.toString();
+    return request(`/projects/${id(projectId)}/pmo/change-records/summary${text ? `?${text}` : ""}`);
   },
   listCostElements(projectId: string, offset = 0, limit = PAGE_SIZE): Promise<CostElementsView> {
     return request(`/projects/${id(projectId)}/pmo/cost/elements?limit=${limit}&offset=${offset}`);

@@ -11,11 +11,13 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 
 from app.auth import CurrentUser
 from app.db import tenant_session
+from app.pmo.change_status import CurrencyAmount, approved_sql
 from app.pmo.links_api import LinkItem, link_items
+from app.pmo.mail_api import _today
 from app.pmo.models import PmoLink, UnifierRecord
 from app.pmo.reasons import PmoError
 from app.pmo.settings import ensure_project
@@ -53,6 +55,14 @@ class ChangeRecordPage(BaseModel):
     total: int
 
 
+class ChangeRecordSummary(BaseModel):
+    open: int
+    overdue: int
+    # the money of approved records, per currency: what was claimed and what was approved
+    claimed: list[CurrencyAmount]
+    approved: list[CurrencyAmount]
+
+
 class ChangeRecordDetail(ChangeRecordView):
     # The record's confirmed links: to Aconex mails and to cost elements.
     links: list[LinkItem]
@@ -61,6 +71,47 @@ class ChangeRecordDetail(ChangeRecordView):
 def _like(value: str) -> str:
     escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
+
+
+def _record_where(
+    project_id: uuid.UUID,
+    *,
+    bp_type: str | None = None,
+    category: str | None = None,
+    status: str | None = None,
+    q: str | None = None,
+    overdue: bool = False,
+    created_from: date | None = None,
+    created_to: date | None = None,
+    on: date,
+) -> list[ColumnElement[bool]]:
+    """The list's conditions, shared by the list and its summary. ``status="open"`` is every
+    record that is not approved; any other ``status`` is the whole status as exported. ``overdue``
+    is not approved and due before ``on``, the company's today."""
+    where: list[ColumnElement[bool]] = [UnifierRecord.project_id == project_id]
+    if bp_type:
+        where.append(UnifierRecord.bp_type == bp_type)
+    if category:
+        where.append(UnifierRecord.category == category)
+    if status == "open":
+        where.append(~approved_sql(UnifierRecord.status_raw))
+    elif status:
+        where.append(func.lower(UnifierRecord.status_raw) == status.strip().lower())
+    if q:
+        pattern = _like(q)
+        where.append(
+            or_(
+                UnifierRecord.record_number.ilike(pattern, escape="\\"),
+                UnifierRecord.title.ilike(pattern, escape="\\"),
+            )
+        )
+    if overdue:
+        where.extend((UnifierRecord.due_on < on, ~approved_sql(UnifierRecord.status_raw)))
+    if created_from:
+        where.append(UnifierRecord.created_on >= created_from)
+    if created_to:
+        where.append(UnifierRecord.created_on <= created_to)
+    return where
 
 
 _ORDER = (
@@ -78,29 +129,30 @@ async def list_change_records(
     category: Category | None = None,
     status: Annotated[str | None, Query(max_length=200)] = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
+    overdue: bool = False,
+    created_from: date | None = None,
+    created_to: date | None = None,
     limit: Annotated[int, Query(ge=1, le=LIST_LIMIT)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> ChangeRecordPage:
     """The project's records, newest first. ``bp_type`` is the whole business-process type,
     ``status`` the whole status as the export wrote it (any case) and ``q`` part of a record
-    number or title (any case)."""
-    where = [UnifierRecord.project_id == project_id]
-    if bp_type:
-        where.append(UnifierRecord.bp_type == bp_type)
-    if category:
-        where.append(UnifierRecord.category == category)
-    if status:
-        where.append(func.lower(UnifierRecord.status_raw) == status.strip().lower())
-    if q:
-        pattern = _like(q)
-        where.append(
-            or_(
-                UnifierRecord.record_number.ilike(pattern, escape="\\"),
-                UnifierRecord.title.ilike(pattern, escape="\\"),
-            )
-        )
+    number or title (any case). ``status=open`` is every record not yet approved and ``overdue``
+    the open ones due before the company's today; ``created_from`` / ``created_to`` are
+    inclusive."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
+        where = _record_where(
+            project_id,
+            bp_type=bp_type,
+            category=category,
+            status=status,
+            q=q,
+            overdue=overdue,
+            created_from=created_from,
+            created_to=created_to,
+            on=await _today(session, user.tenant_id),
+        )
         total = (
             await session.execute(select(func.count()).select_from(UnifierRecord).where(*where))
         ).scalar_one()
@@ -109,6 +161,61 @@ async def list_change_records(
         )
         return ChangeRecordPage(
             items=[ChangeRecordView.model_validate(r) for r in found.scalars()], total=int(total)
+        )
+
+
+@unifier_router.get("/projects/{project_id}/pmo/change-records/summary")
+async def change_record_summary(
+    project_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    bp_type: Annotated[str | None, Query(max_length=100)] = None,
+    category: Category | None = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    created_from: date | None = None,
+    created_to: date | None = None,
+) -> ChangeRecordSummary:
+    """The screen's cards: records not yet approved, those of them overdue, and the money of the
+    approved ones (claimed and approved) per currency. ``open`` and ``overdue`` equal the list's
+    total with ``status=open`` / ``overdue=true``; every figure follows ``bp_type``, ``category``,
+    ``q`` and the created dates, not ``status``."""
+    async with tenant_session(user.tenant_id) as session:
+        await ensure_project(session, project_id)
+        on = await _today(session, user.tenant_id)
+
+        def where(*, status: str | None = None, overdue: bool = False) -> list[ColumnElement[bool]]:
+            return _record_where(
+                project_id,
+                bp_type=bp_type,
+                category=category,
+                status=status,
+                q=q,
+                overdue=overdue,
+                created_from=created_from,
+                created_to=created_to,
+                on=on,
+            )
+
+        async def count(conditions: list[ColumnElement[bool]]) -> int:
+            found = await session.execute(
+                select(func.count()).select_from(UnifierRecord).where(*conditions)
+            )
+            return int(found.scalar_one())
+
+        money = await session.execute(
+            select(
+                UnifierRecord.currency,
+                func.sum(UnifierRecord.amount),
+                func.sum(UnifierRecord.approved_amount),
+            )
+            .where(*where(), approved_sql(UnifierRecord.status_raw))
+            .group_by(UnifierRecord.currency)
+        )
+        rows = sorted(money.all(), key=lambda row: row[0] or "")
+        return ChangeRecordSummary(
+            open=await count(where(status="open")),
+            overdue=await count(where(overdue=True)),
+            claimed=[CurrencyAmount(currency=c, amount=a) for c, a, _ in rows if a is not None],
+            approved=[CurrencyAmount(currency=c, amount=v) for c, _, v in rows if v is not None],
         )
 
 

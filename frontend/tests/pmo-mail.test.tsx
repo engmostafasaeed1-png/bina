@@ -83,6 +83,16 @@ const SUMMARY = {
   month_to: "2027-03-31",
 };
 
+const RECORD_SUMMARY = {
+  open: 6,
+  overdue: 2,
+  claimed: [{ currency: "SAR", amount: "1250000.50" }],
+  approved: [
+    { currency: "SAR", amount: "1000000.00" },
+    { currency: "USD", amount: "5000.00" },
+  ],
+};
+
 /**
  * Stubs fetch with an empty page (and the cards' figures) and returns the list URLs asked for;
  * `.summary()` returns the cards' ones.
@@ -90,7 +100,13 @@ const SUMMARY = {
 function stubEmptyPages() {
   const fetchMock = vi.fn(async (url: string) =>
     new Response(
-      JSON.stringify(url.includes("/pmo/mail/summary") ? SUMMARY : { items: [], total: 0 }),
+      JSON.stringify(
+        url.includes("/pmo/mail/summary")
+          ? SUMMARY
+          : url.includes("/pmo/change-records/summary")
+            ? RECORD_SUMMARY
+            : { items: [], total: 0 },
+      ),
       { status: 200 },
     ),
   );
@@ -995,5 +1011,160 @@ describe("correspondence cards", () => {
     );
     await screen.findAllByTestId("mail-row");
     expect(list).toHaveBeenCalledWith("p1", {}, 0);
+  });
+});
+
+describe("change record cards", () => {
+  const listMock = () =>
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({ items: [record()], total: 1 });
+  const summaryMock = () =>
+    vi.spyOn(pmoApi, "getChangeRecordSummary").mockResolvedValue(RECORD_SUMMARY);
+  const at = (query: string) => {
+    window.history.replaceState(null, "", `/projects/p1/change-records${query}`);
+    return new URLSearchParams(query);
+  };
+  const open = (address: URLSearchParams, locale: Locale = "en") =>
+    wrap(
+      <SearchParamsContext.Provider value={address as never}>
+        <PmoChangeRecordsPage params={params({ id: "p1" })} />
+      </SearchParamsContext.Provider>,
+      locale,
+    );
+
+  it("shows open and overdue as buttons and the two amounts display-only", async () => {
+    listMock();
+    summaryMock();
+    open(at(""));
+    const strip = await screen.findByRole("region", { name: en.pmo.changes.summaryLabel });
+    await within(strip).findByText(en.summary.changes.open);
+    const buttons = within(strip).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      `${en.summary.changes.open}6`,
+      `${en.summary.changes.overdue}2`,
+    ]);
+    for (const label of [en.summary.changes.claimed, en.summary.changes.approved]) {
+      const card = within(strip).getByText(label).parentElement as HTMLElement;
+      expect(card.closest("button")).toBeNull();
+      expect(card.closest("[aria-pressed]")).toBeNull();
+    }
+    const money = (v: number, c: string) =>
+      new Intl.NumberFormat("en-u-nu-latn", { style: "currency", currency: c }).format(v);
+    expect(strip.textContent).toContain(money(1250000.5, "SAR"));
+    expect(strip.textContent).toContain(money(1000000, "SAR"));
+    expect(strip.textContent).toContain(money(5000, "USD"));
+  });
+
+  it("clicking Overdue sets ?overdue=1, drops the page and presses the card", async () => {
+    const list = listMock();
+    summaryMock();
+    open(at("?q=slab&offset=50&status=open"));
+    const card = await screen.findByRole("button", { name: new RegExp(en.summary.changes.overdue) });
+    await userEvent.click(card);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { q: "slab", overdue: "1" }, 0));
+    const now = new URLSearchParams(window.location.search);
+    expect(now.get("overdue")).toBe("1");
+    expect(now.has("offset")).toBe(false);
+    expect(now.has("status")).toBe(false);
+    expect(card).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(card);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { q: "slab" }, 0));
+    expect(new URLSearchParams(window.location.search).has("overdue")).toBe(false);
+  });
+
+  it("clicking Open sets ?status=open", async () => {
+    const list = listMock();
+    summaryMock();
+    open(at("?offset=50"));
+    const card = await screen.findByRole("button", { name: new RegExp(en.summary.changes.open) });
+    await userEvent.click(card);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { status: "open" }, 0));
+    expect(new URLSearchParams(window.location.search).has("offset")).toBe(false);
+    expect(card).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("a fresh link shows its filtered list and the pressed card", async () => {
+    const list = listMock();
+    const cards = summaryMock();
+    open(at("?overdue=1&created_from=2027-01-01&created_to=2027-02-28&bp_type=Variation%20Order"));
+    const card = await screen.findByRole("button", { name: new RegExp(en.summary.changes.overdue) });
+    expect(card).toHaveAttribute("aria-pressed", "true");
+    expect(list).toHaveBeenCalledWith(
+      "p1",
+      {
+        bp_type: "Variation Order",
+        overdue: "1",
+        created_from: "2027-01-01",
+        created_to: "2027-02-28",
+      },
+      0,
+    );
+    // the cards follow the other filters, not the card's own
+    expect(cards).toHaveBeenCalledWith("p1", {
+      bp_type: "Variation Order",
+      created_from: "2027-01-01",
+      created_to: "2027-02-28",
+    });
+  });
+
+  it("ignores values the address may not carry", async () => {
+    const list = listMock();
+    summaryMock();
+    open(at("?overdue=yes&created_from=soon&created_to=2027-02-30"));
+    await screen.findAllByTestId("change-row");
+    expect(list).toHaveBeenCalledWith("p1", {}, 0);
+  });
+
+  it("ignores a date range whose start is after its end", async () => {
+    const list = listMock();
+    summaryMock();
+    open(at("?created_from=2027-03-01&created_to=2027-02-01"));
+    await screen.findAllByTestId("change-row");
+    expect(list).toHaveBeenCalledWith("p1", {}, 0);
+  });
+
+  it("the date range is a filter of the form", async () => {
+    const urls = stubEmptyPages();
+    open(at(""));
+    const form = await screen.findByRole("form", { name: en.pmo.changes.filters.title });
+    await userEvent.type(within(form).getByLabelText(en.pmo.changes.filters.createdFrom), "2027-01-01");
+    await userEvent.type(within(form).getByLabelText(en.pmo.changes.filters.createdTo), "2027-01-31");
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.apply }));
+    await waitFor(() => expect(urls()).toHaveLength(2));
+    expect(Object.fromEntries(urls()[1].searchParams)).toEqual({
+      created_from: "2027-01-01",
+      created_to: "2027-01-31",
+      limit: "50",
+    });
+  });
+
+  it("in Arabic the figures use Latin digits", async () => {
+    listMock();
+    summaryMock();
+    open(at(""), "ar");
+    const strip = await screen.findByRole("region", { name: ar.pmo.changes.summaryLabel });
+    const buttons = await within(strip).findAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      `${ar.summary.changes.open}6`,
+      `${ar.summary.changes.overdue}2`,
+    ]);
+    expect(strip.textContent).not.toMatch(/[٠-٩]/);
+  });
+
+  it("an empty project shows zeros, not a blank strip", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(pmoApi, "getChangeRecordSummary").mockResolvedValue({
+      open: 0,
+      overdue: 0,
+      claimed: [],
+      approved: [],
+    });
+    open(at(""));
+    const strip = await screen.findByRole("region", { name: en.pmo.changes.summaryLabel });
+    const buttons = await within(strip).findAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      `${en.summary.changes.open}0`,
+      `${en.summary.changes.overdue}0`,
+    ]);
+    expect(within(strip).getAllByText("0")).toHaveLength(4);
   });
 });

@@ -18,7 +18,8 @@ const EMPTY: Filters = {};
 
 /**
  * Filters of the change records: business-process type and status (each the whole value as
- * Unifier wrote it), category, and a search of number or title. They apply when the form is sent.
+ * Unifier wrote it), category, the created date range, and a search of number or title. They
+ * apply when the form is sent; the cards' own filters (open, overdue) ride along unchanged.
  */
 export function ChangeRecordFilters({
   bpTypes,
@@ -82,6 +83,24 @@ export function ChangeRecordFilters({
           title={t("statusHint")}
           value={value.status ?? ""}
           onChange={set("status")}
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        {t("createdFrom")}
+        <input
+          type="date"
+          className={field}
+          value={value.created_from ?? ""}
+          onChange={set("created_from")}
+        />
+      </label>
+      <label className="flex flex-col gap-1">
+        {t("createdTo")}
+        <input
+          type="date"
+          className={field}
+          value={value.created_to ?? ""}
+          onChange={set("created_to")}
         />
       </label>
       <ListSearch
