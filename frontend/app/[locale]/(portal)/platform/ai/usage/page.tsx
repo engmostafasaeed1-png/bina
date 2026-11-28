@@ -11,7 +11,7 @@ import {
   type UsageFilterValues,
 } from "@/components/platform/ai/UsageFilters";
 import { UsageTable } from "@/components/platform/ai/UsageTable";
-import { useUsageFormat } from "@/components/platform/ai/usageFormat";
+import { currentMonth, useUsageFormat } from "@/components/platform/ai/usageFormat";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Notice } from "@/components/pmo/ui";
 import { Card } from "@/components/ui/Card";
@@ -43,11 +43,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PAGE = /^[1-9]\d{0,6}$/;
 /** The API's longest provider filter. */
 const PROVIDER_MAX = 200;
-
-/** The current calendar month in UTC, `YYYY-MM`. */
-function currentMonth(now = new Date()): string {
-  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
-}
 
 /** A month the API accepts, or null. */
 function validMonth(value: string | undefined): string | null {

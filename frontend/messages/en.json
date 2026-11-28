@@ -1827,6 +1827,9 @@
         "title": "Providers",
         "intro": "Each provider is one AI service with its own key, model and prices. Routing chooses which provider does each job.",
         "tableCaption": "AI providers with their kind, model, key, prices, accuracy and whether they are on",
+        "summaryLabel": "AI providers at a glance",
+        "find": "Find a provider or model",
+        "noMatches": "No provider matches these filters.",
         "loading": "Loading the providers…",
         "empty": "No provider yet.",
         "emptyBody": "Add a provider so that customer companies can use the AI.",
@@ -2012,6 +2015,7 @@
         "chooseOtherFirst": "Choose another provider for {job} first.",
         "noProviders": "No provider is set up yet. Add one on the Providers tab, then choose it here.",
         "noProvidersLink": "Go to the Providers tab",
+        "summaryLabel": "Routing at a glance",
         "pins": {
           "title": "Pinned companies",
           "intro": "A pinned company's AI work goes only to this provider. There is no fallback.",
@@ -2330,6 +2334,15 @@
       "contractor": "As contractor",
       "developer": "As developer",
       "behind": "Behind schedule"
+    },
+    "providers": {
+      "enabled": "Enabled",
+      "failing": "Failing",
+      "cost": "Cost this month"
+    },
+    "routing": {
+      "jobs": "Jobs routed",
+      "pins": "Pinned companies"
     }
   },
   "filters": {

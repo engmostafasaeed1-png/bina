@@ -10,8 +10,10 @@ import { Notice } from "@/components/pmo/ui";
 import { Card } from "@/components/ui/Card";
 import { NOTICE } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { SummaryStrip } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
 import { platformApi, type Provider, type Routing } from "@/lib/platform-api";
+import { summariseRouting } from "@/lib/summaries/routing";
 
 /**
  * The Routing tab of the AI console: which provider does each job (primary and fallback), and
@@ -21,6 +23,7 @@ import { platformApi, type Provider, type Routing } from "@/lib/platform-api";
  */
 export default function PlatformAiRoutingPage() {
   const t = useTranslations("platform.ai.routing");
+  const tSummary = useTranslations("summary.routing");
   const toNotice = useErrorNotice();
   const [routing, setRouting] = useState<Routing | null>(null);
   const [providers, setProviders] = useState<Provider[] | null>(null);
@@ -71,6 +74,7 @@ export default function PlatformAiRoutingPage() {
     );
   }
 
+  const figures = summariseRouting(routing.jobs, routing.pins);
   const shared = {
     routing,
     providers,
@@ -82,6 +86,13 @@ export default function PlatformAiRoutingPage() {
   return (
     <div className="space-y-6">
       {loadError && <Notice notice={loadError} />}
+      <SummaryStrip
+        label={t("summaryLabel")}
+        cards={[
+          { key: "jobs", label: tSummary("jobs"), value: figures.routedJobs, tone: "lapis" },
+          { key: "pins", label: tSummary("pins"), value: figures.pinnedCompanies, tone: "grey" },
+        ]}
+      />
       <JobRouting {...shared} />
       <CompanyPins {...shared} />
     </div>

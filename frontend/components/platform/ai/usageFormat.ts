@@ -24,6 +24,11 @@ export function roundDecimal(value: string, places = COST_PLACES): string | null
   return sign && /[1-9]/.test(out) ? `-${out}` : out;
 }
 
+/** The current calendar month in UTC, `YYYY-MM`. */
+export function currentMonth(now = new Date()): string {
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
 /** `YYYY-MM-DD` or `YYYY-MM` as a UTC date (for formatting only). */
 function utcDate(text: string): Date | null {
   const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(text);
