@@ -207,6 +207,7 @@ async def test_notices_only_company(
     assert row["theirs_received"] == 0
     assert row["waiting"] == {
         "deadlines": 1,
+        "deadlines_week": 1,
         "mail": 0,
         "change_records": 0,
         "next_due": (today + timedelta(days=4)).isoformat(),
@@ -232,6 +233,7 @@ async def test_pmo_only_company(
     assert row["spi"] is None and row["days_late"] is None
     assert row["waiting"] == {
         "deadlines": 0,
+        "deadlines_week": 0,
         "mail": 1,
         "change_records": 0,
         "next_due": (today + timedelta(days=6)).isoformat(),
@@ -260,3 +262,33 @@ async def test_other_company_projects_absent(
     mine = await _project(second, "Mine")
     rows = await _rows(client, _bearer(second, "admin"))
     assert [r["project_id"] for r in rows] == [str(mine)]
+
+
+async def test_portfolio_row_counts_deadlines_this_week(
+    client: httpx.AsyncClient, table_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = table_tenants[0]
+    admin = _bearer(tenant, "admin")
+    project = await _project(tenant)
+    today = await _today(client, admin, project)
+    for days in (-1, 0, 7, 8):
+        await _clock(owner_engine, tenant, project, today + timedelta(days=days))
+    (row,) = await _rows(client, admin)
+    assert row["waiting"]["deadlines_week"] == 2
+    assert row["waiting"]["deadlines"] == 4
+
+
+async def test_deadlines_week_is_zero_without_notices(
+    client: httpx.AsyncClient,
+    table_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = table_tenants[0]
+    admin = _bearer(tenant, "admin")
+    project = await _project(tenant)
+    today = await _today(client, admin, project)
+    await _clock(owner_engine, tenant, project, today + timedelta(days=2))
+    monkeypatch.setattr(state, "load_entitlements", _only("pmo"))
+    (row,) = await _rows(client, admin)
+    assert row["waiting"]["deadlines_week"] == 0

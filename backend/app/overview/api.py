@@ -83,6 +83,7 @@ NOT_PERMITTED: Final = Unavailable(unavailable="not_permitted")
 
 class Waiting(BaseModel):
     deadlines: int  # our running deadlines: overdue plus due within 30 days
+    deadlines_week: int  # our running deadlines due within 7 days (today included, overdue not)
     mail: int  # incoming mail awaiting our reply
     change_records: int  # change records whose status is not approved
     next_due: date | None  # the earliest due date among our running deadlines and reply-by dates
@@ -99,6 +100,10 @@ class PortfolioRow(BaseModel):
     has_schedule: bool | Unavailable  # at least one schedule update was imported
     theirs_received: int | Unavailable  # the other side's notices received
     waiting: Waiting  # a part whose module is not licensed counts 0
+
+
+class LateProjects(BaseModel):
+    project_ids: list[uuid.UUID]  # the projects whose portfolio row has ``days_late`` above 0
 
 
 class TrendPoint(BaseModel):
@@ -502,6 +507,7 @@ async def get_portfolio_table(
                 theirs_received=counts.watching.received if notices else NOT_LICENSED,
                 waiting=Waiting(
                     deadlines=counts.deadlines.overdue + counts.deadlines.d30,
+                    deadlines_week=counts.deadlines.d7,
                     mail=0,
                     change_records=0,
                     next_due=min(dues) if dues else None,
@@ -509,15 +515,10 @@ async def get_portfolio_table(
             )
             if pmo:
                 updates, ev = updates_of[project.id], evs[project.id]
-                baseline, latest = _baseline_finish(updates), updates[-1] if updates else None
                 row.spi = ev.spi
                 row.cpi = ev.cpi if cost_visible else NOT_PERMITTED
                 row.has_schedule = bool(updates)
-                row.days_late = (
-                    (latest.finish_date - baseline).days
-                    if baseline and latest and latest.finish_date and len(updates) > 1
-                    else None
-                )
+                row.days_late = _days_late(updates)
                 mail = mail_of.get(project.id)
                 row.waiting.mail = mail.awaiting_reply if mail else 0
                 records = records_of.get(project.id)
@@ -526,6 +527,30 @@ async def get_portfolio_table(
                 )
             rows.append(row)
         return sorted(rows, key=_row_order)
+
+
+def _days_late(updates: list[UpdateView]) -> int | None:
+    """Latest finish minus baseline finish in whole days; none without a baseline, a finish or
+    a second update."""
+    baseline, latest = _baseline_finish(updates), updates[-1] if updates else None
+    if baseline and latest and latest.finish_date and len(updates) > 1:
+        return (latest.finish_date - baseline).days
+    return None
+
+
+@router.get("/overview/projects/late")
+async def get_late_projects(
+    request: Request, user: Annotated[CurrentUser, Depends(READERS)]
+) -> LateProjects | Unavailable:
+    """The projects that are late, by the portfolio table's own rule (``days_late`` above 0)."""
+    if "pmo" not in await _readable_modules(user, request):
+        return NOT_LICENSED
+    async with tenant_session(user.tenant_id) as session:
+        ids = list((await session.execute(select(Project.id).order_by(Project.name))).scalars())
+        updates_of = await list_updates_many(session, ids)
+    return LateProjects(
+        project_ids=[i for i in ids if (_days_late(updates_of[i]) or 0) > 0],
+    )
 
 
 @router.get("/projects/{project_id}/overview")
