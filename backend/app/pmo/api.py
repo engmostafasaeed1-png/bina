@@ -7,7 +7,7 @@ later tasks) has no guard of its own and is included into it; ``create_app`` reg
 """
 
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Sequence
 from datetime import date, datetime
 from typing import Annotated, Any, ClassVar, Literal
 
@@ -31,8 +31,9 @@ from pydantic import (
     StringConstraints,
     ValidationError,
 )
-from sqlalchemy import func, select, update
+from sqlalchemy import Date, Row, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import record_event
 from app.auth import CurrentUser, current_user
@@ -45,7 +46,7 @@ from app.pmo import cost, uploads
 from app.pmo.cost_api import cost_router
 from app.pmo.links_api import links_router
 from app.pmo.mail_api import mail_router
-from app.pmo.models import RUNNING, PmoImport, PmoImportFile, PmoMapping, SourceKind
+from app.pmo.models import RUNNING, PmoImport, PmoImportFile, PmoLink, PmoMapping, SourceKind
 from app.pmo.reasons import MESSAGES, PmoError
 from app.pmo.schedule_api import schedule_router
 from app.pmo.settings import ensure_project, settings_router
@@ -69,6 +70,7 @@ from app.roles import (
     holds_any,
     require_roles,
 )
+from app.tenants.settings import get_work_settings
 from app.worker.ai_jobs import shown_status
 from app.worker.queue import enqueue
 
@@ -193,6 +195,12 @@ class ImportSummary(BaseModel):
     finished_at: datetime | None
     # The names of the import's files, the primary file first (the history table shows them).
     filenames: list[str] = Field(default_factory=list)
+
+
+class ImportsSummaryView(BaseModel):
+    last: ImportSummary | None
+    failed: int
+    links_proposed: int
 
 
 class ImportView(ImportSummary):
@@ -324,63 +332,143 @@ async def create_import(
     return ImportCreated(import_id=import_id)
 
 
+_IMPORT_COLUMNS = (
+    PmoImport.id,
+    PmoImport.project_id,
+    PmoImport.source_kind,
+    PmoImport.profile_key,
+    PmoImport.status,
+    PmoImport.error_code,
+    PmoImport.report["counts"].label("counts"),
+    PmoImport.created_by,
+    PmoImport.created_at,
+    PmoImport.finished_at,
+)
+
+
+async def _import_summaries(
+    session: AsyncSession, found: Sequence[Row[Any]], shown: Sequence[tuple[str, str | None]]
+) -> list[ImportSummary]:
+    """The rows as summaries, with the shown status of each and the names of its files."""
+    filenames: dict[uuid.UUID, list[str]] = {}
+    if found:
+        for f in await session.execute(
+            select(PmoImportFile.import_id, PmoImportFile.filename)
+            .where(PmoImportFile.import_id.in_([r.id for r in found]))
+            .order_by(PmoImportFile.import_id, PmoImportFile.role.desc())
+        ):
+            filenames.setdefault(f.import_id, []).append(f.filename)
+    return [
+        ImportSummary(
+            id=r.id,
+            project_id=r.project_id,
+            source_kind=r.source_kind,
+            profile_key=r.profile_key,
+            status=status,
+            error_code=error_code,
+            counts=r.counts,
+            created_by=r.created_by,
+            created_at=r.created_at,
+            finished_at=r.finished_at,
+            filenames=filenames.get(r.id, []),
+        )
+        for r, (status, error_code) in zip(found, shown, strict=True)
+    ]
+
+
+async def _shown(session: AsyncSession, found: Sequence[Row[Any]]) -> list[tuple[str, str | None]]:
+    # One job lookup per row still running; shown_status has no batch form.
+    return [
+        await shown_status(session, "pmo_import", r.id, r.status, r.error_code, RUNNING)
+        for r in found
+    ]
+
+
 @router.get("/projects/{project_id}/pmo/imports")
 async def list_imports(
     project_id: uuid.UUID,
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
     limit: Annotated[int, Query(ge=1, le=LIST_LIMIT)] = 50,
+    status: Annotated[str | None, Query(max_length=40)] = None,
+    from_: Annotated[date | None, Query(alias="from")] = None,
+    to: date | None = None,
 ) -> list[ImportSummary]:
-    """The project's imports, newest first, without their reports (counts only)."""
+    """The project's imports, newest first, without their reports (counts only).
+
+    ``status`` is the status a user sees (a running import whose job died shows ``failed``), so
+    it is applied after the rows are read; ``from`` / ``to`` are inclusive dates of
+    ``created_at`` in the company's time zone.
+    """
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
-        found = (
+        tz, _ = await get_work_settings(session, user.tenant_id)
+        created_on = func.timezone(tz.key, PmoImport.created_at).cast(Date)
+        query = (
+            select(*_IMPORT_COLUMNS)
+            .where(PmoImport.project_id == project_id)
+            .order_by(PmoImport.created_at.desc(), PmoImport.id)
+        )
+        if from_ is not None:
+            query = query.where(created_on >= from_)
+        if to is not None:
+            query = query.where(created_on <= to)
+        if status is None:
+            found = (await session.execute(query.limit(limit))).all()
+            shown = await _shown(session, found)
+        else:
+            every = (await session.execute(query)).all()
+            kept = [
+                (r, s)
+                for r, s in zip(every, await _shown(session, every), strict=True)
+                if s[0] == status
+            ][:limit]
+            found = [r for r, _ in kept]
+            shown = [s for _, s in kept]
+        return await _import_summaries(session, found, shown)
+
+
+@router.get("/projects/{project_id}/pmo/imports/summary")
+async def imports_summary(
+    project_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    from_: Annotated[date | None, Query(alias="from")] = None,
+    to: date | None = None,
+) -> ImportsSummaryView:
+    """The newest import, how many of the project's imports show ``failed``, and the number of
+    proposed links waiting for a decision.
+
+    ``from`` / ``to`` (inclusive dates of ``created_at`` in the company's time zone) narrow only
+    the failed count, as they narrow the list the Failed card opens."""
+    async with tenant_session(user.tenant_id) as session:
+        await ensure_project(session, project_id)
+        tz, _ = await get_work_settings(session, user.tenant_id)
+        every = (
             await session.execute(
-                select(
-                    PmoImport.id,
-                    PmoImport.project_id,
-                    PmoImport.source_kind,
-                    PmoImport.profile_key,
-                    PmoImport.status,
-                    PmoImport.error_code,
-                    PmoImport.report["counts"].label("counts"),
-                    PmoImport.created_by,
-                    PmoImport.created_at,
-                    PmoImport.finished_at,
-                )
+                select(*_IMPORT_COLUMNS)
                 .where(PmoImport.project_id == project_id)
                 .order_by(PmoImport.created_at.desc(), PmoImport.id)
-                .limit(limit)
             )
         ).all()
-        filenames: dict[uuid.UUID, list[str]] = {}
-        if found:
-            for f in await session.execute(
-                select(PmoImportFile.import_id, PmoImportFile.filename)
-                .where(PmoImportFile.import_id.in_([r.id for r in found]))
-                .order_by(PmoImportFile.import_id, PmoImportFile.role.desc())
-            ):
-                filenames.setdefault(f.import_id, []).append(f.filename)
-        summaries = []
-        for r in found:
-            status, error_code = await shown_status(
-                session, "pmo_import", r.id, r.status, r.error_code, RUNNING
+        shown = await _shown(session, every)
+        last = (await _import_summaries(session, every[:1], shown[:1]))[0] if every else None
+        proposed = (
+            await session.execute(
+                select(func.count())
+                .select_from(PmoLink)
+                .where(PmoLink.project_id == project_id, PmoLink.status == "proposed")
             )
-            summaries.append(
-                ImportSummary(
-                    id=r.id,
-                    project_id=r.project_id,
-                    source_kind=r.source_kind,
-                    profile_key=r.profile_key,
-                    status=status,
-                    error_code=error_code,
-                    counts=r.counts,
-                    created_by=r.created_by,
-                    created_at=r.created_at,
-                    finished_at=r.finished_at,
-                    filenames=filenames.get(r.id, []),
-                )
-            )
-        return summaries
+        ).scalar_one()
+        return ImportsSummaryView(
+            last=last,
+            failed=sum(
+                1
+                for r, (status, _) in zip(every, shown, strict=True)
+                if status == "failed"
+                and (from_ is None or r.created_at.astimezone(tz).date() >= from_)
+                and (to is None or r.created_at.astimezone(tz).date() <= to)
+            ),
+            links_proposed=proposed,
+        )
 
 
 @router.get("/pmo/imports/{import_id}")

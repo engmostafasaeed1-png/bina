@@ -2,7 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
-import { Suspense, use, useCallback, useEffect, useState } from "react";
+import { Suspense, use, useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { usePmoAccess } from "@/components/licence/useAccess";
@@ -10,14 +10,29 @@ import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { ImportHistory } from "@/components/pmo/ImportHistory";
 import { ImportUpload } from "@/components/pmo/ImportUpload";
 import { LinksPanel } from "@/components/pmo/LinksPanel";
-import { usePmoErrorNotice } from "@/components/pmo/reasonText";
+import { usePmoErrorNotice, usePmoText } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
 import { Card } from "@/components/ui/Card";
+import { DateRange } from "@/components/ui/DateRange";
+import { FIELD_CLASS } from "@/components/ui/Field";
+import { FilterBar } from "@/components/ui/FilterBar";
 import { LinkTabs, pickTab } from "@/components/ui/LinkTabs";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { projectHref } from "@/lib/nav";
 import { useOwnerNames } from "@/lib/notices-api";
-import { pmoApi, type ImportSummary, type PmoSettings, type ProfileView } from "@/lib/pmo-api";
+import {
+  IMPORT_RUNNING,
+  pmoApi,
+  type ImportFilters,
+  type ImportsSummary,
+  type ImportSummary,
+  type PmoSettings,
+  type ProfileView,
+} from "@/lib/pmo-api";
+import type { Tone } from "@/lib/status";
+import { IMPORT_FILTERS } from "@/lib/summaries/imports";
+import { useListFilters } from "@/lib/useListFilters";
 
 /**
  * Imports | Links, chosen by `?tab=imports|links` (imports by default). Imports: upload a file
@@ -58,9 +73,24 @@ function ImportsAndLinks({ projectId }: { projectId: string }) {
   );
 }
 
-/** Upload a file (users who may upload) and the project's import history (everyone). */
+function lastTone(last: ImportSummary | null): Tone {
+  if (!last) return "grey";
+  if (last.status === "failed") return "red";
+  if (last.status === "done") return "green";
+  return IMPORT_RUNNING.includes(last.status) || last.status === "needs_mapping" ? "amber" : "grey";
+}
+
+/**
+ * Upload a file (users who may upload), the cards, and the project's import history (everyone).
+ * The history's status and dates live in the address (`?status=`, `?from=`, `?to=`; the Links
+ * tab does not read them and its tab link drops them). The Failed card ignores the status
+ * filter and follows the dates, so a click shows exactly the rows it counts.
+ */
 function Imports({ projectId }: { projectId: string }) {
   const t = useTranslations("pmo.history");
+  const tSummary = useTranslations("summary.imports");
+  const tFilters = useTranslations("filters");
+  const say = usePmoText();
   const toNotice = usePmoErrorNotice();
   const { upload } = usePmoAccess();
   const names = useOwnerNames();
@@ -68,20 +98,61 @@ function Imports({ projectId }: { projectId: string }) {
   const [settings, setSettings] = useState<PmoSettings | null>(null);
   const [profiles, setProfiles] = useState<ProfileView[]>([]);
   const [error, setError] = useState<ErrorNotice | null>(null);
+  const [summary, setSummary] = useState<ImportsSummary | null>(null);
+  const [summaryFailed, setSummaryFailed] = useState(false);
+  const { filters, set, clear, active } = useListFilters(IMPORT_FILTERS);
+  const filterText = JSON.stringify(filters);
+  const listFilters = useMemo(() => JSON.parse(filterText) as ImportFilters, [filterText]);
+  const range = useMemo(
+    () => ({ from: listFilters.from, to: listFilters.to }),
+    [listFilters.from, listFilters.to],
+  );
 
   const loadImports = useCallback(
     (isCancelled: () => boolean = () => false) =>
       pmoApi
-        .listImports(projectId)
-        .then((list) => !isCancelled() && setImports(list))
+        .listImports(projectId, listFilters)
+        .then((list) => {
+          if (isCancelled()) return;
+          setImports(list);
+          setError(null);
+        })
         .catch((err) => !isCancelled() && setError(toNotice(err))),
-    [projectId, toNotice],
+    [projectId, listFilters, toNotice],
   );
+
+  const loadSummary = useCallback(
+    (isCancelled: () => boolean = () => false) =>
+      pmoApi
+        .getImportsSummary(projectId, range)
+        .then((s) => {
+          if (isCancelled()) return;
+          setSummary(s);
+          setSummaryFailed(false);
+        })
+        .catch(() => !isCancelled() && setSummaryFailed(true)),
+    [projectId, range],
+  );
+
+  // The cards run beside the list and follow only the dates.
+  useEffect(() => {
+    let cancelled = false;
+    void loadSummary(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [loadSummary]);
 
   useEffect(() => {
     let cancelled = false;
-    const isCancelled = () => cancelled;
-    void loadImports(isCancelled);
+    void loadImports(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [loadImports]);
+
+  useEffect(() => {
+    let cancelled = false;
     pmoApi
       .getPmoSettings(projectId)
       .then((s) => !cancelled && setSettings(s))
@@ -93,7 +164,33 @@ function Imports({ projectId }: { projectId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [projectId, loadImports]);
+  }, [projectId]);
+
+  const failedOn = filters.status === "failed";
+  const cards: SummaryCard[] = [
+    {
+      key: "last",
+      label: tSummary("last"),
+      value: summary?.last ? say.status(summary.last.status) : tSummary("none"),
+      hint: summary?.last ? say.source(summary.last.source_kind) : undefined,
+      tone: lastTone(summary?.last ?? null),
+    },
+    {
+      key: "failed",
+      label: tSummary("failed"),
+      value: summary?.failed ?? 0,
+      tone: "red",
+      pressed: failedOn,
+      onToggle: () => set({ status: failedOn ? null : "failed" }),
+    },
+    {
+      key: "linksToReview",
+      label: tSummary("linksToReview"),
+      value: summary?.links_proposed ?? 0,
+      tone: "amber",
+      href: `${projectHref(projectId, "imports")}?tab=links&status=proposed`,
+    },
+  ];
 
   return (
     <div className="space-y-6">
@@ -102,12 +199,41 @@ function Imports({ projectId }: { projectId: string }) {
           projectId={projectId}
           settings={settings}
           profiles={profiles}
-          onUploaded={() => void loadImports()}
+          onUploaded={() => {
+            void loadImports();
+            void loadSummary();
+          }}
         />
+      )}
+      {!summaryFailed && (
+        <SummaryStrip cards={cards} loading={summary === null} label={t("summaryLabel")} />
       )}
       <Card className="overflow-hidden">
         <div className="space-y-3 p-4">
           <h2 className="font-display text-lg font-semibold">{t("title")}</h2>
+          <FilterBar active={active} onClear={clear}>
+            <label className="flex flex-col gap-1 text-sm text-muted">
+              {t("filters.status")}
+              <select
+                className={FIELD_CLASS}
+                value={filters.status ?? ""}
+                onChange={(e) => set({ status: e.target.value || null })}
+              >
+                <option value="">{tFilters("any")}</option>
+                {IMPORT_FILTERS.status.values.map((v) => (
+                  <option key={v} value={v}>
+                    {say.status(v)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <DateRange
+              label={t("filters.created")}
+              from={filters.from}
+              to={filters.to}
+              onChange={(r) => set(r)}
+            />
+          </FilterBar>
           {error && <Notice notice={error} />}
           {imports === null && !error && (
             <>

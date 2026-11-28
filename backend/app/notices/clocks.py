@@ -177,6 +177,12 @@ def today(tz: ZoneInfo) -> date:
     return now().astimezone(tz).date()
 
 
+async def company_today(session: AsyncSession, tenant_id: uuid.UUID) -> date:
+    """Today's date in the tenant's time zone."""
+    tz, _ = await get_work_settings(session, tenant_id)
+    return today(tz)
+
+
 def _period(duty: NoticeDuty) -> Period:
     # A confirmed duty always has a complete period (checked by the database, migration 0008).
     return Period(duty.period_value, duty.period_unit, duty.month_calendar)  # type: ignore[arg-type]

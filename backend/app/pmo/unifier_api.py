@@ -15,9 +15,9 @@ from sqlalchemy import ColumnElement, func, or_, select
 
 from app.auth import CurrentUser
 from app.db import tenant_session
+from app.notices import clocks
 from app.pmo.change_status import CurrencyAmount, approved_sql
 from app.pmo.links_api import LinkItem, link_items
-from app.pmo.mail_api import _today
 from app.pmo.models import PmoLink, UnifierRecord
 from app.pmo.reasons import PmoError
 from app.pmo.settings import ensure_project
@@ -151,7 +151,7 @@ async def list_change_records(
             overdue=overdue,
             created_from=created_from,
             created_to=created_to,
-            on=await _today(session, user.tenant_id) if overdue else date.min,
+            on=await clocks.company_today(session, user.tenant_id) if overdue else date.min,
         )
         total = (
             await session.execute(select(func.count()).select_from(UnifierRecord).where(*where))
@@ -180,7 +180,7 @@ async def change_record_summary(
     ``q`` and the created dates, not ``status``."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
-        on = await _today(session, user.tenant_id)
+        on = await clocks.company_today(session, user.tenant_id)
 
         def where(*, status: str | None = None, overdue: bool = False) -> list[ColumnElement[bool]]:
             return _record_where(

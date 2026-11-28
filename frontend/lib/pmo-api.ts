@@ -102,6 +102,16 @@ export type ImportSummary = {
   filenames: string[];
 };
 
+/** The imports' cards: the newest import, how many show `failed`, and links to decide. */
+export type ImportsSummary = {
+  last: ImportSummary | null;
+  failed: number;
+  links_proposed: number;
+};
+
+/** The history's filters (`status` is the one shown in the list; the dates are inclusive). */
+export type ImportFilters = { status?: ImportStatus; from?: string; to?: string };
+
 export type MappingProposal = {
   profile_key: string;
   headers: string[];
@@ -625,8 +635,21 @@ export const pmoApi = {
       OVERVIEW_PREFIX,
     );
   },
-  listImports(projectId: string): Promise<ImportSummary[]> {
-    return request(`/projects/${id(projectId)}/pmo/imports`);
+  listImports(projectId: string, filters: ImportFilters = {}): Promise<ImportSummary[]> {
+    const query = new URLSearchParams(
+      Object.entries(filters).filter((entry): entry is [string, string] => !!entry[1]),
+    ).toString();
+    return request(`/projects/${id(projectId)}/pmo/imports${query ? `?${query}` : ""}`);
+  },
+  /** The cards' figures: `failed` follows the date range, the others no filter. */
+  getImportsSummary(
+    projectId: string,
+    range: Pick<ImportFilters, "from" | "to"> = {},
+  ): Promise<ImportsSummary> {
+    const query = new URLSearchParams(
+      Object.entries(range).filter((entry): entry is [string, string] => !!entry[1]),
+    ).toString();
+    return request(`/projects/${id(projectId)}/pmo/imports/summary${query ? `?${query}` : ""}`);
   },
   getImport(importId: string): Promise<ImportView> {
     // An import ends in the background, after the upload that started it: when it is seen

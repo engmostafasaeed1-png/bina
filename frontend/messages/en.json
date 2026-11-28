@@ -1215,6 +1215,11 @@
       "commitment": "Commitments"
     },
     "history": {
+      "summaryLabel": "Imports at a glance",
+      "filters": {
+        "status": "Status",
+        "created": "Imported between"
+      },
       "tableCaption": "Imports of this project, newest first",
       "title": "Import history",
       "loading": "Loading imports…",
@@ -2273,6 +2278,12 @@
     }
   },
   "summary": {
+    "imports": {
+      "last": "Last import",
+      "failed": "Failed",
+      "linksToReview": "Links to review",
+      "none": "None yet"
+    },
     "mail": {
       "awaiting": "Waiting for our reply",
       "due7d": "Reply due in 7 days",

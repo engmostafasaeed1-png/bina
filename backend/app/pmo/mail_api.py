@@ -12,7 +12,6 @@ from typing import Annotated, Final, Literal
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.auth import CurrentUser
@@ -23,7 +22,6 @@ from app.pmo.models import MailAttachment, MailItem
 from app.pmo.reasons import PmoError
 from app.pmo.settings import ensure_project
 from app.roles import CAN_READ, require_roles
-from app.tenants.settings import get_work_settings
 
 LIST_LIMIT = 200
 THREAD_LIMIT = 200  # mails shown of one thread
@@ -231,11 +229,6 @@ def _mail_where(
     return where
 
 
-async def _today(session: AsyncSession, tenant_id: uuid.UUID) -> date:
-    tz, _ = await get_work_settings(session, tenant_id)
-    return clocks.today(tz)
-
-
 @mail_router.get("/projects/{project_id}/pmo/mail")
 async def list_mail(
     project_id: uuid.UUID,
@@ -267,7 +260,7 @@ async def list_mail(
             sent_to=sent_to,
             status=status,
             due=due,
-            on=await _today(session, user.tenant_id),
+            on=await clocks.company_today(session, user.tenant_id),
         )
         total = (
             await session.execute(select(func.count()).select_from(MailItem).where(*where))
@@ -295,7 +288,7 @@ async def mail_summary(
     figures follow ``category``, ``from_org`` and ``q`` only."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
-        on = await _today(session, user.tenant_id)
+        on = await clocks.company_today(session, user.tenant_id)
         month_from = on.replace(day=1)
         month_to = on.replace(day=calendar.monthrange(on.year, on.month)[1])
 
