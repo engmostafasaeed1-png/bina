@@ -1,11 +1,12 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { OwnerGate } from "@/components/platform/OwnerGate";
 import { useAiCodes } from "@/components/platform/ai/aiCodes";
+import { ProvidersReport } from "@/components/platform/ai/consoleState";
 import { Notice } from "@/components/pmo/ui";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -16,10 +17,13 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Link, usePathname } from "@/i18n/navigation";
 import {
+  looksGrouped,
   platformApi,
   toAsciiNumber,
+  type AiMode,
   type AiSettings,
   type AiSettingsChange,
+  type Provider,
 } from "@/lib/platform-api";
 
 const TABS = [
@@ -41,8 +45,9 @@ function tabFor(pathname: string): TabKey {
 
 /**
  * The AI console's frame, shared by its three tabs (Providers, Routing, Token use): the one
- * page heading, the master switch with the monthly cap and this month's estimated spend, and
- * the link tabs. Only the platform owner sees it; anyone else gets the gate and no API call.
+ * page heading, the master switch with the monthly cap and this month's estimated spend, a
+ * notice when the server's AI mode does not use routing and pins, and the link tabs. Only the
+ * platform owner sees it; anyone else gets the gate and no API call.
  */
 export default function AiLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -56,24 +61,46 @@ function AiFrame({ children }: { children: React.ReactNode }) {
   const t = useTranslations("platform.ai");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const pathname = usePathname();
+  const [mode, setMode] = useState<AiMode | null>(null);
+  // Whether any provider is on: from the switch card's own read, then from the Providers tab.
+  const [anyOn, setAnyOn] = useState<boolean | null>(null);
+  const report = useCallback((rows: Provider[]) => setAnyOn(rows.some((p) => p.enabled)), []);
   return (
     <section dir={locale === "ar" ? "rtl" : "ltr"} className="space-y-6">
       <PageHeader title={t("title")} sub={t("intro")} />
       <p className={NOTICE.info}>{t("demoNote")}</p>
-      <SwitchCard />
+      <SwitchCard onMode={setMode} anyOn={anyOn} onProviders={report} />
+      {(mode === "claude" || mode === "fake") && (
+        <p data-testid="ai-mode-notice" className={NOTICE.warn}>
+          {t(`modeNotice.${mode}`)}
+        </p>
+      )}
       <LinkTabs
         label={t("tabsLabel")}
         basePath="/platform/ai"
         tabs={TABS.map((tab) => ({ ...tab, label: t(`tabs.${tab.key}`) }))}
         current={tabFor(pathname)}
       />
-      <div>{children}</div>
+      <ProvidersReport.Provider value={report}>
+        <div>{children}</div>
+      </ProvidersReport.Provider>
     </section>
   );
 }
 
-/** The master switch, the monthly cap and the estimated spend; only what changed is sent. */
-function SwitchCard() {
+/**
+ * The master switch, the monthly cap and the estimated spend; only what changed is sent. With
+ * the switch on and no provider on, it says so: after an upgrade both switches matter.
+ */
+function SwitchCard({
+  onMode,
+  anyOn,
+  onProviders,
+}: {
+  onMode: (mode: AiMode) => void;
+  anyOn: boolean | null;
+  onProviders: (rows: Provider[]) => void;
+}) {
   const t = useTranslations("platform.ai");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = useErrorNotice();
@@ -87,11 +114,15 @@ function SwitchCard() {
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [capError, setCapError] = useState<string | null>(null);
 
-  const show = (s: AiSettings) => {
-    setSettings(s);
-    setEnabled(s.enabled);
-    setCap(String(s.monthly_cap_usd));
-  };
+  const show = useCallback(
+    (s: AiSettings) => {
+      setSettings(s);
+      setEnabled(s.enabled);
+      setCap(String(s.monthly_cap_usd));
+      onMode(s.mode);
+    },
+    [onMode],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -102,7 +133,19 @@ function SwitchCard() {
     return () => {
       cancelled = true;
     };
-  }, [toNotice]);
+  }, [toNotice, show]);
+
+  // Whether any provider is on. A failed read says nothing rather than something wrong.
+  useEffect(() => {
+    let cancelled = false;
+    platformApi
+      .listProviders()
+      .then((rows) => !cancelled && onProviders(rows))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [onProviders]);
 
   const money = (usd: number) =>
     new Intl.NumberFormat(`${locale}-u-nu-latn`, { style: "currency", currency: "USD" }).format(
@@ -133,7 +176,13 @@ function SwitchCard() {
   const save = async () => {
     setSaved(false);
     setError(null);
-    const capProblem = !capValue ? t("capRequired") : CAP.test(capValue) ? null : t("capInvalid");
+    const capProblem = !capValue
+      ? t("capRequired")
+      : looksGrouped(cap)
+        ? t("groupingInvalid")
+        : CAP.test(capValue)
+          ? null
+          : t("capInvalid");
     setCapError(capProblem);
     if (capProblem) return;
     setBusy(true);
@@ -167,6 +216,11 @@ function SwitchCard() {
               {t(`statuses.${settings.status}`)}
             </span>
             <span className="block text-muted">{t(`statusHelp.${settings.status}`)}</span>
+            {settings.enabled && anyOn === false && (
+              <span data-testid="no-provider-on" className="block font-medium">
+                {t("noProviderOn")}
+              </span>
+            )}
           </dd>
           <dt className="text-muted">{t("spend")}</dt>
           <dd>

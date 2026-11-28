@@ -122,7 +122,8 @@ export function JobRouting({
   routing: Routing;
   providers: Provider[];
   onSaved: (r: Routing) => void;
-  reload: () => Promise<void>;
+  /** Reads the stored routing again; true when it did (the screen now shows it). */
+  reload: () => Promise<boolean>;
   /** Another save on the page is in flight. */
   locked: boolean;
   onBusy: (busy: boolean) => void;
@@ -134,6 +135,8 @@ export function JobRouting({
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<ErrorNotice | null>(null);
+  // The routing was read again after a refusal: only then does the screen show it as stored.
+  const [reloaded, setReloaded] = useState(false);
   const [changedElsewhere, setChangedElsewhere] = useState(false);
   const [focusResult, setFocusResult] = useState(false);
   const box = useRef<HTMLFormElement>(null);
@@ -163,6 +166,7 @@ export function JobRouting({
     setErrors((prev) => ({ ...prev, [job]: { ...prev[job], [part]: undefined } }));
     setSaved(false);
     setError(null);
+    setReloaded(false);
     setChangedElsewhere(false);
   };
 
@@ -195,6 +199,7 @@ export function JobRouting({
   const save = async () => {
     setSaved(false);
     setError(null);
+    setReloaded(false);
     setChangedElsewhere(false);
     const local: FieldErrors = {};
     for (const job of AI_JOBS) {
@@ -262,7 +267,7 @@ export function JobRouting({
       // Nothing was applied: drop the edits and show the routing as it is stored.
       setError(failure(err));
       setEdits({});
-      await reload();
+      setReloaded(await reload());
     } finally {
       setBusy(false);
       onBusy(false);
@@ -383,7 +388,7 @@ export function JobRouting({
           {error && (
             <>
               <Notice notice={error} />
-              <p className="text-sm text-muted">{t("routing.reloaded")}</p>
+              {reloaded && <p className="text-sm text-muted">{t("routing.reloaded")}</p>}
             </>
           )}
         </div>

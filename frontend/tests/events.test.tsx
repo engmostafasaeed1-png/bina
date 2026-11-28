@@ -369,6 +369,13 @@ describe("letter page", () => {
     },
   );
 
+  it("an unverified reading asks to upload the letter again (the page has no re-read action)", () => {
+    expect(en.letters.failed.answer_not_verified).toContain("Upload it again");
+    expect(en.letters.failed.answer_not_verified).not.toContain("Read it again");
+    expect(ar.letters.failed.answer_not_verified).toContain("ارفعه مرة أخرى");
+    expect(ar.letters.failed.answer_not_verified).not.toContain("أعد قراءته");
+  });
+
   it("a letter read through verified quotes names its provider; native or failed shows none", async () => {
     signedInAs("viewer");
     vi.spyOn(noticesApi, "getLetter").mockResolvedValue(

@@ -55,6 +55,7 @@ const settings: AiSettings = {
   monthly_cap_usd: 50,
   month_spend_usd: 1,
   status: "ok",
+  mode: "settings",
 };
 
 const base = (over: Partial<Provider>): Provider => ({
@@ -65,8 +66,8 @@ const base = (over: Partial<Provider>): Provider => ({
   model: "m",
   key_set: true,
   key_masked: "…abcd",
-  price_in_usd: 0,
-  price_out_usd: 0,
+  price_in_usd: "0.000000",
+  price_out_usd: "0.000000",
   context_tokens: 128000,
   confirmed_by: "owner@manara.test",
   confirmed_at: "2026-11-20T10:00:00Z",
@@ -79,7 +80,7 @@ const base = (over: Partial<Provider>): Provider => ({
 const result = (job: string, passed: boolean, current = true) => ({
   job,
   passed,
-  score: passed ? 0.97 : 0.6,
+  score: passed ? "0.9700" : "0.6000",
   ran_at: "2026-11-26T09:00:00Z",
   prompt_version: "1",
   current,
@@ -530,5 +531,58 @@ describe("AI console: routing in Arabic", () => {
     expect(screen.getByText(A.routing.pins.intro)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: A.routing.save })).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+});
+
+describe("AI console: routing shown as saved only after a real reload", () => {
+  it("a failed re-read before the save says nothing about the screen showing the saved routing", async () => {
+    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings);
+    vi.spyOn(platformApi, "listProviders").mockResolvedValue(PROVIDERS);
+    vi.spyOn(platformApi, "getRouting")
+      .mockResolvedValueOnce(routing())
+      .mockRejectedValue(new ApiError(503, "down", "connection_error"));
+    const put = vi.spyOn(platformApi, "putRouting");
+    const user = userEvent.setup();
+    wrap();
+    const links = await group(P.jobs.links);
+    await user.selectOptions(primary(links), "p-good");
+    await user.click(screen.getByRole("button", { name: R.save }));
+    expect(await screen.findByText(P.codes.connection_error)).toBeInTheDocument();
+    expect(screen.queryByText(R.reloaded)).not.toBeInTheDocument();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("a refused save whose reload fails does not say the screen shows the saved routing", async () => {
+    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings);
+    vi.spyOn(platformApi, "listProviders").mockResolvedValue(PROVIDERS);
+    const get = vi
+      .spyOn(platformApi, "getRouting")
+      .mockResolvedValueOnce(routing())
+      .mockResolvedValueOnce(routing())
+      .mockRejectedValue(new ApiError(503, "down", "connection_error"));
+    vi.spyOn(platformApi, "putRouting").mockRejectedValue(
+      new ApiError(422, "refused", "provider_not_passed"),
+    );
+    const user = userEvent.setup();
+    wrap();
+    const links = await group(P.jobs.links);
+    await user.selectOptions(primary(links), "p-good");
+    await user.click(screen.getByRole("button", { name: R.save }));
+    expect(await screen.findByText(P.codes.provider_not_passed)).toBeInTheDocument();
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+    expect(screen.queryByText(R.reloaded)).not.toBeInTheDocument();
+  });
+
+  it("a refused save that reloads says so", async () => {
+    mockApi();
+    vi.spyOn(platformApi, "putRouting").mockRejectedValue(
+      new ApiError(422, "refused", "provider_not_passed"),
+    );
+    const user = userEvent.setup();
+    wrap();
+    const links = await group(P.jobs.links);
+    await user.selectOptions(primary(links), "p-good");
+    await user.click(screen.getByRole("button", { name: R.save }));
+    expect(await screen.findByText(R.reloaded)).toBeInTheDocument();
   });
 });

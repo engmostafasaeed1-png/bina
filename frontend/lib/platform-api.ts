@@ -8,12 +8,20 @@ import { request } from "@/lib/api";
 export const AI_STATUSES = ["ok", "cap_reached", "off"] as const;
 export type AiStatus = (typeof AI_STATUSES)[number];
 
+/**
+ * The server's AI mode (`BINA_AI_BACKEND`). Only `settings` sends calls by the providers, the
+ * routing and the pins; `claude` and `fake` send every call to the server's fixed set-up.
+ */
+export const AI_MODES = ["claude", "fake", "settings"] as const;
+export type AiMode = (typeof AI_MODES)[number];
+
 /** `GET /platform/ai`: the master switch and the monthly cap. Providers and keys are separate. */
 export type AiSettings = {
   enabled: boolean;
   monthly_cap_usd: number;
   month_spend_usd: number;
   status: AiStatus;
+  mode: AiMode;
 };
 
 /** `PUT /platform/ai`: every field optional. */
@@ -53,10 +61,11 @@ export const PROVIDER_PRESETS = [
 export type ProviderResult = {
   job: AiJob | string;
   passed: boolean;
-  score: number;
+  /** A decimal string from 0 to 1 ("0.9500"): never a float. */
+  score: string;
   ran_at: string;
   prompt_version: string;
-  /** False when it was run on another model or an older quote-and-verify prompt. */
+  /** False when it was run on another model or address, or with older prompts. */
   current: boolean;
 };
 
@@ -69,9 +78,9 @@ export type Provider = {
   model: string;
   key_set: boolean;
   key_masked: string | null;
-  /** USD per million tokens. */
-  price_in_usd: number;
-  price_out_usd: number;
+  /** USD per million tokens, as decimal strings ("0.500000"): never floats. */
+  price_in_usd: string;
+  price_out_usd: string;
   context_tokens: number;
   confirmed_by: string | null;
   confirmed_at: string | null;
@@ -100,7 +109,10 @@ export type ProviderChange = {
   name?: string;
   base_url?: string | null;
   model?: string;
-  /** Missing or "" keeps the saved key, `REMOVE_KEY` removes it. */
+  /**
+   * Missing or "" keeps the saved key, `REMOVE_KEY` removes it. A new `base_url` on a provider
+   * with a saved key needs a new key or `REMOVE_KEY`, and `confirmed: true`, in the same change.
+   */
   api_key?: string;
   price_in_usd?: string;
   price_out_usd?: string;
@@ -201,10 +213,38 @@ const ARABIC_DIGITS = /[٠-٩۰-۹]/g;
  * converted, and "," or the Arabic decimal mark "٫" becomes ".". Nothing else is changed.
  */
 export function toAsciiNumber(value: string): string {
-  return value
-    .trim()
-    .replace(ARABIC_DIGITS, (d) => String(d.charCodeAt(0) & 0xf))
-    .replace(/[,٫]/g, ".");
+  return latinDigits(value).replace(/[,٫]/g, ".");
+}
+
+function latinDigits(value: string): string {
+  return value.trim().replace(ARABIC_DIGITS, (d) => String(d.charCodeAt(0) & 0xf));
+}
+
+/**
+ * Whether an amount as typed looks like thousands grouped with commas ("1,000", "12,500",
+ * "1,000,000"): a comma before exactly three digits and no other decimal mark. Read as a
+ * decimal mark that would be 1, so the form asks instead of guessing. "0,125" and "1,5" are
+ * plain decimals.
+ */
+export function looksGrouped(value: string): boolean {
+  return /^[1-9]\d{0,2}(,\d{3})+$/.test(latinDigits(value));
+}
+
+/** A decimal string without trailing zeros ("0.500000" → "0.5", "25.000000" → "25"). */
+export function plainDecimal(value: string): string {
+  if (!/^-?\d+(\.\d+)?$/.test(value)) return value;
+  return value.includes(".") ? value.replace(/\.?0+$/, "") : value;
+}
+
+/** Whether two decimal strings are the same amount, compared as text: never as floats. */
+export function sameDecimal(a: string, b: string): boolean {
+  const norm = (v: string) => plainDecimal(v).replace(/^(-?)0+(?=\d)/, "$1");
+  return norm(a) === norm(b);
+}
+
+/** A decimal string as `Intl.NumberFormat` takes it exactly (never through a float). */
+export function decimalInput(value: string): Intl.StringNumericLiteral | number {
+  return /^-?\d+(\.\d+)?$/.test(value) ? (value as Intl.StringNumericLiteral) : Number.NaN;
 }
 
 /**
@@ -219,6 +259,8 @@ export const AI_CODES = [
   "provider_name_taken",
   "provider_not_found",
   "confirmation_required",
+  "key_required_for_new_address",
+  "routing_not_active",
   "kind_locked",
   "invalid_request",
   "answer_not_verified",

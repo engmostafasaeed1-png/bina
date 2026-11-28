@@ -158,8 +158,8 @@ const provider = (name: string): Provider => ({
   model: "m",
   key_set: true,
   key_masked: "…abcd",
-  price_in_usd: 0,
-  price_out_usd: 0,
+  price_in_usd: "0.000000",
+  price_out_usd: "0.000000",
   context_tokens: 128000,
   confirmed_by: null,
   confirmed_at: null,
@@ -320,6 +320,25 @@ describe("AI console: token use", () => {
         0,
       ),
     );
+  });
+
+  it("a calls page past the end goes to the last page and puts it in the address", async () => {
+    window.history.replaceState(null, "", "/platform/ai/usage?view=calls&page=99");
+    const { getCalls } = mockApi({ calls: { total: 120, items: [call()] } });
+    wrap();
+    await waitFor(() => expect(getCalls).toHaveBeenLastCalledWith({ month: thisMonth() }, 50, 100));
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("page")).toBe("3"));
+    expect(await screen.findByText(/101–120/)).toBeInTheDocument();
+    expect(screen.queryByText(/4901/)).not.toBeInTheDocument();
+  });
+
+  it("a calls page past the end of a single page drops the page from the address", async () => {
+    window.history.replaceState(null, "", "/platform/ai/usage?view=calls&page=4");
+    const { getCalls } = mockApi({ calls: { total: 2, items: [call()] } });
+    wrap();
+    await waitFor(() => expect(getCalls).toHaveBeenLastCalledWith({ month: thisMonth() }, 50, 0));
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("page")).toBeNull());
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("calls");
   });
 
   it("the month picker offers only valid months, and a chosen month is requested", async () => {

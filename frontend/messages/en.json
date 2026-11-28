@@ -530,7 +530,7 @@
       "storage_unavailable": "The letter can't be opened right now. Try again in a few minutes.",
       "document_too_large": "This letter is too large or complex for the AI to read. Split it into smaller PDFs.",
       "answer_cut_off": "The reading was cut off. Split the letter into smaller PDFs.",
-      "answer_not_verified": "The reading could not be verified against the letter, so nothing was proposed. Read it again, or log the event by hand.",
+      "answer_not_verified": "The reading could not be verified against the letter, so nothing was proposed. Upload it again, or log the event by hand.",
       "scanned_needs_claude": "This letter is scanned and needs Claude. Upload a PDF with selectable text, or log the event by hand.",
       "provider_not_passed": "The AI service for reading letters is not cleared for use yet. Log the event by hand, or contact your administrator.",
       "provider_off": "The AI service for reading letters is switched off. Log the event by hand, or contact your administrator.",
@@ -1415,8 +1415,8 @@
       "no_ai_key": "AI is not set up for this company. Rule-based proposals are shown.",
       "ai_off": "AI is switched off for this company. Rule-based proposals are shown.",
       "spend_cap_reached": "This month's AI spend limit is reached. Rule-based proposals are shown.",
-      "provider_off": "The AI service for link suggestions is switched off. Rule-based proposals are shown.",
-      "provider_not_passed": "The AI service for link suggestions is not cleared for use yet. Rule-based proposals are shown.",
+      "provider_off": "The AI service for link suggestions is switched off. Some suggestions may be missing: rule-based proposals are shown, with any AI suggestions made before it stopped.",
+      "provider_not_passed": "The AI service for link suggestions is not cleared for use yet. Some suggestions may be missing: rule-based proposals are shown, with any AI suggestions made before it stopped.",
       "no_schedule": "No P6 update imported yet.",
       "no_links": "No P6 activities are linked to cost elements yet.",
       "no_baseline": "Flag a baseline update to compute planned value.",
@@ -1713,7 +1713,7 @@
       "propose": "Propose links again",
       "proposing": "Proposing…",
       "pollStopped": "Still proposing after 15 minutes. Reload the page to check again.",
-      "aiUnavailable": "AI suggestions are unavailable right now; rule-based proposals are shown.",
+      "aiUnavailable": "AI suggestions are unavailable right now. Some suggestions may be missing: rule-based proposals are shown, with any AI suggestions made before it stopped.",
       "pairsNotSent": "Pairs not sent in this run: {count}.",
       "bulk": {
         "label": "Selected links",
@@ -1897,7 +1897,10 @@
         "stopsPrimary": "{job}: primary provider",
         "stopsFallback": "{job}: fallback provider",
         "stopsPin": "{company}: pinned company",
-        "removedCompany": "A removed company"
+        "removedCompany": "A removed company",
+        "keyRequiredForNewAddress": "The address changed: type the key for the new address, or remove the saved key.",
+        "confirmRequiredForNewAddress": "The address changed: tick the confirmation again for the new address.",
+        "confirmAgain": "Saving confirms this provider again for the new address."
       },
       "accuracy": {
         "listLabel": "Accuracy results of {name}",
@@ -1907,8 +1910,9 @@
         "passed": "Passed",
         "notPassed": "Not passed",
         "outdated": "Out of date",
-        "outdatedHint": "Run on another model or older instructions: it does not count.",
-        "on": "on {date}"
+        "outdatedHint": "Run on another model or address, or with older instructions: it does not count.",
+        "on": "on {date}",
+        "notInUsage": "Accuracy test runs are not counted in token use or the spend cap."
       },
       "codes": {
         "no_ai_key": "No key is saved for this provider.",
@@ -1941,7 +1945,9 @@
         "unknown_provider": "One of the chosen providers no longer exists. Reload the page.",
         "unknown_company": "This company no longer exists.",
         "demo_company": "The demo company keeps its scripted answers: it cannot be pinned.",
-        "platform_company": "The Platform company cannot be pinned."
+        "platform_company": "The Platform company cannot be pinned.",
+        "key_required_for_new_address": "A new address needs a new key, or the saved key removed, and the confirmation ticked again.",
+        "routing_not_active": "This server sends every AI call to its fixed Claude set-up, so routing, company pins and switching providers on are not used."
       },
       "routing": {
         "title": "Which provider does each job",
@@ -2080,7 +2086,13 @@
       },
       "unknownCode": "error code {code}",
       "capRequired": "Fill this in.",
-      "capInvalid": "Enter an amount of 0 or more, with up to 8 digits before and 2 after the decimal mark."
+      "capInvalid": "Enter an amount of 0 or more, with up to 8 digits before and 2 after the decimal mark.",
+      "modeNotice": {
+        "claude": "This server runs in the Claude mode (BINA_AI_BACKEND=claude). Routing and company pins are not used in this mode: every AI call goes to the server's fixed set-up.",
+        "fake": "This server runs in the test mode (BINA_AI_BACKEND=fake). Routing and company pins are not used in this mode: every AI call goes to the server's fixed set-up."
+      },
+      "noProviderOn": "No provider is switched on. Switch one on in Providers.",
+      "groupingInvalid": "Use a dot or comma for decimals only, not to group thousands."
     },
     "companies": {
       "tableCaption": "Companies of this installation with their users, projects and licence",

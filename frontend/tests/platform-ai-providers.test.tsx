@@ -55,6 +55,7 @@ const settings = (over: Partial<AiSettings> = {}): AiSettings => ({
   monthly_cap_usd: 50,
   month_spend_usd: 12.5,
   status: "ok",
+  mode: "settings",
   ...over,
 });
 
@@ -66,8 +67,8 @@ const provider = (over: Partial<Provider> = {}): Provider => ({
   model: "claude-opus-5-5",
   key_set: true,
   key_masked: "sk-ant-…WXYZ",
-  price_in_usd: 5,
-  price_out_usd: 25,
+  price_in_usd: "5.000000",
+  price_out_usd: "25.000000",
   context_tokens: 200000,
   confirmed_by: "owner@manara.test",
   confirmed_at: "2026-11-20T10:00:00Z",
@@ -85,8 +86,8 @@ const openrouter = (over: Partial<Provider> = {}): Provider =>
     base_url: "https://openrouter.ai/api/v1",
     model: "meta/llama-free",
     key_masked: "…abcd",
-    price_in_usd: 0,
-    price_out_usd: 0,
+    price_in_usd: "0.000000",
+    price_out_usd: "0.000000",
     context_tokens: 128000,
     confirmed_by: null,
     confirmed_at: null,
@@ -96,7 +97,7 @@ const openrouter = (over: Partial<Provider> = {}): Provider =>
       {
         job: "questions",
         passed: false,
-        score: 0.8,
+        score: "0.8000",
         ran_at: "2026-11-26T09:00:00Z",
         prompt_version: "qv-1",
         current: true,
@@ -252,7 +253,7 @@ describe("AI console: providers", () => {
           {
             job: "questions",
             passed: false,
-            score: 0.8,
+            score: "0.8000",
             ran_at: "2026-11-26T09:00:00Z",
             prompt_version: "qv-1",
             current: true,
@@ -260,7 +261,7 @@ describe("AI console: providers", () => {
           {
             job: "reading",
             passed: true,
-            score: 0.96,
+            score: "0.9600",
             ran_at: "2026-11-26T09:00:00Z",
             prompt_version: "qv-1",
             current: true,
@@ -268,7 +269,7 @@ describe("AI console: providers", () => {
           {
             job: "links",
             passed: true,
-            score: 0.9,
+            score: "0.9000",
             ran_at: "2026-11-01T09:00:00Z",
             prompt_version: "qv-0",
             current: false,
@@ -334,8 +335,8 @@ describe("AI console: providers", () => {
       base_url: "https://api.groq.com/openai/v1",
       model: "llama-3.3-70b",
       key_masked: "…1234",
-      price_in_usd: 0.59,
-      price_out_usd: 0,
+      price_in_usd: "0.590000",
+      price_out_usd: "0.000000",
       results: [],
     });
     const create = vi.spyOn(platformApi, "createProvider").mockResolvedValue(saved);
@@ -789,6 +790,245 @@ describe("AI console: words", () => {
     );
     expect(en.platform.ai.codes.scanned_needs_claude).toMatch(
       /this document is scanned and needs Claude/i,
+    );
+  });
+});
+
+describe("AI console: final review", () => {
+  it.each([
+    ["claude", "en"],
+    ["fake", "en"],
+    ["claude", "ar"],
+    ["fake", "ar"],
+  ] as const)(
+    "in the %s mode a notice above the tabs says routing is not used (%s)",
+    async (mode, locale) => {
+      mockApi();
+      vi.spyOn(platformApi, "getAi").mockResolvedValue(settings({ mode }));
+      wrap(locale);
+      const messages = locale === "en" ? en : ar;
+      const notice = await screen.findByTestId("ai-mode-notice");
+      expect(notice).toHaveTextContent(messages.platform.ai.modeNotice[mode]);
+      const tabs = screen.getByRole("navigation", { name: messages.platform.ai.tabsLabel });
+      expect(notice.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    },
+  );
+
+  it("in the settings mode there is no mode notice", async () => {
+    mockApi();
+    wrap();
+    await screen.findByText(P.statuses.ok);
+    expect(screen.queryByTestId("ai-mode-notice")).toBeNull();
+  });
+
+  it("with the master switch on and no provider on, the switch card says so", async () => {
+    mockApi([provider({ enabled: false }), openrouter()]);
+    wrap();
+    expect(await screen.findByTestId("no-provider-on")).toHaveTextContent(P.noProviderOn);
+  });
+
+  it("says nothing of it when a provider is on, or the master switch is off", async () => {
+    mockApi();
+    const { unmount } = wrap();
+    await screen.findByRole("table", { name: P.providers.tableCaption });
+    expect(screen.queryByTestId("no-provider-on")).toBeNull();
+    unmount();
+
+    mockApi([provider({ enabled: false })]);
+    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings({ enabled: false, status: "off" }));
+    wrap("ar");
+    await screen.findByRole("table", { name: ar.platform.ai.providers.tableCaption });
+    expect(screen.queryByTestId("no-provider-on")).toBeNull();
+  });
+
+  it("the sentence goes once a provider is switched on in Providers", async () => {
+    mockApi([provider({ enabled: false })]);
+    vi.spyOn(platformApi, "updateProvider").mockResolvedValue(provider({ enabled: true }));
+    const user = userEvent.setup();
+    wrap();
+    expect(await screen.findByTestId("no-provider-on")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: `${P.providers.edit} Claude` }));
+    const form = screen.getByRole("form", { name: P.form.editTitle.replace("{name}", "Claude") });
+    await user.click(within(form).getByLabelText(P.form.enabled));
+    await user.click(within(form).getByRole("button", { name: P.form.save }));
+    await waitFor(() => expect(screen.queryByTestId("no-provider-on")).toBeNull());
+  });
+
+  it("a new address on a provider with a saved key needs a new key and the confirmation", async () => {
+    mockApi();
+    const update = vi.spyOn(platformApi, "updateProvider").mockResolvedValue(openrouter());
+    const user = userEvent.setup();
+    wrap();
+    await user.click(
+      await screen.findByRole("button", { name: `${P.providers.edit} OpenRouter free` }),
+    );
+    const form = screen.getByRole("form", {
+      name: P.form.editTitle.replace("{name}", "OpenRouter free"),
+    });
+    const f = within(form);
+    const address = f.getByLabelText(P.form.address);
+    await user.clear(address);
+    await user.type(address, "https://api.groq.com/openai/v1");
+    await user.click(f.getByRole("button", { name: P.form.save }));
+    expect(f.getByLabelText(P.form.key)).toHaveAttribute("aria-invalid", "true");
+    expect(f.getByText(P.form.keyRequiredForNewAddress)).toBeInTheDocument();
+    expect(f.getByText(P.form.confirmRequiredForNewAddress)).toBeInTheDocument();
+    expect(f.getByLabelText(P.form.confirm)).toHaveAttribute("aria-invalid", "true");
+    expect(update).not.toHaveBeenCalled();
+
+    await user.type(f.getByLabelText(P.form.key), OTHER_KEY);
+    await user.click(f.getByLabelText(P.form.confirm));
+    await user.click(f.getByRole("button", { name: P.form.save }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update).toHaveBeenCalledWith("p-or", {
+      base_url: "https://api.groq.com/openai/v1",
+      api_key: OTHER_KEY,
+      confirmed: true,
+    });
+  });
+
+  it("a new address with the key removed, on a provider already confirmed, confirms it again", async () => {
+    mockApi([
+      provider(),
+      openrouter({ confirmed_by: "owner@manara.test", confirmed_at: "2026-11-20T10:00:00Z" }),
+    ]);
+    const update = vi.spyOn(platformApi, "updateProvider").mockResolvedValue(openrouter());
+    const user = userEvent.setup();
+    wrap();
+    await user.click(
+      await screen.findByRole("button", { name: `${P.providers.edit} OpenRouter free` }),
+    );
+    const form = screen.getByRole("form", {
+      name: P.form.editTitle.replace("{name}", "OpenRouter free"),
+    });
+    const f = within(form);
+    const address = f.getByLabelText(P.form.address);
+    await user.clear(address);
+    await user.type(address, "http://localhost:11434/v1");
+    expect(f.getByText(P.form.confirmAgain)).toBeInTheDocument();
+    await user.click(f.getByRole("button", { name: P.form.removeKey }));
+    await user.click(f.getByRole("button", { name: P.form.save }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith("p-or", {
+        base_url: "http://localhost:11434/v1",
+        api_key: REMOVE_KEY,
+        confirmed: true,
+      }),
+    );
+  });
+
+  it("the key_required_for_new_address refusal is said beside the key field", async () => {
+    mockApi([provider(), openrouter({ key_set: false, key_masked: null })]);
+    vi.spyOn(platformApi, "updateProvider").mockRejectedValue(
+      new ApiError(422, "refused", "key_required_for_new_address"),
+    );
+    const user = userEvent.setup();
+    wrap();
+    await user.click(
+      await screen.findByRole("button", { name: `${P.providers.edit} OpenRouter free` }),
+    );
+    const form = screen.getByRole("form", {
+      name: P.form.editTitle.replace("{name}", "OpenRouter free"),
+    });
+    const f = within(form);
+    const address = f.getByLabelText(P.form.address);
+    await user.clear(address);
+    await user.type(address, "http://localhost:11434/v1");
+    await user.click(f.getByRole("button", { name: P.form.save }));
+    expect(await f.findByText(P.codes.key_required_for_new_address)).toBeInTheDocument();
+    expect(f.getByLabelText(P.form.key)).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("routing_not_active is said in words when switching a provider on", async () => {
+    mockApi([
+      provider(),
+      openrouter({ confirmed_by: "owner@manara.test", confirmed_at: "2026-11-20T10:00:00Z" }),
+    ]);
+    vi.spyOn(platformApi, "updateProvider").mockRejectedValue(
+      new ApiError(409, "refused", "routing_not_active"),
+    );
+    const user = userEvent.setup();
+    wrap();
+    await user.click(
+      await screen.findByRole("button", { name: `${P.providers.edit} OpenRouter free` }),
+    );
+    const form = screen.getByRole("form", {
+      name: P.form.editTitle.replace("{name}", "OpenRouter free"),
+    });
+    await user.click(within(form).getByLabelText(P.form.enabled));
+    await user.click(within(form).getByRole("button", { name: P.form.save }));
+    expect(await within(form).findByText(P.codes.routing_not_active)).toBeInTheDocument();
+  });
+
+  it.each(["1,000", "12,500", "١,٠٠٠", "1,000,000"])(
+    "a price typed as %s is refused as thousands grouping",
+    async (typed) => {
+      mockApi();
+      const create = vi.spyOn(platformApi, "createProvider");
+      const user = userEvent.setup();
+      wrap();
+      const form = await openAdd(user);
+      await fillOpenAi(user, form);
+      const priceIn = within(form).getByLabelText(P.form.priceIn);
+      await user.clear(priceIn);
+      await user.type(priceIn, typed);
+      await user.click(within(form).getByRole("button", { name: P.form.save }));
+      expect(priceIn).toHaveAttribute("aria-invalid", "true");
+      expect(within(form).getByText(P.groupingInvalid)).toBeInTheDocument();
+      expect(create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a price with a decimal comma is still read (0,125 and 1,5)", async () => {
+    mockApi();
+    const create = vi.spyOn(platformApi, "createProvider").mockResolvedValue(openrouter());
+    const user = userEvent.setup();
+    wrap();
+    const form = await openAdd(user);
+    await fillOpenAi(user, form);
+    const f = within(form);
+    await user.clear(f.getByLabelText(P.form.priceIn));
+    await user.type(f.getByLabelText(P.form.priceIn), "0,125");
+    await user.clear(f.getByLabelText(P.form.priceOut));
+    await user.type(f.getByLabelText(P.form.priceOut), "1,5");
+    await user.click(f.getByRole("button", { name: P.form.save }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][0]).toMatchObject({ price_in_usd: "0.125", price_out_usd: "1.5" });
+  });
+
+  it("a cap typed as 1,000 is refused as thousands grouping, in Arabic too", async () => {
+    mockApi();
+    const put = vi.spyOn(platformApi, "putAi");
+    const user = userEvent.setup();
+    wrap("ar");
+    const cap = await screen.findByLabelText(ar.platform.ai.cap);
+    await user.clear(cap);
+    await user.type(cap, "1,000");
+    await user.click(screen.getByRole("button", { name: ar.platform.ai.save }));
+    expect(cap).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText(ar.platform.ai.groupingInvalid)).toBeInTheDocument();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("prices and scores are decimal strings: shown exactly, and an untouched price is not sent", async () => {
+    mockApi([provider({ price_in_usd: "0.590000", price_out_usd: "15.500000" }), openrouter()]);
+    const update = vi.spyOn(platformApi, "updateProvider").mockResolvedValue(provider());
+    const user = userEvent.setup();
+    wrap();
+    const table = await screen.findByRole("table", { name: P.providers.tableCaption });
+    expect(table).toHaveTextContent("$0.59");
+    expect(table).toHaveTextContent("$15.50");
+    expect(within(table).getByText("80%")).toBeInTheDocument(); // score "0.8000"
+    expect(within(table).getAllByText(P.accuracy.notInUsage).length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("button", { name: `${P.providers.edit} Claude` }));
+    const form = screen.getByRole("form", { name: P.form.editTitle.replace("{name}", "Claude") });
+    expect(within(form).getByLabelText(P.form.priceIn)).toHaveValue("0.59");
+    await user.clear(within(form).getByLabelText(P.form.model));
+    await user.type(within(form).getByLabelText(P.form.model), "claude-sonnet-5-5");
+    await user.click(within(form).getByRole("button", { name: P.form.save }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith("p-claude", { model: "claude-sonnet-5-5" }),
     );
   });
 });

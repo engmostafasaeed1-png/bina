@@ -27,14 +27,17 @@ export default function PlatformAiRoutingPage() {
   const [loadError, setLoadError] = useState<ErrorNotice | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
+  /** Reads the routing and the providers; true when both were read and are now shown. */
+  const load = useCallback(async (): Promise<boolean> => {
     try {
       const [r, p] = await Promise.all([platformApi.getRouting(), platformApi.listProviders()]);
       setRouting(r);
       setProviders(p);
       setLoadError(null);
+      return true;
     } catch (err) {
       setLoadError(toNotice(err));
+      return false;
     }
   }, [toNotice]);
 

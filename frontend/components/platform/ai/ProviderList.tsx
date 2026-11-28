@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { AccuracyResults } from "@/components/platform/ai/AccuracyResults";
 import { useAiCodes } from "@/components/platform/ai/aiCodes";
+import { useProvidersReport } from "@/components/platform/ai/consoleState";
 import { ProviderForm } from "@/components/platform/ai/ProviderForm";
 import { Notice } from "@/components/pmo/ui";
 import { Button } from "@/components/ui/Button";
@@ -15,7 +16,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { platformApi, type AiTestResult, type Provider } from "@/lib/platform-api";
+import { decimalInput, platformApi, type AiTestResult, type Provider } from "@/lib/platform-api";
 
 /** What is said under one row's buttons: a test result, a refusal, or the delete question. */
 type RowNote =
@@ -53,6 +54,12 @@ export function ProviderList() {
   const onDirty = useCallback((d: boolean) => {
     dirty.current = d;
   }, []);
+  const report = useProvidersReport();
+
+  // The console's frame says when no provider is on: keep it in step with this list.
+  useEffect(() => {
+    if (rows) report(rows);
+  }, [rows, report]);
 
   useEffect(() => {
     if (!focus || !box.current) return;
@@ -206,8 +213,8 @@ export function ProviderList() {
         <>
           <span dir="ltr">
             {t("providers.pricePair", {
-              in: money.format(p.price_in_usd),
-              out: money.format(p.price_out_usd),
+              in: money.format(decimalInput(p.price_in_usd)),
+              out: money.format(decimalInput(p.price_out_usd)),
             })}
           </span>
           <span className="block text-xs text-muted">{t("providers.perMillion")}</span>

@@ -187,6 +187,17 @@ export default function PlatformAiUsagePage() {
   const current = loaded?.key === key ? loaded : null;
   const failed = error?.key === key ? error.notice : null;
 
+  // A calls page past the end (an old link, or calls that left the filter): once the total is
+  // known, go to the last page and put that page in the address.
+  const total = current?.calls?.total;
+  useEffect(() => {
+    if (view !== "calls" || total === undefined) return;
+    const last = Math.max(1, Math.ceil(total / USAGE_PAGE_SIZE));
+    if (page > last) set({ page: last > 1 ? String(last) : null });
+  }, [view, total, page, set]);
+  // Until then, the page past the end is not shown ("4901–120 of 120").
+  const pastEnd = view === "calls" && total !== undefined && total > 0 && offset >= total;
+
   return (
     <div className="space-y-6">
       <p className="text-sm text-muted">{t("intro")}</p>
@@ -206,7 +217,7 @@ export default function PlatformAiUsagePage() {
       />
       {failed ? (
         <Notice notice={failed} />
-      ) : !current ? (
+      ) : !current || pastEnd ? (
         <Card className="p-4">
           <p role="status" className="sr-only">
             {t("loading")}

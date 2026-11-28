@@ -4,7 +4,7 @@ import { useLocale, useTranslations } from "next-intl";
 
 import { Pill } from "@/components/ui/Pill";
 import { formatDualTimestamp } from "@/lib/hijri";
-import { AI_JOBS, type Provider, type ProviderResult } from "@/lib/platform-api";
+import { AI_JOBS, decimalInput, type Provider, type ProviderResult } from "@/lib/platform-api";
 
 const JOBS: readonly string[] = AI_JOBS;
 
@@ -18,7 +18,8 @@ const TONE = { passed: "green", notPassed: "red", outdated: "grey" } as const;
 
 /**
  * The latest accuracy result of each job on a provider: the verdict in words (a pill whose
- * colour only repeats them), the score and the date, and the reminder that the tests are small.
+ * colour only repeats them), the score and the date, the reminder that the tests are small, and
+ * that the test runs are not counted in token use.
  */
 export function AccuracyResults({ provider }: { provider: Provider }) {
   const t = useTranslations("platform.ai");
@@ -44,7 +45,7 @@ export function AccuracyResults({ provider }: { provider: Provider }) {
             <li key={r.job} className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span>{JOBS.includes(r.job) ? t(`jobs.${r.job}`) : r.job}</span>
               <Pill tone={TONE[v]}>{t(`accuracy.${v}`)}</Pill>
-              <span className="tabular-nums">{percent.format(r.score)}</span>
+              <span className="tabular-nums">{percent.format(decimalInput(r.score))}</span>
               <span className="text-xs text-muted">
                 {t("accuracy.on", { date: formatDualTimestamp(r.ran_at, locale) })}
               </span>
@@ -54,6 +55,7 @@ export function AccuracyResults({ provider }: { provider: Provider }) {
       </ul>
       {outdated && <p className="text-xs text-muted">{t("accuracy.outdatedHint")}</p>}
       <p className="text-xs text-muted">{t("accuracy.note")}</p>
+      <p className="text-xs text-muted">{t("accuracy.notInUsage")}</p>
     </div>
   );
 }

@@ -63,6 +63,7 @@ const settings = (over: Partial<AiSettings> = {}): AiSettings => ({
   monthly_cap_usd: 50,
   month_spend_usd: 12.5,
   status: "ok",
+  mode: "settings",
   ...over,
 });
 

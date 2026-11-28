@@ -41,7 +41,8 @@ export function CompanyPins({
   routing: Routing;
   providers: Provider[];
   onSaved: (r: Routing) => void;
-  reload: () => Promise<void>;
+  /** Reads the stored routing again; true when it did (the screen now shows it). */
+  reload: () => Promise<boolean>;
   /** Another save on the page is in flight. */
   locked: boolean;
   onBusy: (busy: boolean) => void;
@@ -55,6 +56,8 @@ export function CompanyPins({
   const [confirm, setConfirm] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
+  // The pins were read again after a refusal: only then does the screen show them as stored.
+  const [reloaded, setReloaded] = useState(false);
   const [focus, setFocus] = useState<FocusTarget | null>(null);
   const box = useRef<HTMLDivElement>(null);
 
@@ -78,6 +81,7 @@ export function CompanyPins({
   const send = async (change: RoutingChange, said: (r: Routing) => string): Promise<boolean> => {
     setDone(null);
     setError(null);
+    setReloaded(false);
     onBusy(true);
     try {
       const r = await platformApi.putRouting(change);
@@ -86,7 +90,7 @@ export function CompanyPins({
       return true;
     } catch (err) {
       setError(failure(err));
-      await reload();
+      setReloaded(await reload());
       return false;
     } finally {
       onBusy(false);
@@ -240,7 +244,7 @@ export function CompanyPins({
           {error && (
             <>
               <Notice notice={error} />
-              <p className="text-sm text-muted">{t("reloaded")}</p>
+              {reloaded && <p className="text-sm text-muted">{t("reloaded")}</p>}
             </>
           )}
         </div>

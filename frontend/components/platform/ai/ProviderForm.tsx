@@ -13,10 +13,13 @@ import { NOTICE } from "@/components/ui/notice";
 import { formatDualTimestamp } from "@/lib/hijri";
 import {
   AI_JOBS,
+  looksGrouped,
+  plainDecimal,
   platformApi,
   PROVIDER_KINDS,
   PROVIDER_PRESETS,
   REMOVE_KEY,
+  sameDecimal,
   toAsciiNumber,
   type AiTestResult,
   type Provider,
@@ -27,7 +30,8 @@ import {
   type Routing,
 } from "@/lib/platform-api";
 
-type FieldName = "name" | "address" | "model" | "key" | "priceIn" | "priceOut" | "context";
+type FieldName =
+  "name" | "address" | "model" | "key" | "priceIn" | "priceOut" | "context" | "confirm";
 type Errors = Partial<Record<FieldName, string>>;
 
 // The backend stores prices as Numeric(12, 6): up to 6 digits before the mark and 6 after.
@@ -51,8 +55,8 @@ function fieldsOf(p: Provider | null) {
     kind: (p?.kind ?? "claude") as ProviderKind,
     baseUrl: p?.base_url ?? "",
     model: p?.model ?? "",
-    priceIn: p ? String(p.price_in_usd) : "",
-    priceOut: p ? String(p.price_out_usd) : "",
+    priceIn: p ? plainDecimal(p.price_in_usd) : "",
+    priceOut: p ? plainDecimal(p.price_out_usd) : "",
     context: p ? String(p.context_tokens) : "",
     confirmed: p ? p.confirmed_at !== null : false,
     enabled: p?.enabled ?? false,
@@ -148,6 +152,12 @@ export function ProviderForm({
   const priceOut = toAsciiNumber(f.priceOut);
   const context = toAsciiNumber(f.context);
 
+  // A saved key was given for the saved address: a new address needs a new key (or the key
+  // removed) and the confirmation ticked, in the same save. The API strips a trailing slash.
+  const movedAddress =
+    base !== null && open && f.baseUrl.trim().replace(/\/+$/, "") !== (base.base_url ?? "");
+  const keyFollowsAddress = movedAddress && base?.key_set === true;
+
   /** Errors that need no API call: required fields, prices and the context size. */
   const check = (forTest: boolean): Errors => {
     const out: Errors = {};
@@ -155,12 +165,17 @@ export function ProviderForm({
     if (open && !f.baseUrl.trim()) out.address = t("form.required");
     if (forTest) return out;
     if (!f.name.trim()) out.name = t("form.required");
-    for (const [field, value] of [
-      ["priceIn", priceIn],
-      ["priceOut", priceOut],
+    for (const [field, value, typed] of [
+      ["priceIn", priceIn, f.priceIn],
+      ["priceOut", priceOut, f.priceOut],
     ] as const) {
       if (!value) out[field] = t("form.required");
+      else if (looksGrouped(typed)) out[field] = t("groupingInvalid");
       else if (!PRICE.test(value)) out[field] = t("form.priceInvalid");
+    }
+    if (keyFollowsAddress) {
+      if (!key.trim() && !removeKey) out.key = t("form.keyRequiredForNewAddress");
+      if (!f.confirmed) out.confirm = t("form.confirmRequiredForNewAddress");
     }
     if (!context) out.context = t("form.required");
     else if (
@@ -179,7 +194,7 @@ export function ProviderForm({
     const field: FieldName | undefined =
       code === "invalid_provider_address"
         ? "address"
-        : code === "invalid_api_key"
+        : code === "invalid_api_key" || code === "key_required_for_new_address"
           ? "key"
           : code === "provider_name_taken"
             ? "name"
@@ -211,10 +226,12 @@ export function ProviderForm({
     if (f.model.trim() !== p.model) out.model = f.model.trim();
     if (removeKey) out.api_key = REMOVE_KEY;
     else if (typedKey) out.api_key = typedKey;
-    if (Number(priceIn) !== p.price_in_usd) out.price_in_usd = priceIn;
-    if (Number(priceOut) !== p.price_out_usd) out.price_out_usd = priceOut;
+    if (!sameDecimal(priceIn, p.price_in_usd)) out.price_in_usd = priceIn;
+    if (!sameDecimal(priceOut, p.price_out_usd)) out.price_out_usd = priceOut;
     if (Number(context) !== p.context_tokens) out.context_tokens = Number(context);
     if (f.confirmed !== (p.confirmed_at !== null)) out.confirmed = f.confirmed;
+    // The new address is confirmed again in the same change.
+    if (out.base_url !== undefined && f.confirmed) out.confirmed = true;
     if (f.enabled !== p.enabled) out.enabled = f.enabled;
     return out;
   };
@@ -488,15 +505,25 @@ export function ProviderForm({
               type="checkbox"
               className="mt-0.5 size-5 shrink-0"
               checked={f.confirmed}
+              aria-invalid={errors.confirm ? true : undefined}
+              aria-describedby={errors.confirm ? `${headingId}-confirm-error` : undefined}
               onChange={(e) => {
                 const confirmed = e.target.checked;
                 // Without the confirmation the provider cannot be on.
                 setF((prev) => ({ ...prev, confirmed, enabled: confirmed && prev.enabled }));
-                touch();
+                touch("confirm");
               }}
             />
             <span>{t("form.confirm")}</span>
           </label>
+          {movedAddress && f.confirmed && (
+            <p className="ps-7 text-xs text-muted">{t("form.confirmAgain")}</p>
+          )}
+          {errors.confirm && (
+            <p id={`${headingId}-confirm-error`} role="alert" className="ps-7 text-xs text-on-red">
+              {errors.confirm}
+            </p>
+          )}
           {base?.confirmed_at && f.confirmed && (
             <p className="ps-7 text-xs text-muted">
               {t("form.confirmedBy", {
