@@ -130,6 +130,20 @@ describe("Projects cards", () => {
     expect(bodyRows()).toHaveLength(6);
   });
 
+  it("with ?behind=1 the role cards count only late projects and match the rows", async () => {
+    // late: Tower A (contractor), Road C (contractor), Mall D (developer)
+    mockApis({ project_ids: ["1", "3", "4"] });
+    renderPage("?behind=1");
+    await screen.findByRole("table");
+    expect(figure("Projects")).toHaveTextContent("3");
+    expect(card("As contractor")).toHaveTextContent("2");
+    expect(card("As developer")).toHaveTextContent("1");
+    await userEvent.click(card("As contractor"));
+    expect(bodyRows()).toHaveLength(2);
+    expect(card("As contractor")).toHaveTextContent("2");
+    expect(card("Behind schedule")).toHaveTextContent("2");
+  });
+
   it("clicking As contractor leaves the contractor rows, including a project with no role", async () => {
     mockApis({ project_ids: [] });
     renderPage("?role=contractor");

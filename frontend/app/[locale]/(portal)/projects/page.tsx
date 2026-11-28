@@ -138,7 +138,10 @@ export default function ProjectsPage() {
   const shown = filterProjects(all, filters, lateIds);
   // A card ignores its own filter and follows the others: the role cards ignore the role,
   // "Behind schedule" follows the role and the search.
-  const bySearch = summariseProjects(searchProjects(all, filters.q), lateIds);
+  const bySearch = summariseProjects(
+    filterProjects(all, { q: filters.q, behind: filters.behind }, lateIds),
+    lateIds,
+  );
   const behind = summariseProjects(
     searchProjects(all, filters.q).filter((p) => !filters.role || sideOf(p) === filters.role),
     lateIds,
