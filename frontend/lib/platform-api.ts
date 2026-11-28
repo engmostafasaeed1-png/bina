@@ -146,6 +146,50 @@ export type Routing = {
   companies: CompanyOption[];
 };
 
+/** A job's primary and optional fallback, as `PUT /platform/ai/routing` takes them. */
+export type JobChoice = { primary_id: string; fallback_id: string | null };
+
+/**
+ * `PUT /platform/ai/routing`, all-or-nothing. `jobs`: every job, or left out to keep the
+ * routing. `pins`: only the companies listed change; `provider_id` null unpins one.
+ */
+export type RoutingChange = {
+  jobs?: Record<AiJob, JobChoice>;
+  pins?: { tenant_id: string; provider_id: string | null }[];
+};
+
+/** The job whose accuracy result gates a job (backend `GATE_JOB`): drafting uses reading. */
+export const GATE_JOB: Record<AiJob, AiJob> = {
+  questions: "questions",
+  reading: "reading",
+  drafting: "reading",
+  links: "links",
+};
+
+/** Whether the provider holds a current pass for the job's gate (from its accuracy results). */
+function passed(p: Provider, job: AiJob): boolean {
+  const r = p.results.find((x) => x.job === GATE_JOB[job]);
+  return !!r && r.current && r.passed;
+}
+
+/**
+ * Why a provider may not do a job, by the router's rule: switched off, or (not Claude, on a
+ * cited job) no current pass. `"pin"` asks for every cited job, since a pin sends all there.
+ * Null when it may. The API re-checks on save.
+ */
+export function blockReason(
+  p: Provider,
+  job: AiJob | "pin",
+  cited: boolean,
+): "off" | "notPassed" | null {
+  if (!p.enabled) return "off";
+  if (p.kind === "claude") return null;
+  if (job === "pin") {
+    return AI_JOBS.every((j) => j === "links" || passed(p, j)) ? null : "notPassed";
+  }
+  return cited && !passed(p, job) ? "notPassed" : null;
+}
+
 // Arabic-Indic (U+0660-0669) and Eastern Arabic-Indic (U+06F0-06F9) digits.
 const ARABIC_DIGITS = /[٠-٩۰-۹]/g;
 
@@ -178,6 +222,13 @@ export const AI_CODES = [
   "scanned_needs_claude",
   "provider_not_passed",
   "provider_off",
+  "unknown_job",
+  "primary_required",
+  "same_provider",
+  "unknown_provider",
+  "unknown_company",
+  "demo_company",
+  "platform_company",
   "authentication_error",
   "permission_error",
   "not_found_error",
@@ -293,6 +344,13 @@ export const platformApi = {
   },
   getRouting(): Promise<Routing> {
     return request("/platform/ai/routing");
+  },
+  putRouting(change: RoutingChange): Promise<Routing> {
+    return request("/platform/ai/routing", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(change),
+    });
   },
   listCompanies(): Promise<CompanyRow[]> {
     return request("/platform/companies");
