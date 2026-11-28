@@ -619,6 +619,8 @@ class RegisterOracle:
 async def test_a_passing_notices_run_records_reading_which_covers_drafting(
     owner_engine: AsyncEngine, install: Callable[[Any], dict[str, Any]]
 ) -> None:
+    # The bundled set has an Arabic case; without the evals group it is skipped and no run is full.
+    pytest.importorskip("uharfbuzz", reason="Arabic shaping needs the evals group")
     name = await _provider(owner_engine)
     cases = notices_run.load_cases(NOTICES_CASES)
     install(Stub(SetOracle(cases)))
@@ -638,6 +640,8 @@ async def test_a_passing_notices_run_records_reading_which_covers_drafting(
 async def test_the_notices_run_fails_on_precision_even_with_full_recall(
     owner_engine: AsyncEngine, install: Callable[[Any], dict[str, Any]]
 ) -> None:
+    # The bundled set has an Arabic case; without the evals group it is skipped and no run is full.
+    pytest.importorskip("uharfbuzz", reason="Arabic shaping needs the evals group")
     name = await _provider(owner_engine)
     cases = notices_run.load_cases(NOTICES_CASES)
     # 25 duties and 3 invented: precision 25/28 = 0.89, at most 0.90 and under the 0.95 mark
