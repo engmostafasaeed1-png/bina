@@ -102,6 +102,16 @@ export type ImportSummary = {
   filenames: string[];
 };
 
+/** The imports' cards: the newest import, how many show `failed`, and links to decide. */
+export type ImportsSummary = {
+  last: ImportSummary | null;
+  failed: number;
+  links_proposed: number;
+};
+
+/** The history's filters (`status` is the one shown in the list; the dates are inclusive). */
+export type ImportFilters = { status?: ImportStatus; from?: string; to?: string };
+
 export type MappingProposal = {
   profile_key: string;
   headers: string[];
@@ -309,6 +319,9 @@ export type Page<T> = { items: T[]; total: number };
 /** Rows a list screen asks for at a time. */
 export const PAGE_SIZE = 50;
 
+export const MAIL_STATUSES = ["awaiting", "replied"] as const;
+export const MAIL_DUE = ["7d"] as const;
+
 export type MailFilters = {
   category?: string;
   direction?: string;
@@ -316,13 +329,45 @@ export type MailFilters = {
   sent_from?: string;
   sent_to?: string;
   q?: string;
+  /** "awaiting" (no reply yet) or "replied". */
+  status?: string;
+  /** "7d": awaiting mail whose reply-by date falls in the next 7 days. */
+  due?: string;
+};
+
+/** The register's cards; the month is the company's current one. */
+export type MailSummary = {
+  awaiting: number;
+  due_7d: number;
+  in_month: number;
+  out_month: number;
+  month_from: string;
+  month_to: string;
 };
 
 export type ChangeRecordFilters = {
   bp_type?: string;
   category?: string;
+  /** The whole status as exported (any case). */
   status?: string;
   q?: string;
+  /** "1": every record not yet approved. */
+  open?: string;
+  /** "1": open records due before the company's today. */
+  overdue?: string;
+  created_from?: string;
+  created_to?: string;
+};
+
+/** One currency's total; the amount is a decimal string. */
+export type CurrencyAmount = { currency: string | null; amount: string };
+
+/** The change records' cards: records not yet approved, overdue ones, and money of approved ones. */
+export type ChangeRecordSummary = {
+  open: number;
+  overdue: number;
+  claimed: CurrencyAmount[];
+  approved: CurrencyAmount[];
 };
 
 export type ChangeRecordView = {
@@ -589,8 +634,21 @@ export const pmoApi = {
       OVERVIEW_PREFIX,
     );
   },
-  listImports(projectId: string): Promise<ImportSummary[]> {
-    return request(`/projects/${id(projectId)}/pmo/imports`);
+  listImports(projectId: string, filters: ImportFilters = {}): Promise<ImportSummary[]> {
+    const query = new URLSearchParams(
+      Object.entries(filters).filter((entry): entry is [string, string] => !!entry[1]),
+    ).toString();
+    return request(`/projects/${id(projectId)}/pmo/imports${query ? `?${query}` : ""}`);
+  },
+  /** The cards' figures: `failed` follows the date range, the others no filter. */
+  getImportsSummary(
+    projectId: string,
+    range: Pick<ImportFilters, "from" | "to"> = {},
+  ): Promise<ImportsSummary> {
+    const query = new URLSearchParams(
+      Object.entries(range).filter((entry): entry is [string, string] => !!entry[1]),
+    ).toString();
+    return request(`/projects/${id(projectId)}/pmo/imports/summary${query ? `?${query}` : ""}`);
   },
   getImport(importId: string): Promise<ImportView> {
     // An import ends in the background, after the upload that started it: when it is seen
@@ -641,6 +699,18 @@ export const pmoApi = {
   ): Promise<Page<MailView>> {
     return request(`/projects/${id(projectId)}/pmo/mail?${listQuery(filters, offset, limit)}`);
   },
+  /** The cards' figures: they follow `category`, `from_org` and `q` only. */
+  getMailSummary(
+    projectId: string,
+    filters: Pick<MailFilters, "category" | "from_org" | "q">,
+  ): Promise<MailSummary> {
+    const query = new URLSearchParams();
+    for (const [name, value] of Object.entries(filters)) {
+      if (value?.trim()) query.set(name, value.trim());
+    }
+    const text = query.toString();
+    return request(`/projects/${id(projectId)}/pmo/mail/summary${text ? `?${text}` : ""}`);
+  },
   getMail(mailId: string): Promise<MailDetail> {
     return request(`/pmo/mail/${id(mailId)}`);
   },
@@ -653,6 +723,18 @@ export const pmoApi = {
     return request(
       `/projects/${id(projectId)}/pmo/change-records?${listQuery(filters, offset, limit)}`,
     );
+  },
+  /** The cards' figures: they follow `bp_type`, `category`, `q` and the created dates only. */
+  getChangeRecordSummary(
+    projectId: string,
+    filters: Pick<ChangeRecordFilters, "bp_type" | "category" | "q" | "created_from" | "created_to">,
+  ): Promise<ChangeRecordSummary> {
+    const query = new URLSearchParams();
+    for (const [name, value] of Object.entries(filters)) {
+      if (value?.trim()) query.set(name, value.trim());
+    }
+    const text = query.toString();
+    return request(`/projects/${id(projectId)}/pmo/change-records/summary${text ? `?${text}` : ""}`);
   },
   listCostElements(projectId: string, offset = 0, limit = PAGE_SIZE): Promise<CostElementsView> {
     return request(`/projects/${id(projectId)}/pmo/cost/elements?limit=${limit}&offset=${offset}`);

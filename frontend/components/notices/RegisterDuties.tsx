@@ -1,0 +1,84 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+import { Suspense } from "react";
+
+import { FilterBar } from "@/components/ui/FilterBar";
+import { ListSearch } from "@/components/ui/ListSearch";
+import { SkeletonCards } from "@/components/ui/Skeleton";
+import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
+import type { DutyView } from "@/lib/notices-api";
+import {
+  filterDuties,
+  REGISTER_FILTERS,
+  summariseRegister,
+  type DutyStatus,
+} from "@/lib/summaries/register";
+import { useListFilters } from "@/lib/useListFilters";
+
+import { RegisterTable } from "./RegisterTable";
+
+type Props = {
+  duties: DutyView[];
+  canDecide: boolean;
+  onDecided: (duty: DutyView) => void;
+};
+
+/**
+ * The register's duties under status cards and a search, both kept in the address
+ * (`?status=`, `?q=`). The cards count the duties of this table only (the confirmed duties of
+ * earlier versions have their own table below and are not counted). The boundary lets the page
+ * render statically without the query.
+ */
+export function RegisterDuties(props: Props) {
+  return (
+    <Suspense fallback={<SkeletonCards />}>
+      <Duties {...props} />
+    </Suspense>
+  );
+}
+
+const CARDS: readonly { status: DutyStatus; key: "confirmed" | "toReview" | "rejected" }[] = [
+  { status: "confirmed", key: "confirmed" },
+  { status: "proposed", key: "toReview" },
+  { status: "rejected", key: "rejected" },
+];
+
+const TONE = { confirmed: "green", proposed: "amber", rejected: "red" } as const;
+
+function Duties({ duties, canDecide, onDecided }: Props) {
+  const t = useTranslations("register");
+  const tSummary = useTranslations("summary.register");
+  const { filters, set, clear, active } = useListFilters(REGISTER_FILTERS);
+
+  const shown = filterDuties(duties, filters);
+  // Each card ignores its own filter and follows the search, so its figure is the number of rows
+  // the table shows once it is chosen.
+  const counts = summariseRegister(filterDuties(duties, filters, "status"));
+  const cards: SummaryCard[] = CARDS.map(({ status, key }) => ({
+    key,
+    label: tSummary(key),
+    value: counts[status],
+    tone: TONE[status],
+    pressed: filters.status === status,
+    onToggle: () => set({ status: filters.status === status ? null : status }),
+  }));
+
+  return (
+    <div className="space-y-3">
+      <SummaryStrip cards={cards} label={t("summaryLabel")} />
+      <FilterBar active={active} onClear={clear}>
+        <ListSearch
+          label={t("find")}
+          value={filters.q ?? ""}
+          onChange={(q) => set({ q: q || null })}
+        />
+      </FilterBar>
+      {shown.length > 0 ? (
+        <RegisterTable duties={shown} canDecide={canDecide} onDecided={onDecided} />
+      ) : (
+        <p className="text-muted">{t("noMatches")}</p>
+      )}
+    </div>
+  );
+}

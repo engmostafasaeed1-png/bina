@@ -10,6 +10,7 @@ import { useCoreAccess, useNoticesAccess } from "@/components/licence/useAccess"
 import { ChecklistGaps } from "@/components/notices/ChecklistGaps";
 import { VerifiedQuotesLabel } from "@/components/documents/VerifiedQuotesLabel";
 import { ContractDocuments } from "@/components/notices/ContractDocuments";
+import { RegisterDuties } from "@/components/notices/RegisterDuties";
 import { RegisterTable } from "@/components/notices/RegisterTable";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -284,7 +285,7 @@ export function ContractRegister({ id, embedded = false }: { id: string; embedde
                 </p>
               )}
               {view.duties.length > 0 ? (
-                <RegisterTable duties={view.duties} canDecide={decide} onDecided={onDecided} />
+                <RegisterDuties duties={view.duties} canDecide={decide} onDecided={onDecided} />
               ) : (
                 summary.status === "ready" && <p className="text-muted">{t("noDuties")}</p>
               )}

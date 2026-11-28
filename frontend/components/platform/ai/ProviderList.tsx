@@ -7,16 +7,27 @@ import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErro
 import { AccuracyResults } from "@/components/platform/ai/AccuracyResults";
 import { useAiCodes } from "@/components/platform/ai/aiCodes";
 import { useProvidersReport } from "@/components/platform/ai/consoleState";
+import { currentMonth, useUsageFormat } from "@/components/platform/ai/usageFormat";
 import { ProviderForm } from "@/components/platform/ai/ProviderForm";
 import { Notice } from "@/components/pmo/ui";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { FilterBar } from "@/components/ui/FilterBar";
+import { ListSearch } from "@/components/ui/ListSearch";
 import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { decimalInput, platformApi, type AiTestResult, type Provider } from "@/lib/platform-api";
+import {
+  filterProviders,
+  PROVIDER_FILTERS,
+  summariseProviders,
+  type ProviderStatus,
+} from "@/lib/summaries/providers";
+import { useListFilters } from "@/lib/useListFilters";
 
 /** What is said under one row's buttons: a test result, a refusal, or the delete question. */
 type RowNote =
@@ -55,6 +66,11 @@ export function ProviderList() {
     dirty.current = d;
   }, []);
   const report = useProvidersReport();
+  const { filters, set, clear, active } = useListFilters(PROVIDER_FILTERS);
+  const tSummary = useTranslations("summary.providers");
+  const usageFormat = useUsageFormat();
+  // This month's cost, read beside the list; a failed read leaves only that card out.
+  const [cost, setCost] = useState<string | null>(null);
 
   // The console's frame says when no provider is on: keep it in step with this list.
   useEffect(() => {
@@ -79,6 +95,17 @@ export function ProviderList() {
       cancelled = true;
     };
   }, [toNotice]);
+
+  useEffect(() => {
+    let cancelled = false;
+    platformApi
+      .getUsage({ month: currentMonth() }, "day")
+      .then((usage) => !cancelled && setCost(usage.totals.usd_estimate))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const note = (id: string, value: RowNote | null) =>
     setNotes((prev) => {
@@ -255,6 +282,34 @@ export function ProviderList() {
     },
   ];
 
+  const shown = filterProviders(rows ?? [], filters);
+  // Each card ignores its own filter and follows the search.
+  const counts = summariseProviders(filterProviders(rows ?? [], filters, "status"));
+  const statusCard = (status: ProviderStatus, key: "enabled" | "failing", tone: "green" | "red") =>
+    ({
+      key,
+      label: tSummary(key),
+      value: counts[key],
+      tone,
+      pressed: filters.status === status,
+      onToggle: () => set({ status: filters.status === status ? null : status }),
+    }) satisfies SummaryCard;
+  const cards: SummaryCard[] = [
+    statusCard("enabled", "enabled", "green"),
+    statusCard("failing", "failing", "red"),
+    ...(cost === null
+      ? []
+      : [
+          {
+            key: "cost",
+            label: tSummary("cost"),
+            value: usageFormat.usd(cost),
+            tone: "amber" as const,
+            hint: usageFormat.month(currentMonth()),
+          },
+        ]),
+  ];
+
   const editRow = editing?.id ? ((rows ?? []).find((r) => r.id === editing.id) ?? null) : null;
 
   return (
@@ -313,11 +368,28 @@ export function ProviderList() {
         {rows && rows.length === 0 && (
           <EmptyState compact title={t("providers.empty")} body={t("providers.emptyBody")} />
         )}
-        {rows && rows.length > 0 && (
+        {rows && (
+          <>
+            <SummaryStrip cards={cards} label={t("providers.summaryLabel")} />
+            {rows.length > 0 && (
+              <FilterBar active={active} onClear={clear}>
+                <ListSearch
+                  label={t("providers.find")}
+                  value={filters.q ?? ""}
+                  onChange={(q) => set({ q: q || null })}
+                />
+              </FilterBar>
+            )}
+          </>
+        )}
+        {rows && rows.length > 0 && shown.length === 0 && (
+          <p className="text-muted">{t("providers.noMatches")}</p>
+        )}
+        {rows && shown.length > 0 && (
           <DataTable
             caption={t("providers.tableCaption")}
             columns={columns}
-            rows={rows}
+            rows={shown}
             rowKey={(p) => p.id}
           />
         )}

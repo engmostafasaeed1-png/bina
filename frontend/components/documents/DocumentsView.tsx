@@ -4,25 +4,35 @@ import { useTranslations } from "next-intl";
 import { Suspense, useCallback, useEffect, useState } from "react";
 
 import { DocumentDetail } from "@/components/documents/DocumentDetail";
-import { DocumentList } from "@/components/documents/DocumentList";
+import { DocumentList, useKindText } from "@/components/documents/DocumentList";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import { UploadButton } from "@/components/documents/UploadButton";
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { useCoreAccess } from "@/components/licence/useAccess";
-import { ListSearch } from "@/components/ui/ListSearch";
+import { DateRange } from "@/components/ui/DateRange";
+import { FilterBar } from "@/components/ui/FilterBar";
+import { ListSearch, matchesSearch } from "@/components/ui/ListSearch";
 import { MasterDetail } from "@/components/ui/MasterDetail";
 import { NOTICE } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SkeletonCards } from "@/components/ui/Skeleton";
+import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
-import { api, type DocumentView } from "@/lib/api";
-import { useQueryState } from "@/lib/useQueryState";
+import { api, type DocumentKind, type DocumentView } from "@/lib/api";
+import {
+  DOCUMENT_FILTERS,
+  DOCUMENT_KINDS,
+  filterDocuments,
+  summariseDocuments,
+} from "@/lib/summaries/documents";
+import { useListFilters } from "@/lib/useListFilters";
+import { withQuery } from "@/lib/useQueryState";
 
 /**
  * The documents beside the chosen one (`selectedId`, from the document's address), or beside the
  * first one on the list's address (wide screens only: narrow ones show the list alone). The
- * search is in the query (`?q=`), which the cards and the way back carry, so choosing a document
- * keeps it. The boundary lets the page render statically without the query.
+ * filters and search are in the query (`?kind=`, `?text=`, `?from=`, `?to=`, `?q=`), which the
+ * cards and the way back carry, so choosing a document keeps them. The boundary lets the page render statically without the query.
  */
 export function DocumentsView(props: { selectedId?: string }) {
   return (
@@ -38,8 +48,11 @@ function Documents({ selectedId }: { selectedId?: string }) {
   const { upload } = useCoreAccess();
   const [documents, setDocuments] = useState<DocumentView[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
-  const { values, set, query } = useQueryState(["q"] as const);
-  const search = values.q ?? "";
+  const { filters, set } = useListFilters(DOCUMENT_FILTERS);
+  const search = filters.q ?? "";
+  const query = withQuery("", filters);
+  const tSummary = useTranslations("summary.documents");
+  const kindText = useKindText();
 
   const load = useCallback(async () => {
     try {
@@ -54,7 +67,44 @@ function Documents({ selectedId }: { selectedId?: string }) {
     void load();
   }, [load]);
 
-  const detailId = selectedId ?? documents?.[0]?.id ?? null;
+  const matchesQ = (d: DocumentView) =>
+    matchesSearch(search, d.title, kindText(d.kind), d.has_text_layer ? null : t("scanned"));
+  const shown = documents ? filterDocuments(documents, filters, matchesQ) : null;
+  const narrowed = Object.keys(filters).length > 0;
+
+  // Each card ignores its own filter and follows the others, so its figure is the number of
+  // rows the list shows once it is chosen.
+  const noKind = summariseDocuments(filterDocuments(documents ?? [], filters, matchesQ, "kind"));
+  const noText = summariseDocuments(filterDocuments(documents ?? [], filters, matchesQ, "text"));
+  const toggle = (key: "kind" | "text", value: string) => () =>
+    set({ [key]: filters[key] === value ? null : value });
+  const kindCard = (kind: DocumentKind): SummaryCard => ({
+    key: kind,
+    label: tSummary(kind),
+    value: noKind.byKind[kind],
+    tone: "lapis",
+    pressed: filters.kind === kind,
+    onToggle: toggle("kind", kind),
+  });
+  const cards: SummaryCard[] = [
+    {
+      key: "total",
+      label: tSummary("total"),
+      value: shown?.length ?? 0,
+      tone: "grey",
+    },
+    ...DOCUMENT_KINDS.map(kindCard),
+    {
+      key: "noText",
+      label: tSummary("noText"),
+      value: noText.noText,
+      tone: "amber",
+      pressed: filters.text === "none",
+      onToggle: toggle("text", "none"),
+    },
+  ];
+
+  const detailId = selectedId ?? shown?.[0]?.id ?? null;
   const emptyList = documents !== null && documents.length === 0 && !selectedId;
 
   return (
@@ -73,7 +123,23 @@ function Documents({ selectedId }: { selectedId?: string }) {
           {error.signInAgain && <SignInAgainButton />}
         </p>
       )}
-      {emptyList && <DocumentList documents={[]} search="" />}
+      {!error && (
+        <div className="mb-4 space-y-3">
+          <SummaryStrip cards={cards} loading={documents === null} label={t("summaryLabel")} />
+          <FilterBar
+            active={narrowed}
+            onClear={() => set({ kind: null, text: null, from: null, to: null, q: null })}
+          >
+            <DateRange
+              label={t("dateRange")}
+              from={filters.from}
+              to={filters.to}
+              onChange={(range) => set(range)}
+            />
+          </FilterBar>
+        </div>
+      )}
+      {emptyList && <DocumentList documents={[]} />}
       {/* A failed reload keeps the list last loaded, under the notice. */}
       {!emptyList && (selectedId || documents !== null || !error) && (
         <MasterDetail
@@ -86,7 +152,11 @@ function Documents({ selectedId }: { selectedId?: string }) {
           }
           list={
             <>
-              <ListSearch label={t("find")} value={search} onChange={(q) => set({ q })} />
+              <ListSearch
+                label={t("find")}
+                value={search}
+                onChange={(q) => set({ q: q || null })}
+              />
               {documents === null ? (
                 !error && (
                   <>
@@ -98,10 +168,10 @@ function Documents({ selectedId }: { selectedId?: string }) {
                 )
               ) : (
                 <DocumentList
-                  documents={documents}
+                  documents={shown ?? []}
+                  filtered={narrowed}
                   selectedId={detailId}
                   selectedWide={!selectedId}
-                  search={search}
                   query={query}
                 />
               )}

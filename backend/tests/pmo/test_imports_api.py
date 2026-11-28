@@ -34,6 +34,7 @@ from tests.pmo.conftest import (
     upload,
     xer_bytes,
 )
+from tests.pmo.test_earned_value import seed_element, seed_link
 
 __all__ = ["lic_tenants"]
 
@@ -782,3 +783,128 @@ async def test_live_import_still_blocks_the_same_file(
     again = await upload(client, token(tenant, CM), project, "p6_xer", path)
 
     assert again.status_code == 409
+
+
+# --- the imports summary and the list filters -----------------------------------------------
+
+
+async def _seed_import(
+    tenant: uuid.UUID, project: uuid.UUID, status: str, created_at: datetime
+) -> uuid.UUID:
+    """An import row with the given stored status and creation time (no job is queued)."""
+    import_id = uuid.uuid4()
+    async with tenant_session(tenant) as session:
+        await session.execute(
+            text(
+                "insert into pmo_imports (id, tenant_id, project_id, source_kind, created_by, "
+                "status, created_at) values (:i, :t, :p, 'p6_xer', 'u', :s, :c)"
+            ),
+            {"i": import_id, "t": tenant, "p": project, "s": status, "c": created_at},
+        )
+    return import_id
+
+
+async def _seed_link(tenant: uuid.UUID, project: uuid.UUID, status: str) -> None:
+    element = await seed_element(tenant, project, f"CE-{uuid.uuid4().hex[:6]}")
+    await seed_link(tenant, project, f"A-{uuid.uuid4().hex[:6]}", element, status)
+
+
+async def test_summary_counts_failed_by_shown_status_and_names_the_newest(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    old = datetime(2026, 3, 1, 9, tzinfo=UTC)
+    new = datetime(2026, 3, 5, 9, tzinfo=UTC)
+    # Stored "parsing" with no live job shows as failed (interrupted).
+    await _seed_import(tenant, project, "parsing", old)
+    newest = await _seed_import(tenant, project, "done", new)
+    await _seed_link(tenant, project, "proposed")
+    await _seed_link(tenant, project, "proposed")
+    await _seed_link(tenant, project, "confirmed")
+
+    response = await client.get(
+        f"/projects/{project}/pmo/imports/summary", headers=bearer(tenant, "viewer")
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["failed"], body["links_proposed"]) == (1, 2)
+    assert body["last"]["id"] == str(newest)
+    assert body["last"]["status"] == "done"
+
+
+async def test_summary_of_an_empty_project_is_null_and_zeros(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+
+    response = await client.get(
+        f"/projects/{project}/pmo/imports/summary", headers=bearer(tenant, "viewer")
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"last": None, "failed": 0, "links_proposed": 0}
+
+
+async def test_list_status_filter_uses_the_shown_status(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    stored_parsing = await _seed_import(
+        tenant, project, "parsing", datetime(2026, 3, 1, tzinfo=UTC)
+    )
+    done = await _seed_import(tenant, project, "done", datetime(2026, 3, 2, tzinfo=UTC))
+    headers = bearer(tenant, "viewer")
+
+    failed = await client.get(f"/projects/{project}/pmo/imports?status=failed", headers=headers)
+    finished = await client.get(f"/projects/{project}/pmo/imports?status=done", headers=headers)
+    parsing = await client.get(f"/projects/{project}/pmo/imports?status=parsing", headers=headers)
+
+    assert [i["id"] for i in failed.json()] == [str(stored_parsing)]
+    assert [i["id"] for i in finished.json()] == [str(done)]
+    assert parsing.json() == []  # the stored status is not what is shown
+
+
+async def test_list_date_range_is_in_the_company_time_zone(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    # 22:30 UTC on the 10th is 01:30 on the 11th in the company zone (Asia/Riyadh, UTC+3).
+    late = await _seed_import(tenant, project, "done", datetime(2026, 3, 10, 22, 30, tzinfo=UTC))
+    early = await _seed_import(tenant, project, "done", datetime(2026, 3, 9, 12, tzinfo=UTC))
+    headers = bearer(tenant, "viewer")
+    base = f"/projects/{project}/pmo/imports"
+
+    on_11 = await client.get(f"{base}?from=2026-03-11&to=2026-03-11", headers=headers)
+    on_10 = await client.get(f"{base}?from=2026-03-10&to=2026-03-10", headers=headers)
+    from_9 = await client.get(f"{base}?from=2026-03-09", headers=headers)
+    to_9 = await client.get(f"{base}?to=2026-03-09", headers=headers)
+
+    assert [i["id"] for i in on_11.json()] == [str(late)]
+    assert on_10.json() == []
+    assert [i["id"] for i in from_9.json()] == [str(late), str(early)]
+    assert [i["id"] for i in to_9.json()] == [str(early)]
+
+
+async def test_summary_failed_count_follows_the_date_range_but_last_does_not(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await _seed_import(tenant, project, "failed", datetime(2026, 3, 1, 9, tzinfo=UTC))
+    await _seed_import(tenant, project, "failed", datetime(2026, 3, 10, 22, 30, tzinfo=UTC))
+    newest = await _seed_import(tenant, project, "done", datetime(2026, 3, 12, 9, tzinfo=UTC))
+    base = f"/projects/{project}/pmo/imports/summary"
+    headers = bearer(tenant, "viewer")
+
+    wide = await client.get(base, headers=headers)
+    narrow = await client.get(f"{base}?from=2026-03-11&to=2026-03-11", headers=headers)
+
+    assert wide.json()["failed"] == 2
+    # 22:30 UTC on the 10th is the 11th in the company zone.
+    assert narrow.json()["failed"] == 1
+    assert narrow.json()["last"]["id"] == str(newest)

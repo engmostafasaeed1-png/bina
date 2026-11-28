@@ -43,9 +43,6 @@ export function LicenceSummary({ licence }: { licence: LicenceStatusView }) {
       </h2>
       <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
         <Pill tone={STATUS_TONE[licence.status]}>{t(`status.${licence.status}`)}</Pill>
-        {licence.status === "active" && licence.days_left !== null && (
-          <> · {t("summary.daysLeft", { n: licence.days_left })}</>
-        )}
         {licence.status === "grace" && licence.grace_ends_on && (
           <>
             {" · "}

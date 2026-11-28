@@ -24,6 +24,7 @@ const waiting = (over: Partial<PortfolioRow["waiting"]> = {}) => ({
   deadlines: 0,
   mail: 0,
   change_records: 0,
+  deadlines_week: 0,
   next_due: null,
   ...over,
 });

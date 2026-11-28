@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AskPanel } from "@/components/documents/AskPanel";
 import { CitationList } from "@/components/documents/CitationList";
 import { DocumentList } from "@/components/documents/DocumentList";
+import { summariseDocuments } from "@/lib/summaries/documents";
 import { UploadButton } from "@/components/documents/UploadButton";
 import DocumentsPage from "@/app/[locale]/(portal)/documents/page";
 import { getAccessToken, signIn } from "@/lib/auth";
@@ -405,7 +406,7 @@ const docs = [
 
 describe("document list", () => {
   it("renders selectable cards with a Scanned tag only on scanned documents", () => {
-    wrap(<DocumentList documents={docs} selectedId="1" search="" />);
+    wrap(<DocumentList documents={docs} selectedId="1" />);
     const cards = screen.getAllByRole("link");
     expect(cards.map((c) => c.getAttribute("href"))).toEqual(["/documents/1", "/documents/2"]);
     expect(cards[0]).toHaveAttribute("aria-current", "true");
@@ -421,29 +422,15 @@ describe("document list", () => {
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
-  it("filters the cards by the words they show", () => {
-    const { rerender } = wrap(<DocumentList documents={docs} search="TENDER" />);
-    expect(screen.getAllByRole("link").map((c) => c.getAttribute("href"))).toEqual([
-      "/documents/2",
-    ]);
-    rerender(
-      <NextIntlClientProvider locale="en" messages={en}>
-        {withEntitlements(<DocumentList documents={docs} search="nothing like it" />)}
-      </NextIntlClientProvider>,
-    );
-    expect(screen.queryAllByRole("link")).toHaveLength(0);
-    expect(screen.getByText(en.listDetail.noMatches)).toBeInTheDocument();
-  });
-
   it("renders the empty state", () => {
-    wrap(<DocumentList documents={[]} search="" />);
+    wrap(<DocumentList documents={[]} />);
     expect(screen.getByRole("heading", { name: "Upload your first contract" })).toBeInTheDocument();
     expect(screen.getByText(en.documents.empty.body)).toBeInTheDocument();
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
   });
 
   it("renders the empty state in Arabic", () => {
-    wrap(<DocumentList documents={[]} search="" />, "ar");
+    wrap(<DocumentList documents={[]} />, "ar");
     expect(screen.getByText("ارفع أول عقد")).toBeInTheDocument();
   });
 });
@@ -909,5 +896,78 @@ describe("localised strings", () => {
       expect(messages.ask.notices[key]).toBeTruthy();
     }
     expect(messages.documents.errors.signInAgain).toBeTruthy();
+  });
+});
+
+describe("documents dashboard and filters", () => {
+  const mixed = [
+    ...docs,
+    { ...docs[0], id: "3", title: "Second contract", uploaded_at: "2026-11-10T12:00:00Z" },
+    { ...docs[0], id: "4", title: "Letter", kind: "correspondence", has_text_layer: false },
+  ];
+  const open = async (query = "") => {
+    window.history.replaceState(null, "", `/documents${query}`);
+    onTestFinished(() => window.history.replaceState(null, "", "/"));
+    vi.spyOn(api, "listDocuments").mockResolvedValue(mixed);
+    vi.spyOn(api, "getDocument").mockImplementation(async (id) => mixed.find((d) => d.id === id)!);
+    wrap(
+      <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+        <DocumentsPage />
+      </SearchParamsContext.Provider>,
+    );
+    return screen.findByRole("region", { name: en.documents.title });
+  };
+  const strip = () => screen.getByRole("region", { name: en.documents.summaryLabel });
+  const card = (name: string) => within(strip()).getByRole("button", { name: new RegExp(name) });
+  const rows = () => within(screen.getByTestId("document-list")).getAllByRole("link");
+
+  it("summarises a mixed list", () => {
+    expect(summariseDocuments(mixed)).toEqual({
+      total: 4,
+      byKind: { contract: 2, tender: 1, correspondence: 1, other: 0 },
+      noText: 2,
+    });
+  });
+
+  it("shows the cards' values, and clicking Contract filters to the card's count", async () => {
+    await open();
+    await waitFor(() => expect(card("Contracts")).toHaveTextContent("2"));
+    expect(card("Tenders")).toHaveTextContent("1");
+    expect(card("No text")).toHaveTextContent("2");
+    await userEvent.click(card("Contracts"));
+    expect(window.location.search).toBe("?kind=contract");
+    expect(card("Contracts")).toHaveAttribute("aria-pressed", "true");
+    expect(rows()).toHaveLength(2);
+    // another card's count follows the kind filter; its own key is ignored
+    expect(card("No text")).toHaveTextContent("0");
+    expect(card("Tenders")).toHaveTextContent("1");
+  });
+
+  it("?text=none keeps only documents without a text layer", async () => {
+    await open("?text=none");
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows().map((r) => r.getAttribute("href"))).toEqual([
+      "/documents/2?text=none",
+      "/documents/4?text=none",
+    ]);
+    expect(card("No text")).toHaveAttribute("aria-pressed", "true");
+    expect(card("No text")).toHaveTextContent("2");
+  });
+
+  it("ignores a bad kind and a reversed range", async () => {
+    await open("?kind=bogus&from=2026-12-01&to=2026-11-01");
+    await waitFor(() => expect(rows()).toHaveLength(4));
+  });
+
+  it("keeps the documents uploaded inside the range, both days included", async () => {
+    await open("?from=2026-11-10&to=2026-11-10");
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0]).toHaveAttribute("href", "/documents/3?from=2026-11-10&to=2026-11-10");
+  });
+
+  it("shows no-match words, not the upload prompt, when a filter empties the list", async () => {
+    await open("?kind=other");
+    expect(await screen.findByText(en.listDetail.noMatches)).toBeInTheDocument();
+    expect(screen.queryByText(en.documents.empty.title)).not.toBeInTheDocument();
   });
 });

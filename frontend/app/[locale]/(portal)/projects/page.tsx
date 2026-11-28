@@ -11,12 +11,24 @@ import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Field } from "@/components/ui/Field";
+import { FilterBar } from "@/components/ui/FilterBar";
+import { ListSearch } from "@/components/ui/ListSearch";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pill } from "@/components/ui/Pill";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { projectHref } from "@/lib/nav";
 import { formatDualTimestamp } from "@/lib/hijri";
 import { noticesApi, useNoticeError, type ProjectView } from "@/lib/notices-api";
+import { overviewApi, isUnavailable } from "@/lib/overview-api";
+import {
+  PROJECT_FILTERS,
+  filterProjects,
+  sideOf,
+  searchProjects,
+  summariseProjects,
+} from "@/lib/summaries/projects";
+import { useListFilters } from "@/lib/useListFilters";
 
 type FormProps = { onCreated: (p: ProjectView) => void; onCancel: () => void };
 
@@ -86,12 +98,18 @@ export default function ProjectsPage() {
   const t = useTranslations("projects");
   const tPmo = useTranslations("pmo");
   const tRoles = useTranslations("projectOverview");
+  const tSummary = useTranslations("summary.projects");
+  const tFilters = useTranslations("filters");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = useNoticeError();
   const { decide } = useCoreAccess();
   const [projects, setProjects] = useState<ProjectView[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [creating, setCreating] = useState(false);
+  // The late projects arrive on their own request; the list never waits for them.
+  // "loading" until known, null when not licensed (or the request failed): then no card.
+  const [late, setLate] = useState<ReadonlySet<string> | null | "loading">("loading");
+  const { filters, set, clear, active } = useListFilters(PROJECT_FILTERS);
 
   useEffect(() => {
     let cancelled = false;
@@ -103,6 +121,63 @@ export default function ProjectsPage() {
       cancelled = true;
     };
   }, [toNotice]);
+
+  useEffect(() => {
+    let cancelled = false;
+    overviewApi
+      .getLateProjects()
+      .then((r) => !cancelled && setLate(isUnavailable(r) ? null : new Set(r.project_ids)))
+      .catch(() => !cancelled && setLate(null));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const lateIds = late === "loading" ? null : late;
+  const all = projects ?? [];
+  const shown = filterProjects(all, filters, lateIds);
+  // A card ignores its own filter and follows the others: the role cards ignore the role,
+  // "Behind schedule" follows the role and the search.
+  const bySearch = summariseProjects(
+    filterProjects(all, { q: filters.q, behind: filters.behind }, lateIds),
+    lateIds,
+  );
+  const behind = summariseProjects(
+    searchProjects(all, filters.q).filter((p) => !filters.role || sideOf(p) === filters.role),
+    lateIds,
+  ).behind;
+  const cards: SummaryCard[] = [
+    { key: "total", label: tSummary("total"), value: bySearch.total, tone: "lapis" },
+    {
+      key: "contractor",
+      label: tSummary("contractor"),
+      value: bySearch.contractor,
+      tone: "lapis",
+      pressed: filters.role === "contractor",
+      onToggle: () => set({ role: filters.role === "contractor" ? null : "contractor" }),
+    },
+    {
+      key: "developer",
+      label: tSummary("developer"),
+      value: bySearch.developer,
+      tone: "lapis",
+      pressed: filters.role === "developer",
+      onToggle: () => set({ role: filters.role === "developer" ? null : "developer" }),
+    },
+  ];
+  if (late === "loading" || behind !== null) {
+    cards.push({
+      key: "behind",
+      label: tSummary("behind"),
+      value: behind ?? "…",
+      tone: "red",
+      pressed: filters.behind === "1",
+      onToggle:
+        behind === null ? undefined : () => set({ behind: filters.behind === "1" ? null : "1" }),
+    });
+  }
+  // A link with `behind=1` must not show every project while the late ones are unknown.
+  const waitingForLate = late === "loading" && filters.behind === "1";
 
   const columns: Column<ProjectView>[] = [
     {
@@ -162,23 +237,52 @@ export default function ProjectsPage() {
           <Skeleton lines={5} />
         </Card>
       )}
+      {projects !== null && <SummaryStrip cards={cards} label={t("summaryLabel")} />}
+      {projects !== null && projects.length > 0 && (
+        <FilterBar active={active} onClear={clear}>
+          <ListSearch
+            label={t("filters.search")}
+            value={filters.q ?? ""}
+            onChange={(q) => set({ q: q || null })}
+          />
+          <Field
+            as="select"
+            label={t("filters.role")}
+            value={filters.role ?? ""}
+            onChange={(e) => set({ role: e.target.value || null })}
+          >
+            <option value="">{tFilters("any")}</option>
+            <option value="contractor">{tRoles("roles.contractor")}</option>
+            <option value="developer">{tRoles("roles.employer")}</option>
+          </Field>
+        </FilterBar>
+      )}
       {projects !== null && projects.length === 0 && (
         <EmptyState title={t("empty.title")} body={t("empty.body")} />
       )}
-      {projects !== null && projects.length > 0 && (
+      {projects !== null && projects.length > 0 && waitingForLate && (
+        <Card className="p-4">
+          <Skeleton lines={5} />
+        </Card>
+      )}
+      {projects !== null && projects.length > 0 && !waitingForLate && (
         <Card>
           <h2 className="font-display px-4 pt-4 text-lg font-semibold">
-            {t("count", { count: projects.length })}
+            {t("count", { count: shown.length })}
           </h2>
-          <div className="mt-3">
-            <DataTable
-              caption={t("tableCaption")}
-              columns={columns}
-              rows={projects}
-              rowKey={(p) => p.id}
-              rowHref={(p) => projectHref(p.id, "overview")}
-            />
-          </div>
+          {shown.length === 0 ? (
+            <p className="px-4 pb-4 pt-3 text-muted">{t("noMatch")}</p>
+          ) : (
+            <div className="mt-3">
+              <DataTable
+                caption={t("tableCaption")}
+                columns={columns}
+                rows={shown}
+                rowKey={(p) => p.id}
+                rowHref={(p) => projectHref(p.id, "overview")}
+              />
+            </div>
+          )}
         </Card>
       )}
     </section>

@@ -4,18 +4,20 @@ No licence guard here: ``app.pmo.api.router`` includes this router and holds the
 ``module_guard("pmo")``.
 """
 
+import calendar
 import uuid
-from datetime import date, datetime
-from typing import Annotated, Literal
+from datetime import date, datetime, timedelta
+from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.orm import aliased
 
 from app.auth import CurrentUser
 from app.db import tenant_session
 from app.documents.models import Document
+from app.notices import clocks
 from app.pmo.models import MailAttachment, MailItem
 from app.pmo.reasons import PmoError
 from app.pmo.settings import ensure_project
@@ -39,6 +41,9 @@ Category = Literal[
     "other",
 ]
 Direction = Literal["incoming", "outgoing", "other"]
+Status = Literal["awaiting", "replied"]
+Due = Literal["7d"]
+DUE_DAYS: Final = 7
 
 
 class MailView(BaseModel):
@@ -71,6 +76,16 @@ class MailView(BaseModel):
 class MailPage(BaseModel):
     items: list[MailView]
     total: int
+
+
+class MailSummary(BaseModel):
+    awaiting: int
+    due_7d: int
+    in_month: int
+    out_month: int
+    # the company's current calendar month: the month cards filter the list to these days
+    month_from: date
+    month_to: date
 
 
 class AttachmentView(BaseModel):
@@ -132,6 +147,11 @@ HAS_REPLY = (
     )
     .correlate(MailItem)
 )
+AWAITING_REPLY: Final = (  # incoming mail with a reply-by date that nothing in its thread answers
+    MailItem.direction == "incoming",
+    MailItem.response_required_by.is_not(None),
+    ~HAS_REPLY,
+)
 _ORDER = (
     MailItem.sent_on.desc(),
     MailItem.sent_at.desc().nulls_last(),
@@ -165,22 +185,22 @@ def _view(mail: MailItem, attachments: int, has_reply: bool) -> MailView:
     )
 
 
-@mail_router.get("/projects/{project_id}/pmo/mail")
-async def list_mail(
+def _mail_where(
     project_id: uuid.UUID,
-    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
-    category: Category | None = None,
-    direction: Direction | None = None,
-    from_org: Annotated[str | None, Query(max_length=200)] = None,
-    q: Annotated[str | None, Query(max_length=200)] = None,
+    *,
+    category: str | None = None,
+    direction: str | None = None,
+    from_org: str | None = None,
+    q: str | None = None,
     sent_from: date | None = None,
     sent_to: date | None = None,
-    limit: Annotated[int, Query(ge=1, le=LIST_LIMIT)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
-) -> MailPage:
-    """The project's mail, newest first. ``from_org`` is part of an organisation name and ``q``
-    part of a mail number or subject (any case); ``sent_from`` / ``sent_to`` are inclusive."""
-    where = [MailItem.project_id == project_id]
+    status: str | None = None,
+    due: str | None = None,
+    on: date,
+) -> list[ColumnElement[bool]]:
+    """The register's conditions, shared by the list and its summary. ``on`` is the company's
+    today, which ``due`` counts from."""
+    where: list[ColumnElement[bool]] = [MailItem.project_id == project_id]
     if category:
         where.append(MailItem.category == category)
     if direction:
@@ -199,8 +219,49 @@ async def list_mail(
         where.append(MailItem.sent_on >= sent_from)
     if sent_to:
         where.append(MailItem.sent_on <= sent_to)
+    if status == "awaiting":
+        where.extend(AWAITING_REPLY)
+    elif status == "replied":
+        where.extend((MailItem.direction == "incoming", HAS_REPLY))
+    if due:
+        where.extend(AWAITING_REPLY)
+        where.append(MailItem.response_required_by.between(on, on + timedelta(days=DUE_DAYS)))
+    return where
+
+
+@mail_router.get("/projects/{project_id}/pmo/mail")
+async def list_mail(
+    project_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    category: Category | None = None,
+    direction: Direction | None = None,
+    from_org: Annotated[str | None, Query(max_length=200)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    sent_from: date | None = None,
+    sent_to: date | None = None,
+    status: Status | None = None,
+    due: Due | None = None,
+    limit: Annotated[int, Query(ge=1, le=LIST_LIMIT)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> MailPage:
+    """The project's mail, newest first. ``from_org`` is part of an organisation name and ``q``
+    part of a mail number or subject (any case); ``sent_from`` / ``sent_to`` are inclusive.
+    ``status`` is mail awaiting our reply, or incoming mail that has one; ``due=7d`` is awaiting
+    mail whose reply-by date falls in the company's next 7 days."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
+        where = _mail_where(
+            project_id,
+            category=category,
+            direction=direction,
+            from_org=from_org,
+            q=q,
+            sent_from=sent_from,
+            sent_to=sent_to,
+            status=status,
+            due=due,
+            on=await clocks.company_today(session, user.tenant_id),
+        )
         total = (
             await session.execute(select(func.count()).select_from(MailItem).where(*where))
         ).scalar_one()
@@ -212,6 +273,56 @@ async def list_mail(
             .offset(offset)
         )
         return MailPage(items=[_view(m, n, r) for m, n, r in found], total=int(total))
+
+
+@mail_router.get("/projects/{project_id}/pmo/mail/summary")
+async def mail_summary(
+    project_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    category: Category | None = None,
+    from_org: Annotated[str | None, Query(max_length=200)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+) -> MailSummary:
+    """The register's cards: mail awaiting our reply, awaiting and due in 7 days, and mail
+    received and sent this month. Each equals the list's total with that card's filters; the
+    figures follow ``category``, ``from_org`` and ``q`` only."""
+    async with tenant_session(user.tenant_id) as session:
+        await ensure_project(session, project_id)
+        on = await clocks.company_today(session, user.tenant_id)
+        month_from = on.replace(day=1)
+        month_to = on.replace(day=calendar.monthrange(on.year, on.month)[1])
+
+        async def count(
+            *,
+            direction: str | None = None,
+            sent_from: date | None = None,
+            sent_to: date | None = None,
+            status: str | None = None,
+            due: str | None = None,
+        ) -> int:
+            where = _mail_where(
+                project_id,
+                category=category,
+                direction=direction,
+                from_org=from_org,
+                q=q,
+                sent_from=sent_from,
+                sent_to=sent_to,
+                status=status,
+                due=due,
+                on=on,
+            )
+            found = await session.execute(select(func.count()).select_from(MailItem).where(*where))
+            return int(found.scalar_one())
+
+        return MailSummary(
+            awaiting=await count(status="awaiting"),
+            due_7d=await count(due="7d"),
+            in_month=await count(direction="incoming", sent_from=month_from, sent_to=month_to),
+            out_month=await count(direction="outgoing", sent_from=month_from, sent_to=month_to),
+            month_from=month_from,
+            month_to=month_to,
+        )
 
 
 @mail_router.get("/pmo/mail/{mail_id}")

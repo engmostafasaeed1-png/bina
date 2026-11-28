@@ -74,13 +74,47 @@ const mail = (over: Partial<MailView> = {}): MailView => ({
   ...over,
 });
 
-/** Stubs fetch with an empty page and returns the URLs asked for. */
+const SUMMARY = {
+  awaiting: 5,
+  due_7d: 2,
+  in_month: 7,
+  out_month: 3,
+  month_from: "2027-03-01",
+  month_to: "2027-03-31",
+};
+
+const RECORD_SUMMARY = {
+  open: 6,
+  overdue: 2,
+  claimed: [{ currency: "SAR", amount: "1250000.50" }],
+  approved: [
+    { currency: "SAR", amount: "1000000.00" },
+    { currency: "USD", amount: "5000.00" },
+  ],
+};
+
+/**
+ * Stubs fetch with an empty page (and the cards' figures) and returns the list URLs asked for;
+ * `.summary()` returns the cards' ones.
+ */
 function stubEmptyPages() {
-  const fetchMock = vi.fn(
-    async () => new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }),
+  const fetchMock = vi.fn(async (url: string) =>
+    new Response(
+      JSON.stringify(
+        url.includes("/pmo/mail/summary")
+          ? SUMMARY
+          : url.includes("/pmo/change-records/summary")
+            ? RECORD_SUMMARY
+            : { items: [], total: 0 },
+      ),
+      { status: 200 },
+    ),
   );
   vi.stubGlobal("fetch", fetchMock);
-  return () => fetchMock.mock.calls.map((c) => new URL((c as unknown as [string])[0], "http://x"));
+  const all = () => fetchMock.mock.calls.map((c) => new URL((c as unknown as [string])[0], "http://x"));
+  return Object.assign(() => all().filter((u) => !u.pathname.endsWith("/summary")), {
+    summary: () => all().filter((u) => u.pathname.endsWith("/summary")),
+  });
 }
 
 /** The register beside a mail's page: one other mail. */
@@ -853,5 +887,370 @@ describe("PMO change records", () => {
     expect(await screen.findByText("1–50 of 120")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
     await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}, 50));
+  });
+});
+
+describe("correspondence cards", () => {
+  const registerMock = () =>
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+  const summaryMock = () => vi.spyOn(pmoApi, "getMailSummary").mockResolvedValue(SUMMARY);
+
+  it("shows the four figures, and asks for them with only category, from_org and q", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/projects/p1/correspondence?category=notice&from_org=Gulf&q=slab&status=awaiting&offset=50",
+    );
+    registerMock();
+    mockMailDetails();
+    const cards = summaryMock();
+    const address = new URLSearchParams(
+      "category=notice&from_org=Gulf&q=slab&status=awaiting&offset=50",
+    );
+    wrap(
+      <SearchParamsContext.Provider value={address as never}>
+        <PmoCorrespondencePage params={params({ id: "p1" })} />
+      </SearchParamsContext.Provider>,
+    );
+    const strip = await screen.findByRole("region", { name: en.pmo.mail.summaryLabel });
+    const buttons = await within(strip).findAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      `${en.summary.mail.awaiting}5`,
+      `${en.summary.mail.due7d}2`,
+      `${en.summary.mail.inMonth}7`,
+      `${en.summary.mail.outMonth}3`,
+    ]);
+    expect(cards).toHaveBeenCalledWith("p1", { category: "notice", from_org: "Gulf", q: "slab" });
+    // the filter the address carries marks its card
+    expect(buttons[0]).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("the requests of the summary carry only category, from_org and q", async () => {
+    window.history.replaceState(null, "", "/projects/p1/correspondence");
+    const urls = stubEmptyPages();
+    window.history.replaceState(null, "", "/projects/p1/correspondence?category=notice&status=awaiting&q=x");
+    const address = new URLSearchParams("category=notice&status=awaiting&q=x");
+    wrap(
+      <SearchParamsContext.Provider value={address as never}>
+        <PmoCorrespondencePage params={params({ id: "p1" })} />
+      </SearchParamsContext.Provider>,
+    );
+    await waitFor(() => expect(urls.summary()).toHaveLength(1));
+    expect(urls.summary()[0].pathname).toBe("/api/projects/p1/pmo/mail/summary");
+    expect(Object.fromEntries(urls.summary()[0].searchParams)).toEqual({ category: "notice", q: "x" });
+    await waitFor(() => expect(urls()).toHaveLength(1));
+    expect(Object.fromEntries(urls()[0].searchParams)).toEqual({
+      category: "notice",
+      status: "awaiting",
+      q: "x",
+      limit: "50",
+    });
+  });
+
+  it("clicking Waiting for our reply sets ?status=awaiting and drops the page", async () => {
+    window.history.replaceState(null, "", "/projects/p1/correspondence?q=slab&offset=50&direction=incoming");
+    const list = registerMock();
+    mockMailDetails();
+    summaryMock();
+    const address = new URLSearchParams("q=slab&offset=50&direction=incoming");
+    wrap(
+      <SearchParamsContext.Provider value={address as never}>
+        <PmoCorrespondencePage params={params({ id: "p1" })} />
+      </SearchParamsContext.Provider>,
+    );
+    const card = await screen.findByRole("button", { name: new RegExp(en.summary.mail.awaiting) });
+    await userEvent.click(card);
+    await waitFor(() =>
+      expect(list).toHaveBeenLastCalledWith("p1", { q: "slab", status: "awaiting" }, 0),
+    );
+    const now = new URLSearchParams(window.location.search);
+    expect(now.get("status")).toBe("awaiting");
+    expect(now.has("offset")).toBe(false);
+    expect(now.has("direction")).toBe(false);
+    expect(card).toHaveAttribute("aria-pressed", "true");
+    // clicking again lifts it
+    await userEvent.click(card);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { q: "slab" }, 0));
+    expect(new URLSearchParams(window.location.search).has("status")).toBe(false);
+  });
+
+  it("the month cards set the direction and the month's days", async () => {
+    window.history.replaceState(null, "", "/projects/p1/correspondence?offset=50");
+    const list = registerMock();
+    mockMailDetails();
+    summaryMock();
+    const address = new URLSearchParams("offset=50");
+    wrap(
+      <SearchParamsContext.Provider value={address as never}>
+        <PmoCorrespondencePage params={params({ id: "p1" })} />
+      </SearchParamsContext.Provider>,
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: new RegExp(en.summary.mail.outMonth) }),
+    );
+    await waitFor(() =>
+      expect(list).toHaveBeenLastCalledWith(
+        "p1",
+        { direction: "outgoing", sent_from: "2027-03-01", sent_to: "2027-03-31" },
+        0,
+      ),
+    );
+    expect(new URLSearchParams(window.location.search).has("offset")).toBe(false);
+  });
+
+  it("ignores a status or due the address does not allow", async () => {
+    window.history.replaceState(null, "", "/projects/p1/correspondence?status=bogus&due=3d");
+    const list = registerMock();
+    mockMailDetails();
+    summaryMock();
+    const address = new URLSearchParams("status=bogus&due=3d");
+    wrap(
+      <SearchParamsContext.Provider value={address as never}>
+        <PmoCorrespondencePage params={params({ id: "p1" })} />
+      </SearchParamsContext.Provider>,
+    );
+    await screen.findAllByTestId("mail-row");
+    expect(list).toHaveBeenCalledWith("p1", {}, 0);
+  });
+});
+
+describe("change record cards", () => {
+  const listMock = () =>
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({ items: [record()], total: 1 });
+  const summaryMock = () =>
+    vi.spyOn(pmoApi, "getChangeRecordSummary").mockResolvedValue(RECORD_SUMMARY);
+  const at = (query: string) => {
+    window.history.replaceState(null, "", `/projects/p1/change-records${query}`);
+    return new URLSearchParams(query);
+  };
+  const open = (address: URLSearchParams, locale: Locale = "en") =>
+    wrap(
+      <SearchParamsContext.Provider value={address as never}>
+        <PmoChangeRecordsPage params={params({ id: "p1" })} />
+      </SearchParamsContext.Provider>,
+      locale,
+    );
+
+  it("shows open and overdue as buttons and the two amounts display-only", async () => {
+    listMock();
+    summaryMock();
+    open(at(""));
+    const strip = await screen.findByRole("region", { name: en.pmo.changes.summaryLabel });
+    await within(strip).findByText(en.summary.changes.open);
+    const buttons = within(strip).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      `${en.summary.changes.open}6`,
+      `${en.summary.changes.overdue}2`,
+    ]);
+    for (const label of [en.summary.changes.claimed, en.summary.changes.approved]) {
+      const card = within(strip).getByText(label).parentElement as HTMLElement;
+      expect(card.closest("button")).toBeNull();
+      expect(card.closest("[aria-pressed]")).toBeNull();
+    }
+    const money = (v: number, c: string) =>
+      new Intl.NumberFormat("en-u-nu-latn", { style: "currency", currency: c }).format(v);
+    expect(strip.textContent).toContain(money(1250000.5, "SAR"));
+    expect(strip.textContent).toContain(money(1000000, "SAR"));
+    expect(strip.textContent).toContain(money(5000, "USD"));
+  });
+
+  it("clicking Overdue sets ?overdue=1, drops the page and presses the card", async () => {
+    const list = listMock();
+    summaryMock();
+    open(at("?q=slab&offset=50&open=1"));
+    const card = await screen.findByRole("button", { name: new RegExp(en.summary.changes.overdue) });
+    await userEvent.click(card);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { q: "slab", overdue: "1" }, 0));
+    const now = new URLSearchParams(window.location.search);
+    expect(now.get("overdue")).toBe("1");
+    expect(now.has("offset")).toBe(false);
+    expect(now.has("open")).toBe(false);
+    expect(card).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(card);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { q: "slab" }, 0));
+    expect(new URLSearchParams(window.location.search).has("overdue")).toBe(false);
+  });
+
+  it("clicking Open sets ?open=1", async () => {
+    const list = listMock();
+    summaryMock();
+    open(at("?offset=50"));
+    const card = await screen.findByRole("button", { name: new RegExp(en.summary.changes.open) });
+    await userEvent.click(card);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { open: "1" }, 0));
+    expect(new URLSearchParams(window.location.search).has("offset")).toBe(false);
+    expect(card).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("a fresh link shows its filtered list and the pressed card", async () => {
+    const list = listMock();
+    const cards = summaryMock();
+    open(at("?overdue=1&created_from=2027-01-01&created_to=2027-02-28&bp_type=Variation%20Order"));
+    const card = await screen.findByRole("button", { name: new RegExp(en.summary.changes.overdue) });
+    expect(card).toHaveAttribute("aria-pressed", "true");
+    expect(list).toHaveBeenCalledWith(
+      "p1",
+      {
+        bp_type: "Variation Order",
+        overdue: "1",
+        created_from: "2027-01-01",
+        created_to: "2027-02-28",
+      },
+      0,
+    );
+    // the cards follow the other filters, not the card's own
+    expect(cards).toHaveBeenCalledWith("p1", {
+      bp_type: "Variation Order",
+      created_from: "2027-01-01",
+      created_to: "2027-02-28",
+    });
+  });
+
+  it("ignores values the address may not carry", async () => {
+    const list = listMock();
+    summaryMock();
+    open(at("?overdue=yes&created_from=soon&created_to=2027-02-30"));
+    await screen.findAllByTestId("change-row");
+    expect(list).toHaveBeenCalledWith("p1", {}, 0);
+  });
+
+  it("ignores a date range whose start is after its end", async () => {
+    const list = listMock();
+    summaryMock();
+    open(at("?created_from=2027-03-01&created_to=2027-02-01"));
+    await screen.findAllByTestId("change-row");
+    expect(list).toHaveBeenCalledWith("p1", {}, 0);
+  });
+
+  it("the date range is a filter of the form", async () => {
+    const urls = stubEmptyPages();
+    open(at(""));
+    const form = await screen.findByRole("form", { name: en.pmo.changes.filters.title });
+    await userEvent.type(within(form).getByLabelText(en.pmo.changes.filters.createdFrom), "2027-01-01");
+    await userEvent.type(within(form).getByLabelText(en.pmo.changes.filters.createdTo), "2027-01-31");
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.apply }));
+    await waitFor(() => expect(urls()).toHaveLength(2));
+    expect(Object.fromEntries(urls()[1].searchParams)).toEqual({
+      created_from: "2027-01-01",
+      created_to: "2027-01-31",
+      limit: "50",
+    });
+  });
+
+  it("in Arabic the figures use Latin digits", async () => {
+    listMock();
+    summaryMock();
+    open(at(""), "ar");
+    const strip = await screen.findByRole("region", { name: ar.pmo.changes.summaryLabel });
+    const buttons = await within(strip).findAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      `${ar.summary.changes.open}6`,
+      `${ar.summary.changes.overdue}2`,
+    ]);
+    expect(strip.textContent).not.toMatch(/[٠-٩]/);
+  });
+
+  it("an empty project shows zeros, not a blank strip", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(pmoApi, "getChangeRecordSummary").mockResolvedValue({
+      open: 0,
+      overdue: 0,
+      claimed: [],
+      approved: [],
+    });
+    open(at(""));
+    const strip = await screen.findByRole("region", { name: en.pmo.changes.summaryLabel });
+    const buttons = await within(strip).findAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      `${en.summary.changes.open}0`,
+      `${en.summary.changes.overdue}0`,
+    ]);
+    expect(within(strip).getAllByText("0")).toHaveLength(4);
+  });
+
+  it("junk values in the address never reach the list or the cards", async () => {
+    const list = listMock();
+    const cards = summaryMock();
+    open(
+      at(
+        "?category=foo&open=2&overdue=yes&created_from=2026-13-40&created_to=bad&bp_type=Variation%20Order&status=Open",
+      ),
+    );
+    await screen.findAllByTestId("change-row");
+    expect(list).toHaveBeenCalledWith("p1", { bp_type: "Variation Order", status: "Open" }, 0);
+    expect(cards).toHaveBeenCalledWith("p1", { bp_type: "Variation Order" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops a reversed created range", async () => {
+    const list = listMock();
+    summaryMock();
+    open(at("?created_from=2027-03-01&created_to=2027-01-01&q=slab"));
+    await screen.findAllByTestId("change-row");
+    expect(list).toHaveBeenCalledWith("p1", { q: "slab" }, 0);
+  });
+
+  it("a real status Open is the exact status, apart from the Open card", async () => {
+    const list = listMock();
+    summaryMock();
+    open(at("?status=open"));
+    const card = await screen.findByRole("button", { name: new RegExp(en.summary.changes.open) });
+    expect(list).toHaveBeenCalledWith("p1", { status: "open" }, 0);
+    expect(card).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("correspondence junk links and status", () => {
+  const openAt = (query: string) => {
+    window.history.replaceState(null, "", `/projects/p1/correspondence${query}`);
+    return wrap(
+      <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+        <PmoCorrespondencePage params={params({ id: "p1" })} />
+      </SearchParamsContext.Provider>,
+    );
+  };
+
+  it("junk values never reach the list or the cards", async () => {
+    const list = vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    const cards = vi.spyOn(pmoApi, "getMailSummary").mockResolvedValue(SUMMARY);
+    mockMailDetails();
+    openAt("?category=foo&direction=sideways&sent_from=2026-13-40&sent_to=x&status=maybe&due=9d&q=slab");
+    await screen.findAllByTestId("mail-row");
+    expect(list).toHaveBeenCalledWith("p1", { q: "slab" }, 0);
+    expect(cards).toHaveBeenCalledWith("p1", { q: "slab" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops a reversed sent range", async () => {
+    const list = vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    vi.spyOn(pmoApi, "getMailSummary").mockResolvedValue(SUMMARY);
+    mockMailDetails();
+    openAt("?sent_from=2027-03-01&sent_to=2027-01-01");
+    await screen.findAllByTestId("mail-row");
+    expect(list).toHaveBeenCalledWith("p1", {}, 0);
+  });
+
+  it("the status select reaches Replied", async () => {
+    const list = vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    vi.spyOn(pmoApi, "getMailSummary").mockResolvedValue(SUMMARY);
+    mockMailDetails();
+    openAt("");
+    await screen.findAllByTestId("mail-row");
+    const f = en.pmo.mail.filters;
+    const form = screen.getByRole("form", { name: f.title });
+    await userEvent.selectOptions(within(form).getByLabelText(f.status), f.statusReplied);
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.apply }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { status: "replied" }, 0));
+    expect(new URLSearchParams(window.location.search).get("status")).toBe("replied");
+  });
+
+  it("shows no card buttons until the summary is in", async () => {
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    vi.spyOn(pmoApi, "getMailSummary").mockReturnValue(new Promise(() => {}));
+    mockMailDetails();
+    openAt("");
+    await screen.findAllByTestId("mail-row");
+    const strip = screen.getByRole("region", { name: en.pmo.mail.summaryLabel });
+    expect(within(strip).queryAllByRole("button")).toHaveLength(0);
   });
 });

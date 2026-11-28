@@ -9,6 +9,7 @@ import ClockPage from "@/app/[locale]/(portal)/notices/[id]/page";
 import DeadlinesPage from "@/app/[locale]/(portal)/notices/page";
 import ProjectDeadlinesPage from "@/app/[locale]/(portal)/projects/[id]/deadlines/page";
 import { hasHazardEdge } from "@/components/notices/DeadlineList";
+import { dueBand, summariseDeadlines } from "@/lib/summaries/deadlines";
 import { localToday } from "@/components/notices/MarkSentDialog";
 import { PmoProjectContext } from "@/components/pmo/usePmoProject";
 import { ApiError } from "@/lib/api";
@@ -372,13 +373,19 @@ describe("deadlines home", () => {
     const region = await screen.findByRole("region", { name: en.deadlines.title });
     const box = within(region).getByRole("searchbox", { name: en.deadlines.find });
     await userEvent.type(box, "fully DETAILED");
-    expect(within(region).getAllByRole("link").map((c) => c.getAttribute("href"))).toEqual([
-      "/notices/k20?q=fully+DETAILED",
-    ]);
+    expect(
+      within(region)
+        .getAllByRole("link")
+        .map((c) => c.getAttribute("href")),
+    ).toEqual(["/notices/k20?q=fully+DETAILED"]);
     // the urgency's words count too
     await userEvent.clear(box);
     await userEvent.type(box, en.deadlines.urgency.le7);
-    expect(within(region).getAllByRole("link").map((c) => c.getAttribute("href"))).toEqual([
+    expect(
+      within(region)
+        .getAllByRole("link")
+        .map((c) => c.getAttribute("href")),
+    ).toEqual([
       `/notices/k3?q=${encodeURIComponent(en.deadlines.urgency.le7).replace(/%20/g, "+")}`,
     ]);
     await userEvent.clear(box);
@@ -814,13 +821,21 @@ describe("the list and the clock beside it stay in step", () => {
     return { current, listCall, get };
   }
 
-  async function markSent(clockId: string, current: { list: DeadlineView[] }, next: DeadlineView[]) {
+  async function markSent(
+    clockId: string,
+    current: { list: DeadlineView[] },
+    next: DeadlineView[],
+  ) {
     const pane = await detailPane();
     const button = await within(pane).findByRole("button", { name: en.clock.actions.markSent });
     await waitFor(() => expect(button).toBeEnabled());
     await userEvent.click(button);
     vi.spyOn(noticesApi, "markClockSent").mockResolvedValue({
-      clock: detail({ ...current.list.find((d) => d.id === clockId), status: "sent", sent_on: "2026-03-09" }),
+      clock: detail({
+        ...current.list.find((d) => d.id === clockId),
+        status: "sent",
+        sent_on: "2026-03-09",
+      }),
       follow_ons: [detail({ ...follow(clockId) })],
     });
     await userEvent.type(screen.getByLabelText(en.clock.markSent.sentOn), "2026-03-09");
@@ -842,20 +857,25 @@ describe("the list and the clock beside it stay in step", () => {
 
     await waitFor(() => expect(listCall).toHaveBeenCalledTimes(2)); // the list reloaded
     await waitFor(() =>
-      expect(within(screen.getByTestId("deadline-k1")).getByTestId("card-status")).toHaveTextContent(
-        en.clock.statuses.sent,
-      ),
+      expect(
+        within(screen.getByTestId("deadline-k1")).getByTestId("card-status"),
+      ).toHaveTextContent(en.clock.statuses.sent),
     );
     // f1 is offered in the clock's detail only; another clock's proposal stays in the group
     expect(screen.getAllByTestId("deadline-f1")).toHaveLength(1);
     expect(
-      within(screen.getByTestId("deadline-f1")).getAllByRole("button", { name: en.deadlines.confirm }),
+      within(screen.getByTestId("deadline-f1")).getAllByRole("button", {
+        name: en.deadlines.confirm,
+      }),
     ).toHaveLength(1);
     expect(within(await detailPane()).getByTestId("deadline-f1")).toBeInTheDocument();
     expect(screen.getByTestId("deadline-p9")).toBeInTheDocument();
     // inside the clock, the group's heading is under the clock's h2
     expect(
-      within(await detailPane()).getByRole("heading", { level: 3, name: en.deadlines.needsConfirmation }),
+      within(await detailPane()).getByRole("heading", {
+        level: 3,
+        name: en.deadlines.needsConfirmation,
+      }),
     ).toBeInTheDocument();
   });
 
@@ -885,7 +905,9 @@ describe("the list and the clock beside it stay in step", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByTestId("deadline-f1")).toHaveLength(1));
     expect(
-      within(screen.getByTestId("deadline-f1")).getAllByRole("button", { name: en.deadlines.confirm }),
+      within(screen.getByTestId("deadline-f1")).getAllByRole("button", {
+        name: en.deadlines.confirm,
+      }),
     ).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: en.deadlines.confirm })).toHaveLength(1);
   });
@@ -901,9 +923,9 @@ describe("the list and the clock beside it stay in step", () => {
 
     await waitFor(() => expect(listCall).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(within(screen.getByTestId("deadline-k3")).getByTestId("card-status")).toHaveTextContent(
-        en.clock.statuses.sent,
-      ),
+      expect(
+        within(screen.getByTestId("deadline-k3")).getByTestId("card-status"),
+      ).toHaveTextContent(en.clock.statuses.sent),
     );
     // the reloaded list's first card is another clock, the detail is still k3
     const region = screen.getByRole("region", { name: en.deadlines.title });
@@ -980,10 +1002,11 @@ describe("the list and the clock beside it stay in step", () => {
     );
     const region = await screen.findByRole("region", { name: en.deadlines.title });
     await waitFor(() =>
-      expect(within(region).getAllByRole("link").map((c) => c.getAttribute("href"))).toEqual([
-        "/notices/k3?q=claim",
-        "/notices/k20?q=claim",
-      ]),
+      expect(
+        within(region)
+          .getAllByRole("link")
+          .map((c) => c.getAttribute("href")),
+      ).toEqual(["/notices/k3?q=claim", "/notices/k20?q=claim"]),
     );
     expect(within(region).getByRole("searchbox", { name: en.deadlines.find })).toHaveValue("claim");
     expect(screen.getByRole("link", { name: en.clock.backToDeadlines })).toHaveAttribute(
@@ -1297,7 +1320,12 @@ describe("letter draft", () => {
 
   it("a failed draft says the new AI reasons, in English and Arabic", async () => {
     signedInAs("contracts_manager");
-    const codes = ["answer_not_verified", "scanned_needs_claude", "provider_not_passed", "provider_off"];
+    const codes = [
+      "answer_not_verified",
+      "scanned_needs_claude",
+      "provider_not_passed",
+      "provider_off",
+    ];
     for (const code of codes) {
       for (const [locale, messages] of [
         ["en", en],
@@ -1710,5 +1738,164 @@ describe("deadlines filtered by project (ruling T8-R1)", () => {
     expect(list).toHaveBeenCalledWith();
     expect(list).not.toHaveBeenCalledWith(undefined, expect.anything());
     expect(screen.queryByTestId("project-filter")).toBeNull();
+  });
+});
+
+describe("deadlines dashboard and filters", () => {
+  const rows = [
+    deadline(-2),
+    deadline(3),
+    deadline(5, { failed_reminders: 1 }),
+    deadline(20),
+    deadline(40),
+  ];
+
+  beforeEach(() => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    mockDetailsFromList();
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue(rows);
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  const page = (locale: "en" | "ar" = "en") =>
+    wrap(
+      <AddressHarness>
+        <DeadlinesPage />
+      </AddressHarness>,
+      locale,
+    );
+  const ids = () =>
+    within(screen.getByTestId("deadline-list"))
+      .getAllByRole("listitem")
+      .map((r) => r.dataset.testid);
+  const card = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) });
+
+  it("bands do not overlap", () => {
+    const band = (days: number | null) =>
+      dueBand(
+        deadline(days ?? 0, { days_left: days, due_date: days === null ? null : "2027-03-10" }),
+      );
+    expect([-2, 0, 7, 8, 30, 31, null].map(band)).toEqual([
+      "overdue",
+      "7d",
+      "7d",
+      "30d",
+      "30d",
+      null,
+      null,
+    ]);
+    expect(dueBand(deadline(3, { status: "received", days_left: null }))).toBeNull();
+  });
+
+  it("counts only our rows, and failed reminders", () => {
+    const theirs = deadline(1, { id: "t1", owed_by: "other_side" });
+    expect(summariseDeadlines([...rows, theirs], "ours")).toEqual({
+      overdue: 1,
+      d7: 2,
+      d30: 1,
+      failed: 1,
+    });
+    expect(summariseDeadlines([...rows, theirs], "theirs")).toEqual({
+      overdue: 0,
+      d7: 1,
+      d30: 0,
+      failed: 0,
+    });
+  });
+
+  it("card click filters, and the list equals the card", async () => {
+    page();
+    await screen.findByTestId("deadline-list");
+    expect(card("Overdue")).toHaveTextContent("1");
+    expect(card("Due in 7 days")).toHaveTextContent("2");
+    expect(card("Due in 8–30 days")).toHaveTextContent("1");
+    expect(card("Reminders failed")).toHaveTextContent("1");
+
+    await userEvent.click(card("Overdue"));
+    expect(window.location.search).toBe("?due=overdue");
+    await waitFor(() => expect(ids()).toEqual(["deadline-k-2"]));
+    expect(card("Overdue")).toHaveAttribute("aria-pressed", "true");
+    // another card keeps its own number while this filter is on
+    expect(card("Due in 7 days")).toHaveTextContent("2");
+
+    await userEvent.click(card("Due in 7 days"));
+    await waitFor(() => expect(ids()).toEqual(["deadline-k3", "deadline-k5"]));
+    await userEvent.click(card("Reminders failed"));
+    await waitFor(() => expect(ids()).toEqual(["deadline-k5"]));
+    expect(card("Due in 7 days")).toHaveTextContent("1");
+    expect(card("Reminders failed")).toHaveTextContent("1");
+  });
+
+  it("a link opened fresh shows the same view", async () => {
+    window.history.replaceState(null, "", "/notices?due=30d");
+    page();
+    await waitFor(() => expect(ids()).toEqual(["deadline-k20"]));
+    expect(card("Due in 8–30 days")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("opens the first row the filters show, never a hidden clock", async () => {
+    window.history.replaceState(null, "", "/notices?due=30d");
+    page();
+    await waitFor(() => expect(ids()).toEqual(["deadline-k20"]));
+    await detailPane();
+    const asked = vi.mocked(noticesApi.getClock).mock.calls.map((c) => c[0]);
+    expect(asked).toContain("k20");
+    expect(asked).not.toContain("k-2");
+  });
+
+  it("old project links work", async () => {
+    window.history.replaceState(null, "", "/notices?project=p1");
+    const list = vi.mocked(noticesApi.listDeadlines);
+    page();
+    await screen.findByTestId("deadline-list");
+    expect(list).toHaveBeenCalledWith(undefined, "p1");
+    expect(screen.getByTestId("project-filter")).toBeInTheDocument();
+  });
+
+  it("date range keeps due dates in it, both ends included", async () => {
+    // k3 = 2027-03-13, k5 = 2027-03-15, k20 = 2027-03-30
+    window.history.replaceState(null, "", "/notices?from=2027-03-13&to=2027-03-15");
+    page();
+    await waitFor(() => expect(ids()).toEqual(["deadline-k3", "deadline-k5"]));
+    expect(card("Due in 7 days")).toHaveTextContent("2");
+    expect(card("Overdue")).toHaveTextContent("0");
+  });
+
+  it("a reversed range is ignored", async () => {
+    window.history.replaceState(null, "", "/notices?from=2027-03-15&to=2027-03-13");
+    page();
+    await waitFor(() => expect(ids()).toHaveLength(5));
+  });
+
+  it("an empty list shows cards with 0", async () => {
+    vi.mocked(noticesApi.listDeadlines).mockResolvedValue([]);
+    page();
+    await screen.findByText(en.deadlines.empty);
+    expect(card("Overdue")).toHaveTextContent("0");
+  });
+
+  it("shows Latin digits on the Arabic screen", async () => {
+    page("ar");
+    await screen.findByTestId("deadline-list");
+    const text = card(ar.summary.deadlines.d7).textContent ?? "";
+    expect(text).toMatch(/2$/);
+    expect(text).not.toMatch(/[٠-٩]/);
+  });
+
+  it("a project's own screen has no project filter, and ignores ?project", async () => {
+    window.history.replaceState(null, "", "/projects/p9/deadlines?project=other");
+    wrap(
+      <AddressHarness>
+        <ProjectDeadlinesPage params={thenable({ id: "p9" }) as never} />
+      </AddressHarness>,
+    );
+    await screen.findByTestId("deadline-list");
+    expect(noticesApi.listDeadlines).toHaveBeenCalledWith(undefined, "p9");
+    expect(screen.queryByTestId("project-filter")).toBeNull();
+    expect(screen.queryByRole("button", { name: en.filters.clear })).toBeNull();
   });
 });

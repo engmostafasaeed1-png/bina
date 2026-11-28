@@ -223,6 +223,8 @@
     "pageCount": "{count, plural, one {# page} other {# pages}}",
     "back": "All contracts",
     "find": "Find a document",
+    "summaryLabel": "Documents at a glance",
+    "dateRange": "Uploaded between",
     "openExisting": "Open the existing document",
     "errors": {
       "generic": "Something went wrong. Try again.",
@@ -280,6 +282,12 @@
     "tableCaption": "Projects with their code, our role and the date created",
     "count": "{count, plural, one {# project} other {# projects}}",
     "title": "Projects",
+    "summaryLabel": "Projects at a glance",
+    "noMatch": "No project matches these filters.",
+    "filters": {
+      "search": "Search by name or code",
+      "role": "Our role"
+    },
     "loading": "Loading projects…",
     "columns": {
       "name": "Name",
@@ -346,6 +354,9 @@
   },
   "register": {
     "tableCaption": "Duties read from the contract, with period, parties, who owes them, status and source",
+    "summaryLabel": "Register at a glance",
+    "find": "Find a clause or duty",
+    "noMatches": "No duties match these filters.",
     "title": "Notice register",
     "loading": "Loading the register…",
     "backToProject": "Back to the project",
@@ -652,6 +663,8 @@
     "intro": "Notice clocks, soonest due first. Dates are shown in both calendars.",
     "loading": "Loading deadlines…",
     "find": "Find a deadline",
+    "summaryLabel": "Deadlines at a glance",
+    "dateRange": "Due between",
     "empty": "No running deadlines. A clock starts when a contracts manager confirms an event.",
     "needsConfirmation": "Needs confirmation",
     "needConfirmationCount": "{count, plural, one {# needs confirmation} other {# need confirmation}}",
@@ -989,6 +1002,7 @@
     "admin": {
       "title": "Licence & seats",
       "loading": "Loading…",
+      "cardsLabel": "Licence at a glance",
       "summary": {
         "title": "Licence",
         "customer": "Customer",
@@ -999,7 +1013,6 @@
         "grace": "Grace period until",
         "status": "Status",
         "none": "No licence is installed.",
-        "daysLeft": "{n, plural, =0 {Ends today} one {1 day left} other {{n} days left}}",
         "dev": "Development licence — not for production"
       },
       "status": {
@@ -1205,10 +1218,16 @@
       "commitment": "Commitments"
     },
     "history": {
+      "summaryLabel": "Imports at a glance",
+      "filters": {
+        "status": "Status",
+        "created": "Imported between"
+      },
       "tableCaption": "Imports of this project, newest first",
       "title": "Import history",
       "loading": "Loading imports…",
       "empty": "No imports yet.",
+      "emptyFiltered": "No imports match these filters.",
       "columns": {
         "source": "Source",
         "file": "File",
@@ -1514,6 +1533,7 @@
       "title": "Correspondence",
       "loading": "Loading the correspondence…",
       "empty": "No mail matches.",
+      "summaryLabel": "Correspondence at a glance",
       "directionHint": "Incoming and outgoing are relative to our organisation name in Settings.",
       "filters": {
         "title": "Filter the mail",
@@ -1522,6 +1542,9 @@
         "fromOrg": "From organisation",
         "sentFrom": "Sent from",
         "sentTo": "Sent to",
+        "status": "Status",
+        "statusAwaiting": "Waiting for our reply",
+        "statusReplied": "Replied",
         "search": "Number or subject"
       },
       "columns": {
@@ -1564,6 +1587,7 @@
       "empty": "No change records match.",
       "backToList": "All change records",
       "notOnPage": "This record is not on this page of results.",
+      "summaryLabel": "Change records at a glance",
       "filters": {
         "title": "Filter the records",
         "bpType": "Business process type",
@@ -1571,7 +1595,9 @@
         "category": "Category",
         "status": "Status",
         "statusHint": "The whole status, as in Unifier.",
-        "search": "Number or title"
+        "search": "Number or title",
+        "createdFrom": "Created from",
+        "createdTo": "Created to"
       },
       "columns": {
         "number": "Record",
@@ -1805,6 +1831,9 @@
         "title": "Providers",
         "intro": "Each provider is one AI service with its own key, model and prices. Routing chooses which provider does each job.",
         "tableCaption": "AI providers with their kind, model, key, prices, accuracy and whether they are on",
+        "summaryLabel": "AI providers at a glance",
+        "find": "Find a provider or model",
+        "noMatches": "No provider matches these filters.",
         "loading": "Loading the providers…",
         "empty": "No provider yet.",
         "emptyBody": "Add a provider so that customer companies can use the AI.",
@@ -1990,6 +2019,7 @@
         "chooseOtherFirst": "Choose another provider for {job} first.",
         "noProviders": "No provider is set up yet. Add one on the Providers tab, then choose it here.",
         "noProvidersLink": "Go to the Providers tab",
+        "summaryLabel": "Routing at a glance",
         "pins": {
           "title": "Pinned companies",
           "intro": "A pinned company's AI work goes only to this provider. There is no fallback.",
@@ -2096,6 +2126,9 @@
     },
     "companies": {
       "tableCaption": "Companies of this installation with their users, projects and licence",
+      "summaryLabel": "Companies at a glance",
+      "find": "Find a company",
+      "noMatches": "No company matches these filters.",
       "title": "Companies",
       "intro": "Every company on this installation. This list is read-only: companies are created and wiped only from the command line on this laptop.",
       "loading": "Loading the companies…",
@@ -2190,11 +2223,17 @@
       "projects": "Projects",
       "behind": "Behind schedule",
       "over": "Over budget",
-      "waiting": "Waiting on you"
+      "waiting": "Waiting on you",
+      "week": "Deadlines this week"
+    },
+    "filters": {
+      "search": "Search projects",
+      "role": "Our role"
     },
     "hint": {
       "asDeveloper": "{count} as developer",
       "asContractor": "{count} as contractor",
+      "weekProjects": "{count, plural, one {in # project} other {in # projects}}",
       "more": "+{count} more",
       "none": "None",
       "overdue": "{count} overdue",
@@ -2232,6 +2271,7 @@
       "filter": "Show projects",
       "all": "All",
       "attention": "Needs attention",
+      "week": "Due this week",
       "caption": "Projects with schedule, cost, the other side's notices and what is waiting on you",
       "empty": "No project matches this filter.",
       "columns": {
@@ -2250,5 +2290,79 @@
       "overBudget": "{index} · over budget",
       "nothing": "Nothing"
     }
+  },
+  "summary": {
+    "imports": {
+      "last": "Last import",
+      "failed": "Failed",
+      "linksToReview": "Links to review",
+      "none": "None yet"
+    },
+    "mail": {
+      "awaiting": "Waiting for our reply",
+      "due7d": "Reply due in 7 days",
+      "inMonth": "Received this month",
+      "outMonth": "Sent this month"
+    },
+    "changes": {
+      "open": "Open",
+      "overdue": "Overdue",
+      "claimed": "Claimed",
+      "approved": "Approved"
+    },
+    "deadlines": {
+      "overdue": "Overdue",
+      "d7": "Due in 7 days",
+      "d30": "Due in 8–30 days",
+      "failed": "Reminders failed"
+    },
+    "register": {
+      "confirmed": "Confirmed",
+      "toReview": "To review",
+      "rejected": "Rejected"
+    },
+    "licence": {
+      "used": "Seats in use",
+      "free": "Seats free",
+      "daysLeft": "Days left",
+      "modules": "Modules on",
+      "ended": "The licence has ended",
+      "endsToday": "The licence ends today"
+    },
+    "documents": {
+      "total": "Documents",
+      "contract": "Contracts",
+      "tender": "Tenders",
+      "correspondence": "Correspondence",
+      "other": "Other",
+      "noText": "No text"
+    },
+    "projects": {
+      "total": "Projects",
+      "contractor": "As contractor",
+      "developer": "As developer",
+      "behind": "Behind schedule"
+    },
+    "providers": {
+      "enabled": "Enabled",
+      "failing": "Failing",
+      "cost": "Cost this month"
+    },
+    "routing": {
+      "jobs": "Jobs routed",
+      "pins": "Pinned companies"
+    },
+    "companies": {
+      "total": "Companies",
+      "ending": "Licence ending",
+      "ended": "Licence ended",
+      "users": "Users"
+    }
+  },
+  "filters": {
+    "clear": "Clear filters",
+    "from": "From",
+    "to": "To",
+    "any": "Any"
   }
 }

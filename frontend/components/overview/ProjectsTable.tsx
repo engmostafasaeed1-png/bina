@@ -168,12 +168,13 @@ export function ProjectsTable({
             </span>
           )}
         </h2>
-        <Segmented<"all" | "attention">
+        <Segmented<"all" | "attention" | "week">
           label={t("filter")}
-          value={filter === "attention" ? "attention" : "all"}
+          value={filter === "attention" || filter === "week" ? filter : "all"}
           options={[
             { value: "all", label: t("all") },
             { value: "attention", label: t("attention") },
+            { value: "week", label: t("week") },
           ]}
           onChange={onFilter}
         />

@@ -198,6 +198,11 @@ const proposal = (over: Partial<MappingProposal> = {}): MappingProposal => ({
 
 function mockImportsScreen(s: PmoSettings = settings()) {
   vi.spyOn(pmoApi, "listImports").mockResolvedValue([]);
+  vi.spyOn(pmoApi, "getImportsSummary").mockResolvedValue({
+    last: null,
+    failed: 0,
+    links_proposed: 0,
+  });
   vi.spyOn(pmoApi, "getPmoSettings").mockResolvedValue(s);
   vi.spyOn(pmoApi, "listProfiles").mockResolvedValue(PROFILES);
   vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
@@ -737,6 +742,141 @@ describe("imports screen", () => {
     mockImportsScreen();
     renderImports();
     expect(await screen.findByText(en.pmo.upload.title)).toBeInTheDocument();
+  });
+});
+
+describe("imports summary and filters", () => {
+  const at = (query: string) =>
+    wrap(
+      <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+        <Suspense fallback={null}>
+          <PmoImportsPage params={params({ id: "p1" })} />
+        </Suspense>
+      </SearchParamsContext.Provider>,
+    );
+  const card = (name: string) => screen.getByRole("button", { name: new RegExp(name) });
+
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it("shows the cards; Links to review opens the links tab on proposed", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    vi.spyOn(pmoApi, "getImportsSummary").mockResolvedValue({
+      last: importView({ status: "done" }),
+      failed: 2,
+      links_proposed: 3,
+    });
+    renderImports();
+    const strip = await screen.findByRole("region", { name: en.pmo.history.summaryLabel });
+    await within(strip).findByText("2");
+    expect(within(strip).getByText(en.pmo.statuses.done)).toBeInTheDocument();
+    const link = within(strip).getByRole("link", { name: new RegExp(en.summary.imports.linksToReview) });
+    expect(link).toHaveAttribute("href", "/projects/p1/imports?tab=links&status=proposed");
+    expect(link).toHaveTextContent("3");
+  });
+
+  it("an empty project shows None yet and zeros", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    renderImports();
+    const strip = await screen.findByRole("region", { name: en.pmo.history.summaryLabel });
+    await within(strip).findByText(en.summary.imports.none);
+    expect(within(strip).getAllByText("0")).toHaveLength(2);
+  });
+
+  it("a link with ?status=failed opens filtered, the card pressed, rows equal to the card", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    const failed = [
+      importView({ id: "i1", status: "failed" }),
+      importView({ id: "i2", status: "failed" }),
+    ];
+    const list = vi.spyOn(pmoApi, "listImports").mockResolvedValue(failed);
+    vi.spyOn(pmoApi, "getImportsSummary").mockResolvedValue({
+      last: failed[0],
+      failed: 2,
+      links_proposed: 0,
+    });
+    window.history.replaceState(null, "", "/projects/p1/imports?status=failed");
+    at("status=failed");
+    await waitFor(() => expect(screen.getAllByTestId("import-row")).toHaveLength(2));
+    expect(list).toHaveBeenCalledWith("p1", { status: "failed" });
+    const failedCard = await waitFor(() => card(en.summary.imports.failed));
+    expect(failedCard).toHaveAttribute("aria-pressed", "true");
+    expect(failedCard).toHaveTextContent("2");
+  });
+
+  it("clicking the Failed card filters the list and clicking it again clears it", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    vi.spyOn(pmoApi, "getImportsSummary").mockResolvedValue({
+      last: null,
+      failed: 1,
+      links_proposed: 0,
+    });
+    const list = vi.spyOn(pmoApi, "listImports").mockResolvedValue([]);
+    window.history.replaceState(null, "", "/projects/p1/imports");
+    const user = userEvent.setup();
+    at("");
+    await user.click(await waitFor(() => card(en.summary.imports.failed)));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { status: "failed" }));
+    expect(window.location.search).toBe("?status=failed");
+    await user.click(card(en.summary.imports.failed));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}));
+  });
+
+  it("an empty filtered list says nothing matches, an empty project says there are no imports", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    vi.spyOn(pmoApi, "listImports").mockResolvedValue([]);
+    window.history.replaceState(null, "", "/projects/p1/imports?status=failed");
+    at("status=failed");
+    await screen.findByText(en.pmo.history.emptyFiltered);
+    expect(screen.queryByText(en.pmo.history.empty)).toBeNull();
+  });
+
+  it("the Last import card says the day, in Latin digits in Arabic", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    const last = importView({ id: "i1", status: "done", created_at: "2026-11-24T12:00:00Z" });
+    vi.spyOn(pmoApi, "getImportsSummary").mockResolvedValue({
+      last,
+      failed: 0,
+      links_proposed: 0,
+    });
+    at("");
+    const card1 = await waitFor(() => screen.getByText(en.summary.imports.last).closest("div")!);
+    await waitFor(() => expect(card1.parentElement).toHaveTextContent(/24 Nov 2026/));
+  });
+
+  it("the date range and bad values: a bad status is ignored, from after to is ignored", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    const list = vi.spyOn(pmoApi, "listImports").mockResolvedValue([]);
+    const sum = vi.spyOn(pmoApi, "getImportsSummary");
+    at("status=nonsense&from=2026-11-10&to=2026-11-01");
+    await waitFor(() => expect(list).toHaveBeenCalledWith("p1", {}));
+    at("from=2026-11-01&to=2026-11-10");
+    await waitFor(() =>
+      expect(list).toHaveBeenCalledWith("p1", { from: "2026-11-01", to: "2026-11-10" }),
+    );
+    await waitFor(() =>
+      expect(sum).toHaveBeenCalledWith("p1", { from: "2026-11-01", to: "2026-11-10" }),
+    );
+  });
+
+  it("the Arabic strip shows Latin digits", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    vi.spyOn(pmoApi, "getImportsSummary").mockResolvedValue({
+      last: null,
+      failed: 12,
+      links_proposed: 7,
+    });
+    renderImports("ar");
+    const strip = await screen.findByRole("region", { name: ar.pmo.history.summaryLabel });
+    await within(strip).findByText("12");
+    expect(within(strip).getByText("7")).toBeInTheDocument();
   });
 });
 

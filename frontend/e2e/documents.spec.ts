@@ -35,7 +35,7 @@ for (const locale of ["en", "ar"] as const) {
     await expect(page).toHaveURL(new RegExp(`/${locale}/documents/[0-9a-f-]{36}$`));
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
 
-    await page.getByRole("textbox").fill("What is the contract period?");
+    await page.locator("#question").fill("What is the contract period?");
     await page.getByRole("button", { name: t.ask }).click();
 
     const answer = page.getByTestId("answer");
