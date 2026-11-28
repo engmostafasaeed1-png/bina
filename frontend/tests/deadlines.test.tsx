@@ -3,12 +3,14 @@ import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { Suspense, useEffect, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ClockPage from "@/app/[locale]/(portal)/notices/[id]/page";
 import DeadlinesPage from "@/app/[locale]/(portal)/notices/page";
+import ProjectDeadlinesPage from "@/app/[locale]/(portal)/projects/[id]/deadlines/page";
 import { hasHazardEdge } from "@/components/notices/DeadlineList";
 import { localToday } from "@/components/notices/MarkSentDialog";
+import { PmoProjectContext } from "@/components/pmo/usePmoProject";
 import { ApiError } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import { formatDual } from "@/lib/hijri";
@@ -35,6 +37,7 @@ vi.mock("@/i18n/navigation", () => ({
     </a>
   ),
   usePathname: () => "/notices",
+  useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("@/lib/auth", () => ({
   getAccessToken: vi.fn(async () => "test-token"),
@@ -223,6 +226,7 @@ const draft = (over: Partial<DraftView> = {}): DraftView => ({
 
 /** Mocks every call the clock page makes; returns the getClock spy. */
 function mockClockPage(clock: ClockDetail, drafts: DraftView[] = []) {
+  vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([]);
   vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
   vi.spyOn(noticesApi, "getContract").mockResolvedValue(contract);
   vi.spyOn(noticesApi, "getRegister").mockResolvedValue(register);
@@ -240,6 +244,27 @@ function renderClockPage(locale: "en" | "ar" = "en") {
   );
 }
 
+/**
+ * The clock shown beside the list (the first card's, or the chosen one's): the clock page's
+ * calls, the clock answered from what the list gave. Returns the getClock spy.
+ */
+function mockDetailsFromList() {
+  vi.spyOn(noticesApi, "getContract").mockResolvedValue(contract);
+  vi.spyOn(noticesApi, "getRegister").mockResolvedValue(register);
+  vi.spyOn(noticesApi, "listEvents").mockResolvedValue([event]);
+  vi.spyOn(noticesApi, "listDrafts").mockResolvedValue([]);
+  return vi.spyOn(noticesApi, "getClock").mockImplementation(async (id) => {
+    // the list's mocked answer, read without counting as a call
+    const list = noticesApi.listDeadlines;
+    const listed: DeadlineView[] = vi.isMockFunction(list)
+      ? await (list.getMockImplementation()?.() ?? [])
+      : [];
+    return detail({ ...listed.find((d) => d.id === id), id });
+  });
+}
+
+const detailPane = () => screen.findByTestId("deadline-detail");
+
 async function openTab(name: string) {
   await userEvent.click(await screen.findByRole("tab", { name }));
 }
@@ -251,6 +276,10 @@ afterEach(() => {
 });
 
 describe("deadlines home", () => {
+  beforeEach(() => {
+    mockDetailsFromList();
+  });
+
   it("deadlines sorted and labelled with words", async () => {
     signedInAs("viewer");
     vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
@@ -281,16 +310,162 @@ describe("deadlines home", () => {
     expect(words(rows[2])).toEqual(["⚠Due within 7 days", "3 days left"]);
     expect(words(rows[3])).toEqual(["⏳Due within 14 days", "10 days left"]);
     expect(words(rows[4])).toEqual(["○More than 14 days", "20 days left"]);
-    // Both calendars, the stored calculation, the warning and the owner's name.
+    // Both calendars, the warning and the owner's name.
     expect(rows[2]).toHaveTextContent(formatDual("2027-03-13", "en"));
     expect(rows[2]).toHaveTextContent(/13 Mar 2027 \(\d+ \S+ 1448\)/);
-    expect(rows[2]).toHaveTextContent("event 3 Mar 2027 + 28 calendar days");
-    expect(rows[2]).toHaveTextContent("Owner: Ali Hassan");
+    await waitFor(() => expect(rows[2]).toHaveTextContent("Owner: Ali Hassan"));
+    // The stored calculation: on the General tab of the clock beside the list (the first).
+    expect(within(await detailPane()).getByTestId("calculation")).toHaveTextContent(
+      "event 3 Mar 2027 + 28 calendar days",
+    );
     expect(within(rows[3]).getByTestId("non-working-day")).toHaveTextContent(
       en.deadlines.nonWorkingDay,
     );
     expect(within(rows[2]).queryByTestId("non-working-day")).toBeNull();
     expect(within(rows[0]).getByRole("link")).toHaveAttribute("href", "/notices/k-2");
+  });
+
+  it("lists the deadlines as cards in the labelled region, the first clock beside them", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([deadline(20), deadline(3)]);
+    const get = vi.mocked(noticesApi.getClock);
+    wrap(<DeadlinesPage />);
+    const region = await screen.findByRole("region", { name: en.deadlines.title });
+    const cards = within(region).getAllByRole("link");
+    expect(cards.map((c) => c.getAttribute("href"))).toEqual(["/notices/k3", "/notices/k20"]);
+    // shown by default: looks chosen on wide screens, but is not current
+    expect(cards[0]).not.toHaveAttribute("aria-current");
+    expect(cards[0]).toHaveClass("lg:border-lapis");
+    expect(cards[1]).not.toHaveAttribute("aria-current");
+    // the clock page's header, actions and tabs, beside the list
+    const pane = await detailPane();
+    expect(within(pane).getByRole("heading", { level: 2 })).toHaveTextContent(
+      "20.2.1 Notice of claim 3",
+    );
+    expect(within(pane).getByTestId("clock-status")).toHaveTextContent(en.clock.statuses.running);
+    expect(within(pane).getByText(en.clock.readOnly)).toBeVisible();
+    for (const tab of [en.clock.tabs.general, en.clock.tabs.evidence, en.clock.tabs.history]) {
+      expect(within(pane).getByRole("tab", { name: tab })).toBeInTheDocument();
+    }
+    const general = within(pane).getByTestId("general");
+    for (const label of [en.clock.general.duty, en.clock.general.start, en.clock.general.due]) {
+      expect(general).toHaveTextContent(label);
+    }
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(en.deadlines.title);
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith("k3");
+  });
+
+  it("the search box filters the cards", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([
+      deadline(3),
+      deadline(20, { title: "Fully detailed claim" }),
+    ]);
+    wrap(<DeadlinesPage />);
+    const region = await screen.findByRole("region", { name: en.deadlines.title });
+    const box = within(region).getByRole("searchbox", { name: en.deadlines.find });
+    await userEvent.type(box, "fully DETAILED");
+    expect(within(region).getAllByRole("link").map((c) => c.getAttribute("href"))).toEqual([
+      "/notices/k20?q=fully+DETAILED",
+    ]);
+    // the urgency's words count too
+    await userEvent.clear(box);
+    await userEvent.type(box, en.deadlines.urgency.le7);
+    expect(within(region).getAllByRole("link").map((c) => c.getAttribute("href"))).toEqual([
+      `/notices/k3?q=${encodeURIComponent(en.deadlines.urgency.le7).replace(/%20/g, "+")}`,
+    ]);
+    await userEvent.clear(box);
+    await userEvent.type(box, "no such words");
+    expect(within(region).queryAllByRole("link")).toHaveLength(0);
+    expect(within(region).getByText(en.listDetail.noMatches)).toBeVisible();
+  });
+
+  it("an empty list shows the empty state and asks for no clock", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([]);
+    wrap(<DeadlinesPage />);
+    expect(await screen.findByRole("heading", { name: en.deadlines.empty })).toBeVisible();
+    expect(noticesApi.getClock).not.toHaveBeenCalled();
+  });
+
+  it("a clock's address shows the list and that clock together", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([
+      deadline(3),
+      deadline(20, { id: "k1", title: "Notice of claim" }),
+    ]);
+    const get = vi.mocked(noticesApi.getClock);
+    renderClockPage();
+    const region = await screen.findByRole("region", { name: en.deadlines.title });
+    await waitFor(() =>
+      expect(within(region).getByRole("link", { current: true })).toHaveAttribute(
+        "href",
+        "/notices/k1",
+      ),
+    );
+    const pane = await detailPane();
+    expect(within(pane).getByRole("heading", { level: 2 })).toHaveTextContent(
+      "20.2.1 Notice of claim",
+    );
+    expect(screen.getByRole("link", { name: en.clock.backToDeadlines })).toHaveAttribute(
+      "href",
+      "/notices",
+    );
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith("k1");
+  });
+
+  it("a project's Deadlines selects with ?clock= and keeps the user in the project", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    const list = vi
+      .spyOn(noticesApi, "listDeadlines")
+      .mockResolvedValue([deadline(3, { project_id: "p1" }), deadline(20, { project_id: "p1" })]);
+    const get = vi.mocked(noticesApi.getClock);
+    wrap(
+      <SearchParamsContext.Provider value={new URLSearchParams("clock=k20") as never}>
+        <PmoProjectContext.Provider
+          value={{
+            project: {
+              id: "p1",
+              name: "Tower A",
+              code: "TA",
+              contract_role: "contractor",
+              created_at: "2026-01-01T00:00:00Z",
+            },
+            setProject: () => {},
+            error: null,
+          }}
+        >
+          <ProjectDeadlinesPage params={thenable({ id: "p1" })} />
+        </PmoProjectContext.Provider>
+      </SearchParamsContext.Provider>,
+    );
+    const region = await screen.findByRole("region", { name: en.deadlines.title });
+    const cards = within(region).getAllByRole("link");
+    expect(cards.map((c) => c.getAttribute("href"))).toEqual([
+      "/projects/p1/deadlines?clock=k3",
+      "/projects/p1/deadlines?clock=k20",
+    ]);
+    expect(cards[1]).toHaveAttribute("aria-current", "true");
+    expect(list).toHaveBeenCalledWith(undefined, "p1");
+    await detailPane();
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith("k20");
+    expect(screen.getByRole("link", { name: en.clock.backToDeadlines })).toHaveAttribute(
+      "href",
+      "/projects/p1/deadlines",
+    );
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByText("Tower A")).toBeInTheDocument();
   });
 
   it("hazard edge only on 7 days or less", async () => {
@@ -303,6 +478,7 @@ describe("deadlines home", () => {
       deadline(7),
       deadline(8),
       deadline(30),
+      deadline(-4), // the first card: selected, so its border is the selection's
     ]);
     wrap(<DeadlinesPage />);
     await screen.findByTestId("deadline-list");
@@ -312,10 +488,11 @@ describe("deadlines home", () => {
     expect(hazard("deadline-k-1")).toBeNull();
     expect(hazard("deadline-k8")).toBeNull();
     expect(hazard("deadline-k30")).toBeNull();
+    expect(hazard("deadline-k-4")).toBeNull();
     // Overdue is red, with words, not the hazard edge.
     const overdue = screen.getByTestId("deadline-k-1");
-    expect(overdue.className).toContain("border-urgent");
-    expect(within(overdue).getByTestId("urgency").className).toContain("bg-urgent");
+    expect(within(overdue).getByRole("link").className).toContain("border-coral");
+    expect(within(overdue).getByTestId("urgency").className).toContain("bg-on-red");
     expect(within(overdue).getByTestId("days-left")).toHaveTextContent("Overdue by 1 day");
   });
 
@@ -326,7 +503,9 @@ describe("deadlines home", () => {
     wrap(<DeadlinesPage />, "ar");
     const row = await screen.findByTestId("deadline-k3");
     expect(row).toHaveTextContent(formatDual("2027-03-13", "ar"));
-    expect(row).toHaveTextContent("الحدث 3 مارس 2027م");
+    expect(within(await detailPane()).getByTestId("calculation")).toHaveTextContent(
+      "الحدث 3 مارس 2027م",
+    );
     expect(row).not.toHaveTextContent("event 3 Mar");
     expect(within(row).getByTestId("urgency")).toHaveTextContent(ar.deadlines.urgency.le7);
     expect(within(row).getByTestId("days-left")).toHaveTextContent("بقيت 3 أيام");
@@ -596,6 +775,219 @@ describe("clock detail", () => {
     expect(row).toHaveTextContent(ar.clock.history.stepKinds.d14);
     expect(row).toHaveTextContent(ar.clock.history.stepStatuses.skipped);
     expect(row).toHaveTextContent("clock started after this step");
+  });
+});
+
+describe("the list and the clock beside it stay in step", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  const follow = (parent: string) =>
+    deadline(84, {
+      id: "f1",
+      status: "proposed",
+      clause_ref: "20.2.4",
+      title: "Fully detailed claim",
+      event_id: null,
+      parent_clock_id: parent,
+    });
+  const sentOf = (d: DeadlineView): DeadlineView => ({
+    ...d,
+    status: "sent",
+    urgency: null,
+    days_left: null,
+  });
+
+  /** The list answers `current.list`; the clock beside it is read from the same list. */
+  function mockScreen(list: DeadlineView[]) {
+    signedInAs("contracts_manager");
+    const current = { list };
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
+    const listCall = vi
+      .spyOn(noticesApi, "listDeadlines")
+      .mockImplementation(async () => current.list);
+    const get = mockDetailsFromList();
+    vi.spyOn(noticesApi, "uploadSignedCopy").mockResolvedValue("doc-signed");
+    return { current, listCall, get };
+  }
+
+  async function markSent(clockId: string, current: { list: DeadlineView[] }, next: DeadlineView[]) {
+    const pane = await detailPane();
+    const button = await within(pane).findByRole("button", { name: en.clock.actions.markSent });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    vi.spyOn(noticesApi, "markClockSent").mockResolvedValue({
+      clock: detail({ ...current.list.find((d) => d.id === clockId), status: "sent", sent_on: "2026-03-09" }),
+      follow_ons: [detail({ ...follow(clockId) })],
+    });
+    await userEvent.type(screen.getByLabelText(en.clock.markSent.sentOn), "2026-03-09");
+    await userEvent.upload(
+      screen.getByLabelText(en.clock.markSent.signedCopy),
+      new File(["%PDF"], "s.pdf", { type: "application/pdf" }),
+    );
+    current.list = next;
+    await userEvent.click(screen.getByRole("button", { name: en.clock.markSent.submit }));
+    expect(await screen.findByText(/One follow-on clock was proposed/)).toBeVisible();
+  }
+
+  it("after mark sent on a chosen clock: each follow-on offered once, the card says sent", async () => {
+    const k1 = deadline(20, { id: "k1", title: "Notice of claim" });
+    const other = deadline(90, { id: "p9", status: "proposed", parent_clock_id: "kx" });
+    const { current, listCall } = mockScreen([k1, other]);
+    renderClockPage();
+    await markSent("k1", current, [sentOf(k1), follow("k1"), other]);
+
+    await waitFor(() => expect(listCall).toHaveBeenCalledTimes(2)); // the list reloaded
+    await waitFor(() =>
+      expect(within(screen.getByTestId("deadline-k1")).getByTestId("card-status")).toHaveTextContent(
+        en.clock.statuses.sent,
+      ),
+    );
+    // f1 is offered in the clock's detail only; another clock's proposal stays in the group
+    expect(screen.getAllByTestId("deadline-f1")).toHaveLength(1);
+    expect(
+      within(screen.getByTestId("deadline-f1")).getAllByRole("button", { name: en.deadlines.confirm }),
+    ).toHaveLength(1);
+    expect(within(await detailPane()).getByTestId("deadline-f1")).toBeInTheDocument();
+    expect(screen.getByTestId("deadline-p9")).toBeInTheDocument();
+    // inside the clock, the group's heading is under the clock's h2
+    expect(
+      within(await detailPane()).getByRole("heading", { level: 3, name: en.deadlines.needsConfirmation }),
+    ).toBeInTheDocument();
+  });
+
+  it("after mark sent, a failed reload of the clock still leaves each follow-on to confirm once", async () => {
+    const k1 = deadline(20, { id: "k1", title: "Notice of claim" });
+    const { current, listCall, get } = mockScreen([k1]);
+    renderClockPage();
+    const pane = await detailPane();
+    const button = await within(pane).findByRole("button", { name: en.clock.actions.markSent });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    vi.spyOn(noticesApi, "markClockSent").mockResolvedValue({
+      clock: detail({ ...k1, status: "sent", sent_on: "2026-03-09" }),
+      follow_ons: [detail({ ...follow("k1") })],
+    });
+    await userEvent.type(screen.getByLabelText(en.clock.markSent.sentOn), "2026-03-09");
+    await userEvent.upload(
+      screen.getByLabelText(en.clock.markSent.signedCopy),
+      new File(["%PDF"], "s.pdf", { type: "application/pdf" }),
+    );
+    current.list = [sentOf(k1), follow("k1")];
+    // the clock's own reload after the mark sent fails
+    get.mockRejectedValue(new ApiError(500, "Server down.", undefined));
+    await userEvent.click(screen.getByRole("button", { name: en.clock.markSent.submit }));
+
+    await waitFor(() => expect(listCall).toHaveBeenCalledTimes(2)); // the list reloaded
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByTestId("deadline-f1")).toHaveLength(1));
+    expect(
+      within(screen.getByTestId("deadline-f1")).getAllByRole("button", { name: en.deadlines.confirm }),
+    ).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: en.deadlines.confirm })).toHaveLength(1);
+  });
+
+  it("on the list's address the default clock stays put when the reload reorders the list", async () => {
+    const k3 = deadline(3);
+    const k20 = deadline(20);
+    const { current, listCall, get } = mockScreen([k3, k20]);
+    wrap(<DeadlinesPage />);
+    await waitFor(() => expect(get).toHaveBeenCalledWith("k3"));
+    const sooner = deadline(1, { id: "k-new", title: "A sooner clock" });
+    await markSent("k3", current, [sooner, sentOf(k3), k20, follow("k3")]);
+
+    await waitFor(() => expect(listCall).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(within(screen.getByTestId("deadline-k3")).getByTestId("card-status")).toHaveTextContent(
+        en.clock.statuses.sent,
+      ),
+    );
+    // the reloaded list's first card is another clock, the detail is still k3
+    const region = screen.getByRole("region", { name: en.deadlines.title });
+    expect(within(region).getAllByRole("link")[0]).toHaveAttribute("href", "/notices/k-new");
+    expect(within(await detailPane()).getByRole("heading", { level: 2 })).toHaveTextContent(
+      "Notice of claim 3",
+    );
+    expect(get.mock.calls.every(([id]) => id === "k3")).toBe(true);
+    expect(screen.getAllByTestId("deadline-f1")).toHaveLength(1);
+  });
+
+  it("Needs confirmation is a closed disclosure on a clock's address, open on the list's", async () => {
+    const k1 = deadline(20, { id: "k1", title: "Notice of claim" });
+    mockScreen([k1, follow("kx")]);
+    const view = renderClockPage();
+    const disclosure = await screen.findByTestId("needs-confirmation-disclosure");
+    expect(disclosure.tagName).toBe("DETAILS");
+    expect(disclosure).not.toHaveAttribute("open");
+    expect(within(disclosure).getByText("1 needs confirmation").tagName).toBe("SUMMARY");
+    view.unmount();
+
+    wrap(<DeadlinesPage />);
+    expect(await screen.findByTestId("needs-confirmation")).toBeVisible();
+    expect(screen.queryByTestId("needs-confirmation-disclosure")).toBeNull();
+  });
+
+  it("confirming in the group a follow-on of the open clock reloads that clock", async () => {
+    const k1 = deadline(20, { id: "k1", title: "Notice of claim" });
+    const { get, listCall } = mockScreen([k1, follow("k1")]);
+    vi.spyOn(noticesApi, "confirmClock").mockResolvedValue(
+      detail({ ...follow("k1"), status: "running" }),
+    );
+    renderClockPage();
+    await detailPane();
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    const group = screen.getByTestId("needs-confirmation");
+    await userEvent.click(within(group).getByRole("button", { name: en.deadlines.confirm }));
+    await waitFor(() =>
+      expect(within(group).getByRole("button", { name: en.deadlines.confirmSubmit })).toBeEnabled(),
+    );
+    await userEvent.click(within(group).getByRole("button", { name: en.deadlines.confirmSubmit }));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(get).toHaveBeenLastCalledWith("k1");
+    expect(listCall).toHaveBeenCalledTimes(2);
+  });
+
+  it("a failed reload keeps the list under the notice", async () => {
+    const k3 = deadline(3);
+    const { listCall } = mockScreen([k3, follow("kx")]);
+    vi.spyOn(noticesApi, "confirmClock").mockResolvedValue(
+      detail({ ...follow("kx"), status: "running" }),
+    );
+    wrap(<DeadlinesPage />);
+    const group = await screen.findByTestId("needs-confirmation");
+    listCall.mockRejectedValue(new ApiError(500, null));
+    await userEvent.click(within(group).getByRole("button", { name: en.deadlines.confirm }));
+    await waitFor(() =>
+      expect(within(group).getByRole("button", { name: en.deadlines.confirmSubmit })).toBeEnabled(),
+    );
+    await userEvent.click(within(group).getByRole("button", { name: en.deadlines.confirmSubmit }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByTestId("deadline-k3")).toBeInTheDocument();
+  });
+
+  it("the search lives in the address: cards and the way back keep it", async () => {
+    window.history.replaceState(null, "", "/notices/k3?q=claim");
+    mockScreen([deadline(3), deadline(20)]);
+    wrap(
+      <SearchParamsContext.Provider value={new URLSearchParams("q=claim") as never}>
+        <Suspense fallback={null}>
+          <ClockPage params={thenable({ id: "k3" })} />
+        </Suspense>
+      </SearchParamsContext.Provider>,
+    );
+    const region = await screen.findByRole("region", { name: en.deadlines.title });
+    await waitFor(() =>
+      expect(within(region).getAllByRole("link").map((c) => c.getAttribute("href"))).toEqual([
+        "/notices/k3?q=claim",
+        "/notices/k20?q=claim",
+      ]),
+    );
+    expect(within(region).getByRole("searchbox", { name: en.deadlines.find })).toHaveValue("claim");
+    expect(screen.getByRole("link", { name: en.clock.backToDeadlines })).toHaveAttribute(
+      "href",
+      "/notices?q=claim",
+    );
   });
 });
 
@@ -978,21 +1370,18 @@ describe("strings and navigation", () => {
   it("enables the notices menu item; the home screen and clocks belong to it", async () => {
     const { activeKeyForPath, buildNavItems, COMING_SOON_SLUGS } = await import("@/lib/nav");
     const notices = buildNavItems((k) => k, undefined, FULL_LICENCE).find(
-      (i) => i.key === "notices",
+      (i) => i.key === "deadlines",
     );
-    expect(notices).toMatchObject({ enabled: true, href: "/notices" });
+    expect(notices).toMatchObject({ href: "/notices" });
     expect(COMING_SOON_SLUGS).not.toContain("notices");
-    // The Overview item (Soon for non-admins) no longer points at the home screen.
+    // The Portfolio item does not point at the home screen.
     expect(
-      buildNavItems((k) => k, undefined, FULL_LICENCE).find((i) => i.key === "overview"),
-    ).toMatchObject({
-      enabled: false,
-      href: "/overview",
-    });
-    expect(COMING_SOON_SLUGS).not.toContain("overview"); // its own page (admins only)
-    expect(activeKeyForPath("/")).toBe("notices");
-    expect(activeKeyForPath("/notices")).toBe("notices");
-    expect(activeKeyForPath("/notices/k1")).toBe("notices");
+      buildNavItems((k) => k, undefined, FULL_LICENCE).find((i) => i.key === "portfolio"),
+    ).toMatchObject({ href: "/portfolio" });
+    expect(COMING_SOON_SLUGS).not.toContain("overview"); // its own page
+    expect(activeKeyForPath("/")).toBe("deadlines");
+    expect(activeKeyForPath("/notices")).toBe("deadlines");
+    expect(activeKeyForPath("/notices/k1")).toBe("deadlines");
   });
 });
 
@@ -1011,6 +1400,7 @@ describe("failed reminders and system reasons", () => {
 
   it("a deadline row warns in words and an icon when a reminder gave up", async () => {
     signedInAs("viewer");
+    mockDetailsFromList();
     vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
     vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([
       deadline(3, { failed_reminders: 1 }),
@@ -1022,6 +1412,7 @@ describe("failed reminders and system reasons", () => {
       "A reminder could not be sent — check History",
     );
     expect(within(row).getByTestId("reminder-failed")).toHaveTextContent("✉✕");
+    expect(within(row).getByTestId("reminder-failed")).toHaveAttribute("role", "status");
     expect(within(screen.getByTestId("deadline-k10")).queryByTestId("reminder-failed")).toBeNull();
     unmount();
 
@@ -1086,6 +1477,7 @@ describe("failed reminders and system reasons", () => {
 
   it("a follow-on's start reason is said in English from its code", async () => {
     signedInAs("viewer");
+    mockDetailsFromList();
     vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
     vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([
       deadline(84, {
@@ -1153,6 +1545,7 @@ describe("deadlines filtered by project (ruling T8-R1)", () => {
   function mockList() {
     signedInAs("viewer");
     vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    mockDetailsFromList();
     return vi
       .spyOn(noticesApi, "listDeadlines")
       .mockImplementation(async (_side, project) =>
@@ -1185,6 +1578,11 @@ describe("deadlines filtered by project (ruling T8-R1)", () => {
       "Tower A",
     );
     expect(screen.queryByTestId("deadline-k5")).toBeNull();
+    // choosing a card keeps the filter
+    expect(within(screen.getByTestId("deadline-k3")).getByRole("link")).toHaveAttribute(
+      "href",
+      "/notices/k3?project=p1",
+    );
 
     await userEvent.click(within(chip).getByRole("button", { name: en.deadlines.clearProject }));
     await waitFor(() => expect(screen.queryByTestId("project-filter")).toBeNull());

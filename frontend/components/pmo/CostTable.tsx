@@ -18,10 +18,16 @@ import {
   type SnapshotLineView,
 } from "@/lib/pmo-api";
 
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { DataTable, TD_CLASS, TFOOT_ROW_CLASS, type Column } from "@/components/ui/DataTable";
+import { Field } from "@/components/ui/Field";
+import { Skeleton } from "@/components/ui/Skeleton";
+
 import { DualDate, dualDateText } from "./DualDate";
 import { Money } from "./Money";
 import { usePmoErrorNotice, usePmoText } from "./reasonText";
-import { Notice, Pager, cell, field } from "./ui";
+import { Notice, Pager } from "./ui";
 
 /** Columns whose words change when we are the developer (employer) or work for one. */
 const DEVELOPER_WORDS: ReadonlySet<CostColumn> = new Set([
@@ -64,74 +70,53 @@ export function CostTable({
   const t = useTranslations("pmo.cost");
   const label = useCostLabel(role);
   const { currency } = view;
+  const columns: Column<CostElementTotals>[] = [
+    {
+      key: "code",
+      header: t("columns.code"),
+      cell: (e) => <span dir="auto">{e.code}</span>,
+      cellClass: "tabular-nums",
+    },
+    { key: "name", header: t("columns.name"), cell: (e) => <span dir="auto">{e.name}</span> },
+    ...COST_COLUMNS.map((c): Column<CostElementTotals> => ({
+      key: c,
+      header: label(c),
+      align: "end",
+      cell: (e) => <Money amount={e[c]} currency={currency} />,
+    })),
+    {
+      key: "lines",
+      header: t("columns.lines"),
+      cell: (e) => (
+        <Button kind="ghost" aria-label={t("linesOf", { code: e.code })} onClick={() => onOpen(e)}>
+          {t("showLines")}
+        </Button>
+      ),
+    },
+  ];
   return (
-    <div className="overflow-x-auto rounded-sm bg-surface">
-      <table className="w-full text-start text-sm">
-        <caption className="sr-only">{t("tableCaption")}</caption>
-        <thead>
-          <tr className="border-b border-line text-muted">
-            <th scope="col" className={`${cell} font-medium`}>
-              {t("columns.code")}
-            </th>
-            <th scope="col" className={`${cell} font-medium`}>
-              {t("columns.name")}
-            </th>
-            {COST_COLUMNS.map((c) => (
-              <th key={c} scope="col" className={`${cell} text-end font-medium`}>
-                {label(c)}
-              </th>
-            ))}
-            <th scope="col" className={`${cell} font-medium`}>
-              {t("columns.lines")}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {view.items.map((e) => (
-            <tr
-              key={e.cost_element_id}
-              data-testid="cost-row"
-              className="border-b border-line last:border-b-0"
-            >
-              <td className={`${cell} tabular-nums`} dir="auto">
-                {e.code}
-              </td>
-              <td className={cell} dir="auto">
-                {e.name}
-              </td>
-              {COST_COLUMNS.map((c) => (
-                <td key={c} className={`${cell} text-end`}>
-                  <Money amount={e[c]} currency={currency} />
-                </td>
-              ))}
-              <td className={cell}>
-                <button
-                  type="button"
-                  aria-label={t("linesOf", { code: e.code })}
-                  className="text-sm underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
-                  onClick={() => onOpen(e)}
-                >
-                  {t("showLines")}
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-        <tfoot>
-          <tr data-testid="totals-row" className="border-t-2 border-line font-medium">
-            <td className={cell} colSpan={2}>
+    <div>
+      <DataTable
+        caption={t("tableCaption")}
+        columns={columns}
+        rows={view.items}
+        rowKey={(e) => e.cost_element_id}
+        rowTestId="cost-row"
+        footer={
+          <tr data-testid="totals-row" className={TFOOT_ROW_CLASS}>
+            <td className={TD_CLASS} colSpan={2}>
               {t("total")}
             </td>
             {COST_COLUMNS.map((c) => (
-              <td key={c} className={`${cell} text-end`}>
+              <td key={c} className={`${TD_CLASS} text-end`}>
                 <Money amount={view.totals[c]} currency={currency} />
               </td>
             ))}
-            <td className={cell} />
+            <td className={TD_CLASS} />
           </tr>
-        </tfoot>
-      </table>
-      <div className="p-2">
+        }
+      />
+      <div className="p-4">
         <Pager total={view.total} offset={offset} pageSize={PAGE_SIZE} onChange={onPage} />
       </div>
     </div>
@@ -187,102 +172,111 @@ export function ElementLines({
   }, [id, kind, offset, toNotice]);
 
   const title = element.name ? `${element.code} — ${element.name}` : element.code;
+  const lineColumns = (["ref", "description", "party", "date", "amount", "txn", "flag"] as const)
+    .filter((c) => !(lines?.snapshot && c === "date"))
+    .map((c): Column<CostLineView | SnapshotLineView> => {
+      const header = t(`columns.${c}`);
+      switch (c) {
+        case "ref":
+          return {
+            key: c,
+            header,
+            cellClass: "tabular-nums",
+            cell: (l) => (
+              <span dir="auto">
+                {"posting_date" in l ? (l.document_ref ?? l.erp_line_id) : l.erp_ref}
+              </span>
+            ),
+          };
+        case "description":
+          return { key: c, header, cell: (l) => <span dir="auto">{l.description}</span> };
+        case "party":
+          return { key: c, header, cell: (l) => <span dir="auto">{l.party}</span> };
+        case "date":
+          return {
+            key: c,
+            header,
+            cell: (l) => ("posting_date" in l ? <DualDate value={l.posting_date} /> : null),
+          };
+        case "amount":
+          return {
+            key: c,
+            header,
+            align: "end",
+            cell: (l) => <Money amount={l.amount_project} currency={l.project_currency} />,
+          };
+        case "txn":
+          return {
+            key: c,
+            header,
+            align: "end",
+            cell: (l) => <Money amount={l.amount_txn} currency={l.txn_currency} />,
+          };
+        default:
+          return { key: c, header, cell: (l) => (l.flag ? text.flag(l.flag) : null) };
+      }
+    });
   return (
-    <section
-      data-testid="element-lines"
-      aria-labelledby="pmo-element-lines"
-      className="space-y-3 rounded-sm bg-surface p-3 text-sm"
-    >
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <h3 id="pmo-element-lines" dir="auto" className="font-display text-base font-medium">
-          {t("title", { element: title })}
-        </h3>
-        <button
-          type="button"
-          className="text-sm underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
-          onClick={onClose}
-        >
-          {t("close")}
-        </button>
-      </div>
-      <label className="flex w-fit flex-col gap-1">
-        {t("kind")}
-        <select
-          className={field}
-          value={column}
-          onChange={(e) => {
-            setColumn(e.target.value as CostColumn);
-            setOffset(0);
-          }}
-        >
-          {COST_COLUMNS.map((c) => (
-            <option key={c} value={c}>
-              {label(c)}
-            </option>
-          ))}
-        </select>
-      </label>
-      {error && <Notice notice={error} />}
-      {lines === null && !error && <p className="text-muted">{t("loading")}</p>}
-      {lines?.snapshot && lines.asOf && (
-        <p className="text-muted">
-          {t(kind === "budget" ? "asOfBudget" : "asOfCommitment", {
-            date: dualDateText(lines.asOf, locale),
-          })}
-        </p>
-      )}
-      {lines && lines.items.length === 0 && <p className="text-muted">{t("empty")}</p>}
-      {lines && lines.items.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-start text-sm">
-            <thead>
-              <tr className="border-b border-line text-muted">
-                {(["ref", "description", "party", "date", "amount", "txn", "flag"] as const)
-                  .filter((c) => !(lines.snapshot && c === "date"))
-                  .map((c) => (
-                    <th key={c} scope="col" className={`${cell} font-medium`}>
-                      {t(`columns.${c}`)}
-                    </th>
-                  ))}
-              </tr>
-            </thead>
-            <tbody>
-              {lines.items.map((l) => (
-                <tr
-                  key={l.id}
-                  data-testid="line-row"
-                  className="border-b border-line last:border-b-0"
-                >
-                  <td className={`${cell} tabular-nums`} dir="auto">
-                    {"posting_date" in l ? (l.document_ref ?? l.erp_line_id) : l.erp_ref}
-                  </td>
-                  <td className={cell} dir="auto">
-                    {l.description}
-                  </td>
-                  <td className={cell} dir="auto">
-                    {l.party}
-                  </td>
-                  {"posting_date" in l && (
-                    <td className={cell}>
-                      <DualDate value={l.posting_date} />
-                    </td>
-                  )}
-                  <td className={`${cell} text-end`}>
-                    <Money amount={l.amount_project} currency={l.project_currency} />
-                  </td>
-                  <td className={`${cell} text-end`}>
-                    <Money amount={l.amount_txn} currency={l.txn_currency} />
-                  </td>
-                  <td className={cell}>{l.flag ? text.flag(l.flag) : null}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <section data-testid="element-lines" aria-labelledby="pmo-element-lines">
+      <Card className="overflow-hidden text-sm">
+        <div className="space-y-3 p-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <h2 id="pmo-element-lines" dir="auto" className="font-display text-lg font-semibold">
+              {t("title", { element: title })}
+            </h2>
+            <Button kind="ghost" onClick={onClose}>
+              {t("close")}
+            </Button>
+          </div>
+          <Field
+            as="select"
+            label={t("kind")}
+            wrapperClassName="w-fit"
+            value={column}
+            onChange={(e) => {
+              setColumn(e.target.value as CostColumn);
+              setOffset(0);
+            }}
+          >
+            {COST_COLUMNS.map((c) => (
+              <option key={c} value={c}>
+                {label(c)}
+              </option>
+            ))}
+          </Field>
+          {error && <Notice notice={error} />}
+          {lines === null && !error && (
+            <>
+              <p role="status" className="sr-only">
+                {t("loading")}
+              </p>
+              <Skeleton lines={3} />
+            </>
+          )}
+          {lines?.snapshot && lines.asOf && (
+            <p className="text-muted">
+              {t(kind === "budget" ? "asOfBudget" : "asOfCommitment", {
+                date: dualDateText(lines.asOf, locale),
+              })}
+            </p>
+          )}
+          {lines && lines.items.length === 0 && <p className="text-muted">{t("empty")}</p>}
         </div>
-      )}
-      {lines && !lines.snapshot && (
-        <Pager total={lines.total} offset={offset} pageSize={PAGE_SIZE} onChange={setOffset} />
-      )}
+        {lines && lines.items.length > 0 && (
+          <DataTable
+            caption={t("tableCaption")}
+            columns={lineColumns}
+            rows={lines.items as (CostLineView | SnapshotLineView)[]}
+            rowKey={(l) => l.id}
+            rowTestId="line-row"
+          />
+        )}
+        {lines && !lines.snapshot && (
+          <div className="p-4">
+            <Pager total={lines.total} offset={offset} pageSize={PAGE_SIZE} onChange={setOffset} />
+          </div>
+        )}
+      </Card>
     </section>
   );
 }

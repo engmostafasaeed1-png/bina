@@ -61,7 +61,14 @@ from app.pmo.sources.profiles import (
 )
 from app.pmo.sources.tabular import normalize_header
 from app.pmo.unifier_api import unifier_router
-from app.roles import CAN_READ, CAN_UPLOAD, ForbiddenError, forbidden_handler, require_roles
+from app.roles import (
+    CAN_READ,
+    CAN_UPLOAD,
+    ForbiddenError,
+    forbidden_handler,
+    holds_any,
+    require_roles,
+)
 from app.worker.ai_jobs import shown_status
 from app.worker.queue import enqueue
 
@@ -415,7 +422,9 @@ async def get_import(
             filenames=[f.filename for f in files],
             options=row.options,
             report=report,
-            mapping_proposal=row.mapping_proposal,
+            # The proposal quotes rows of the file (a cost import's amounts among them): only a
+            # user who may confirm the mapping (CAN_UPLOAD, as ``confirm_mapping``) gets it.
+            mapping_proposal=row.mapping_proposal if holds_any(user.roles, CAN_UPLOAD) else None,
             result_ref=row.result_ref,
             files=[FileView.model_validate(f) for f in files],
         )

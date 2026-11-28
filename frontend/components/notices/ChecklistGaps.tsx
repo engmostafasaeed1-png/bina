@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 import { useId } from "react";
 
+import { Card } from "@/components/ui/Card";
 import { isTheirs, type ChecklistGap } from "@/lib/notices-api";
 
 /** Checklist items the register did not find: a deleted or renumbered clause gets a human look. */
@@ -11,11 +12,8 @@ export function ChecklistGaps({ gaps }: { gaps: ChecklistGap[] }) {
   const headingId = useId();
   if (gaps.length === 0) return null;
   return (
-    <section
-      aria-labelledby={headingId}
-      className="rounded-sm border-s-4 border-s-soon bg-surface p-4"
-    >
-      <h2 id={headingId} className="font-display text-lg font-medium">
+    <Card as="section" aria-labelledby={headingId} className="border-s-4 border-s-amber p-4">
+      <h2 id={headingId} className="font-display text-lg font-semibold">
         {t("gaps.title")}
       </h2>
       <ul className="mt-2 space-y-2">
@@ -47,6 +45,6 @@ export function ChecklistGaps({ gaps }: { gaps: ChecklistGap[] }) {
           </li>
         ))}
       </ul>
-    </section>
+    </Card>
   );
 }

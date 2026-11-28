@@ -4,30 +4,54 @@
   },
   "nav": {
     "label": "Main navigation",
-    "overview": "Overview",
-    "tenders": "Tenders",
+    "portfolio": "Portfolio",
+    "projects": "Projects",
+    "deadlines": "Deadlines",
+    "documents": "Documents",
     "contracts": "Contracts",
-    "notices": "Notices and claims",
-    "quotes": "Quotes",
-    "pmo": "PMO",
-    "soon": "Soon",
     "preview": "Coming next",
     "admin": "Licence & seats",
     "platformAi": "AI settings",
     "platformCompanies": "Companies",
-    "platformImportCheck": "Import check"
+    "platformImportCheck": "Import check",
+    "tools": {
+      "overview": "Overview",
+      "schedule": "Schedule",
+      "cost": "Cost",
+      "change-records": "Change records",
+      "correspondence": "Correspondence",
+      "contract": "Contract & letters",
+      "deadlines": "Deadlines",
+      "imports": "Imports",
+      "settings": "Settings"
+    },
+    "recent": "Recent projects",
+    "allProjects": "All projects",
+    "collapse": "Collapse menu",
+    "expand": "Expand menu"
   },
   "topbar": {
-    "switcher": "Company and project",
-    "tenant": "Company",
-    "project": "Project",
-    "search": "Search",
-    "searchPlaceholder": "Search contracts and clauses",
-    "notifications": "Notifications",
     "language": "العربية",
-    "allProjects": "All projects",
-    "chooseProject": "Choose a project",
-    "noProjects": "No projects yet"
+    "jump": "Jump to",
+    "jumpPlaceholder": "Jump to a project or screen",
+    "noMatches": "No matches",
+    "groups": {
+      "project": "Projects",
+      "tool": "Project tools",
+      "screen": "Screens"
+    },
+    "roleAdmin": "Admin",
+    "rolePlatformOwner": "Platform owner"
+  },
+  "trail": {
+    "label": "Breadcrumb",
+    "back": "Back",
+    "forward": "Forward",
+    "home": "Home",
+    "project": "Project",
+    "switchProject": "Switch to another project",
+    "filterProjects": "Filter projects",
+    "noProjects": "No other projects"
   },
   "preview": {
     "title": "Coming next",
@@ -38,26 +62,78 @@
     "title": "Coming soon",
     "body": "This area is not available yet. Contracts is the first module."
   },
-  "overview": {
-    "title": "Overview",
-    "intro": "Every project at a glance. Manara counts each figure from the same data as the screen behind it: open a tile for the detail.",
-    "asOf": "As of {date}",
-    "loading": "Loading the overview…",
-    "empty": "No projects yet.",
-    "notLicensed": "Not in your licence",
-    "noValue": "None yet",
-    "view": "View {screen}",
-    "portfolio": {
-      "title": "Projects",
-      "forecastFinish": "Forecast finish",
-      "noFinish": "No schedule update yet",
-      "spi": "SPI",
-      "cpi": "CPI",
-      "due14": "Our notices due within 14 days",
-      "theirsLate": "Their notices received after the period ended",
-      "linksToReview": "Links waiting for review"
+  "scheduleStatus": {
+    "withIndex": "{index} · {words}",
+    "late": "{days, plural, one {# day} other {# days}} late",
+    "behindPlan": "behind plan",
+    "slightlyBehind": "slightly behind plan",
+    "onTime": "on time",
+    "noEarnedValue": "Schedule imported · no earned value yet",
+    "noSchedule": "No schedule imported"
+  },
+  "projectOverview": {
+    "roles": {
+      "employer": "Developer",
+      "employer_agent": "PMC",
+      "contractor": "Contractor"
     },
-    "dashboard": "Dashboard of {name}",
+    "figures": {
+      "spi": "Schedule (SPI)",
+      "cpi": "Cost (CPI)",
+      "theirs": "Other side’s notices",
+      "waiting": "Waiting on you"
+    },
+    "none": "–",
+    "groups": {
+      "controls": {
+        "title": "Project controls",
+        "sub": "How the work is going against the plan"
+      },
+      "contract": {
+        "title": "Contract and letters",
+        "sub": "What the contract requires and what has been said"
+      },
+      "data": {
+        "title": "Data and settings",
+        "sub": "Where the figures come from and how this project is set up"
+      }
+    },
+    "tools": {
+      "schedule": "Baseline against the latest update, with the critical path.",
+      "cost": "Budget, actual cost and earned value.",
+      "change-records": "Variations and their time and cost effect.",
+      "contract": "Documents, the clause register and letters.",
+      "correspondence": "Incoming and outgoing letters with reply status.",
+      "deadlines": "Every notice period and when it runs out.",
+      "imports": "Upload exports and review what was read.",
+      "settings": "Our role on this contract and how the project is read."
+    },
+    "figure": {
+      "sep": " · ",
+      "spi": "SPI {value}",
+      "cpi": "CPI {value}",
+    "noCpi": "No CPI yet",
+      "noCost": "No cost data",
+      "open": "{count, plural, other {# open}}",
+      "approved": "{count, plural, other {# approved}}",
+      "noChanges": "No change records",
+      "awaiting": "{count, plural, other {# waiting for a reply}}",
+      "mailOverdue": "{count, plural, other {# overdue}}",
+      "nothingWaiting": "Nothing waiting",
+      "overdue": "{count, plural, other {# overdue}}",
+      "due7": "{count, plural, other {# due in 7 days}}",
+      "due14": "{count, plural, other {# due in 14 days}}",
+      "due30": "{count, plural, other {# due in 30 days}}",
+      "nothingDue": "Nothing due in 30 days",
+      "lastImport": "Last import {date}",
+      "neverImported": "Nothing imported yet",
+      "role": "Role: {role}"
+    },
+    "details": "Details",
+    "loading": "Loading the project…"
+  },
+  "overview": {
+    "view": "View {screen}",
     "tiles": {
       "finish": {
         "title": "Finish date trend",
@@ -119,6 +195,9 @@
       }
     }
   },
+  "listDetail": {
+    "noMatches": "Nothing in this list matches your search."
+  },
   "documents": {
     "title": "Contracts",
     "upload": "Upload document",
@@ -143,6 +222,7 @@
     },
     "pageCount": "{count, plural, one {# page} other {# pages}}",
     "back": "All contracts",
+    "find": "Find a document",
     "openExisting": "Open the existing document",
     "errors": {
       "generic": "Something went wrong. Try again.",
@@ -191,6 +271,8 @@
     "openAtPage": "Open {title}, p. {page}"
   },
   "projects": {
+    "tableCaption": "Projects with their code, our role and the date created",
+    "count": "{count, plural, one {# project} other {# projects}}",
     "title": "Projects",
     "loading": "Loading projects…",
     "columns": {
@@ -210,9 +292,9 @@
       "cancel": "Cancel",
       "saving": "Saving…"
     },
-    "back": "All projects",
     "notFound": "This project was not found.",
     "contracts": {
+      "tableCaption": "Contracts of this project with their form, documents and notice register",
       "title": "Contracts",
       "empty": "No contracts in this project yet.",
       "columns": {
@@ -257,6 +339,7 @@
     }
   },
   "register": {
+    "tableCaption": "Duties read from the contract, with period, parties, who owes them, status and source",
     "title": "Notice register",
     "loading": "Loading the register…",
     "backToProject": "Back to the project",
@@ -388,10 +471,10 @@
     "staleRoleRead": "Read the contract again"
   },
   "letters": {
+    "tableCaption": "Letters of this project with contract, upload date, reading status and events",
     "title": "Letters",
     "open": "Letters",
     "loading": "Loading letters…",
-    "backToProject": "Back to the project",
     "backToLetters": "All letters of the project",
     "empty": "No letters uploaded yet.",
     "notFound": "This letter was not found.",
@@ -558,8 +641,10 @@
     "title": "Deadlines",
     "intro": "Notice clocks, soonest due first. Dates are shown in both calendars.",
     "loading": "Loading deadlines…",
+    "find": "Find a deadline",
     "empty": "No running deadlines. A clock starts when a contracts manager confirms an event.",
     "needsConfirmation": "Needs confirmation",
+    "needConfirmationCount": "{count, plural, one {# needs confirmation} other {# need confirmation}}",
     "needsConfirmationHint": "Follow-on clocks proposed when a notice was marked sent. None of them runs until a contracts manager confirms it.",
     "urgency": {
       "overdue": "Overdue",
@@ -1008,16 +1093,6 @@
       "employer": "Developer (employer)",
       "employer_agent": "PMC or Engineer for the developer"
     },
-    "tabs": {
-      "label": "Project sections",
-      "schedule": "Schedule",
-      "correspondence": "Correspondence",
-      "changeRecords": "Change records",
-      "cost": "Cost",
-      "imports": "Imports",
-      "links": "Links",
-      "settings": "Settings"
-    },
     "back": "All PMO projects",
     "loading": "Loading…",
     "listSeparator": ", ",
@@ -1116,6 +1191,7 @@
       "commitment": "Commitments"
     },
     "history": {
+      "tableCaption": "Imports of this project, newest first",
       "title": "Import history",
       "loading": "Loading imports…",
       "empty": "No imports yet.",
@@ -1140,6 +1216,7 @@
       "created": "Imported by {name} on {date}"
     },
     "report": {
+      "unmappedCaption": "Values that no mapping covers",
       "title": "Report",
       "counts": {
         "imported": "Imported",
@@ -1176,6 +1253,7 @@
       "assignments": "Resource assignments"
     },
     "mapping": {
+      "tableCaption": "The column of the file for each field",
       "title": "Map the columns",
       "intro": "Choose the column of the file for each field. The mapping is remembered for the next file of this kind.",
       "field": "Field",
@@ -1364,6 +1442,7 @@
       "other": "Neither from nor to us"
     },
     "schedule": {
+      "tableCaption": "Schedule updates with data date, finish date, change in the finish, baseline and activity counts",
       "title": "Schedule updates",
       "loading": "Loading the schedule…",
       "empty": "No schedule updates yet. Import a P6 file on the Imports tab.",
@@ -1398,6 +1477,7 @@
         }
       },
       "critical": {
+        "tableCaption": "Critical and driving-path activities with early dates, total float and path",
         "title": "Critical path",
         "statement": "Critical path as scheduled by P6 in update {n} (data date {date}). Bina does not recalculate the schedule.",
         "empty": "No activity of this update is critical or on the driving path.",
@@ -1466,6 +1546,8 @@
       "title": "Change records",
       "loading": "Loading the change records…",
       "empty": "No change records match.",
+      "backToList": "All change records",
+      "notOnPage": "This record is not on this page of results.",
       "filters": {
         "title": "Filter the records",
         "bpType": "Business process type",
@@ -1524,6 +1606,7 @@
         "currency": "{count, plural, one {# line is in another currency and is left out of totals.} other {# lines are in another currency and are left out of totals.}}"
       },
       "lines": {
+        "tableCaption": "The current lines of this cost element",
         "title": "Lines of {element}",
         "kind": "Kind of line",
         "close": "Close the lines",
@@ -1568,6 +1651,7 @@
       "noBudgetLeftOut": "The linked cost elements do have budget lines, but none has an amount in the project currency (the amount is missing or in another currency), so no budget counts. Check the project currency in Settings."
     },
     "links": {
+      "tableCaption": "Links between the records of this project",
       "title": "Links",
       "intro": "Links join records of different systems. Bina proposes them, and a person confirms or rejects each one.",
       "loading": "Loading the links…",
@@ -1652,6 +1736,13 @@
         "created": "Link created and confirmed.",
         "exists": "These two records are already linked. Status of that link: {status}."
       }
+    },
+    "tabs": {
+      "imports": "Imports",
+      "links": "Links"
+    },
+    "importsTabs": {
+      "label": "Imports and links"
     }
   },
   "platform": {
@@ -1716,6 +1807,7 @@
       "unknownCode": "error code {code}"
     },
     "companies": {
+      "tableCaption": "Companies of this installation with their users, projects and licence",
       "title": "Companies",
       "intro": "Every company on this installation. This list is read-only: companies are created and wiped only from the command line on this laptop.",
       "loading": "Loading the companies…",
@@ -1774,6 +1866,101 @@
       "notPassed": "Adjust the profile or the file, then check again.",
       "refused": "The file cannot be read: {reason}",
       "warning": "Note: {warning}"
+    }
+  },
+  "contract": {
+    "tabs": {
+      "label": "Contract screens",
+      "documents": "Documents",
+      "register": "Register",
+      "letters": "Letters"
+    },
+    "picker": "Contract",
+    "noContract": "This project has no contract yet. Add one under Documents to read its register."
+  },
+  "portfolio": {
+    "greeting": {
+      "morning": "Good morning",
+      "afternoon": "Good afternoon",
+      "evening": "Good evening",
+      "named": "{greeting}, {name}"
+    },
+    "projectCount": "{count, plural, one {# project} other {# projects}}",
+    "view": {
+      "label": "View",
+      "portfolio": "Portfolio",
+      "all": "All projects"
+    },
+    "loading": "Loading the portfolio…",
+    "empty": {
+      "title": "No projects yet",
+      "body": "Projects you create, or are added to, appear here with their schedule, cost and what is waiting on you.",
+      "action": "Go to projects"
+    },
+    "kpi": {
+      "label": "Portfolio figures",
+      "projects": "Projects",
+      "behind": "Behind schedule",
+      "over": "Over budget",
+      "waiting": "Waiting on you"
+    },
+    "hint": {
+      "asDeveloper": "{count} as developer",
+      "asContractor": "{count} as contractor",
+      "more": "+{count} more",
+      "none": "None",
+      "overdue": "{count} overdue",
+      "nextDue": "{days, plural, =0 {Next due today} one {Next due in # day} other {Next due in # days}}",
+      "nothing": "Nothing waiting"
+    },
+    "waiting": {
+      "title": "Waiting on you",
+      "sub": "Sorted by the nearest contract deadline.",
+      "empty": "Nothing is waiting on you.",
+      "showAll": "Show all",
+      "badge": "{days}d",
+      "noDate": "–",
+      "overdueBy": "{days, plural, one {Overdue by # day} other {Overdue by # days}}",
+      "dueToday": "Due today",
+      "dueIn": "{days, plural, one {Due in # day} other {Due in # days}}",
+      "parts": {
+        "deadlines": "{count, plural, one {# deadline} other {# deadlines}}",
+        "mail": "{count, plural, one {# letter to answer} other {# letters to answer}}",
+        "changes": "{count, plural, one {# change record to review} other {# change records to review}}"
+      }
+    },
+    "attention": {
+      "title": "Needs attention",
+      "empty": "No project needs attention.",
+      "behind": "<b>{name}</b> · {days, plural, one {# day} other {# days}} behind schedule",
+      "over": "<b>{name}</b> · over budget",
+      "spi": "SPI {value}",
+      "cpi": "CPI {value}",
+      "notices": "{count, plural, one {# notice} other {# notices}} from the other side"
+    },
+    "table": {
+      "title": "Projects",
+      "shown": "{shown} of {total}",
+      "filter": "Show projects",
+      "all": "All",
+      "attention": "Needs attention",
+      "caption": "Projects with schedule, cost, the other side's notices and what is waiting on you",
+      "empty": "No project matches this filter.",
+      "columns": {
+        "project": "Project",
+        "schedule": "Schedule (SPI)",
+        "cost": "Cost (CPI)",
+        "notices": "Other side’s notices",
+        "waiting": "Waiting on you"
+      },
+      "roles": {
+        "employer": "Developer",
+        "employer_agent": "PMC",
+        "contractor": "Contractor"
+      },
+      "noCost": "No cost data",
+      "overBudget": "{index} · over budget",
+      "nothing": "Nothing"
     }
   }
 }

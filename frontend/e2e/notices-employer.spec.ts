@@ -43,7 +43,7 @@ test("a developer's notices: their late Notice of Claim is watched, our reply is
   const page = ali.page;
 
   // The project form has no role, so it is set on the PMO settings screen.
-  await page.goto(`/en/pmo/${encodeURIComponent(seeded.projectId)}/settings`);
+  await page.goto(`/en/projects/${encodeURIComponent(seeded.projectId)}/settings`);
   await page.getByRole("radio", { name: "Developer (employer)" }).check();
   await page.getByRole("button", { name: "Save role" }).click();
   await expect(page.getByText("Role saved.")).toBeVisible();
@@ -73,7 +73,8 @@ test("a developer's notices: their late Notice of Claim is watched, our reply is
   await page.screenshot({ path: shot("notices-employer-register-en"), fullPage: true });
 
   // --- pat (project user) uploads the Contractor's Notice of Claim --------------------------
-  const pat = await signInAs(browser, "pat", `/en/projects/${seeded.projectId}/letters`);
+  const pat = await signInAs(browser, "pat", `/en/projects/${seeded.projectId}/contract`);
+  await pat.page.goto(`/en/projects/${seeded.projectId}/contract?tab=letters`);
   const letterTitle = `${script.letter_title} ${seeded.contractId.slice(0, 8)}`;
   await pat.page
     .getByLabel("Letter (PDF)")

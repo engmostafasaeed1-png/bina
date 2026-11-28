@@ -4,9 +4,11 @@ import { useTranslations } from "next-intl";
 
 import type { ImportReport as Report } from "@/lib/pmo-api";
 import { MAX_LISTED_ROWS } from "@/lib/pmo-api";
+import { Card } from "@/components/ui/Card";
+import { NOTICE } from "@/components/ui/notice";
+import { DataTable, type Column } from "@/components/ui/DataTable";
 
 import { usePmoText } from "./reasonText";
-import { cell } from "./ui";
 
 const COUNTS = ["imported", "updated", "unchanged", "skipped", "unmapped"] as const;
 
@@ -34,15 +36,26 @@ export function ImportReport({
   const t = useTranslations("pmo.report");
   const say = usePmoText();
   const p6Codes = report?.error_detail?.codes;
+  const unmappedColumns: Column<Report["unmapped"][number]>[] = [
+    { key: "field", header: t("unmappedColumns.field"), cell: (u) => say.field(u.field) },
+    {
+      key: "value",
+      header: t("unmappedColumns.value"),
+      cell: (u) => <span dir="auto">{u.value}</span>,
+    },
+    {
+      key: "count",
+      header: t("unmappedColumns.count"),
+      cell: (u) => u.count,
+      cellClass: "tabular-nums",
+    },
+  ];
 
   return (
-    <div className="space-y-5 rounded-sm bg-surface p-4" data-testid="import-report">
+    <Card className="space-y-5 p-4" data-testid="import-report">
       {errorCode && (
         <Section title={t("error")}>
-          <p
-            data-testid="import-error"
-            className="rounded-sm border-s-4 border-s-urgent p-2 text-sm"
-          >
+          <p data-testid="import-error" className={NOTICE.error}>
             {say.code(errorCode)}
           </p>
           {errorCode === "choose_p6_project" && Array.isArray(p6Codes) && (
@@ -90,31 +103,14 @@ export function ImportReport({
 
           {report.unmapped.length > 0 && (
             <Section title={t("unmapped")}>
-              <table className="text-sm">
-                <thead>
-                  <tr className="border-b border-line text-muted">
-                    {(["field", "value", "count"] as const).map((c) => (
-                      <th key={c} scope="col" className={`${cell} font-medium`}>
-                        {t(`unmappedColumns.${c}`)}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.unmapped.map((u) => (
-                    <tr
-                      key={`${u.field}\u0000${u.value}`}
-                      className="border-b border-line last:border-b-0"
-                    >
-                      <td className={cell}>{say.field(u.field)}</td>
-                      <td className={cell} dir="auto">
-                        {u.value}
-                      </td>
-                      <td className={`${cell} tabular-nums`}>{u.count}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="overflow-hidden rounded-[var(--radius-ctl)] border border-line">
+                <DataTable
+                  caption={t("unmappedCaption")}
+                  columns={unmappedColumns}
+                  rows={report.unmapped}
+                  rowKey={(u) => `${u.field}\u0000${u.value}`}
+                />
+              </div>
             </Section>
           )}
 
@@ -163,6 +159,6 @@ export function ImportReport({
           )}
         </>
       )}
-    </div>
+    </Card>
   );
 }

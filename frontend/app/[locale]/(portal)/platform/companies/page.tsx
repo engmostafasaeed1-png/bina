@@ -5,7 +5,13 @@ import { useEffect, useState } from "react";
 
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { CopyCommand, OwnerGate } from "@/components/platform/OwnerGate";
-import { cell, Notice } from "@/components/pmo/ui";
+import { Notice } from "@/components/pmo/ui";
+import { Card } from "@/components/ui/Card";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { DataTable, type Column } from "@/components/ui/DataTable";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Pill } from "@/components/ui/Pill";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { formatDual } from "@/lib/hijri";
 import { COMMANDS, platformApi, wipeCommand, type CompanyRow } from "@/lib/platform-api";
 
@@ -39,76 +45,103 @@ function CompaniesScreen() {
   }, [toNotice]);
 
   const usersUnknown = rows?.some((r) => r.users === null) ?? false;
+  const columns: Column<CompanyRow>[] = [
+    {
+      key: "name",
+      header: t("name"),
+      cell: (row) => (
+        <>
+          <span dir="auto">{row.name}</span>
+          {row.label && (
+            <span className="ms-2">
+              <Pill tone="grey">{t(`labels.${row.label}`)}</Pill>
+            </span>
+          )}
+        </>
+      ),
+    },
+    {
+      key: "tenantId",
+      header: t("tenantId"),
+      cell: (row) => (
+        <span dir="ltr" className="font-mono text-xs">
+          {row.tenant_id}
+        </span>
+      ),
+    },
+    {
+      key: "users",
+      header: t("users"),
+      cell: (row) => row.users ?? t("usersUnknown"),
+      cellClass: "tabular-nums",
+    },
+    {
+      key: "projects",
+      header: t("projects"),
+      cell: (row) => row.projects,
+      cellClass: "tabular-nums",
+    },
+    {
+      key: "licence",
+      header: t("licence"),
+      cell: (row) =>
+        row.licence_ends_on
+          ? t("licenceTo", { date: formatDual(row.licence_ends_on, locale) })
+          : t("noLicence"),
+    },
+    {
+      key: "wipe",
+      header: t("wipeThis"),
+      // The Platform and demo companies are never wiped with this command.
+      cell: (row) => (row.label === "" ? <CopyCommand command={wipeCommand(row.name)} /> : null),
+    },
+  ];
   return (
     <section dir={locale === "ar" ? "rtl" : "ltr"} className="space-y-6">
-      <header className="max-w-3xl space-y-1">
-        <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
-        <p className="text-muted">{t("intro")}</p>
-      </header>
+      <PageHeader title={t("title")} sub={t("intro")} />
 
       {error && <Notice notice={error} />}
-      {rows === null && !error && <p className="text-muted">{t("loading")}</p>}
-      {rows?.length === 0 && <p className="text-muted">{t("empty")}</p>}
+      {rows === null && !error && (
+        <Card className="p-4">
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
+          <Skeleton lines={4} />
+        </Card>
+      )}
+      {rows?.length === 0 && (
+        <Card className="p-4">
+          <EmptyState compact title={t("empty")} />
+        </Card>
+      )}
       {rows && rows.length > 0 && (
-        <div className="overflow-x-auto rounded-sm bg-surface">
-          <table className="w-full text-sm">
-            <thead className="border-b border-line text-muted">
-              <tr>
-                <th className={cell}>{t("name")}</th>
-                <th className={cell}>{t("tenantId")}</th>
-                <th className={cell}>{t("users")}</th>
-                <th className={cell}>{t("projects")}</th>
-                <th className={cell}>{t("licence")}</th>
-                <th className={cell}>{t("wipeThis")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.tenant_id} className="border-b border-line last:border-0">
-                  <td className={cell}>
-                    <span dir="auto">{row.name}</span>
-                    {row.label && (
-                      <span className="ms-2 rounded-sm bg-concrete px-1.5 py-0.5 text-xs">
-                        {t(`labels.${row.label}`)}
-                      </span>
-                    )}
-                  </td>
-                  <td className={`${cell} font-mono text-xs`} dir="ltr">
-                    {row.tenant_id}
-                  </td>
-                  <td className={`${cell} tabular-nums`}>{row.users ?? t("usersUnknown")}</td>
-                  <td className={`${cell} tabular-nums`}>{row.projects}</td>
-                  <td className={cell}>
-                    {row.licence_ends_on
-                      ? t("licenceTo", { date: formatDual(row.licence_ends_on, locale) })
-                      : t("noLicence")}
-                  </td>
-                  <td className={cell}>
-                    {/* The Platform and demo companies are never wiped with this command. */}
-                    {row.label === "" && <CopyCommand command={wipeCommand(row.name)} />}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Card className="overflow-hidden">
+          <DataTable
+            caption={t("tableCaption")}
+            columns={columns}
+            rows={rows}
+            rowKey={(row) => row.tenant_id}
+          />
+        </Card>
       )}
       {usersUnknown && <p className="text-sm text-muted">{t("usersUnknownNote")}</p>}
 
-      <section aria-labelledby="platform-commands" className="max-w-4xl space-y-3">
-        <h2 id="platform-commands" className="font-display text-lg font-medium">
-          {t("commands.title")}
-        </h2>
-        <p className="text-sm text-muted">{t("commands.intro")}</p>
-        <ul className="space-y-3">
-          {COMMAND_KEYS.map((key) => (
-            <li key={key} className="space-y-1 text-sm">
-              <span className="block">{t(`commands.${key}`)}</span>
-              <CopyCommand command={COMMANDS[key]} />
-            </li>
-          ))}
-        </ul>
-      </section>
+      <Card className="max-w-4xl space-y-3 p-4">
+        <section aria-labelledby="platform-commands" className="space-y-3">
+          <h2 id="platform-commands" className="font-display text-lg font-semibold">
+            {t("commands.title")}
+          </h2>
+          <p className="text-sm text-muted">{t("commands.intro")}</p>
+          <ul className="space-y-3">
+            {COMMAND_KEYS.map((key) => (
+              <li key={key} className="space-y-1 text-sm">
+                <span className="block">{t(`commands.${key}`)}</span>
+                <CopyCommand command={COMMANDS[key]} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      </Card>
     </section>
   );
 }

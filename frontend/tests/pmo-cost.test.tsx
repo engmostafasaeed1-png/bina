@@ -3,9 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import PmoCostPage from "@/app/[locale]/(portal)/pmo/[projectId]/cost/page";
+import PmoCostPage from "@/app/[locale]/(portal)/projects/[id]/cost/page";
 import { EarnedValuePanel } from "@/components/pmo/EarnedValuePanel";
 import { LeftOutNotice } from "@/components/pmo/LeftOutNotice";
+import { EntitlementsProvider } from "@/components/licence/EntitlementsProvider";
+import * as entitlementsApi from "@/lib/entitlements";
+import type { Entitlements } from "@/lib/entitlements";
 import { formatDual } from "@/lib/hijri";
 import {
   PAGE_SIZE,
@@ -19,7 +22,7 @@ import {
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
-import { withEntitlements } from "./helpers/entitlements";
+import { VIEWER, withEntitlements } from "./helpers/entitlements";
 
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
@@ -27,7 +30,7 @@ vi.mock("@/i18n/navigation", () => ({
       {children}
     </a>
   ),
-  usePathname: () => "/pmo/p1/cost",
+  usePathname: () => "/projects/p1/cost",
 }));
 vi.mock("@/lib/auth", () => ({
   getAccessToken: vi.fn(async () => "test-token"),
@@ -36,10 +39,10 @@ vi.mock("@/lib/auth", () => ({
 
 type Locale = "en" | "ar";
 
-function wrap(ui: React.ReactElement, locale: Locale = "en") {
+function wrap(ui: React.ReactElement, locale: Locale = "en", ent?: Entitlements | null) {
   return render(
     <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
-      {withEntitlements(ui)}
+      {ent === undefined ? withEntitlements(ui) : withEntitlements(ui, ent as Entitlements)}
     </NextIntlClientProvider>,
   );
 }
@@ -154,8 +157,7 @@ function mockApi(
   vi.spyOn(pmoApi, "getEarnedValue").mockResolvedValue(ev);
 }
 
-const page = (locale: Locale = "en") =>
-  wrap(<PmoCostPage params={params({ projectId: "p1" })} />, locale);
+const page = (locale: Locale = "en") => wrap(<PmoCostPage params={params({ id: "p1" })} />, locale);
 
 const headers = () =>
   within(screen.getByRole("table", { name: en.pmo.cost.tableCaption }))
@@ -166,7 +168,86 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("PMO cost: who sees it", () => {
+  function spies() {
+    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([project()]);
+    return [
+      vi.spyOn(pmoApi, "listCostElements").mockResolvedValue(COST),
+      vi.spyOn(pmoApi, "getEarnedValue").mockResolvedValue(EV),
+      vi.spyOn(pmoApi, "listElementLines").mockResolvedValue({ items: [], total: 0 }),
+      vi.spyOn(pmoApi, "listElementSnapshotLines").mockResolvedValue({ as_of: null, items: [] }),
+    ];
+  }
+
+  it.each(["en", "ar"] as const)(
+    "a viewer gets the no-permission notice and no cost request (%s)",
+    async (locale) => {
+      const calls = spies();
+      wrap(<PmoCostPage params={params({ id: "p1" })} />, locale, VIEWER);
+      const messages = locale === "ar" ? ar : en;
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        messages.documents.errors.codes.forbidden,
+      );
+      expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+      expect(screen.queryByTestId("cost-row")).toBeNull();
+      expect(screen.queryByTestId("earned-value")).toBeNull();
+      for (const call of calls) expect(call).not.toHaveBeenCalled();
+    },
+  );
+
+  it("while the entitlements load: no cost request and no notice yet", async () => {
+    const calls = spies();
+    wrap(<PmoCostPage params={params({ id: "p1" })} />, "en", null);
+    expect(await screen.findByRole("status")).toHaveTextContent(en.pmo.cost.loading);
+    expect(screen.queryByRole("alert")).toBeNull();
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
+  });
+
+  it("says why when the entitlements cannot be read, with no cost request", async () => {
+    const calls = spies();
+    vi.spyOn(entitlementsApi, "fetchEntitlements").mockRejectedValue(new Error("down"));
+    render(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <EntitlementsProvider>
+          <PmoCostPage params={params({ id: "p1" })} />
+        </EntitlementsProvider>
+      </NextIntlClientProvider>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.documents.errors.generic);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
+  });
+
+  it("every other reader gets the cost as before", async () => {
+    const [elements, ev] = spies();
+    page();
+    expect(await screen.findAllByTestId("cost-row")).toHaveLength(2);
+    expect(await screen.findByTestId("earned-value")).toBeInTheDocument();
+    expect(elements).toHaveBeenCalledTimes(1);
+    expect(ev).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("PMO cost", () => {
+  it("has one h1; the cost table and an element's lines table carry captions", async () => {
+    mockApi("employer");
+    vi.spyOn(pmoApi, "listElementLines").mockResolvedValue({ items: [line()], total: 1 });
+    page();
+    const rows = await screen.findAllByTestId("cost-row");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 2, name: en.pmo.cost.tableCaption })).toBeInTheDocument();
+    await userEvent.click(within(rows[0]).getByRole("button", { name: "Lines of C-100" }));
+    const panel = await screen.findByTestId("element-lines");
+    await within(panel).findAllByTestId("line-row");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    for (const table of screen.getAllByRole("table")) {
+      expect(table.querySelector("caption")?.textContent).toBeTruthy();
+    }
+    expect(within(panel).getByRole("table", { name: en.pmo.cost.lines.tableCaption })).toBeInTheDocument();
+  });
+
   it("cost totals row and money format", async () => {
     mockApi();
     page();

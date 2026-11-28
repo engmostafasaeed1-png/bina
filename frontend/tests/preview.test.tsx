@@ -13,7 +13,7 @@ import { entitlements, withEntitlements } from "./helpers/entitlements";
 
 const FILE = join(process.cwd(), "public", "preview", "index.html");
 const html = () => readFileSync(FILE, "utf8");
-const navT = (key: string) => (en.nav as Record<string, string>)[key] ?? key;
+const navT = (key: string) => (en.nav as unknown as Record<string, string>)[key] ?? key;
 
 const BANNER_EN = "Preview of features in development, on sample data. Not your project's figures.";
 
@@ -55,6 +55,17 @@ describe("Coming next preview", () => {
     expect(screen.getByText(en.comingSoon.title)).toBeInTheDocument();
   });
 
+  it("has exactly one h1 for the admin preview and for the Coming soon placeholder", () => {
+    const admin = wrap("en");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(en.preview.title);
+    admin.unmount();
+    wrap("en", entitlements({ is_admin: false }));
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(en.comingSoon.title);
+    expect(screen.getByText(en.comingSoon.body)).toBeInTheDocument();
+  });
+
   it("menu item for admins only, never for the platform owner", () => {
     const keys = (ent: Parameters<typeof buildNavItems>[2]) =>
       buildNavItems(navT, undefined, ent).map((i) => i.key);
@@ -65,7 +76,7 @@ describe("Coming next preview", () => {
       "preview",
     );
     expect(buildNavItems(navT, undefined, entitlements({ is_admin: true }))).toContainEqual(
-      expect.objectContaining({ key: "preview", href: "/preview", enabled: true }),
+      expect.objectContaining({ key: "preview", href: "/preview" }),
     );
     expect(en.nav.preview).toBe("Coming next");
     expect(ar.nav.preview).toBeTruthy();

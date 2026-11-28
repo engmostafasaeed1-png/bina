@@ -48,8 +48,11 @@ async def set_own_organisation(
     assert response.status_code == 200, response.text
 
 
-async def shown(client: httpx.AsyncClient, tenant: uuid.UUID, import_id: str) -> dict[str, Any]:
-    response = await client.get(f"/pmo/imports/{import_id}", headers=bearer(tenant, "viewer"))
+async def shown(
+    client: httpx.AsyncClient, tenant: uuid.UUID, import_id: str, role: str = "project_user"
+) -> dict[str, Any]:
+    """The import as a reader who may upload sees it (a viewer gets no mapping proposal)."""
+    response = await client.get(f"/pmo/imports/{import_id}", headers=bearer(tenant, role))
     assert response.status_code == 200, response.text
     body: dict[str, Any] = response.json()
     return body

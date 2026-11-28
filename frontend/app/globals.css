@@ -3,7 +3,7 @@
 
 @layer base {
   html {
-    background: var(--color-concrete);
+    background: var(--color-page);
     color: var(--color-text);
   }
   body {
@@ -14,4 +14,33 @@
 
 @utility font-display {
   font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;
+}
+
+/*
+ * Screen changes (components/ui/NavLink.tsx): the content cross-fades in 180 ms, the page title
+ * moves from where the link was, and the shell around them never fades.
+ */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+::view-transition-old(content),
+::view-transition-new(content) {
+  animation-duration: 180ms;
+  animation-timing-function: ease-out;
+}
+
+::view-transition-group(content),
+::view-transition-group(page-title) {
+  animation-duration: 180ms;
+  animation-timing-function: ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }

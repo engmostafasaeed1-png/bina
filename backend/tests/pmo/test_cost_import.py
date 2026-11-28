@@ -1201,3 +1201,53 @@ async def test_an_unknown_date_order_option_is_refused(
 
     assert response.status_code == 422
     assert response.json()["code"] == "invalid_option"
+
+
+async def test_mapping_proposal_with_its_raw_amounts_goes_to_uploaders_only(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    """An ERP cost import waiting for its mapping holds sample rows of the file, amounts and
+    all: a viewer (who cannot confirm the mapping) gets no proposal."""
+    tenant = pmo_tenants[0]
+    project = await project_for(tenant)
+    lines = erp_rows("sap_cji3_actuals", 3)
+    path = export(tmp_path, "a.csv", "sap_cji3_actuals", lines)
+    response = await upload(
+        client, token(tenant, CM), project, "erp", path, profile_key="sap_cji3_actuals"
+    )
+    assert response.status_code == 202, response.text
+    import_id = str(response.json()["import_id"])
+    await drain_jobs(worker_ctx)
+
+    by_uploader = {
+        role: await shown(client, tenant, import_id, role) for role in ("admin", CM, "project_user")
+    }
+    body = by_uploader[CM]
+    assert body["status"] == "needs_mapping"
+    samples = body["mapping_proposal"]["sample_rows"]
+    assert samples and all(
+        by_uploader[r]["mapping_proposal"] == body["mapping_proposal"] for r in by_uploader
+    )
+    mapping = body["mapping_proposal"]["mapping"]
+    amount_headers = [mapping[f] for f in ("amount_project", "amount_txn") if mapping.get(f)]
+    amounts = {row[h] for row in samples for h in amount_headers if row.get(h)}
+    assert amounts  # the raw amounts of the file travel in the proposal
+
+    viewer = await client.get(f"/pmo/imports/{import_id}", headers=bearer(tenant, "viewer"))
+    assert viewer.status_code == 200, viewer.text
+    seen = viewer.json()
+    assert seen["status"] == "needs_mapping"
+    assert seen["mapping_proposal"] is None
+    assert {k: v for k, v in seen.items() if k != "mapping_proposal"} == {
+        k: v for k, v in body.items() if k != "mapping_proposal"
+    }
+    for amount in amounts:
+        assert f'"{amount}"' not in viewer.text, amount
+    # a viewer who also may upload gets it
+    mixed = await client.get(
+        f"/pmo/imports/{import_id}", headers=bearer(tenant, "viewer", "project_user")
+    )
+    assert mixed.json()["mapping_proposal"] == body["mapping_proposal"]

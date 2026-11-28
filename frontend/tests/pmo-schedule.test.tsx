@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import PmoSchedulePage from "@/app/[locale]/(portal)/pmo/[projectId]/schedule/page";
+import PmoSchedulePage from "@/app/[locale]/(portal)/projects/[id]/schedule/page";
 import { CriticalPath as CriticalPathTable } from "@/components/pmo/CriticalPath";
 import { FinishTrend, POINT_STEP } from "@/components/pmo/FinishTrend";
 import { ApiError } from "@/lib/api";
@@ -28,7 +28,7 @@ vi.mock("@/i18n/navigation", () => ({
       {children}
     </a>
   ),
-  usePathname: () => "/pmo/p1/schedule",
+  usePathname: () => "/projects/p1/schedule",
 }));
 vi.mock("@/lib/auth", () => ({
   getAccessToken: vi.fn(async () => "test-token"),
@@ -154,7 +154,7 @@ function mockApi(critical: CriticalPath | null = CRITICAL) {
 }
 
 const page = (locale: Locale = "en", ent?: Entitlements) =>
-  wrap(<PmoSchedulePage params={params({ projectId: "p1" })} />, locale, ent);
+  wrap(<PmoSchedulePage params={params({ id: "p1" })} />, locale, ent);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -162,6 +162,26 @@ afterEach(() => {
 });
 
 describe("PMO schedule", () => {
+  it("has one h1, and every table in the page carries a caption", async () => {
+    signedInAs("viewer");
+    mockApi();
+    page();
+    await screen.findAllByTestId("update-row");
+    await screen.findAllByTestId("critical-row");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings).toEqual([
+      en.pmo.schedule.title,
+      en.pmo.schedule.trend.title,
+      en.pmo.schedule.critical.title,
+    ]);
+    const tables = screen.getAllByRole("table");
+    expect(tables).toHaveLength(3);
+    for (const table of tables) expect(table.querySelector("caption")?.textContent).toBeTruthy();
+    expect(screen.getByRole("table", { name: en.pmo.schedule.tableCaption })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: en.pmo.schedule.critical.tableCaption })).toBeInTheDocument();
+  });
+
   it("updates sorted by data date with dual dates", async () => {
     signedInAs("viewer");
     mockApi();

@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import PmoLinksPage from "@/app/[locale]/(portal)/pmo/[projectId]/links/page";
+import { LinksPanel } from "@/components/pmo/LinksPanel";
 import { ApiError } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import type { Entitlements } from "@/lib/entitlements";
@@ -27,7 +27,7 @@ vi.mock("@/i18n/navigation", () => ({
       {children}
     </a>
   ),
-  usePathname: () => "/pmo/p1/links",
+  usePathname: () => "/projects/p1/imports",
 }));
 vi.mock("@/lib/auth", () => ({
   getAccessToken: vi.fn(async () => "test-token"),
@@ -59,11 +59,6 @@ async function rolesSettled() {
   await waitFor(() => expect(getAccessToken).toHaveBeenCalled());
   await vi.mocked(getAccessToken).mock.results[0]?.value;
   await act(async () => new Promise((r) => setTimeout(r, 0)));
-}
-
-/** A thenable React reads synchronously, so the page does not suspend. */
-function params<T extends object>(value: T): Promise<T> {
-  return Object.assign(Promise.resolve(value), { status: "fulfilled", value });
 }
 
 const link = (over: Partial<LinkItem> = {}): LinkItem => ({
@@ -118,7 +113,7 @@ function mockApi(first: Partial<LinkPage> = {}, later?: Partial<LinkPage>) {
 }
 
 const page = (locale: Locale = "en", ent?: Entitlements) =>
-  wrap(<PmoLinksPage params={params({ projectId: "p1" })} />, locale, ent);
+  wrap(<LinksPanel projectId="p1" />, locale, ent);
 
 const t = en.pmo.links;
 
@@ -202,6 +197,8 @@ describe("PMO links", () => {
     await userEvent.click(within(rows[0]).getByRole("checkbox"));
     await userEvent.click(within(rows[2]).getByRole("checkbox"));
     expect(screen.getByTestId("bulk-bar")).toHaveTextContent("2 selected");
+    // a confirm, not the page's main action: dark, while Propose stays brass
+    expect(screen.getByRole("button", { name: t.bulk.confirm })).toHaveClass("bg-nav");
     await userEvent.click(screen.getByRole("button", { name: t.bulk.confirm }));
     expect(confirm).toHaveBeenCalledWith("p1", ["l1", "l3"]);
     expect(await screen.findByTestId("bulk-result")).toHaveTextContent("2 links confirmed.");

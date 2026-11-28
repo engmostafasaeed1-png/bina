@@ -19,17 +19,27 @@ type Props = {
   ownerNames: Record<string, string>;
   /** The clock after it was confirmed and started. */
   onConfirmed: (clock: ClockDetail) => void;
+  /** 3 inside a clock's detail, under its own `<h2>`. */
+  headingLevel?: 2 | 3;
 };
 
 /** The "Needs confirmation" group: follow-on clocks that run only once a person confirms. */
-export function FollowOnProposals({ clocks, canDecide, ownerNames, onConfirmed }: Props) {
+export function FollowOnProposals({
+  clocks,
+  canDecide,
+  ownerNames,
+  onConfirmed,
+  headingLevel = 2,
+}: Props) {
   const t = useTranslations("deadlines");
+  const headingId = useId();
   if (clocks.length === 0) return null;
+  const Heading = headingLevel === 3 ? "h3" : "h2";
   return (
-    <section aria-labelledby="needs-confirmation" className="space-y-3">
-      <h2 id="needs-confirmation" className="font-display text-lg font-medium">
+    <section aria-labelledby={headingId} className="space-y-3">
+      <Heading id={headingId} className="font-display text-lg font-medium">
         {t("needsConfirmation")}
-      </h2>
+      </Heading>
       <p className="text-sm text-muted">{t("needsConfirmationHint")}</p>
       <ul className="space-y-3" data-testid="needs-confirmation">
         {byDueDate(clocks).map((c) => (
@@ -84,7 +94,7 @@ export function ConfirmFollowOn({
 
   if (started) {
     return (
-      <p role="status" className="mt-2 text-sm font-medium text-done">
+      <p role="status" className="mt-2 text-sm font-medium text-on-green">
         {t("confirmed", {
           date: (locale === "ar" ? started.due_dual_ar : started.due_dual_en) ?? "",
         })}

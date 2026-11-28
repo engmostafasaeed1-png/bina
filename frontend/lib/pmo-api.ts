@@ -1,4 +1,5 @@
 import { request } from "@/lib/api";
+import { invalidate, OVERVIEW_PREFIX, PROJECTS_PREFIX, written } from "@/lib/cache";
 
 import codes from "./pmo-codes.json";
 
@@ -547,16 +548,20 @@ export const pmoApi = {
     return request("/projects");
   },
   setContractRole(projectId: string, role: ContractRole): Promise<PmoProjectView> {
-    return request(
-      `/projects/${id(projectId)}/contract-role`,
-      json("PUT", { contract_role: role }),
+    return written(
+      request(`/projects/${id(projectId)}/contract-role`, json("PUT", { contract_role: role })),
+      OVERVIEW_PREFIX,
+      PROJECTS_PREFIX,
     );
   },
   getPmoSettings(projectId: string): Promise<PmoSettings> {
     return request(`/projects/${id(projectId)}/pmo/settings`);
   },
   putPmoSettings(projectId: string, body: PmoSettingsIn): Promise<PmoSettings> {
-    return request(`/projects/${id(projectId)}/pmo/settings`, json("PUT", body));
+    return written(
+      request(`/projects/${id(projectId)}/pmo/settings`, json("PUT", body)),
+      OVERVIEW_PREFIX,
+    );
   },
   uploadImport(
     projectId: string,
@@ -573,13 +578,23 @@ export const pmoApi = {
       if (value === undefined || value === "" || value === false) continue;
       form.set(name, String(value));
     }
-    return request(`/projects/${id(projectId)}/pmo/imports`, { method: "POST", body: form });
+    return written(
+      request(`/projects/${id(projectId)}/pmo/imports`, { method: "POST", body: form }),
+      OVERVIEW_PREFIX,
+    );
   },
   listImports(projectId: string): Promise<ImportSummary[]> {
     return request(`/projects/${id(projectId)}/pmo/imports`);
   },
   getImport(importId: string): Promise<ImportView> {
-    return request(`/pmo/imports/${id(importId)}`);
+    // An import ends in the background, after the upload that started it: when it is seen
+    // ended, what the Overview shows of it has changed.
+    return request<ImportView>(`/pmo/imports/${id(importId)}`).then((view) => {
+      if (!IMPORT_RUNNING.includes(view.status) && view.status !== "needs_mapping") {
+        invalidate(OVERVIEW_PREFIX);
+      }
+      return view;
+    });
   },
   listProfiles(): Promise<ProfileView[]> {
     return request("/pmo/profiles");
@@ -589,9 +604,12 @@ export const pmoApi = {
     mapping: Record<string, string | null>,
     valueMaps: Record<string, Record<string, string>>,
   ): Promise<{ import_id: string; status: ImportStatus }> {
-    return request(
-      `/pmo/imports/${id(importId)}/mapping`,
-      json("PUT", { mapping, value_maps: valueMaps }),
+    return written(
+      request(
+        `/pmo/imports/${id(importId)}/mapping`,
+        json("PUT", { mapping, value_maps: valueMaps }),
+      ),
+      OVERVIEW_PREFIX,
     );
   },
   listScheduleUpdates(projectId: string): Promise<ScheduleUpdate[]> {
@@ -604,9 +622,9 @@ export const pmoApi = {
     return request(`/projects/${id(projectId)}/pmo/schedule/critical-path`);
   },
   setBaseline(updateId: string, isBaseline: boolean): Promise<ScheduleUpdate> {
-    return request(
-      `/pmo/schedule-updates/${id(updateId)}`,
-      json("PATCH", { is_baseline: isBaseline }),
+    return written(
+      request(`/pmo/schedule-updates/${id(updateId)}`, json("PATCH", { is_baseline: isBaseline })),
+      OVERVIEW_PREFIX,
     );
   },
   listMail(
@@ -662,19 +680,31 @@ export const pmoApi = {
     return request(`/projects/${id(projectId)}/pmo/links?${listQuery(filters, offset)}`);
   },
   confirmLinks(projectId: string, ids: string[]): Promise<{ confirmed: number; ignored: number }> {
-    return request(`/projects/${id(projectId)}/pmo/links/confirm`, json("POST", { ids }));
+    return written(
+      request(`/projects/${id(projectId)}/pmo/links/confirm`, json("POST", { ids })),
+      OVERVIEW_PREFIX,
+    );
   },
   rejectLinks(
     projectId: string,
     ids: string[],
     reason: string,
   ): Promise<{ rejected: number; ignored: number }> {
-    return request(`/projects/${id(projectId)}/pmo/links/reject`, json("POST", { ids, reason }));
+    return written(
+      request(`/projects/${id(projectId)}/pmo/links/reject`, json("POST", { ids, reason })),
+      OVERVIEW_PREFIX,
+    );
   },
   createLink(projectId: string, body: LinkIn): Promise<LinkItem> {
-    return request(`/projects/${id(projectId)}/pmo/links`, json("POST", body));
+    return written(
+      request(`/projects/${id(projectId)}/pmo/links`, json("POST", body)),
+      OVERVIEW_PREFIX,
+    );
   },
   proposeLinks(projectId: string): Promise<{ proposing: boolean }> {
-    return request(`/projects/${id(projectId)}/pmo/links/propose`, { method: "POST" });
+    return written(
+      request(`/projects/${id(projectId)}/pmo/links/propose`, { method: "POST" }),
+      OVERVIEW_PREFIX,
+    );
   },
 };

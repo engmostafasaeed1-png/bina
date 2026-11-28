@@ -68,7 +68,7 @@ afterEach(() => {
   replace.mockClear();
 });
 
-const navT = (key: string) => (en.nav as Record<string, string>)[key] ?? key;
+const navT = (key: string) => (en.nav as unknown as Record<string, string>)[key] ?? key;
 const navKeys = (ent: Parameters<typeof buildNavItems>[2]) =>
   buildNavItems(navT, undefined, ent).map((i) => i.key);
 
@@ -78,10 +78,10 @@ describe("platform console", () => {
     // The owner sees the console and nothing that would answer 403.
     expect(navKeys(OWNER)).toEqual(platform);
     const items = buildNavItems(navT, "platformAi", OWNER);
-    expect(items.map((i) => [i.href, i.enabled])).toEqual([
-      ["/platform/ai", true],
-      ["/platform/companies", true],
-      ["/platform/import-check", true],
+    expect(items.map((i) => [i.href, i.icon])).toEqual([
+      ["/platform/ai", "settings"],
+      ["/platform/companies", "settings"],
+      ["/platform/import-check", "settings"],
     ]);
     // A company admin never sees it.
     for (const ent of [entitlements({ is_admin: true }), entitlements(), null]) {
@@ -100,6 +100,47 @@ describe("platform console", () => {
     wrap(<PlatformAiPage />, "en", entitlements({ is_admin: true }));
     expect(screen.getByText(en.platform.ownerOnly)).toBeInTheDocument();
     expect(getAi).not.toHaveBeenCalled();
+  });
+
+  it("each console page has exactly one h1", async () => {
+    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings());
+    vi.spyOn(platformApi, "listCompanies").mockResolvedValue([
+      {
+        name: "Al Noor",
+        tenant_id: "t-noor",
+        users: 3,
+        projects: 2,
+        licence_ends_on: null,
+        label: "",
+      },
+    ]);
+    vi.spyOn(platformApi, "listProfiles").mockResolvedValue([]);
+    for (const page of [
+      <PlatformAiPage key="a" />,
+      <PlatformCompaniesPage key="c" />,
+      <ImportCheckPage key="i" />,
+    ]) {
+      const { unmount } = wrap(page);
+      await screen.findAllByRole("heading", { level: 1 });
+      await waitFor(() => expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1));
+      unmount();
+    }
+  });
+
+  it("the companies table carries a caption", async () => {
+    vi.spyOn(platformApi, "listCompanies").mockResolvedValue([
+      {
+        name: "Al Noor",
+        tenant_id: "t-noor",
+        users: 3,
+        projects: 2,
+        licence_ends_on: null,
+        label: "",
+      },
+    ]);
+    wrap(<PlatformCompaniesPage />);
+    const table = await screen.findByRole("table", { name: en.platform.companies.tableCaption });
+    expect(table.querySelector("caption")).not.toBeNull();
   });
 
   it("key field never shows saved key", async () => {

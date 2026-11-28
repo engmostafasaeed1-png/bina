@@ -35,8 +35,11 @@ let developerId: string;
 let cji3: PdfFile;
 let cji3ImportUrl: string;
 
-const pmo = (projectId: string, tab: string, locale = "en") =>
-  `/${locale}/pmo/${encodeURIComponent(projectId)}/${tab}`;
+/** A project tool's address; Links is a tab of Imports. */
+const pmo = (projectId: string, tab: string, locale = "en") => {
+  const path = tab === "links" ? "imports?tab=links" : tab;
+  return `/${locale}/projects/${encodeURIComponent(projectId)}/${path}`;
+};
 
 /** As ali: a new project (the projects screen has no PMO fields, so through the API). */
 async function createProject(page: Page, name: string): Promise<string> {
@@ -105,7 +108,7 @@ async function finishImport(page: Page, map?: (page: Page) => Promise<void>) {
 }
 
 async function signIn(browser: Browser, who: "ali" | "pat" | "vic") {
-  return signInAs(browser, who, "/en/pmo");
+  return signInAs(browser, who, "/en/projects");
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -168,7 +171,12 @@ test("pat imports the Aconex register and PDFs; a thread and its PDF open", asyn
 
   await page.goto(pmo(mainId, "correspondence"));
   await expect(page.getByTestId("mail-row")).toHaveCount(m.mail_count);
-  await page.getByRole("link", { name: m.mail.number, exact: true }).click();
+  // the register's card (the first mail's thread beside it links mail numbers too)
+  await page
+    .getByTestId("mail-row")
+    .filter({ hasText: `${m.mail.number} · ${m.mail.subject}` })
+    .getByRole("link")
+    .click();
   await expect(page).toHaveURL(/\/correspondence\/[0-9a-f-]{36}$/);
   await expect(page.getByText(m.mail.subject).first()).toBeVisible();
   const thread = page.getByTestId("thread-item");
@@ -300,13 +308,13 @@ test("screenshots of Imports, Schedule, Correspondence, Cost and Links in EN and
     await expect(page.getByTestId("ev-bac")).toBeVisible();
     await shoot("cost");
     await page.goto(pmo(mainId, "links", locale));
-    await page.getByRole("tab").nth(1).click(); // Confirmed
+    await page.getByRole("tab").nth(1).click(); // Confirmed (after Proposed), in either language
     await expect(page.getByTestId("link-row").first()).toBeVisible();
     await shoot("links");
   }
 });
 
-test("vic (viewer) sees every screen and no upload or confirm button", async ({ browser }) => {
+test("vic (viewer) sees every screen but Cost, and no upload or confirm button", async ({ browser }) => {
   test.setTimeout(180_000);
   const vic = await signIn(browser, "vic");
   const { page } = vic;
@@ -329,12 +337,23 @@ test("vic (viewer) sees every screen and no upload or confirm button", async ({ 
     await page.goto(pmo(mainId, "change-records"));
     await expect(page.getByTestId("change-row").first()).toBeVisible();
 
+    // cost is not shown to a viewer: the no-permission notice, no figures
     await page.goto(pmo(mainId, "cost"));
-    await expect(page.getByTestId("cost-row").first()).toBeVisible();
-    await expect(page.getByTestId("ev-bac")).toBeVisible();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "You don't have permission to do this." }),
+    ).toBeVisible();
+    await expect(page.getByTestId("cost-row")).toHaveCount(0);
+    await expect(page.getByTestId("earned-value")).toHaveCount(0);
+
+    // ...but keeps the schedule figures: SPI on the Overview's banner, with no CPI beside it
+    await page.goto(pmo(mainId, "overview"));
+    const banner = page.getByRole("heading", { level: 1 }).locator("xpath=ancestor::section[1]");
+    await expect(banner.getByText("Schedule (SPI)")).toBeVisible();
+    await expect(banner.getByText("Cost (CPI)")).toHaveCount(0);
+    await expect(page.locator('a[href*="/cost"]')).toHaveCount(0);
 
     await page.goto(pmo(mainId, "links"));
-    await expect(page.getByRole("tablist")).toBeVisible();
+    await expect(page.getByRole("tablist").first()).toBeVisible();
     await page.getByRole("tab", { name: "Confirmed" }).click();
     await expect(page.getByTestId("link-row").first()).toBeVisible();
     await expect(page.getByRole("checkbox")).toHaveCount(0);
@@ -359,10 +378,13 @@ test("developer fit: an employer project shows the employer's cost words", async
   await a.getByRole("button", { name: "Save role" }).click();
   await expect(a.getByRole("status").filter({ hasText: "Role saved." })).toBeVisible();
   await saveSettings(a, developerId, { currency: "SAR", erpSystem: m.developer.erp_system });
-  await a.goto("/en/pmo");
-  await expect(a.getByRole("row").filter({ hasText: `Employer villas ${TAG}` })).toContainText(
-    "Developer (employer)",
-  );
+  await a.goto(pmo(developerId, "overview"));
+  // the Overview's hero: the project's name as the page's h1, with our role as its pill
+  const title = a.getByRole("heading", { level: 1, name: `Employer villas ${TAG}` });
+  await expect(title).toBeVisible();
+  const hero = a.locator("section").filter({ has: title }).last();
+  await expect(hero.getByText("Developer", { exact: true })).toBeVisible();
+  await expect(hero).toContainText("Developer (employer)");
 
   const { page } = pat;
   await upload(page, developerId, {

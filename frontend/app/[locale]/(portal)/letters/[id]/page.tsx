@@ -9,7 +9,13 @@ import { SeatNotice } from "@/components/licence/SeatNotice";
 import { useNoticesAccess } from "@/components/licence/useAccess";
 import { EventCard } from "@/components/notices/EventReview";
 import { LetterStatusBadge } from "@/components/notices/LetterUpload";
+import { Button, buttonClass } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { NOTICE } from "@/components/ui/notice";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { Link } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import { ApiError } from "@/lib/api";
 import { isLicenceCode } from "@/lib/entitlements";
 import { formatDualTimestamp } from "@/lib/hijri";
@@ -17,7 +23,6 @@ import {
   LETTER_FAILURE_CODES,
   LETTER_RUNNING,
   noticesApi,
-  rememberProject,
   useEventError,
   type ClockView,
   type EventView,
@@ -31,7 +36,7 @@ const KNOWN_FAILURES: readonly string[] = LETTER_FAILURE_CODES;
 
 function Alert({ notice }: { notice: ErrorNotice }) {
   return (
-    <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-surface p-4">
+    <p role="alert" dir="auto" className={NOTICE.error}>
       {notice.text}
       {notice.signInAgain && <SignInAgainButton />}
     </p>
@@ -70,11 +75,6 @@ export default function LetterPage({ params }: { params: Promise<{ id: string }>
     void load();
   }, [load]);
 
-  const projectId = letter?.project_id;
-  useEffect(() => {
-    if (projectId) rememberProject(projectId);
-  }, [projectId]);
-
   const running = !!letter && LETTER_RUNNING.includes(letter.reading_status);
   useEffect(() => {
     if (!running || gaveUp) return;
@@ -112,53 +112,62 @@ export default function LetterPage({ params }: { params: Promise<{ id: string }>
     <section className="space-y-6">
       <SeatNotice module="notices_claims" />
       {letter && (
-        <Link
-          href={`/projects/${letter.project_id}/letters`}
-          className="text-sm underline-offset-2 hover:underline"
-        >
-          {t("backToLetters")}
-        </Link>
+        <div>
+          <Link
+            href={`${projectHref(letter.project_id, "contract")}?tab=letters`}
+            className={buttonClass("ghost")}
+          >
+            {t("backToLetters")}
+          </Link>
+        </div>
       )}
       {error && <Alert notice={error} />}
-      {!error && !letter && <p className="text-muted">{t("loading")}</p>}
+      {!error && !letter && (
+        <Card className="p-4">
+          <p role="status" className="sr-only">
+            {t("loading")}
+          </p>
+          <Skeleton lines={4} />
+        </Card>
+      )}
       {letter && status && (
         <>
-          <header className="space-y-1">
-            <h1 dir="auto" className="font-display text-2xl font-medium">
-              {letter.title}
-            </h1>
-            <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
-              <LetterStatusBadge status={status} />
-              <span>{t("uploaded", { date: formatDualTimestamp(letter.created_at, locale) })}</span>
-              <span aria-hidden="true">·</span>
-              <Link
-                href={`/documents/${letter.document_id}`}
-                className="text-steel underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
-              >
-                {t("upload.openLetter")}
-              </Link>
-            </p>
-          </header>
+          <PageHeader
+            title={letter.title}
+            titleDir="auto"
+            sub={
+              <span className="flex flex-wrap items-center gap-2 text-sm">
+                <LetterStatusBadge status={status} />
+                <span>
+                  {t("uploaded", { date: formatDualTimestamp(letter.created_at, locale) })}
+                </span>
+                <span aria-hidden="true">·</span>
+                <Link
+                  href={`/documents/${letter.document_id}`}
+                  className="text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
+                >
+                  {t("upload.openLetter")}
+                </Link>
+              </span>
+            }
+          />
 
           {running && !gaveUp && (
-            <p role="status" className="rounded-sm bg-surface p-4 text-muted">
-              {status === "queued" ? t("queued") : t("reading")}
-            </p>
+            <Card className="p-4">
+              <p role="status" className="text-muted">
+                {status === "queued" ? t("queued") : t("reading")}
+              </p>
+            </Card>
           )}
           {running && gaveUp && (
-            <p
-              role="status"
-              className="flex flex-wrap items-center gap-3 rounded-sm bg-surface p-4"
-            >
-              <span>{t("stillReading")}</span>
-              <button
-                type="button"
-                onClick={checkAgain}
-                className="rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-steel"
-              >
-                {t("checkAgain")}
-              </button>
-            </p>
+            <Card className="p-4">
+              <p role="status" className="flex flex-wrap items-center gap-3">
+                <span>{t("stillReading")}</span>
+                <Button kind="ghost" onClick={checkAgain}>
+                  {t("checkAgain")}
+                </Button>
+              </p>
+            </Card>
           )}
           {status === "failed" && (
             <Alert notice={{ text: failedText(letter.error_code), signInAgain: false }} />
@@ -172,8 +181,8 @@ export default function LetterPage({ params }: { params: Promise<{ id: string }>
           )}
 
           {(status === "done" || letter.events.length > 0) && (
-            <div className="space-y-3">
-              <h2 className="font-display text-lg font-medium">{t("eventsTitle")}</h2>
+            <Card className="space-y-3 p-4">
+              <h2 className="font-display text-lg font-semibold">{t("eventsTitle")}</h2>
               {letter.events.length === 0 ? (
                 <p className="text-muted">{t("noEvents")}</p>
               ) : (
@@ -189,7 +198,7 @@ export default function LetterPage({ params }: { params: Promise<{ id: string }>
                   ))}
                 </ul>
               )}
-            </div>
+            </Card>
           )}
         </>
       )}

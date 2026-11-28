@@ -2,6 +2,10 @@
 
 No licence guard here: ``app.pmo.api.router`` includes this router and holds the one
 ``module_guard("pmo")``. Amounts are decimal strings.
+
+Cost is not shown to a viewer (``app.roles.sees_cost``): every cost read refuses them
+(``COST_READERS``), and earned value, open to every reader for its SPI, comes to them without
+its money (``without_cost``).
 """
 
 import uuid
@@ -17,11 +21,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import CurrentUser
 from app.db import tenant_session
 from app.pmo import cost
-from app.pmo.earned_value import EvResult, earned_value
+from app.pmo.earned_value import EvResult, earned_value, without_cost
 from app.pmo.models import CostElement, CostLineKind, PmoProject, SnapshotKind
 from app.pmo.reasons import PmoError
 from app.pmo.settings import ensure_project
-from app.roles import CAN_READ, require_roles
+from app.roles import CAN_READ, COST_READERS, require_roles, sees_cost
 
 LIST_LIMIT = 200
 ELEMENTS_PAGE = 100  # cost elements per page by default
@@ -112,7 +116,7 @@ async def _ensure_element(session: AsyncSession, cost_element_id: uuid.UUID) -> 
 @cost_router.get("/projects/{project_id}/pmo/cost/elements")
 async def list_cost_elements(
     project_id: uuid.UUID,
-    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    user: Annotated[CurrentUser, Depends(COST_READERS)],
     limit: Annotated[int, Query(ge=1, le=ELEMENTS_LIMIT)] = ELEMENTS_PAGE,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CostElementsView:
@@ -141,7 +145,7 @@ async def list_cost_elements(
 @cost_router.get("/projects/{project_id}/pmo/cost-elements/search")
 async def search_cost_elements(
     project_id: uuid.UUID,
-    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    user: Annotated[CurrentUser, Depends(COST_READERS)],
     q: Annotated[str, Query(max_length=200)] = "",
     limit: Annotated[int, Query(ge=1, le=SEARCH_LIMIT)] = 20,
 ) -> list[CostElementChoice]:
@@ -174,16 +178,18 @@ async def search_cost_elements(
 async def get_earned_value(
     project_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
 ) -> EvResult:
-    """PV, EV, AC, SPI and CPI on the latest update's data date, or why they are not shown."""
+    """PV, EV, AC, SPI and CPI on the latest update's data date, or why they are not shown.
+    A reader who sees no cost gets it without the money (SPI and the rest kept)."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
-        return await earned_value(session, project_id)
+        ev = await earned_value(session, project_id)
+        return ev if sees_cost(user) else without_cost(ev)
 
 
 @cost_router.get("/pmo/cost-elements/{cost_element_id}/lines")
 async def list_element_lines(
     cost_element_id: uuid.UUID,
-    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    user: Annotated[CurrentUser, Depends(COST_READERS)],
     kind: CostLineKind,
     limit: Annotated[int, Query(ge=1, le=LIST_LIMIT)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -200,7 +206,7 @@ async def list_element_lines(
 @cost_router.get("/pmo/cost-elements/{cost_element_id}/snapshot-lines")
 async def list_element_snapshot_lines(
     cost_element_id: uuid.UUID,
-    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    user: Annotated[CurrentUser, Depends(COST_READERS)],
     kind: SnapshotKind,
 ) -> SnapshotLinesView:
     """The element's lines in the current budget or commitment snapshot."""

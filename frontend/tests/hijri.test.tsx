@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDual, formatDualTimestamp, toHijri } from "@/lib/hijri";
+import { formatDual, formatDualTimestamp, formatHijriDayMonth, toHijri } from "@/lib/hijri";
 
 // Expected strings are the backend's own output: backend/tests/notices/test_calendar.py
 // (test_format_dual_en_and_ar) and app.notices.calendar.format_dual run on the same dates.
@@ -52,5 +52,12 @@ describe("formatDual", () => {
   it("formats a timestamp by the user's calendar day", () => {
     const local = new Date(2027, 2, 3, 23, 30).toISOString();
     expect(formatDualTimestamp(local, "en")).toBe("3 Mar 2027 (24 Ramadan 1448)");
+  });
+});
+
+describe("formatHijriDayMonth", () => {
+  it("is the day and month of the dual date, without the year", () => {
+    expect(formatHijriDayMonth("2027-03-03", "en")).toBe("24 Ramadan");
+    expect(formatHijriDayMonth("2027-03-03", "ar")).toBe("24 رمضان");
   });
 });

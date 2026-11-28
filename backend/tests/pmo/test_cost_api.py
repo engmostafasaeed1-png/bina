@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from sqlalchemy import text
 
 from app.db import tenant_session
 from app.pmo import cost
@@ -18,10 +19,11 @@ from tests.pmo.conftest import bearer, seed_pmo_settings, seed_project
 from tests.pmo.test_cost_import import expected_totals, export, project_for, run_erp_import
 
 CM = "contracts_manager"
+PU = "project_user"
 
 
 async def get(client: httpx.AsyncClient, tenant: uuid.UUID, url: str) -> Any:
-    response = await client.get(url, headers=bearer(tenant, "viewer"))
+    response = await client.get(url, headers=bearer(tenant, PU))
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -121,7 +123,7 @@ async def test_element_lines_by_kind_with_paging(
         "flag",
     }
     assert none == {"items": [], "total": 0}
-    bad = await client.get(f"{url}?kind=budget", headers=bearer(tenant, "viewer"))
+    bad = await client.get(f"{url}?kind=budget", headers=bearer(tenant, PU))
     assert bad.status_code == 422
 
 
@@ -161,7 +163,7 @@ async def test_unknown_project_and_element_are_404(
 ) -> None:
     tenant = pmo_tenants[0]
     unknown = uuid.uuid4()
-    headers = bearer(tenant, "viewer")
+    headers = bearer(tenant, PU)
 
     project = await client.get(f"/projects/{unknown}/pmo/cost/elements", headers=headers)
     lines = await client.get(f"/pmo/cost-elements/{unknown}/lines?kind=receipt", headers=headers)
@@ -288,7 +290,7 @@ async def test_search_elements_limit_and_short_query(
     project = await seed_project(tenant)
     await seed_elements(tenant, project, [(f"E-{n:03}", f"Element {n}") for n in range(60)])
     url = SEARCH.format(p=project)
-    headers = bearer(tenant, "viewer")
+    headers = bearer(tenant, PU)
 
     default = await get(client, tenant, f"{url}?q=element")
     five = await get(client, tenant, f"{url}?q=element&limit=5")
@@ -311,7 +313,7 @@ async def test_search_elements_is_tenant_isolated(
     await seed_elements(owner, project, [("C-100", "Concrete works")])
     url = SEARCH.format(p=project)
 
-    seen = await client.get(f"{url}?q=concrete", headers=bearer(other, "viewer"))
+    seen = await client.get(f"{url}?q=concrete", headers=bearer(other, PU))
     own_project = await seed_project(other)
     elsewhere = await get(client, other, f"{SEARCH.format(p=own_project)}?q=concrete")
 
@@ -359,5 +361,66 @@ async def test_elements_come_in_pages_with_totals_over_every_element(
     assert len(every) == n
     assert time.monotonic() - started < 10
     for bad in ("limit=0", "limit=501", "offset=-1"):
-        refused = await client.get(f"{url}?{bad}", headers=bearer(tenant, "viewer"))
+        refused = await client.get(f"{url}?{bad}", headers=bearer(tenant, PU))
         assert refused.status_code == 422, bad
+
+
+# --- who sees cost -----------------------------------------------------------------------
+
+FORBIDDEN = {"detail": "You don't have permission to do this.", "code": "forbidden"}
+
+
+def cost_read_urls(project: uuid.UUID, element: str) -> list[str]:
+    return [
+        f"/projects/{project}/pmo/cost/elements",
+        f"/projects/{project}/pmo/cost-elements/search?q=P-1",
+        f"/pmo/cost-elements/{element}/lines?kind=actual_cost",
+        f"/pmo/cost-elements/{element}/snapshot-lines?kind=budget",
+    ]
+
+
+async def test_viewer_is_refused_every_cost_read_and_it_is_audited(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, _, _ = await loaded_project(client, worker_ctx, tenant, tmp_path)
+    element = (await get(client, tenant, f"/projects/{project}/pmo/cost/elements"))["items"][0]
+    urls = cost_read_urls(project, element["cost_element_id"])
+
+    for url in urls:
+        response = await client.get(url, headers=bearer(tenant, "viewer"))
+        assert (response.status_code, response.json()) == (403, FORBIDDEN), url
+
+    async with tenant_session(tenant) as session:
+        refused = (
+            await session.execute(
+                text(
+                    "select target_type, target_id, outcome from audit_events "
+                    "where action = 'permission.denied'"
+                )
+            )
+        ).all()
+    assert sorted(tuple(r) for r in refused) == sorted(
+        ("route", url.split("?")[0], "refused") for url in urls
+    )
+
+
+async def test_every_other_reader_sees_cost_unchanged(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, _, _ = await loaded_project(client, worker_ctx, tenant, tmp_path)
+    element = (await get(client, tenant, f"/projects/{project}/pmo/cost/elements"))["items"][0]
+
+    for url in cost_read_urls(project, element["cost_element_id"]):
+        by_admin = await client.get(url, headers=bearer(tenant, "admin"))
+        assert by_admin.status_code == 200, url
+        for roles in ((CM,), (PU,), ("viewer", PU), ("viewer", CM)):
+            response = await client.get(url, headers=bearer(tenant, *roles))
+            assert (response.status_code, response.json()) == (200, by_admin.json()), (url, roles)

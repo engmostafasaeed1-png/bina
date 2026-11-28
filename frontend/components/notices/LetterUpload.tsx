@@ -7,6 +7,7 @@ import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
+import { registerHref } from "@/lib/nav";
 import {
   noticesApi,
   useEventError,
@@ -15,7 +16,12 @@ import {
   type ReadingStatus,
 } from "@/lib/notices-api";
 
-import { field } from "./EventReview";
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Field } from "@/components/ui/Field";
+import { NOTICE } from "@/components/ui/notice";
+import { Pill } from "@/components/ui/Pill";
+import type { Tone } from "@/lib/status";
 
 type Props = {
   projectId: string;
@@ -26,21 +32,17 @@ type Props = {
 
 const MAX_TITLE = 200;
 
-const STATUS_CLASS: Record<ReadingStatus, string> = {
-  queued: "border-line text-muted",
-  reading: "border-line text-muted",
-  done: "border-done text-done",
-  failed: "border-urgent text-urgent",
+const STATUS_TONE: Record<ReadingStatus, Tone> = {
+  queued: "grey",
+  reading: "lapis",
+  done: "green",
+  failed: "red",
 };
 
 /** A letter's reading status in words. */
 export function LetterStatusBadge({ status }: { status: ReadingStatus }) {
   const t = useTranslations("letters.statuses");
-  return (
-    <span className={`rounded-sm border px-1.5 py-0.5 text-xs ${STATUS_CLASS[status]}`}>
-      {t(status)}
-    </span>
-  );
+  return <Pill tone={STATUS_TONE[status]}>{t(status)}</Pill>;
 }
 
 /** Uploads a project letter (PDF) to be read for possible events. */
@@ -81,78 +83,65 @@ export function LetterUpload({ projectId, contracts, onUploaded }: Props) {
   }
 
   return (
-    <form
-      onSubmit={(e) => void submit(e)}
-      className="flex flex-wrap items-end gap-3 rounded-sm bg-surface p-4"
-    >
-      <h2 className="w-full font-display text-lg font-medium">{t("title")}</h2>
-      <label htmlFor={`${formId}-file`} className="flex flex-col gap-1 text-xs text-muted">
-        {t("file")}
-        <input
+    <Card className="p-4">
+      <form onSubmit={(e) => void submit(e)} className="flex flex-wrap items-end gap-3">
+        <h2 className="w-full font-display text-lg font-semibold">{t("title")}</h2>
+        <Field
           id={`${formId}-file`}
           ref={fileRef}
           type="file"
+          label={t("file")}
           accept="application/pdf,.pdf"
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          className="text-sm text-text file:me-2 file:rounded-sm file:border file:border-line file:bg-surface file:px-2 file:py-1"
+          className="py-2 text-sm"
+          wrapperClassName="min-w-56 flex-1"
         />
-      </label>
-      <label htmlFor={`${formId}-title`} className="flex flex-col gap-1 text-xs text-muted">
-        {t("name")}
-        <input
+        <Field
           id={`${formId}-title`}
+          label={t("name")}
           dir="auto"
           maxLength={MAX_TITLE}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          className={field}
+          wrapperClassName="min-w-56 flex-1"
         />
-      </label>
-      {contracts.length > 1 && (
-        <label htmlFor={`${formId}-contract`} className="flex flex-col gap-1 text-xs text-muted">
-          {t("contract")}
-          <select
+        {contracts.length > 1 && (
+          <Field
+            as="select"
             id={`${formId}-contract`}
+            label={t("contract")}
             value={contractId}
             onChange={(e) => setContractId(e.target.value)}
-            className={field}
+            wrapperClassName="min-w-56 flex-1"
           >
             {contracts.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.is_main ? t("main", { title: c.title }) : c.title}
               </option>
             ))}
-          </select>
-        </label>
-      )}
-      <button
-        type="submit"
-        disabled={!file || busy}
-        className="rounded-sm bg-safety px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {busy ? t("uploading") : t("submit")}
-      </button>
-      {error && (
-        <p
-          role="alert"
-          dir="auto"
-          className="w-full rounded-sm border-s-4 border-s-urgent bg-surface p-3 text-sm"
-        >
-          {error.text}
-          {error.signInAgain && <SignInAgainButton />}
-          {error.registerOf && (
-            <>
-              {" "}
-              <Link
-                href={`/contracts/${error.registerOf}/register`}
-                className="text-steel underline underline-offset-2"
-              >
-                {t("openRegister")}
-              </Link>
-            </>
-          )}
-        </p>
-      )}
-    </form>
+          </Field>
+        )}
+        <Button kind="brass" type="submit" disabled={!file || busy}>
+          {busy ? t("uploading") : t("submit")}
+        </Button>
+        {error && (
+          <p role="alert" dir="auto" className={`w-full ${NOTICE.error}`}>
+            {error.text}
+            {error.signInAgain && <SignInAgainButton />}
+            {error.registerOf && (
+              <>
+                {" "}
+                <Link
+                  href={registerHref(projectId, error.registerOf)}
+                  className="font-medium underline underline-offset-2"
+                >
+                  {t("openRegister")}
+                </Link>
+              </>
+            )}
+          </p>
+        )}
+      </form>
+    </Card>
   );
 }

@@ -326,6 +326,23 @@ describe("licence screen", () => {
     expect(pending).toHaveTextContent(formatDual("2027-01-01", "en"));
   });
 
+  it("has one h1; the seat usage, people and history tables carry captions", async () => {
+    mockApi({
+      licence: { body: statusView({ history: [licenceView({ licence_id: "L-0" })] }) },
+    });
+    screenFor();
+    await loaded();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(en.licence.admin.title);
+    expect(screen.getAllByRole("table")).toHaveLength(3);
+    for (const table of screen.getAllByRole("table")) {
+      expect(table.querySelector("caption")?.textContent).toBeTruthy();
+    }
+    expect(screen.getByRole("table", { name: en.licence.admin.usage.title })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: en.licence.admin.users.title })).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: en.licence.admin.history.title })).toBeInTheDocument();
+  });
+
   it("history lists earlier licences", async () => {
     mockApi({
       licence: {

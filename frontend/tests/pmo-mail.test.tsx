@@ -1,11 +1,12 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
+import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import PmoChangeRecordsPage from "@/app/[locale]/(portal)/pmo/[projectId]/change-records/page";
-import PmoCorrespondencePage from "@/app/[locale]/(portal)/pmo/[projectId]/correspondence/page";
-import PmoMailPage from "@/app/[locale]/(portal)/pmo/[projectId]/correspondence/[mailId]/page";
+import PmoChangeRecordsPage from "@/app/[locale]/(portal)/projects/[id]/change-records/page";
+import PmoCorrespondencePage from "@/app/[locale]/(portal)/projects/[id]/correspondence/page";
+import PmoMailPage from "@/app/[locale]/(portal)/projects/[id]/correspondence/[mailId]/page";
 import { formatDual } from "@/lib/hijri";
 import {
   pmoApi,
@@ -25,7 +26,8 @@ vi.mock("@/i18n/navigation", () => ({
       {children}
     </a>
   ),
-  usePathname: () => "/pmo/p1/correspondence",
+  usePathname: () => "/projects/p1/correspondence",
+  useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("@/lib/auth", () => ({
   getAccessToken: vi.fn(async () => "test-token"),
@@ -81,6 +83,24 @@ function stubEmptyPages() {
   return () => fetchMock.mock.calls.map((c) => new URL((c as unknown as [string])[0], "http://x"));
 }
 
+/** The register beside a mail's page: one other mail. */
+function mockRegister() {
+  return vi
+    .spyOn(pmoApi, "listMail")
+    .mockResolvedValue({ items: [mail({ id: "m9", mail_number: "PRJ-COR-0009" })], total: 1 });
+}
+
+/** Each mail's page: the mail of the register with that id, with no attachments or thread. */
+function mockMailDetails() {
+  return vi.spyOn(pmoApi, "getMail").mockImplementation(async (id) => {
+    // the register's mocked answer, read without counting as a call
+    const register = vi.mocked(pmoApi.listMail).getMockImplementation();
+    const listed = register ? await register("p1", {}, 0) : { items: [] as MailView[] };
+    const m = listed.items.find((x) => x.id === id) ?? mail({ id });
+    return { ...m, attachments: [], thread: [] };
+  });
+}
+
 // Overdue compares with the user's day: it is fixed at 10 March 2027. Only Date is faked, so
 // user events and waitFor keep their real timers.
 beforeEach(() => {
@@ -89,6 +109,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.history.replaceState(null, "", "/");
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -97,7 +118,7 @@ afterEach(() => {
 describe("PMO correspondence", () => {
   it("mail filters build query", async () => {
     const urls = stubEmptyPages();
-    wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />);
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
     expect(await screen.findByText(en.pmo.mail.empty)).toBeInTheDocument();
     // nothing chosen: no filter is sent
     expect(urls()[0].pathname).toBe("/api/projects/p1/pmo/mail");
@@ -135,18 +156,16 @@ describe("PMO correspondence", () => {
       items: [mail({ attachment_count: 2, response_required_by: "2027-04-10" })],
       total: 1,
     });
-    wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />);
+    mockMailDetails();
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
     const [row] = await screen.findAllByTestId("mail-row");
-    const cells = within(row).getAllByRole("cell");
-    expect(within(cells[0]).getByRole("link", { name: "PRJ-COR-0001" })).toHaveAttribute(
-      "href",
-      "/pmo/p1/correspondence/m1",
-    );
-    expect(cells[1]).toHaveTextContent("Access to level 3");
-    expect(cells[2]).toHaveTextContent("Gulf Engineering → Acme Contracting, Riyadh PMC");
-    expect(cells[3]).toHaveTextContent(formatDual("2027-01-04", "en"));
-    expect(cells[4]).toHaveTextContent(formatDual("2027-04-10", "en"));
-    expect(cells[5]).toHaveTextContent("2");
+    const card = within(row).getByRole("link");
+    expect(card).toHaveAttribute("href", "/projects/p1/correspondence/m1");
+    expect(card).toHaveTextContent("PRJ-COR-0001 · Access to level 3");
+    expect(card).toHaveTextContent("Gulf Engineering → Acme Contracting, Riyadh PMC");
+    expect(card).toHaveTextContent(formatDual("2027-01-04", "en"));
+    expect(card).toHaveTextContent(`${en.pmo.mail.columns.replyBy}: ${formatDual("2027-04-10", "en")}`);
+    expect(within(row).getByTestId("attachment-count")).toHaveTextContent("2");
   });
 
   it("reply overdue shown in words", async () => {
@@ -164,7 +183,8 @@ describe("PMO correspondence", () => {
       ],
       total: 4,
     });
-    wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />);
+    mockMailDetails();
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
     const rows = await screen.findAllByTestId("mail-row");
     expect(within(rows[0]).getByTestId("reply-overdue")).toHaveTextContent(en.pmo.mail.overdue);
     for (const row of rows.slice(1)) expect(within(row).queryByTestId("reply-overdue")).toBeNull();
@@ -175,9 +195,211 @@ describe("PMO correspondence", () => {
       items: [mail({ response_required_by: "2027-03-10" })],
       total: 1,
     });
-    wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />);
+    mockMailDetails();
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
     await screen.findAllByTestId("mail-row");
+    await screen.findByTestId("mail-detail");
     expect(screen.queryByTestId("reply-overdue")).toBeNull();
+  });
+
+  it("lists the mail as cards in the labelled region, the first mail beside them", async () => {
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({
+      items: [
+        mail({ response_required_by: "2027-03-01" }),
+        mail({ id: "m2", mail_number: "PRJ-COR-0002", subject: "Slab pour" }),
+      ],
+      total: 2,
+    });
+    const get = mockMailDetails();
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
+    const region = await screen.findByRole("region", { name: en.pmo.mail.title });
+    const cards = within(region).getAllByRole("link");
+    expect(cards).toHaveLength(2);
+    // the first mail is shown by default: it looks chosen on wide screens, but is not current
+    expect(cards[0]).not.toHaveAttribute("aria-current");
+    expect(cards[0]).toHaveClass("lg:border-lapis");
+    expect(cards[1]).not.toHaveAttribute("aria-current");
+    // choosing another card goes to its address
+    expect(cards[1]).toHaveAttribute("href", "/projects/p1/correspondence/m2");
+
+    // the detail: what the mail page showed
+    const detail = await screen.findByTestId("mail-detail");
+    expect(within(detail).getByRole("heading", { level: 2 })).toHaveTextContent(
+      "PRJ-COR-0001 · Access to level 3",
+    );
+    const f = en.pmo.mail.detail.fields;
+    for (const label of [f.category, f.mailType, f.direction, f.from, f.to, f.sent, f.replyBy, f.status]) {
+      expect(within(detail).getByText(label)).toBeInTheDocument();
+    }
+    expect(within(detail).getByTestId("reply-overdue")).toBeInTheDocument();
+    expect(within(detail).getByText(en.pmo.mail.detail.noAttachments)).toBeInTheDocument();
+    expect(within(detail).getByRole("heading", { name: en.pmo.mail.detail.thread })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith("m1");
+  });
+
+  it("one search box: the server search, in the filter form", async () => {
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    mockMailDetails();
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("mail-row");
+    const [box] = screen.getAllByRole("searchbox");
+    expect(screen.getAllByRole("searchbox")).toHaveLength(1);
+    const form = screen.getByRole("form", { name: en.pmo.mail.filters.title });
+    expect(within(form).getByRole("searchbox", { name: en.pmo.mail.filters.search })).toBe(box);
+    expect(box).toHaveClass("min-h-11");
+  });
+
+  it("the filters, search and page live in the address and survive choosing a mail", async () => {
+    window.history.replaceState(null, "", "/projects/p1/correspondence?category=notice&q=slab&offset=50");
+    const list = vi.spyOn(pmoApi, "listMail").mockResolvedValue({
+      items: [mail(), mail({ id: "m2", mail_number: "PRJ-COR-0002", subject: "Slab pour" })],
+      total: 120,
+    });
+    mockMailDetails();
+    const address = new URLSearchParams("category=notice&q=slab&offset=50");
+    const atAddress = (ui: React.ReactElement) => (
+      <SearchParamsContext.Provider value={address as never}>{ui}</SearchParamsContext.Provider>
+    );
+    const view = wrap(atAddress(<PmoCorrespondencePage params={params({ id: "p1" })} />));
+    const region = await screen.findByRole("region", { name: en.pmo.mail.title });
+    expect(list).toHaveBeenCalledWith("p1", { category: "notice", q: "slab" }, 50);
+    const keep = "?category=notice&q=slab&offset=50";
+    expect(within(region).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+      `/projects/p1/correspondence/m1${keep}`,
+      `/projects/p1/correspondence/m2${keep}`,
+    ]);
+    // the form shows what is applied
+    const form = screen.getByRole("form", { name: en.pmo.mail.filters.title });
+    expect(within(form).getByLabelText(en.pmo.mail.filters.category)).toHaveValue("notice");
+    view.unmount();
+
+    // the mail's address, with the same query: the same list beside it, and the way back keeps it
+    list.mockClear();
+    wrap(atAddress(<PmoMailPage params={params({ id: "p1", mailId: "m2" })} />));
+    await screen.findByTestId("mail-detail");
+    expect(list).toHaveBeenCalledWith("p1", { category: "notice", q: "slab" }, 50);
+    expect(screen.getByRole("link", { name: en.pmo.mail.detail.back })).toHaveAttribute(
+      "href",
+      `/projects/p1/correspondence${keep}`,
+    );
+  });
+
+  it("the filter form follows the address on Back and Forward, dropping what was typed", async () => {
+    window.history.replaceState(null, "", "/projects/p1/correspondence?category=notice");
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    mockMailDetails();
+    const at = (query: string) => (
+      <NextIntlClientProvider locale="en" messages={en}>
+        <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+          {withEntitlements(<PmoCorrespondencePage params={params({ id: "p1" })} />)}
+        </SearchParamsContext.Provider>
+      </NextIntlClientProvider>
+    );
+    const view = render(at("category=notice"));
+    await screen.findAllByTestId("mail-row");
+    const f = en.pmo.mail.filters;
+    const form = () => screen.getByRole("form", { name: f.title });
+    // typed, not applied
+    await userEvent.type(within(form()).getByLabelText(f.fromOrg), "Acme");
+    await userEvent.selectOptions(within(form()).getByLabelText(f.category), "letter");
+    // the address moves (Back): the form shows its filters again
+    window.history.replaceState(null, "", "/projects/p1/correspondence?category=instruction");
+    view.rerender(at("category=instruction"));
+    await waitFor(() =>
+      expect(within(form()).getByLabelText(f.category)).toHaveValue("instruction"),
+    );
+    expect(within(form()).getByLabelText(f.fromOrg)).toHaveValue("");
+  });
+
+  it("Apply and Clear keep the form, its focus and what was typed", async () => {
+    window.history.replaceState(null, "", "/projects/p1/correspondence");
+    const list = vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    mockMailDetails();
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("mail-row");
+    const f = en.pmo.mail.filters;
+    const form = screen.getByRole("form", { name: f.title });
+    await userEvent.type(within(form).getByLabelText(f.fromOrg), "Gulf");
+    const apply = within(form).getByRole("button", { name: en.pmo.filters.apply });
+    await userEvent.click(apply);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { from_org: "Gulf" }, 0));
+    expect(apply).toBeInTheDocument();
+    expect(apply).toHaveFocus();
+    expect(within(form).getByLabelText(f.fromOrg)).toHaveValue("Gulf");
+    const clear = within(form).getByRole("button", { name: en.pmo.filters.clear });
+    await userEvent.click(clear);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}, 0));
+    expect(clear).toBeInTheDocument();
+    expect(clear).toHaveFocus();
+    expect(screen.getByRole("form", { name: f.title })).toBe(form);
+  });
+
+  it("a failed reload keeps the register under the notice", async () => {
+    const list = vi
+      .spyOn(pmoApi, "listMail")
+      .mockResolvedValueOnce({ items: [mail()], total: 120 })
+      .mockRejectedValue(new Error("offline"));
+    vi.spyOn(pmoApi, "getMail").mockResolvedValue({ ...mail(), attachments: [], thread: [] });
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("mail-row");
+    await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: en.pmo.mail.title })).getAllByTestId("mail-row"),
+    ).toHaveLength(1);
+  });
+
+  it("applying a filter or turning the page writes the address, the page back to 1 on a filter", async () => {
+    window.history.replaceState(null, "", "/projects/p1/correspondence");
+    const list = vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 120 });
+    mockMailDetails();
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("mail-row");
+    await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}, 50));
+    expect(window.location.search).toBe("?offset=50");
+    const form = screen.getByRole("form", { name: en.pmo.mail.filters.title });
+    await userEvent.selectOptions(within(form).getByLabelText(en.pmo.mail.filters.category), "notice");
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.apply }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { category: "notice" }, 0));
+    expect(window.location.search).toBe("?category=notice");
+  });
+
+  it("a mail's address shows the register and that mail together", async () => {
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({
+      items: [mail(), mail({ id: "m2", mail_number: "PRJ-COR-0002", subject: "Slab pour" })],
+      total: 2,
+    });
+    const get = mockMailDetails();
+    wrap(<PmoMailPage params={params({ id: "p1", mailId: "m2" })} />);
+    const region = await screen.findByRole("region", { name: en.pmo.mail.title });
+    await waitFor(() =>
+      expect(within(region).getByRole("link", { current: true })).toHaveAttribute(
+        "href",
+        "/projects/p1/correspondence/m2",
+      ),
+    );
+    const detail = await screen.findByTestId("mail-detail");
+    expect(within(detail).getByRole("heading", { level: 2 })).toHaveTextContent("Slab pour");
+    expect(screen.getByRole("link", { name: en.pmo.mail.detail.back })).toHaveAttribute(
+      "href",
+      "/projects/p1/correspondence",
+    );
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith("m2");
+  });
+
+  it("an empty register shows the empty state and asks for no mail", async () => {
+    stubEmptyPages();
+    const get = vi.spyOn(pmoApi, "getMail");
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />);
+    expect(await screen.findByRole("heading", { name: en.pmo.mail.empty })).toBeInTheDocument();
+    expect(get).not.toHaveBeenCalled();
   });
 
   it("replyOverdue compares with the given day", () => {
@@ -226,8 +448,11 @@ describe("PMO correspondence", () => {
       ],
     };
     vi.spyOn(pmoApi, "getMail").mockResolvedValue(detail);
-    wrap(<PmoMailPage params={params({ projectId: "p1", mailId: "m2" })} />);
-    const items = await screen.findAllByTestId("thread-item");
+    mockRegister();
+    wrap(<PmoMailPage params={params({ id: "p1", mailId: "m2" })} />);
+    const items = await within(await screen.findByTestId("mail-thread")).findAllByTestId(
+      "thread-item",
+    );
     expect(items.map((i) => i.textContent?.match(/PRJ-COR-\d+/)?.[0])).toEqual([
       "PRJ-COR-0001",
       "PRJ-COR-0002",
@@ -237,7 +462,7 @@ describe("PMO correspondence", () => {
     expect(within(items[1]).queryByRole("link")).toBeNull();
     expect(within(items[0]).getByRole("link", { name: "PRJ-COR-0001" })).toHaveAttribute(
       "href",
-      "/pmo/p1/correspondence/m1",
+      "/projects/p1/correspondence/m1",
     );
     expect(items[0]).toHaveTextContent(formatDual("2027-01-04", "en"));
     expect(items[1]).toHaveTextContent(en.pmo.directions.outgoing);
@@ -258,7 +483,8 @@ describe("PMO correspondence", () => {
       attachments: [],
       thread: [],
     });
-    wrap(<PmoMailPage params={params({ projectId: "p1", mailId: "m1" })} />);
+    mockRegister();
+    wrap(<PmoMailPage params={params({ id: "p1", mailId: "m1" })} />);
     expect(await screen.findByTestId("reply-overdue")).toHaveTextContent(en.pmo.mail.overdue);
     expect(screen.getByText(en.pmo.mail.detail.noAttachments)).toBeInTheDocument();
   });
@@ -269,7 +495,8 @@ describe("PMO correspondence", () => {
       attachments: [],
       thread: [],
     });
-    wrap(<PmoMailPage params={params({ projectId: "p1", mailId: "m1" })} />);
+    mockRegister();
+    wrap(<PmoMailPage params={params({ id: "p1", mailId: "m1" })} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(en.pmo.mail.detail.notFound);
     expect(screen.queryByText("Elsewhere")).toBeNull();
   });
@@ -280,8 +507,9 @@ describe("PMO correspondence", () => {
       attachments: [],
       thread: [],
     });
-    wrap(<PmoMailPage params={params({ projectId: "ab12-cd", mailId: "m1" })} />);
-    expect(await screen.findByText("Ours")).toBeInTheDocument();
+    mockRegister();
+    wrap(<PmoMailPage params={params({ id: "ab12-cd", mailId: "m1" })} />);
+    expect(await screen.findByText("PRJ-COR-0001 · Ours")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -295,15 +523,16 @@ describe("PMO correspondence", () => {
       attachments: [],
       thread: [],
     }));
+    mockRegister();
     const ui = (mailId: string) => (
       <NextIntlClientProvider locale="en" messages={en}>
-        {withEntitlements(<PmoMailPage params={params({ projectId: "p1", mailId })} />)}
+        {withEntitlements(<PmoMailPage params={params({ id: "p1", mailId })} />)}
       </NextIntlClientProvider>
     );
     const { rerender } = render(ui("m-other"));
     expect(await screen.findByRole("alert")).toHaveTextContent(en.pmo.mail.detail.notFound);
     rerender(ui("m-ours"));
-    expect(await screen.findByText("Ours")).toBeInTheDocument();
+    expect(await screen.findByText("PRJ-COR-0001 · Ours")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -312,20 +541,22 @@ describe("PMO correspondence", () => {
       items: [mail({ response_required_by: "2020-02-01" })],
       total: 1,
     });
-    wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />, "ar");
+    mockMailDetails();
+    wrap(<PmoCorrespondencePage params={params({ id: "p1" })} />, "ar");
     const [row] = await screen.findAllByTestId("mail-row");
     expect(screen.getByTestId("mail-list")).toHaveAttribute("dir", "rtl");
-    const cells = within(row).getAllByRole("cell");
     // the arrow points the way Arabic reads, and the list uses the Arabic comma
-    expect(cells[2]).toHaveTextContent("Gulf Engineering ← Acme Contracting، Riyadh PMC");
-    expect(cells[3]).toHaveTextContent(formatDual("2027-01-04", "ar"));
+    expect(row).toHaveTextContent("Gulf Engineering ← Acme Contracting، Riyadh PMC");
+    expect(row).toHaveTextContent(formatDual("2027-01-04", "ar"));
     expect(within(row).getByTestId("reply-overdue")).toHaveTextContent(ar.pmo.mail.overdue);
-    expect(
-      screen.getByRole("columnheader", { name: ar.pmo.mail.columns.orgs }),
-    ).toBeInTheDocument();
+    expect(row).toHaveTextContent(ar.pmo.mail.columns.replyBy);
     expect(screen.getByRole("option", { name: ar.pmo.directions.incoming })).toBeInTheDocument();
   });
 });
+
+/** The value beside a field's label in a detail's field list. */
+const value = (scope: HTMLElement, label: string) =>
+  within(scope).getByText(label).nextElementSibling as HTMLElement;
 
 const record = (over: Partial<ChangeRecordView> = {}): ChangeRecordView => ({
   id: "r1",
@@ -349,7 +580,7 @@ const record = (over: Partial<ChangeRecordView> = {}): ChangeRecordView => ({
 describe("PMO change records", () => {
   it("filters by type, category and status", async () => {
     const urls = stubEmptyPages();
-    wrap(<PmoChangeRecordsPage params={params({ projectId: "p1" })} />);
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
     expect(await screen.findByText(en.pmo.changes.empty)).toBeInTheDocument();
     expect(urls()[0].pathname).toBe("/api/projects/p1/pmo/change-records");
 
@@ -374,16 +605,243 @@ describe("PMO change records", () => {
       items: [record(), record({ id: "r2", record_number: "V-7", category: "variation" })],
       total: 2,
     });
-    wrap(<PmoChangeRecordsPage params={params({ projectId: "p1" })} />, "ar");
-    const rows = await screen.findAllByTestId("change-row");
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />, "ar");
+    const region = await screen.findByRole("region", { name: ar.pmo.changes.title });
+    const cards = within(region).getAllByRole("listitem");
     const money = (v: number) =>
       new Intl.NumberFormat("ar-u-nu-latn", { style: "currency", currency: "SAR" }).format(v);
-    const cells = within(rows[0]).getAllByRole("cell");
-    expect(cells[7].textContent).toBe(money(125000.5));
-    expect(cells[8].textContent).toBe(money(120000));
-    expect(rows[0]).toHaveTextContent(ar.pmo.bpCategories.change_order);
-    expect(rows[1]).toHaveTextContent(ar.pmo.bpCategories.variation);
-    expect(rows[0]).toHaveTextContent(formatDual("2027-02-01", "ar"));
+    expect(cards[0]).toHaveTextContent(ar.pmo.bpCategories.change_order);
+    expect(cards[1]).toHaveTextContent(ar.pmo.bpCategories.variation);
+    // the first record's fields beside the list, as the table's columns showed them
+    const detail = screen.getByTestId("change-record-detail");
+    const c = ar.pmo.changes.columns;
+    expect(value(detail, c.amount).textContent).toBe(money(125000.5));
+    expect(value(detail, c.approved).textContent).toBe(money(120000));
+    expect(value(detail, c.created)).toHaveTextContent(formatDual("2027-02-01", "ar"));
+    expect(detail).toHaveTextContent(ar.pmo.bpCategories.change_order);
+  });
+
+  it("lists the records as cards, the first one's fields beside them", async () => {
+    const list = vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+      items: [record(), record({ id: "r2", record_number: "V-7", title: "Slab", status_raw: "Open" })],
+      total: 2,
+    });
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    const region = await screen.findByRole("region", { name: en.pmo.changes.title });
+    const cards = within(region).getAllByRole("link");
+    expect(cards[0]).toHaveTextContent("CO-001 · Extra rebar at core");
+    expect(cards[0]).toHaveTextContent("Approved");
+    // shown by default: looks chosen on wide screens, but is not current
+    expect(cards[0]).not.toHaveAttribute("aria-current");
+    expect(cards[0]).toHaveClass("lg:border-lapis");
+    expect(cards[1]).not.toHaveAttribute("aria-current");
+    // choosing another card selects it on the same page
+    expect(cards[1]).toHaveAttribute("href", "/projects/p1/change-records?record=r2");
+
+    const detail = screen.getByTestId("change-record-detail");
+    expect(within(detail).getByRole("heading", { level: 2 })).toHaveTextContent(
+      "CO-001 · Extra rebar at core",
+    );
+    const c = en.pmo.changes.columns;
+    for (const label of [c.bpType, c.created, c.due, c.amount, c.approved]) {
+      expect(within(detail).getByText(label)).toBeInTheDocument();
+    }
+    expect(value(detail, c.bpType)).toHaveTextContent("Change Order");
+    expect(value(detail, c.due)).toHaveTextContent(formatDual("2027-02-15", "en"));
+    expect(detail).toHaveTextContent("Approved");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("?record= selects that record and shows the way back to the list", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+      items: [record(), record({ id: "r2", record_number: "V-7", title: "Slab" })],
+      total: 2,
+    });
+    render(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <SearchParamsContext.Provider value={new URLSearchParams("record=r2") as never}>
+          {withEntitlements(<PmoChangeRecordsPage params={params({ id: "p1" })} />)}
+        </SearchParamsContext.Provider>
+      </NextIntlClientProvider>,
+    );
+    const region = await screen.findByRole("region", { name: en.pmo.changes.title });
+    expect(within(region).getByRole("link", { current: true })).toHaveTextContent("V-7 · Slab");
+    expect(
+      within(screen.getByTestId("change-record-detail")).getByRole("heading", { level: 2 }),
+    ).toHaveTextContent("V-7 · Slab");
+    expect(screen.getByRole("link", { name: en.pmo.changes.backToList })).toHaveAttribute(
+      "href",
+      "/projects/p1/change-records",
+    );
+  });
+
+  it("one search box: the server search, in the filter form", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({ items: [record()], total: 1 });
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("change-row");
+    expect(screen.getAllByRole("searchbox")).toHaveLength(1);
+    const form = screen.getByRole("form", { name: en.pmo.changes.filters.title });
+    expect(within(form).getByRole("searchbox", { name: en.pmo.changes.filters.search })).toHaveClass(
+      "min-h-11",
+    );
+  });
+
+  /** The page at an address: the query in Next's search params and in the window's location. */
+  function atAddress(query: string) {
+    window.history.replaceState(null, "", `/projects/p1/change-records?${query}`);
+    return wrap(
+      <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+        <PmoChangeRecordsPage params={params({ id: "p1" })} />
+      </SearchParamsContext.Provider>,
+    );
+  }
+
+  it("the filters, search and page live in the address, and cards keep them", async () => {
+    const list = vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+      items: [record(), record({ id: "r2", record_number: "V-7", title: "Slab" })],
+      total: 120,
+    });
+    atAddress("bp_type=Change+Order&q=rebar&offset=50&record=r2");
+    const region = await screen.findByRole("region", { name: en.pmo.changes.title });
+    expect(list).toHaveBeenCalledWith("p1", { bp_type: "Change Order", q: "rebar" }, 50);
+    expect(within(region).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+      "/projects/p1/change-records?bp_type=Change+Order&q=rebar&offset=50&record=r1",
+      "/projects/p1/change-records?bp_type=Change+Order&q=rebar&offset=50&record=r2",
+    ]);
+    expect(within(region).getByRole("link", { current: true })).toHaveTextContent("V-7");
+    expect(screen.getByRole("link", { name: en.pmo.changes.backToList })).toHaveAttribute(
+      "href",
+      "/projects/p1/change-records?bp_type=Change+Order&q=rebar&offset=50",
+    );
+    const form = screen.getByRole("form", { name: en.pmo.changes.filters.title });
+    expect(within(form).getByLabelText(en.pmo.changes.filters.bpType)).toHaveValue("Change Order");
+  });
+
+  it("the record filter form follows the address on Back and Forward", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({ items: [record()], total: 1 });
+    const at = (query: string) => (
+      <NextIntlClientProvider locale="en" messages={en}>
+        <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+          {withEntitlements(<PmoChangeRecordsPage params={params({ id: "p1" })} />)}
+        </SearchParamsContext.Provider>
+      </NextIntlClientProvider>
+    );
+    window.history.replaceState(null, "", "/projects/p1/change-records?status=Open");
+    const view = render(at("status=Open"));
+    await screen.findAllByTestId("change-row");
+    const f = en.pmo.changes.filters;
+    const form = () => screen.getByRole("form", { name: f.title });
+    const status = () => within(form()).getByLabelText(f.status, { exact: false });
+    const search = () => within(form()).getByRole("searchbox", { name: f.search });
+    expect(status()).toHaveValue("Open");
+    // typed, not applied
+    await userEvent.clear(status());
+    await userEvent.type(status(), "Closed");
+    await userEvent.type(search(), "rebar");
+    // the address moves (Forward): the form shows its filters again
+    window.history.replaceState(null, "", "/projects/p1/change-records?status=Approved");
+    view.rerender(at("status=Approved"));
+    await waitFor(() => expect(status()).toHaveValue("Approved"));
+    expect(search()).toHaveValue("");
+  });
+
+  it("Apply and Clear keep the record filter form, its focus and what was typed", async () => {
+    window.history.replaceState(null, "", "/projects/p1/change-records");
+    const list = vi
+      .spyOn(pmoApi, "listChangeRecords")
+      .mockResolvedValue({ items: [record()], total: 1 });
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("change-row");
+    const f = en.pmo.changes.filters;
+    const form = screen.getByRole("form", { name: f.title });
+    const status = within(form).getByLabelText(f.status, { exact: false });
+    await userEvent.type(status, "Open");
+    const apply = within(form).getByRole("button", { name: en.pmo.filters.apply });
+    await userEvent.click(apply);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { status: "Open" }, 0));
+    expect(apply).toBeInTheDocument();
+    expect(apply).toHaveFocus();
+    expect(status).toHaveValue("Open");
+    const clear = within(form).getByRole("button", { name: en.pmo.filters.clear });
+    await userEvent.click(clear);
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}, 0));
+    expect(clear).toBeInTheDocument();
+    expect(clear).toHaveFocus();
+    expect(screen.getByRole("form", { name: f.title })).toBe(form);
+  });
+
+  it("a chosen record not on this page is said, with no card current and a way to clear it", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+      items: [record(), record({ id: "r2", record_number: "V-7" })],
+      total: 2,
+    });
+    atAddress("status=Open&record=gone");
+    const notice = await screen.findByTestId("record-not-on-page");
+    expect(notice).toHaveTextContent(en.pmo.changes.notOnPage);
+    expect(screen.queryByTestId("change-record-detail")).toBeNull();
+    const region = screen.getByRole("region", { name: en.pmo.changes.title });
+    expect(within(region).queryByRole("link", { current: true })).toBeNull();
+    for (const card of within(region).getAllByRole("link")) {
+      expect(card).not.toHaveClass("lg:border-lapis");
+    }
+    expect(within(notice).getByRole("link", { name: en.pmo.changes.backToList })).toHaveAttribute(
+      "href",
+      "/projects/p1/change-records?status=Open",
+    );
+  });
+
+  it("applying a filter or turning the page drops the chosen record", async () => {
+    const list = vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+      items: [record(), record({ id: "r2", record_number: "V-7" })],
+      total: 120,
+    });
+    atAddress("record=r2");
+    await screen.findByTestId("change-record-detail");
+    await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}, 50));
+    expect(window.location.search).toBe("?offset=50");
+
+    window.history.replaceState(null, "", "/projects/p1/change-records?record=r2&offset=50");
+    const form = screen.getByRole("form", { name: en.pmo.changes.filters.title });
+    await userEvent.type(within(form).getByLabelText(en.pmo.changes.filters.status), "Open");
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.apply }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { status: "Open" }, 0));
+    expect(window.location.search).toBe("?status=Open");
+  });
+
+  it("with a record chosen and nothing listed, the filters stay reachable", async () => {
+    stubEmptyPages();
+    atAddress("status=Nope&record=r2");
+    expect(await screen.findByRole("heading", { name: en.pmo.changes.empty })).toBeInTheDocument();
+    const form = screen.getByRole("form", { name: en.pmo.changes.filters.title });
+    expect(form.parentElement).not.toHaveClass("hidden");
+  });
+
+  it("announces loading beside the skeleton", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockReturnValue(new Promise(() => {}));
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    expect(await screen.findByRole("status")).toHaveTextContent(en.pmo.changes.loading);
+  });
+
+  it("a failed reload keeps the list under the notice", async () => {
+    const list = vi
+      .spyOn(pmoApi, "listChangeRecords")
+      .mockResolvedValueOnce({ items: [record()], total: 120 })
+      .mockRejectedValue(new Error("offline"));
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    await screen.findAllByTestId("change-row");
+    await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getAllByTestId("change-row")).toHaveLength(1);
+  });
+
+  it("an empty list shows the empty state", async () => {
+    stubEmptyPages();
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
+    expect(await screen.findByRole("heading", { name: en.pmo.changes.empty })).toBeInTheDocument();
+    expect(screen.queryByTestId("change-record-detail")).toBeNull();
   });
 
   it("pages through the records", async () => {
@@ -391,7 +849,7 @@ describe("PMO change records", () => {
       items: [record()],
       total: 120,
     });
-    wrap(<PmoChangeRecordsPage params={params({ projectId: "p1" })} />);
+    wrap(<PmoChangeRecordsPage params={params({ id: "p1" })} />);
     expect(await screen.findByText("1–50 of 120")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
     await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}, 50));

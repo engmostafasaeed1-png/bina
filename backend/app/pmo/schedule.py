@@ -17,7 +17,7 @@ read, so an update uploaded late takes its place in the history.
 import dataclasses
 import json
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from datetime import date, datetime, time
 from itertools import chain
 from typing import Any, Final, Literal
@@ -103,26 +103,31 @@ class UpdateView(BaseModel):
     import_id: uuid.UUID
 
 
-async def list_updates(session: AsyncSession, project_id: uuid.UUID) -> list[UpdateView]:
-    """The project's updates by data date; ``number`` and ``finish_change_days`` (against the
-    update before it by data date) are computed here."""
+async def list_updates_many(
+    session: AsyncSession, project_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, list[UpdateView]]:
+    """The updates of each of the projects by data date, in one query; ``number`` and
+    ``finish_change_days`` (against the update before it by data date) are computed per
+    project. A project without updates maps to an empty list."""
     found = await session.execute(
         text(
-            "select id, data_date, finish_date, is_baseline, activity_count, critical_count, "
-            "import_id, row_number() over w as number, lag(finish_date) over w as prev_finish "
-            "from schedule_updates where project_id = :p "
-            "window w as (order by data_date) order by data_date"
+            "select id, project_id, data_date, finish_date, is_baseline, activity_count, "
+            "critical_count, import_id, row_number() over w as number, "
+            "lag(finish_date) over w as prev_finish "
+            "from schedule_updates where project_id = any(:ps) "
+            "window w as (partition by project_id order by data_date) "
+            "order by project_id, data_date"
         ),
-        {"p": project_id},
+        {"ps": list(project_ids)},
     )
-    views = []
+    views: dict[uuid.UUID, list[UpdateView]] = {p: [] for p in project_ids}
     for r in found:
         change = (
             (r.finish_date.date() - r.prev_finish.date()).days
             if r.finish_date is not None and r.prev_finish is not None
             else None
         )
-        views.append(
+        views[r.project_id].append(
             UpdateView(
                 id=r.id,
                 number=r.number,
@@ -138,29 +143,54 @@ async def list_updates(session: AsyncSession, project_id: uuid.UUID) -> list[Upd
     return views
 
 
+async def list_updates(session: AsyncSession, project_id: uuid.UUID) -> list[UpdateView]:
+    """The project's updates by data date; ``number`` and ``finish_change_days`` (against the
+    update before it by data date) are computed here."""
+    return (await list_updates_many(session, [project_id]))[project_id]
+
+
+class _Latest(BaseModel):
+    id: uuid.UUID
+    data_date: datetime
+
+
+async def latest_updates_many(
+    session: AsyncSession, project_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, _Latest]:
+    """The update with the latest data date of each project that has one, in one query."""
+    found = await session.execute(
+        text(
+            "select distinct on (project_id) project_id, id, data_date from schedule_updates "
+            "where project_id = any(:ps) order by project_id, data_date desc"
+        ),
+        {"ps": list(project_ids)},
+    )
+    return {r.project_id: _Latest(id=r.id, data_date=r.data_date) for r in found}
+
+
+async def current_baselines_many(
+    session: AsyncSession, project_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, uuid.UUID]:
+    """The update flagged as the baseline of each project that has one, in one query."""
+    found = await session.execute(
+        text(
+            "select project_id, id from schedule_updates "
+            "where project_id = any(:ps) and is_baseline"
+        ),
+        {"ps": list(project_ids)},
+    )
+    return {r.project_id: r.id for r in found}
+
+
 async def latest_update(session: AsyncSession, project_id: uuid.UUID) -> uuid.UUID | None:
     """The update with the latest data date."""
-    found: uuid.UUID | None = (
-        await session.execute(
-            text(
-                "select id from schedule_updates where project_id = :p "
-                "order by data_date desc limit 1"
-            ),
-            {"p": project_id},
-        )
-    ).scalar_one_or_none()
-    return found
+    latest = (await latest_updates_many(session, [project_id])).get(project_id)
+    return None if latest is None else latest.id
 
 
 async def current_baseline(session: AsyncSession, project_id: uuid.UUID) -> uuid.UUID | None:
     """The update flagged as the baseline, if any."""
-    found: uuid.UUID | None = (
-        await session.execute(
-            text("select id from schedule_updates where project_id = :p and is_baseline"),
-            {"p": project_id},
-        )
-    ).scalar_one_or_none()
-    return found
+    return (await current_baselines_many(session, [project_id])).get(project_id)
 
 
 # --- the baseline ----------------------------------------------------------------------

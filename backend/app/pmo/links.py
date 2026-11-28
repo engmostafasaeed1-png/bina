@@ -40,7 +40,7 @@ import re
 import unicodedata
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncIterator, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final, cast, get_args
@@ -780,33 +780,45 @@ async def propose_by_model(job: ClaimedJob, backend: ModelBackend, max_calls: in
 # --- reading -------------------------------------------------------------------------------
 
 
+async def confirmed_links_many(
+    session: AsyncSession, project_ids: Collection[uuid.UUID], kind: LinkKind
+) -> dict[uuid.UUID, list[LinkView]]:
+    """The confirmed links of ``kind`` of each of the projects, in one query, in the order they
+    were decided; a project with none maps to an empty list."""
+    found = await session.execute(
+        select(PmoLink)
+        .where(
+            PmoLink.project_id.in_(list(project_ids)),
+            PmoLink.kind == kind,
+            PmoLink.status == "confirmed",
+        )
+        .order_by(PmoLink.decided_at, PmoLink.id)
+    )
+    views: dict[uuid.UUID, list[LinkView]] = {p: [] for p in project_ids}
+    for link in found.scalars():
+        views[link.project_id].append(
+            LinkView(
+                id=link.id,
+                kind=link.kind,
+                activity_code=link.activity_code,
+                cost_element_id=link.cost_element_id,
+                mail_id=link.mail_id,
+                unifier_record_id=link.unifier_record_id,
+                basis=link.basis,
+                confidence=link.confidence,
+                reason=link.reason,
+                decided_by=link.decided_by,
+                decided_at=link.decided_at,
+            )
+        )
+    return views
+
+
 async def confirmed_links(
     session: AsyncSession, project_id: uuid.UUID, kind: LinkKind
 ) -> list[LinkView]:
     """The project's confirmed links of ``kind`` (what Plan 05's analyses join on)."""
-    found = await session.execute(
-        select(PmoLink)
-        .where(
-            PmoLink.project_id == project_id, PmoLink.kind == kind, PmoLink.status == "confirmed"
-        )
-        .order_by(PmoLink.decided_at, PmoLink.id)
-    )
-    return [
-        LinkView(
-            id=link.id,
-            kind=link.kind,
-            activity_code=link.activity_code,
-            cost_element_id=link.cost_element_id,
-            mail_id=link.mail_id,
-            unifier_record_id=link.unifier_record_id,
-            basis=link.basis,
-            confidence=link.confidence,
-            reason=link.reason,
-            decided_by=link.decided_by,
-            decided_at=link.decided_at,
-        )
-        for link in found.scalars()
-    ]
+    return (await confirmed_links_many(session, [project_id], kind))[project_id]
 
 
 @dataclass(frozen=True)

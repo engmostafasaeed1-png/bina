@@ -37,7 +37,7 @@ export function CitationList({ citations, startNumber = 1, openAtPage = false }:
               aria-expanded={open === i}
               aria-controls={open === i ? `${baseId}-${i}` : undefined}
               onClick={() => setOpen(open === i ? null : i)}
-              className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-surface px-2 py-1 text-sm text-text hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel aria-expanded:border-ink aria-expanded:bg-concrete"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-[var(--radius-ctl)] border border-line bg-surface px-3 py-1 text-sm text-text hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis aria-expanded:border-ink aria-expanded:bg-page"
             >
               <span className="font-medium tabular-nums">{startNumber + i}</span>
               <span>{pageLabel(c)}</span>
@@ -50,7 +50,7 @@ export function CitationList({ citations, startNumber = 1, openAtPage = false }:
           id={`${baseId}-${open}`}
           role="region"
           aria-label={t("citedTextFrom", { title: active.document_title })}
-          className="mt-2 border-s-4 border-s-steel bg-concrete p-3 text-sm"
+          className="mt-2 border-s-4 border-s-lapis bg-page p-3 text-sm"
         >
           <p dir="auto" className="whitespace-pre-line">
             {active.cited_text}
@@ -59,7 +59,7 @@ export function CitationList({ citations, startNumber = 1, openAtPage = false }:
             <Link
               href={`/documents/${encodeURIComponent(active.document_id)}?page=${active.start_page}`}
               dir="auto"
-              className="mt-2 inline-block text-steel underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel"
+              className="mt-2 inline-block text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis"
             >
               {t("openAtPage", { title: active.document_title, page: active.start_page })}
             </Link>

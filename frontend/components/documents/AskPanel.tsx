@@ -3,6 +3,11 @@
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { buttonClass } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { FIELD_TEXTAREA } from "@/components/ui/Field";
+import { NOTICE } from "@/components/ui/notice";
+import { Pill } from "@/components/ui/Pill";
 import { api, QUESTION_ERROR_CODES, type QuestionView } from "@/lib/api";
 
 import { CitationList } from "./CitationList";
@@ -16,9 +21,9 @@ type Result = { question: string; view: QuestionView };
 const ERROR_CODES: readonly string[] = QUESTION_ERROR_CODES;
 
 const NOTICE_TONE: Record<string, string> = {
-  no_source: "border-s-steel",
-  refused: "border-s-soon",
-  error: "border-s-urgent",
+  no_source: NOTICE.info,
+  refused: NOTICE.warn,
+  error: NOTICE.error,
 };
 
 export function AskPanel({ documentId }: { documentId: string }) {
@@ -48,7 +53,7 @@ export function AskPanel({ documentId }: { documentId: string }) {
 
   return (
     <section className="space-y-4">
-      <form onSubmit={submit} className="rounded-sm bg-surface p-4">
+      <Card as="form" onSubmit={submit} className="p-4">
         <label htmlFor="question" className="block font-medium">
           {t("label")}
         </label>
@@ -60,16 +65,16 @@ export function AskPanel({ documentId }: { documentId: string }) {
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           placeholder={t("placeholder")}
-          className="mt-2 block w-full rounded-sm border border-line bg-surface p-2 text-text focus-visible:outline-2 focus-visible:outline-steel"
+          className={`mt-2 block w-full ${FIELD_TEXTAREA}`}
         />
         <button
           type="submit"
           disabled={!trimmed || pending}
-          className="mt-3 rounded-sm bg-safety px-4 py-2 font-medium text-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+          className={buttonClass("brass", "mt-3")}
         >
           {t("submit")}
         </button>
-      </form>
+      </Card>
 
       {pending && (
         <p role="status" className="text-muted">
@@ -78,12 +83,7 @@ export function AskPanel({ documentId }: { documentId: string }) {
       )}
 
       {error && (
-        <div
-          role="alert"
-          dir="auto"
-          data-testid="notice"
-          className="rounded-sm border-s-4 border-s-urgent bg-surface p-4"
-        >
+        <div role="alert" dir="auto" data-testid="notice" className={NOTICE.error}>
           {error.text}
           {error.signInAgain && <SignInAgainButton />}
         </div>
@@ -117,7 +117,7 @@ function ResultView({ result }: { result: Result }) {
       <div
         role={status === "error" ? "alert" : "status"}
         data-testid="notice"
-        className={`rounded-sm border-s-4 bg-surface p-4 ${NOTICE_TONE[status] ?? "border-s-steel"}`}
+        className={NOTICE_TONE[status] ?? NOTICE.info}
       >
         <p dir="auto">{text}</p>
       </div>
@@ -126,7 +126,7 @@ function ResultView({ result }: { result: Result }) {
 
   let number = 1;
   return (
-    <article data-testid="answer" className="rounded-sm bg-surface p-4">
+    <Card as="article" data-testid="answer" className="p-4">
       <p dir="auto" className="text-sm text-muted">
         {result.question}
       </p>
@@ -147,14 +147,14 @@ function ResultView({ result }: { result: Result }) {
               {sourced ? (
                 <CitationList citations={part.citations} startNumber={start} />
               ) : (
-                <span className="mt-2 inline-block rounded-sm border border-line px-2 py-0.5 text-xs text-muted">
-                  {t("noSource")}
+                <span className="mt-2 inline-block">
+                  <Pill tone="grey">{t("noSource")}</Pill>
                 </span>
               )}
             </div>
           );
         })}
       </div>
-    </article>
+    </Card>
   );
 }

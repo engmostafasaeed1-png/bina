@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import LetterPage from "@/app/[locale]/(portal)/letters/[id]/page";
-import LettersPage from "@/app/[locale]/(portal)/projects/[id]/letters/page";
+import { ProjectLetters } from "@/components/notices/ProjectLetters";
 import { EventCard } from "@/components/notices/EventReview";
 import { LetterUpload } from "@/components/notices/LetterUpload";
 import { ManualEvent } from "@/components/notices/ManualEvent";
@@ -219,6 +219,18 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.mocked(getAccessToken).mockImplementation(async () => "test-token");
+});
+
+describe("letter page furniture", () => {
+  it("has exactly one h1, the letter's title, and its status as a pill", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "getLetter").mockResolvedValue(letter());
+    renderLetterPage();
+    await screen.findByText(event().what);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(letter().title);
+    expect(screen.getByText(en.letters.statuses.done)).toBeInTheDocument();
+  });
 });
 
 describe("letter page polling", () => {
@@ -557,7 +569,7 @@ describe("letter upload", () => {
     expect(alert).toHaveTextContent(en.letters.errors.register_not_confirmed);
     expect(
       within(alert).getByRole("link", { name: en.letters.upload.openRegister }),
-    ).toHaveAttribute("href", "/contracts/c1/register");
+    ).toHaveAttribute("href", "/projects/p1/contract?tab=register&contract=c1");
   });
 
   it.each([
@@ -668,7 +680,7 @@ describe("letters page", () => {
     vi.spyOn(noticesApi, "listEvents").mockResolvedValue(pending);
     return wrap(
       <Suspense fallback={null}>
-        <LettersPage params={thenable({ id: "p1" })} />
+        <ProjectLetters id="p1" />
       </Suspense>,
     );
   }
@@ -736,7 +748,7 @@ describe("pending events", () => {
     const list = vi.spyOn(noticesApi, "listEvents").mockResolvedValue(pending);
     const view = wrap(
       <Suspense fallback={null}>
-        <LettersPage params={thenable({ id: "p1" })} />
+        <ProjectLetters id="p1" />
       </Suspense>,
     );
     return { list, ...view };
@@ -787,7 +799,7 @@ describe("pending events", () => {
     vi.spyOn(noticesApi, "listLetters").mockResolvedValue([]);
     wrap(
       <Suspense fallback={null}>
-        <LettersPage params={thenable({ id: "p1" })} />
+        <ProjectLetters id="p1" />
       </Suspense>,
     );
     expect(await screen.findByText(en.letters.empty)).toBeInTheDocument();
@@ -868,7 +880,7 @@ describe("helpers and strings", () => {
 
   it("letters belong to Contracts", async () => {
     const { activeKeyForPath } = await import("@/lib/nav");
-    expect(activeKeyForPath("/letters/l1")).toBe("contracts");
-    expect(activeKeyForPath("/projects/p1/letters")).toBe("contracts");
+    expect(activeKeyForPath("/letters/l1")).toBe("documents");
+    expect(activeKeyForPath("/projects/p1/contract")).toBe("projects");
   });
 });

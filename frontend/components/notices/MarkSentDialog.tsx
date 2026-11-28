@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { useId, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { Card } from "@/components/ui/Card";
 import { noticesApi, useClockError, type ClockDetail, type SentView } from "@/lib/notices-api";
 
 import { Alert, field, primary, secondary, useDualDate } from "./EventReview";
@@ -64,9 +65,10 @@ export function MarkSentDialog({ clock, onSent, onCancel }: Props) {
   }
 
   return (
-    <form
+    <Card
+      as="form"
       aria-labelledby={`${formId}-legend`}
-      className="flex max-w-xl flex-col gap-3 rounded-sm border border-line bg-surface p-4"
+      className="flex max-w-xl flex-col gap-3 p-4"
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
@@ -92,7 +94,7 @@ export function MarkSentDialog({ clock, onSent, onCancel }: Props) {
         {sentOn === "" ? (
           <p className="text-xs text-muted">{t("sentRequired")}</p>
         ) : future ? (
-          <p className="text-xs text-urgent">{t("sentFuture")}</p>
+          <p className="text-xs text-on-red">{t("sentFuture")}</p>
         ) : (
           <p data-testid="sent-dual" className="text-xs text-muted tabular-nums">
             {sentDual}
@@ -124,6 +126,6 @@ export function MarkSentDialog({ clock, onSent, onCancel }: Props) {
           {ta("cancel")}
         </button>
       </div>
-    </form>
+    </Card>
   );
 }

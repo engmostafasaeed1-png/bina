@@ -351,9 +351,12 @@ async def seed_actuals(
         )
 
 
-async def ev_body(client: httpx.AsyncClient, tenant: uuid.UUID, project: uuid.UUID) -> Any:
+async def ev_body(
+    client: httpx.AsyncClient, tenant: uuid.UUID, project: uuid.UUID, *roles: str
+) -> Any:
     response = await client.get(
-        f"/projects/{project}/pmo/earned-value", headers=bearer(tenant, "viewer")
+        f"/projects/{project}/pmo/earned-value",
+        headers=bearer(tenant, *(roles or ("project_user",))),
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -632,3 +635,43 @@ async def test_earned_value_guarded_by_pmo_module(
     )
     assert (denied.status_code, denied.json()["code"]) == (403, "module_not_licensed")
     assert (await ev_body(client, pmo_only, allowed))["reason"] == "no_schedule"
+
+
+MONEY = ("ac", "cpi", "cpi_reason", "bac", "bac_source", "ev", "pv")
+
+
+async def test_viewer_gets_earned_value_without_money(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    """Earned value stays open to every reader; a viewer gets SPI and the rest, no money."""
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    await seed_pmo_settings(tenant, project)
+    await seed_update(tenant, project, DATA_DATE, [Act("A1", percent="50")])
+    await seed_update(
+        tenant, project, datetime(2026, 1, 1), baseline=True, activities=[Act("A1", weight="80")]
+    )
+    e1 = await seed_element(tenant, project, "P-1.01")
+    await seed_link(tenant, project, "A1", e1)
+    await seed_budget(tenant, project, [(e1, "1000", "SAR")])
+    await seed_actuals(
+        tenant,
+        project,
+        [(e1, "400", "SAR", date(2026, 2, 1), False), (e1, None, "SAR", date(2026, 2, 2), False)],
+    )
+
+    by_admin = await ev_body(client, tenant, project, "admin")
+    assert by_admin["shown"] is True
+    assert all(by_admin[name] is not None for name in MONEY if name != "cpi_reason")
+    assert by_admin["lines_left_out"] != {}
+
+    viewer = await ev_body(client, tenant, project, "viewer")
+    for name in MONEY:
+        assert viewer[name] is None, name
+    assert viewer["lines_left_out"] == {}
+    assert viewer["spi"] == by_admin["spi"] is not None
+    kept = set(by_admin) - set(MONEY) - {"lines_left_out"}
+    assert {k: viewer[k] for k in kept} == {k: by_admin[k] for k in kept}
+
+    for roles in (("contracts_manager",), ("project_user",), ("viewer", "project_user")):
+        assert await ev_body(client, tenant, project, *roles) == by_admin, roles

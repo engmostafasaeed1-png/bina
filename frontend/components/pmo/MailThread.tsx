@@ -2,7 +2,9 @@
 
 import { useTranslations } from "next-intl";
 
+import { Card } from "@/components/ui/Card";
 import { Link } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import type { MailDetail } from "@/lib/pmo-api";
 
 import { DualDate } from "./DualDate";
@@ -29,17 +31,18 @@ export function MailThread({
   const noSubject = useTranslations("pmo.mail")("noSubject");
   return (
     <section className="space-y-2">
-      <h2 className="font-display text-lg font-medium">{t("thread")}</h2>
+      <h3 className="font-display font-semibold">{t("thread")}</h3>
       <p className="text-sm text-muted">{t("threadIntro")}</p>
       <ol className="space-y-2" data-testid="mail-thread">
         {inSentOrder(thread).map((m) => {
           const current = m.id === mailId;
           return (
-            <li
+            <Card
+              as="li"
               key={m.id}
               data-testid="thread-item"
               aria-current={current ? "true" : undefined}
-              className={`rounded-sm border-s-4 bg-surface p-2 text-sm ${current ? "border-s-safety" : "border-s-line"}`}
+              className={`border-s-4 p-2 text-sm ${current ? "border-s-lapis" : "border-s-line"}`}
             >
               <p className="flex flex-wrap items-center gap-2">
                 {current ? (
@@ -48,7 +51,7 @@ export function MailThread({
                   </span>
                 ) : (
                   <Link
-                    href={`/pmo/${encodeURIComponent(projectId)}/correspondence/${encodeURIComponent(m.id)}`}
+                    href={`${projectHref(projectId, "correspondence")}/${encodeURIComponent(m.id)}`}
                     className="font-medium tabular-nums underline underline-offset-2"
                     dir="auto"
                   >
@@ -62,7 +65,7 @@ export function MailThread({
                 </span>
               </p>
               <p dir="auto">{m.subject ?? noSubject}</p>
-            </li>
+            </Card>
           );
         })}
       </ol>

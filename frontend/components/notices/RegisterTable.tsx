@@ -3,6 +3,9 @@
 import { useTranslations } from "next-intl";
 
 import { CitationList } from "@/components/documents/CitationList";
+import { DataTable, type Column } from "@/components/ui/DataTable";
+import { Pill } from "@/components/ui/Pill";
+import type { Tone } from "@/lib/status";
 import { DOCUMENT_ROLES, isTheirs, type DutyView } from "@/lib/notices-api";
 
 import { DutyReview } from "./DutyReview";
@@ -15,17 +18,6 @@ type Props = {
   /** Duties confirmed in earlier register versions: read only, labelled with their version. */
   previous?: boolean;
 };
-
-const COLUMNS = [
-  "clause",
-  "title",
-  "kind",
-  "period",
-  "parties",
-  "owedBy",
-  "status",
-  "source",
-] as const;
 
 /** "Us" or "Other side"; a duty whose owing party was not stated is said to be treated as ours. */
 export function OwedByText({ duty }: { duty: Pick<DutyView, "owed_by" | "owing_party"> }) {
@@ -41,10 +33,10 @@ export function OwedByText({ duty }: { duty: Pick<DutyView, "owed_by" | "owing_p
 }
 const KNOWN_ROLES: readonly string[] = DOCUMENT_ROLES;
 
-const STATUS_CLASS: Record<DutyView["status"], string> = {
-  proposed: "border-line text-muted",
-  confirmed: "border-done text-done",
-  rejected: "border-urgent text-urgent",
+const STATUS_TONE: Record<DutyView["status"], Tone> = {
+  proposed: "grey",
+  confirmed: "green",
+  rejected: "red",
 };
 
 export function usePeriodText(): (
@@ -66,120 +58,124 @@ export function RegisterTable({ duties, canDecide, onDecided, previous = false }
   const periodText = usePeriodText();
   const actions = canDecide && !previous;
 
-  return (
-    <div className="overflow-x-auto rounded-sm bg-surface">
-      <table className="w-full text-start text-sm">
-        <thead>
-          <tr className="border-b border-line text-muted">
-            {COLUMNS.map((c) => (
-              <th key={c} scope="col" className="px-3 py-3 text-start font-medium">
-                {t(`columns.${c}`)}
-              </th>
-            ))}
-            {actions && (
-              <th scope="col" className="px-3 py-3 text-start font-medium">
-                {t("columns.actions")}
-              </th>
-            )}
-          </tr>
-        </thead>
-        <tbody>
-          {duties.map((d) => (
-            <tr key={d.id} className="border-b border-line align-top last:border-b-0">
-              <td className="px-3 py-3 font-medium whitespace-nowrap tabular-nums">
-                {d.clause_ref}
-              </td>
-              <td className="px-3 py-3">
-                <p dir="auto" className="font-medium">
-                  {d.title}
-                </p>
-                {d.trigger_text && (
-                  <p dir="auto" className="mt-1 text-muted">
-                    {d.trigger_text}
-                  </p>
-                )}
-                {d.awareness_rule && (
-                  <p className="mt-1 text-xs text-muted">
-                    {t("awareness")} <span dir="auto">{d.awareness_rule}</span>
-                  </p>
-                )}
-                {d.consequence && (
-                  <p className="mt-1 text-xs">
-                    <span className="font-medium">{t("consequence")}</span>{" "}
-                    <span dir="auto">{d.consequence}</span>
-                  </p>
-                )}
-                {d.follow_on_refs.length > 0 && (
-                  <p className="mt-1 text-xs text-muted">
-                    {t("followOn")} <span dir="auto">{d.follow_on_refs.join(", ")}</span>
-                  </p>
-                )}
-                {(d.legal_note_code || d.legal_note) && (
-                  <p
-                    data-testid="legal-note"
-                    className="mt-1 rounded-sm border-s-4 border-s-steel bg-concrete px-2 py-1 text-xs"
-                  >
-                    {d.legal_note_code ? (
-                      t(`legalNote.${d.legal_note_code}`)
-                    ) : (
-                      <span dir="auto">{d.legal_note}</span>
-                    )}
-                  </p>
-                )}
-                <p className="mt-1 flex flex-wrap gap-1.5 text-xs">
-                  {KNOWN_ROLES.includes(d.source_role) && (
-                    <span className="text-muted">
-                      {t("fromDocument", { role: t(`roles.${d.source_role}`) })}
-                    </span>
-                  )}
-                  {d.standard_only && (
-                    <span className="rounded-sm border border-soon px-1.5 text-text">
-                      {t("standardOnly")}
-                    </span>
-                  )}
-                </p>
-              </td>
-              <td className="px-3 py-3">{t(`kinds.${d.kind}`)}</td>
-              <td className="px-3 py-3 whitespace-nowrap">{periodText(d)}</td>
-              <td className="px-3 py-3">
-                {t("parties", { from: d.from_party ?? "—", to: d.to_party ?? "—" })}
-              </td>
-              <td className="px-3 py-3">
-                <OwedByText duty={d} />
-              </td>
-              <td className="px-3 py-3">
-                <span
-                  className={`rounded-sm border px-1.5 py-0.5 text-xs ${STATUS_CLASS[d.status]}`}
-                >
-                  {t(`statuses.${d.status}`)}
-                </span>
-                {previous && (
-                  <p className="mt-1 text-xs text-muted">
-                    {t("previousVersion", { version: d.version })}
-                  </p>
-                )}
-                {d.status === "rejected" && d.reject_reason && (
-                  <p dir="auto" className="mt-1 text-xs text-muted">
-                    {t("rejectedBecause", { reason: d.reject_reason })}
-                  </p>
-                )}
-              </td>
-              <td className="px-3 py-3">
-                {d.citations.length > 0 ? (
-                  <CitationList citations={d.citations} openAtPage />
-                ) : (
-                  <span className="text-muted">{t("noSource")}</span>
-                )}
-              </td>
-              {actions && (
-                <td className="px-3 py-3">
-                  {d.status === "proposed" && <DutyReview duty={d} onDecided={onDecided} />}
-                </td>
+  const columns: Column<DutyView>[] = [
+    {
+      key: "clause",
+      header: t("columns.clause"),
+      cell: (d) => <span className="font-medium whitespace-nowrap">{d.clause_ref}</span>,
+      cellClass: "tabular-nums",
+    },
+    {
+      key: "title",
+      header: t("columns.title"),
+      cell: (d) => (
+        <>
+          <p dir="auto" className="font-medium">
+            {d.title}
+          </p>
+          {d.trigger_text && (
+            <p dir="auto" className="mt-1 text-muted">
+              {d.trigger_text}
+            </p>
+          )}
+          {d.awareness_rule && (
+            <p className="mt-1 text-xs text-muted">
+              {t("awareness")} <span dir="auto">{d.awareness_rule}</span>
+            </p>
+          )}
+          {d.consequence && (
+            <p className="mt-1 text-xs">
+              <span className="font-medium">{t("consequence")}</span>{" "}
+              <span dir="auto">{d.consequence}</span>
+            </p>
+          )}
+          {d.follow_on_refs.length > 0 && (
+            <p className="mt-1 text-xs text-muted">
+              {t("followOn")} <span dir="auto">{d.follow_on_refs.join(", ")}</span>
+            </p>
+          )}
+          {(d.legal_note_code || d.legal_note) && (
+            <p
+              data-testid="legal-note"
+              className="mt-1 rounded-[var(--radius-ctl)] border border-s-4 border-line border-s-lapis bg-surface-2 px-2 py-1 text-xs"
+            >
+              {d.legal_note_code ? (
+                t(`legalNote.${d.legal_note_code}`)
+              ) : (
+                <span dir="auto">{d.legal_note}</span>
               )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+            </p>
+          )}
+          <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+            {KNOWN_ROLES.includes(d.source_role) && (
+              <span className="text-muted">
+                {t("fromDocument", { role: t(`roles.${d.source_role}`) })}
+              </span>
+            )}
+            {d.standard_only && <Pill tone="amber">{t("standardOnly")}</Pill>}
+          </p>
+        </>
+      ),
+    },
+    { key: "kind", header: t("columns.kind"), cell: (d) => t(`kinds.${d.kind}`) },
+    {
+      key: "period",
+      header: t("columns.period"),
+      cell: (d) => <span className="whitespace-nowrap">{periodText(d)}</span>,
+    },
+    {
+      key: "parties",
+      header: t("columns.parties"),
+      cell: (d) => t("parties", { from: d.from_party ?? "—", to: d.to_party ?? "—" }),
+    },
+    { key: "owedBy", header: t("columns.owedBy"), cell: (d) => <OwedByText duty={d} /> },
+    {
+      key: "status",
+      header: t("columns.status"),
+      cell: (d) => (
+        <>
+          <Pill tone={STATUS_TONE[d.status]}>{t(`statuses.${d.status}`)}</Pill>
+          {previous && (
+            <p className="mt-1 text-xs text-muted">
+              {t("previousVersion", { version: d.version })}
+            </p>
+          )}
+          {d.status === "rejected" && d.reject_reason && (
+            <p dir="auto" className="mt-1 text-xs text-muted">
+              {t("rejectedBecause", { reason: d.reject_reason })}
+            </p>
+          )}
+        </>
+      ),
+    },
+    {
+      key: "source",
+      header: t("columns.source"),
+      cell: (d) =>
+        d.citations.length > 0 ? (
+          <CitationList citations={d.citations} openAtPage />
+        ) : (
+          <span className="text-muted">{t("noSource")}</span>
+        ),
+    },
+    ...(actions
+      ? [
+          {
+            key: "actions",
+            header: t("columns.actions"),
+            cell: (d: DutyView) =>
+              d.status === "proposed" ? <DutyReview duty={d} onDecided={onDecided} /> : null,
+          } satisfies Column<DutyView>,
+        ]
+      : []),
+  ];
+
+  return (
+    <DataTable
+      caption={previous ? t("previousTitle") : t("tableCaption")}
+      columns={columns}
+      rows={duties}
+      rowKey={(d) => d.id}
+    />
   );
 }

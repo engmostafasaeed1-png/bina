@@ -1,20 +1,44 @@
-import { isReadable, type Entitlements, type ModuleKey } from "@/lib/entitlements";
+import { isReadable, seesCost, type Entitlements, type ModuleKey } from "@/lib/entitlements";
+import type { PmoProjectView } from "@/lib/pmo-api";
+
+/** The tools of one project, each at `/[locale]/projects/[id]/<tool>`. */
+export const PROJECT_TOOLS = [
+  "overview",
+  "schedule",
+  "cost",
+  "change-records",
+  "correspondence",
+  "contract",
+  "deadlines",
+  "imports",
+  "settings",
+] as const;
+export type ProjectTool = (typeof PROJECT_TOOLS)[number];
+
+/** The locale-less address of a project's tool (for the locale-aware `Link` and `useRouter`). */
+export function projectHref(id: string, tool: ProjectTool): string {
+  return `/projects/${encodeURIComponent(id)}/${tool}`;
+}
+
+/** The project's Contract screen, Register tab, with this contract chosen. */
+export function registerHref(projectId: string, contractId: string): string {
+  return `${projectHref(projectId, "contract")}?tab=register&contract=${encodeURIComponent(contractId)}`;
+}
 
 export type NavItem = {
   key: string;
   label: string;
   href: string;
-  enabled: boolean;
   active: boolean;
+  /** A name for the shell to map to an icon. */
+  icon: string;
 };
 
-// `also`: other path prefixes that belong to the item (projects, registers and letters are
-// Contracts).
 const ITEMS: readonly {
   key: string;
   href: string;
-  /** "admin": open for admins, "Soon" for everyone else (the page shows them the placeholder). */
-  enabled: boolean | "admin";
+  icon: string;
+  /** Other path prefixes that belong to the item. */
   also?: readonly string[];
   /** The licence module that owns the item; no module means Core (always shown). */
   module?: ModuleKey;
@@ -22,36 +46,23 @@ const ITEMS: readonly {
   /** The platform console: shown to the platform owner, and to no one else. */
   platform?: boolean;
 }[] = [
-  { key: "overview", href: "/overview", enabled: "admin" },
-  { key: "tenders", href: "/tenders", enabled: false, module: "tender_analysis" },
-  {
-    key: "contracts",
-    href: "/documents",
-    enabled: true,
-    also: ["/projects", "/contracts", "/letters"],
-  },
-  { key: "notices", href: "/notices", enabled: true, module: "notices_claims" },
-  { key: "quotes", href: "/quotes", enabled: false, module: "quote_levelling" },
-  { key: "pmo", href: "/pmo", enabled: true, module: "pmo" },
-  { key: "preview", href: "/preview", enabled: true, adminOnly: true },
-  { key: "admin", href: "/admin/licence", enabled: true, adminOnly: true },
-  { key: "platformAi", href: "/platform/ai", enabled: true, platform: true },
-  { key: "platformCompanies", href: "/platform/companies", enabled: true, platform: true },
-  { key: "platformImportCheck", href: "/platform/import-check", enabled: true, platform: true },
+  { key: "portfolio", href: "/portfolio", icon: "grid" },
+  { key: "projects", href: "/projects", icon: "building" },
+  { key: "deadlines", href: "/notices", icon: "clock", module: "notices_claims" },
+  { key: "documents", href: "/documents", icon: "file", also: ["/contracts", "/letters"] },
+  { key: "preview", href: "/preview", icon: "sparkles", adminOnly: true },
+  { key: "admin", href: "/admin/licence", icon: "shield", adminOnly: true },
+  { key: "platformAi", href: "/platform/ai", icon: "settings", platform: true },
+  { key: "platformCompanies", href: "/platform/companies", icon: "settings", platform: true },
+  { key: "platformImportCheck", href: "/platform/import-check", icon: "settings", platform: true },
 ];
 
-/**
- * Slugs (under /[locale]/) that `[section]` renders as the "Coming soon" empty state. An item
- * open for admins only has its own page, which shows everyone else the same placeholder.
- */
-export const COMING_SOON_SLUGS: string[] = ITEMS.filter(
-  (i) => i.enabled === false && i.href !== "/",
-).map((i) => i.href.slice(1));
+/** Slugs (under /[locale]/) that `[section]` renders as the "Coming soon" empty state. */
+export const COMING_SOON_SLUGS: string[] = ["tenders", "quotes"];
 
 /**
- * The items this user may see: a module item only while the module is readable, the admin item
- * only for admins. An admin-open item is enabled for admins and "Soon" for everyone else. Until
- * the entitlements load, only Core items show.
+ * The company items this user may see: a module item only while the module is readable, the
+ * admin items only for admins. Until the entitlements load, only Core items show.
  *
  * The platform owner sees only the platform console: their account lives in the Platform
  * tenant with no company role and no licence, so every company item would answer 403.
@@ -66,19 +77,100 @@ export function buildNavItems(
     if (owner || i.platform) return owner && i.platform === true;
     if (i.adminOnly) return ent?.is_admin === true;
     return !i.module || isReadable(ent, i.module);
-  }).map(({ key, href, enabled }) => ({
+  }).map(({ key, href, icon }) => ({
     key,
     href,
-    enabled: enabled === "admin" ? ent?.is_admin === true : enabled,
+    icon,
     label: t(key),
     active: key === activeKey,
   }));
 }
 
-/** Resolve the active nav key from a locale-less pathname. */
-export function activeKeyForPath(pathname: string): string | undefined {
-  // The home screen is Deadlines.
-  if (pathname === "/" || pathname === "") return "notices";
+/**
+ * `module`: the licence module the tool belongs to; none means Core (always shown).
+ * `cost`: shown only to a user who sees cost figures (not a viewer; not while loading).
+ */
+const TOOLS: Record<ProjectTool, { icon: string; module?: ModuleKey; cost?: boolean }> = {
+  overview: { icon: "layout" },
+  schedule: { icon: "calendar", module: "pmo" },
+  cost: { icon: "coins", module: "pmo", cost: true },
+  "change-records": { icon: "swap", module: "pmo" },
+  correspondence: { icon: "mail", module: "pmo" },
+  contract: { icon: "book" },
+  deadlines: { icon: "clock", module: "notices_claims" },
+  imports: { icon: "upload", module: "pmo" },
+  settings: { icon: "gear", module: "pmo" },
+};
+
+/** The project tool is shown to this user (its module readable; Cost only if they see cost). */
+export function toolShown(tool: ProjectTool, ent: Entitlements | null): boolean {
+  const { module: licenceModule, cost } = TOOLS[tool];
+  if (cost && !seesCost(ent)) return false;
+  return !licenceModule || isReadable(ent, licenceModule);
+}
+
+/** The tools of one project this user may see, in `PROJECT_TOOLS` order. */
+export function buildProjectTools(
+  t: (key: string) => string,
+  projectId: string,
+  activeTool: ProjectTool | undefined,
+  ent: Entitlements | null,
+): NavItem[] {
+  return PROJECT_TOOLS.filter((tool) => toolShown(tool, ent)).map((tool) => ({
+    key: tool,
+    href: projectHref(projectId, tool),
+    icon: TOOLS[tool].icon,
+    label: t(`tools.${tool}`),
+    active: tool === activeTool,
+  }));
+}
+
+/** The same tool on another project when it is shown for this user, else that overview. */
+export function switchProjectHref(
+  toId: string,
+  tool: ProjectTool,
+  ent: Entitlements | null,
+): string {
+  return projectHref(toId, toolShown(tool, ent) ? tool : "overview");
+}
+
+/** The project and tool of a locale-less `/projects/[id]/<tool>` pathname; null elsewhere. */
+export function projectFromPath(pathname: string): { id: string; tool: ProjectTool } | null {
+  const [, root, rawId, rawTool] = pathname.split("/");
+  if (root !== "projects" || !rawId) return null;
+  let id: string;
+  try {
+    id = decodeURIComponent(rawId);
+  } catch {
+    return null;
+  }
+  const tool = PROJECT_TOOLS.find((x) => x === rawTool) ?? "overview";
+  return { id, tool };
+}
+
+export type Home = "platform" | "portfolio" | "deadlines" | "core";
+
+/**
+ * Which screen is the home (`/`): the platform owner's console; else Portfolio when any project
+ * is on the developer side (employer or employer's agent); else Deadlines while the notices
+ * module is readable; else the Core landing. With no project list (still loading, or it
+ * failed) the Portfolio test cannot be made, so the old rule applies.
+ */
+export function homeFor(ent: Entitlements | null, projects: readonly PmoProjectView[] | null): Home {
+  if (ent?.is_platform_owner) return "platform";
+  if (ent && projects?.some((p) => p.contract_role !== "contractor")) return "portfolio";
+  return isReadable(ent, "notices_claims") ? "deadlines" : "core";
+}
+
+/**
+ * Resolve the active nav key from a locale-less pathname. The home address (`/`) belongs to
+ * whichever item is the home: Deadlines unless told it is Portfolio.
+ */
+export function activeKeyForPath(
+  pathname: string,
+  home: "portfolio" | "deadlines" = "deadlines",
+): string | undefined {
+  if (pathname === "/" || pathname === "") return home;
   const under = (prefix: string) => pathname === prefix || pathname.startsWith(prefix + "/");
-  return ITEMS.find((i) => i.href !== "/" && [i.href, ...(i.also ?? [])].some(under))?.key;
+  return ITEMS.find((i) => [i.href, ...(i.also ?? [])].some(under))?.key;
 }

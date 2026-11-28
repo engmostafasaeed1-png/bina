@@ -3,6 +3,10 @@
 import { useTranslations } from "next-intl";
 import { useRef } from "react";
 
+import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { NOTICE } from "@/components/ui/notice";
+
 export type UploadOutcome = { error: string } | { warnings: string[] } | null;
 
 const UNKNOWN_MODULE = /^Unknown module '(.+)' ignored$/;
@@ -24,8 +28,8 @@ export function LicenceUpload({ busy, outcome, onFile }: Props) {
   }
 
   return (
-    <section aria-labelledby="licence-upload-title" className="space-y-3 rounded-sm bg-surface p-6">
-      <h2 id="licence-upload-title" className="font-display text-lg font-medium">
+    <Card as="section" aria-labelledby="licence-upload-title" className="space-y-3 p-6">
+      <h2 id="licence-upload-title" className="font-display text-lg font-semibold">
         {t("upload.title")}
       </h2>
       <p className="text-sm">{t("upload.body")}</p>
@@ -44,25 +48,16 @@ export function LicenceUpload({ busy, outcome, onFile }: Props) {
           if (file) onFile(file);
         }}
       />
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => inputRef.current?.click()}
-        className="rounded-sm bg-safety px-4 py-2 font-medium text-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-      >
+      <Button kind="brass" disabled={busy} onClick={() => inputRef.current?.click()}>
         {busy ? t("upload.uploading") : t("upload.choose")}
-      </button>
+      </Button>
       {outcome && "error" in outcome && (
-        <p role="alert" dir="auto" className="rounded-sm border-s-4 border-s-urgent bg-bg p-3">
+        <p role="alert" dir="auto" className={NOTICE.error}>
           {outcome.error}
         </p>
       )}
       {outcome && "warnings" in outcome && (
-        <div
-          role="status"
-          data-testid="upload-result"
-          className="space-y-1 rounded-sm border-s-4 border-s-steel bg-bg p-3"
-        >
+        <div role="status" data-testid="upload-result" className={`space-y-1 ${NOTICE.info}`}>
           <p className="font-medium">✓ {t("upload.done")}</p>
           {outcome.warnings.length > 0 && (
             <>
@@ -76,6 +71,6 @@ export function LicenceUpload({ busy, outcome, onFile }: Props) {
           )}
         </div>
       )}
-    </section>
+    </Card>
   );
 }

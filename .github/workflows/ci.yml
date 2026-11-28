@@ -176,13 +176,14 @@ jobs:
           cp .env.example .env
           cp frontend/.env.example frontend/.env.local
           docker compose up -d --wait db s3 keycloak mail
-      - name: Backend dependencies, migrations and the e2e files (notices PDFs, PMO set)
+      - name: Backend dependencies, migrations and the e2e files (notices PDFs, PMO set, 20 speed-check projects)
         working-directory: backend
         run: |
           uv sync --locked
           uv run python -m alembic upgrade head
           uv run python ../frontend/e2e/notices_harness.py pdfs
           uv run python ../frontend/e2e/pmo_fixtures.py
+          uv run python ../frontend/e2e/speed_fixtures.py
       # The job worker (register and letter reading, drafting, reminder emails, PMO imports and
       # link proposals), with the fake AI backend scripted for the synthetic contract and letter
       # and the PMO set's one AI link pair (frontend/e2e/notices_harness.py).

@@ -2,10 +2,12 @@
 
 import { useTranslations } from "next-intl";
 
+import { Button } from "@/components/ui/Button";
+import { DataTable, type Column } from "@/components/ui/DataTable";
+import { Pill } from "@/components/ui/Pill";
 import type { ScheduleUpdate } from "@/lib/pmo-api";
 
 import { DualDate } from "./DualDate";
-import { cell } from "./ui";
 
 /** "3 days later", "2 days earlier", "No change", or "Not compared" for the first update. */
 export function useFinishChangeText(): (days: number | null) => string {
@@ -42,76 +44,74 @@ export function ScheduleUpdates({
 }) {
   const t = useTranslations("pmo.schedule");
   const change = useFinishChangeText();
-  const columns = [
-    "number",
-    "dataDate",
-    "finishDate",
-    "finishChange",
-    "baseline",
-    "activities",
-    "critical",
-  ] as const;
-  return (
-    <div className="overflow-x-auto rounded-sm bg-surface">
-      <table className="w-full text-start text-sm">
-        <thead>
-          <tr className="border-b border-line text-muted">
-            {columns.map((c) => (
-              <th key={c} scope="col" className={`${cell} font-medium`}>
-                {t(`columns.${c}`)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {byDataDate(updates).map((u) => (
-            <tr
-              key={u.id}
-              data-testid="update-row"
-              className="border-b border-line last:border-b-0"
+  const columns: Column<ScheduleUpdate>[] = [
+    {
+      key: "number",
+      header: t("columns.number"),
+      cell: (u) => u.number,
+      cellClass: "tabular-nums",
+    },
+    {
+      key: "dataDate",
+      header: t("columns.dataDate"),
+      cell: (u) => <DualDate value={u.data_date} />,
+    },
+    {
+      key: "finishDate",
+      header: t("columns.finishDate"),
+      cell: (u) => <DualDate value={u.finish_date} />,
+    },
+    {
+      key: "finishChange",
+      header: t("columns.finishChange"),
+      cell: (u) => <span data-testid="finish-change">{change(u.finish_change_days)}</span>,
+    },
+    {
+      key: "baseline",
+      header: t("columns.baseline"),
+      cell: (u) => (
+        <div className="flex flex-wrap items-center gap-2">
+          {u.is_baseline && (
+            <Pill tone="lapis" data-testid="baseline-badge">
+              {t("baselineBadge")}
+            </Pill>
+          )}
+          {onBaseline && (
+            <Button
+              kind="ghost"
+              disabled={saving === u.id}
+              onClick={() => onBaseline(u, !u.is_baseline)}
             >
-              <td className={`${cell} tabular-nums`}>{u.number}</td>
-              <td className={cell}>
-                <DualDate value={u.data_date} />
-              </td>
-              <td className={cell}>
-                <DualDate value={u.finish_date} />
-              </td>
-              <td className={cell} data-testid="finish-change">
-                {change(u.finish_change_days)}
-              </td>
-              <td className={cell}>
-                <div className="flex flex-wrap items-center gap-2">
-                  {u.is_baseline && (
-                    <span
-                      data-testid="baseline-badge"
-                      className="rounded-sm border border-steel px-1.5 py-0.5 text-xs font-medium text-steel"
-                    >
-                      {t("baselineBadge")}
-                    </span>
-                  )}
-                  {onBaseline && (
-                    <button
-                      type="button"
-                      disabled={saving === u.id}
-                      onClick={() => onBaseline(u, !u.is_baseline)}
-                      className="text-xs underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel disabled:opacity-50"
-                    >
-                      {saving === u.id
-                        ? t("saving")
-                        : u.is_baseline
-                          ? t("clearBaseline")
-                          : t("makeBaseline")}
-                    </button>
-                  )}
-                </div>
-              </td>
-              <td className={`${cell} tabular-nums`}>{u.activity_count}</td>
-              <td className={`${cell} tabular-nums`}>{u.critical_count}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+              {saving === u.id
+                ? t("saving")
+                : u.is_baseline
+                  ? t("clearBaseline")
+                  : t("makeBaseline")}
+            </Button>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "activities",
+      header: t("columns.activities"),
+      cell: (u) => u.activity_count,
+      cellClass: "tabular-nums",
+    },
+    {
+      key: "critical",
+      header: t("columns.critical"),
+      cell: (u) => u.critical_count,
+      cellClass: "tabular-nums",
+    },
+  ];
+  return (
+    <DataTable
+      caption={t("tableCaption")}
+      columns={columns}
+      rows={byDataDate(updates)}
+      rowKey={(u) => u.id}
+      rowTestId="update-row"
+    />
   );
 }

@@ -126,3 +126,31 @@ describe("resolveReturnPath", () => {
     );
   });
 });
+
+describe("getProfile", () => {
+  it("returns the signed-in name and email", async () => {
+    const auth = createAuth(() =>
+      fakeManager({
+        access_token: "t",
+        expired: false,
+        profile: { name: "Ali Hassan", email: "ali@example.test" } as User["profile"],
+      }),
+    );
+    await expect(auth.getProfile()).resolves.toEqual({
+      name: "Ali Hassan",
+      email: "ali@example.test",
+    });
+  });
+
+  it("falls back to the user name, and is null without a session", async () => {
+    const auth = createAuth(() =>
+      fakeManager({
+        access_token: "t",
+        expired: false,
+        profile: { preferred_username: "ali" } as User["profile"],
+      }),
+    );
+    await expect(auth.getProfile()).resolves.toEqual({ name: "ali", email: null });
+    await expect(createAuth(() => fakeManager(null)).getProfile()).resolves.toBeNull();
+  });
+});

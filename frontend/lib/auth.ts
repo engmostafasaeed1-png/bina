@@ -5,6 +5,8 @@ import {
   type UserManagerSettings,
 } from "oidc-client-ts";
 
+import { clearCache } from "@/lib/cache";
+
 type Env = Record<string, string | undefined>;
 
 /** OIDC settings for Keycloak (authorization code flow with PKCE, public client). */
@@ -92,8 +94,18 @@ export function resolveReturnPath(state: unknown, fallbackLocale = "en"): string
   return `/${locale}${safe === "/" ? "" : safe}`;
 }
 
-/** `makeManager` runs once (it may load `/config.json`); a failed attempt is retried next call. */
-export function createAuth(makeManager: () => UserManager | Promise<UserManager>) {
+/** What the shell shows of the signed-in user. */
+export type Profile = { name: string | null; email: string | null };
+
+/**
+ * `makeManager` runs once (it may load `/config.json`); a failed attempt is retried next call.
+ * `onUserChange` is called when the signed-in user is not the one seen before (another account,
+ * or none): the place to forget what the earlier user was shown.
+ */
+export function createAuth(
+  makeManager: () => UserManager | Promise<UserManager>,
+  onUserChange?: () => void,
+) {
   let manager: Promise<UserManager> | undefined;
   const get = (): Promise<UserManager> =>
     (manager ??= Promise.resolve()
@@ -103,6 +115,15 @@ export function createAuth(makeManager: () => UserManager | Promise<UserManager>
         throw error;
       }));
   let completion: Promise<User | undefined> | undefined;
+  let seen: string | null | undefined; // undefined: no user looked at yet
+  const current = async (): Promise<User | null> => {
+    const user = await (await get()).getUser();
+    const valid = !!user && !user.expired && !!user.access_token;
+    const id = valid ? (user.profile?.sub ?? null) : null;
+    if (seen !== undefined && seen !== id) onUserChange?.();
+    seen = id;
+    return user;
+  };
 
   return {
     signIn: async (state?: ReturnState) => (await get()).signinRedirect({ state }),
@@ -111,13 +132,21 @@ export function createAuth(makeManager: () => UserManager | Promise<UserManager>
       return (completion ??= get().then((m) => m.signinRedirectCallback()));
     },
     async hasSession(): Promise<boolean> {
-      const user = await (await get()).getUser();
+      const user = await current();
       return !!user && !user.expired && !!user.access_token;
+    },
+    /** The signed-in user's name and email from the ID token, or null without a session. */
+    async getProfile(): Promise<Profile | null> {
+      const user = await current();
+      if (!user || user.expired || !user.access_token) return null;
+      const p = user.profile ?? {};
+      const name = p.name || p.preferred_username || null;
+      return { name: name ?? null, email: p.email || null };
     },
     /** Returns the current access token, or rejects when there is no valid session.
      * It never redirects: the caller decides how to restart sign-in (see lib/api.ts). */
     async getAccessToken(): Promise<string> {
-      const user = await (await get()).getUser();
+      const user = await current();
       if (user && !user.expired && user.access_token) return user.access_token;
       throw new Error("Not signed in");
     },
@@ -131,9 +160,10 @@ async function defaultManager(): Promise<UserManager> {
   });
 }
 
-const auth = createAuth(defaultManager);
+const auth = createAuth(defaultManager, clearCache);
 
 export const signIn = auth.signIn;
 export const completeSignIn = auth.completeSignIn;
 export const getAccessToken = auth.getAccessToken;
 export const hasSession = auth.hasSession;
+export const getProfile = auth.getProfile;

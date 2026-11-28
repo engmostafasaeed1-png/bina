@@ -14,6 +14,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "lucide-react": "1.81.0",
     "next": "15.5.29",
     "next-intl": "4.14.9",
     "oidc-client-ts": "3.5.0",

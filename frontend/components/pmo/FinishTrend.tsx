@@ -6,7 +6,6 @@ import { useId } from "react";
 import type { TrendPoint } from "@/lib/pmo-api";
 
 import { DualDate, dualDateText } from "./DualDate";
-import { cell } from "./ui";
 
 const MIN_W = 720;
 const H = 260;
@@ -76,7 +75,7 @@ export function FinishTrend({
 
   return (
     <figure className="space-y-2" dir={rtl ? "rtl" : "ltr"} data-testid="finish-trend">
-      <figcaption className={hideTitle ? "sr-only" : "font-display text-lg font-medium"}>
+      <figcaption className={hideTitle ? "sr-only" : "font-display text-lg font-semibold"}>
         {t("title")}
       </figcaption>
       {baseline ? (
@@ -90,14 +89,14 @@ export function FinishTrend({
       ) : (
         <p className="text-sm text-muted">{t("noBaseline")}</p>
       )}
-      <div className="overflow-x-auto rounded-sm bg-surface">
+      <div className="overflow-x-auto rounded-[var(--radius-ctl)] bg-surface">
         <svg
           viewBox={`0 0 ${W} ${H}`}
           width={W}
           height={H}
           role="img"
           aria-labelledby={titleId}
-          className="max-w-none text-steel"
+          className="max-w-none text-lapis"
           data-direction={rtl ? "rtl" : "ltr"}
         >
           <title id={titleId}>{t("chartLabel")}</title>
@@ -154,7 +153,7 @@ export function FinishTrend({
         <thead>
           <tr>
             {(["update", "dataDate", "finishDate", "baselineFinish"] as const).map((c) => (
-              <th key={c} scope="col" className={cell}>
+              <th key={c} scope="col">
                 {t(`columns.${c}`)}
               </th>
             ))}
@@ -163,16 +162,16 @@ export function FinishTrend({
         <tbody>
           {points.map((p) => (
             <tr key={p.number}>
-              <th scope="row" className={cell}>
+              <th scope="row">
                 {p.number}
               </th>
-              <td className={cell}>
+              <td>
                 <DualDate value={p.data_date} />
               </td>
-              <td className={cell}>
+              <td>
                 <DualDate value={p.finish_date} />
               </td>
-              <td className={cell}>
+              <td>
                 <DualDate value={p.baseline_finish_date} />
               </td>
             </tr>

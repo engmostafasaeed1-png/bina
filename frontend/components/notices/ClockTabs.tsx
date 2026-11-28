@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useId, useState } from "react";
 
 import { CitationList } from "@/components/documents/CitationList";
+import { Card } from "@/components/ui/Card";
 import { Link } from "@/i18n/navigation";
 import { formatDualDateTimeInZone } from "@/lib/hijri";
 import {
@@ -23,7 +24,7 @@ export const CLOCK_TABS = ["general", "evidence", "draft", "history"] as const;
 export type ClockTab = (typeof CLOCK_TABS)[number];
 
 const link =
-  "text-steel underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-steel";
+  "text-lapis underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-lapis";
 
 type Props = {
   clock: ClockDetail;
@@ -74,8 +75,8 @@ export function ClockTabs({ clock, duty, event, ownerNames, draftPanel }: Props)
             aria-controls={tab === name ? `${baseId}-panel-${name}` : undefined}
             tabIndex={tab === name ? 0 : -1}
             onClick={() => setTab(name)}
-            className={`-mb-px border-b-[3px] px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-steel ${
-              tab === name ? "border-b-safety font-medium" : "border-b-transparent text-muted"
+            className={`-mb-px border-b-[3px] px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-lapis ${
+              tab === name ? "border-b-lapis font-medium" : "border-b-transparent text-muted"
             }`}
           >
             {t(name)}
@@ -359,10 +360,10 @@ export function HistoryPanel({
 const STEP_STATUS_CLASS: Record<StepView["status"], string> = {
   pending: "text-muted",
   sending: "text-text",
-  sent: "text-done",
+  sent: "text-on-green",
   skipped: "text-text",
   cancelled: "text-muted",
-  failed: "text-urgent",
+  failed: "text-on-red",
 };
 
 function StepRow({
@@ -451,12 +452,12 @@ function AuditRow({
     ? t(`outcomes.${row.outcome}`)
     : row.outcome;
   return (
-    <li className="rounded-sm border border-line bg-surface p-2 text-sm">
+    <Card as="li" className="p-2 text-sm">
       <p className="flex flex-wrap gap-x-3">
         <span className="font-medium">
           {action && KNOWN_ACTIONS.includes(action) ? t(`actions.${action}`) : row.action}
         </span>
-        {row.outcome !== "ok" && <span className="text-urgent">{outcome}</span>}
+        {row.outcome !== "ok" && <span className="text-on-red">{outcome}</span>}
         <span className="text-muted tabular-nums">{when(row.at)}</span>
         <span className="text-muted">
           {t("by")}: <bdi>{ownerNames[row.actor_id] ?? row.actor_id}</bdi>
@@ -486,6 +487,6 @@ function AuditRow({
           {t("reason")}: <bdi>{reason}</bdi>
         </p>
       )}
-    </li>
+    </Card>
   );
 }

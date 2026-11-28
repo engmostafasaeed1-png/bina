@@ -1,17 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { render, screen, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import OverviewPage from "@/app/[locale]/(portal)/overview/page";
-import { formatDual } from "@/lib/hijri";
+import { ProjectDashboard } from "@/components/overview/ProjectDashboard";
 import { buildNavItems, COMING_SOON_SLUGS } from "@/lib/nav";
-import {
-  overviewApi,
-  type PortfolioCard,
-  type ProjectOverview,
-  type Unavailable,
-} from "@/lib/overview-api";
+import type { ProjectOverview, Unavailable } from "@/lib/overview-api";
 import type { EarnedValue } from "@/lib/pmo-api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
@@ -24,7 +17,7 @@ vi.mock("@/i18n/navigation", () => ({
       {children}
     </a>
   ),
-  usePathname: () => "/overview",
+  usePathname: () => "/portfolio",
 }));
 vi.mock("@/lib/auth", () => ({
   getAccessToken: vi.fn(async () => "test-token"),
@@ -32,12 +25,11 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 type Locale = "en" | "ar";
-const ADMIN = entitlements({ is_admin: true });
 
-function wrap(ui: React.ReactElement, locale: Locale = "en", ent = ADMIN) {
+function renderDashboard(view: ProjectOverview, locale: Locale = "en") {
   return render(
     <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
-      {withEntitlements(ui, ent)}
+      {withEntitlements(<ProjectDashboard view={view} />)}
     </NextIntlClientProvider>,
   );
 }
@@ -50,20 +42,6 @@ const money = (amount: string, locale: Locale = "en", currency = "SAR") =>
       Number(amount),
     ),
   );
-
-const card = (over: Partial<PortfolioCard> = {}): PortfolioCard => ({
-  project_id: "p1",
-  name: "Tower A",
-  contract_role: "contractor",
-  forecast_finish: "2027-09-30T17:00:00",
-  finish_moved_days: 5,
-  spi: "0.94",
-  cpi: "1.02",
-  ours_due_14d: 3,
-  theirs_late: 1,
-  links_to_review: 7,
-  ...over,
-});
 
 const EV: EarnedValue = {
   shown: true,
@@ -129,12 +107,6 @@ const overview = (over: Partial<ProjectOverview> = {}): ProjectOverview => ({
   ...over,
 });
 
-function mockApi(cards: PortfolioCard[] = [card()], view: ProjectOverview = overview()) {
-  const portfolio = vi.spyOn(overviewApi, "getPortfolio").mockResolvedValue(cards);
-  const project = vi.spyOn(overviewApi, "getProjectOverview").mockResolvedValue(view);
-  return { portfolio, project };
-}
-
 const TILE_ORDER = [
   "finish",
   "earnedValue",
@@ -149,42 +121,10 @@ const TILE_ORDER = [
 const tile = (key: string) =>
   screen.getAllByTestId("overview-tile").find((t) => t.dataset.tile === key)!;
 
-afterEach(() => {
-  vi.restoreAllMocks();
-});
-
-describe("Overview screen", () => {
-  it("admin sees portfolio and eight tiles", async () => {
-    const { project } = mockApi([
-      card(),
-      card({ project_id: "p2", name: "Villa B", contract_role: "employer" }),
-    ]);
-    wrap(<OverviewPage />);
-
-    const cards = await screen.findAllByTestId("portfolio-card");
-    expect(cards).toHaveLength(2);
-    const first = within(cards[0]);
-    expect(first.getByText("Tower A")).toBeInTheDocument();
-    expect(first.getByText(en.pmo.roles.contractor)).toBeInTheDocument();
-    expect(first.getByTestId("card-finish")).toHaveTextContent(formatDual("2027-09-30", "en"));
-    expect(first.getByTestId("card-finish")).toHaveTextContent("5 days later");
-    expect(first.getByTestId("card-spi")).toHaveTextContent("0.94");
-    expect(first.getByTestId("card-cpi")).toHaveTextContent("1.02");
-    expect(first.getByTestId("card-due14")).toHaveTextContent("3");
-    expect(first.getByTestId("card-late")).toHaveTextContent("1");
-    expect(first.getByTestId("card-links")).toHaveTextContent("7");
-    expect(within(cards[1]).getByText(en.pmo.roles.employer)).toBeInTheDocument();
-
-    // the first project is selected and its dashboard shows, its tiles in spec order
-    await waitFor(() => expect(screen.getAllByTestId("overview-tile")).toHaveLength(8));
-    expect(project).toHaveBeenCalledWith("p1");
-    expect(cards[0]).toHaveAttribute("aria-pressed", "true");
+describe("Project dashboard", () => {
+  it("shows eight tiles in spec order with the screens' components", () => {
+    renderDashboard(overview());
     expect(screen.getAllByTestId("overview-tile").map((t) => t.dataset.tile)).toEqual(TILE_ORDER);
-
-    // as of the company's day
-    expect(screen.getByTestId("overview-as-of")).toHaveTextContent(
-      `As of ${formatDual("2027-03-10", "en")}`,
-    );
     // reused screens' components
     expect(within(tile("finish")).getByTestId("finish-trend")).toBeInTheDocument();
     expect(within(tile("finish")).getAllByTestId("trend-point")).toHaveLength(2);
@@ -232,50 +172,15 @@ describe("Overview screen", () => {
     expect(health.getByTestId("count-confirmed")).toHaveTextContent("20");
   });
 
-  it("opens on the first project with a forecast finish, not the first card", async () => {
-    // The demo's developer view comes first and has no schedule yet.
-    const { project } = mockApi([
-      card({ project_id: "dev", name: "Resort (Developer view)", forecast_finish: null }),
-      card({ project_id: "p2", name: "Package C2" }),
-    ]);
-    wrap(<OverviewPage />);
-    const cards = await screen.findAllByTestId("portfolio-card");
-    await waitFor(() => expect(project).toHaveBeenCalledWith("p2"));
-    expect(project).not.toHaveBeenCalledWith("dev");
-    expect(cards[1]).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("opens on the first card when no project has a forecast finish", async () => {
-    const { project } = mockApi([
-      card({ project_id: "a", forecast_finish: null }),
-      card({ project_id: "b", forecast_finish: NL }),
-    ]);
-    wrap(<OverviewPage />);
-    await waitFor(() => expect(project).toHaveBeenCalledWith("a"));
-  });
-
-  it("selecting another card shows that project's dashboard", async () => {
-    const { project } = mockApi([card(), card({ project_id: "p2", name: "Villa B" })]);
-    wrap(<OverviewPage />);
-    const cards = await screen.findAllByTestId("portfolio-card");
-    await userEvent.click(cards[1]);
-    await waitFor(() => expect(project).toHaveBeenLastCalledWith("p2"));
-    expect(cards[1]).toHaveAttribute("aria-pressed", "true");
-  });
-
-  it("cost uses the developer's labels on a developer project", async () => {
-    mockApi([card({ contract_role: "employer" })], overview({ contract_role: "employer" }));
-    wrap(<OverviewPage />);
-    await waitFor(() => expect(screen.getAllByTestId("overview-tile")).toHaveLength(8));
+  it("cost uses the developer's labels on a developer project", () => {
+    renderDashboard(overview({ contract_role: "employer" }));
     const cost = within(tile("cost"));
     expect(cost.getByText(en.pmo.cost.developerColumns.committed)).toBeInTheDocument();
     expect(cost.getByText(en.pmo.cost.developerColumns.supplier_invoiced)).toBeInTheDocument();
   });
 
-  it("tiles link to their screens", async () => {
-    mockApi();
-    wrap(<OverviewPage />);
-    await waitFor(() => expect(screen.getAllByTestId("overview-tile")).toHaveLength(8));
+  it("tiles link to their screens", () => {
+    renderDashboard(overview());
     const hrefs = Object.fromEntries(
       TILE_ORDER.map((key) => [
         key,
@@ -283,41 +188,23 @@ describe("Overview screen", () => {
       ]),
     );
     expect(hrefs).toEqual({
-      finish: "/pmo/p1/schedule",
-      earnedValue: "/pmo/p1/cost",
-      cost: "/pmo/p1/cost",
-      deadlines: "/notices?project=p1",
-      watching: "/notices?project=p1",
-      correspondence: "/pmo/p1/correspondence",
-      changeRecords: "/pmo/p1/change-records",
-      dataHealth: "/pmo/p1/imports",
+      finish: "/projects/p1/schedule",
+      earnedValue: "/projects/p1/cost",
+      cost: "/projects/p1/cost",
+      deadlines: "/projects/p1/deadlines",
+      watching: "/projects/p1/deadlines",
+      correspondence: "/projects/p1/correspondence",
+      changeRecords: "/projects/p1/change-records",
+      dataHealth: "/projects/p1/imports",
     });
     expect(within(tile("dataHealth")).getByTestId("links-link")).toHaveAttribute(
       "href",
-      "/pmo/p1/links",
+      "/projects/p1/imports?tab=links",
     );
   });
 
-  it("non-admin sees placeholder", () => {
-    const { portfolio, project } = mockApi();
-    wrap(<OverviewPage />, "en", entitlements({ is_admin: false }));
-    expect(screen.getByText(en.comingSoon.title)).toBeInTheDocument();
-    expect(screen.queryByTestId("portfolio-card")).toBeNull();
-    expect(portfolio).not.toHaveBeenCalled();
-    expect(project).not.toHaveBeenCalled();
-  });
-
-  it("not licensed tile", async () => {
-    mockApi(
-      [
-        card({
-          forecast_finish: NL,
-          finish_moved_days: NL,
-          spi: NL,
-          cpi: NL,
-          links_to_review: NL,
-        }),
-      ],
+  it("leaves out the tile of a module that is not licensed, with no message", () => {
+    renderDashboard(
       overview({
         finish_trend: NL,
         baseline_finish: NL,
@@ -329,8 +216,6 @@ describe("Overview screen", () => {
         links: NL,
       }),
     );
-    wrap(<OverviewPage />);
-    await waitFor(() => expect(screen.getAllByTestId("overview-tile")).toHaveLength(8));
     for (const key of [
       "finish",
       "earnedValue",
@@ -339,42 +224,63 @@ describe("Overview screen", () => {
       "changeRecords",
       "dataHealth",
     ]) {
-      expect(within(tile(key)).getByText("Not in your licence")).toBeInTheDocument();
-      expect(within(tile(key)).queryByTestId("tile-link")).toBeNull();
+      expect(tile(key)).toBeUndefined();
     }
+    expect(screen.queryByText("Not in your licence")).toBeNull();
     for (const key of ["deadlines", "watching"]) {
       expect(within(tile(key)).queryByText("Not in your licence")).toBeNull();
       expect(within(tile(key)).getByTestId("tile-link")).toBeInTheDocument();
     }
-    const first = within(screen.getByTestId("portfolio-card"));
-    expect(first.getByTestId("card-pmo-unavailable")).toHaveTextContent("Not in your licence");
-    expect(first.getByTestId("card-due14")).toHaveTextContent("3");
+    expect(screen.getAllByTestId("overview-tile").map((t) => t.dataset.tile)).toEqual([
+      "deadlines",
+      "watching",
+    ]);
   });
 
-  it("arabic rtl and numbers keep sign", async () => {
-    mockApi([card({ finish_moved_days: -3 })]);
-    wrap(<OverviewPage />, "ar");
-    const root = await screen.findByTestId("overview");
-    expect(root).toHaveAttribute("dir", "rtl");
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(ar.overview.title);
-    const first = within(screen.getByTestId("portfolio-card"));
-    expect(first.getByTestId("card-finish")).toHaveTextContent("تبكير 3 أيام");
-    expect(first.getByTestId("card-finish")).toHaveTextContent(formatDual("2027-09-30", "ar"));
-    await waitFor(() => expect(screen.getAllByTestId("overview-tile")).toHaveLength(8));
-    // Latin digits in the counts, and the window labels in Arabic
+  it("gives a viewer earned value without money, CPI or BAC, and no cost tile", () => {
+    renderDashboard(
+      overview({
+        cost: { unavailable: "not_permitted" },
+        earned_value: {
+          ...EV,
+          pv: null,
+          ev: null,
+          ac: null,
+          cpi: null,
+          cpi_reason: null,
+          bac: null,
+          bac_source: null,
+          lines_left_out: {},
+        },
+      }),
+    );
+    expect(tile("cost")).toBeUndefined();
+    const ev = within(tile("earnedValue"));
+    expect(ev.getByTestId("ev-spi")).toHaveTextContent("0.94");
+    for (const id of ["ev-pv", "ev-ev", "ev-ac", "ev-cpi", "ev-bac"]) {
+      expect(ev.queryByTestId(id)).toBeNull();
+    }
+    for (const label of [en.pmo.ev.pv, en.pmo.ev.ev, en.pmo.ev.ac, en.pmo.ev.cpi, en.pmo.ev.bac]) {
+      expect(ev.queryByText(label)).toBeNull();
+    }
+    expect(screen.queryByText("Not in your licence")).toBeNull();
+    expect(screen.getAllByTestId("overview-tile").map((t) => t.dataset.tile)).toEqual(
+      TILE_ORDER.filter((key) => key !== "cost"),
+    );
+  });
+
+  it("arabic keeps Latin digits in the counts and the window labels in Arabic", () => {
+    renderDashboard(overview(), "ar");
     expect(within(tile("deadlines")).getByTestId("count-d14")).toHaveTextContent(
       `${ar.overview.tiles.deadlines.d14}6`,
     );
     expect(plain(within(tile("cost")).getByTestId("cost-budget").textContent)).toBe(
       money("2000000", "ar"),
     );
-    expect(screen.getByTestId("overview-as-of")).toHaveTextContent(
-      `حتى ${formatDual("2027-03-10", "ar")}`,
-    );
     expect(ar.overview.tiles.deadlines.d14).toBe("تستحق خلال 14 يومًا");
   });
 
-  it("every new plural form keeps its number, and new text names Manara", () => {
+  it("every new plural form keeps its number", () => {
     const walk = (node: unknown, out: string[] = []): string[] => {
       if (typeof node === "string") out.push(node);
       else if (node && typeof node === "object") Object.values(node).forEach((v) => walk(v, out));
@@ -390,24 +296,20 @@ describe("Overview screen", () => {
       const all = walk(messages.overview).join(" ");
       expect(all).not.toMatch(/time-barred|invalid|سقط|باطل|Bina|بناء/i);
     }
-    expect(en.overview.intro).toContain("Manara");
-    expect(ar.overview.intro).toContain("منارة");
   });
 });
 
 describe("Overview navigation", () => {
-  const t = (key: string) => (en.nav as Record<string, string>)[key] ?? key;
-  const overviewItem = (isAdmin: boolean) =>
+  const t = (key: string) => (en.nav as unknown as Record<string, string>)[key] ?? key;
+  const portfolioItem = (isAdmin: boolean) =>
     buildNavItems(t, undefined, entitlements({ is_admin: isAdmin })).find(
-      (i) => i.key === "overview",
+      (i) => i.key === "portfolio",
     );
 
-  it("is open for admins and Soon for everyone else", () => {
-    expect(overviewItem(true)).toMatchObject({ href: "/overview", enabled: true });
-    expect(overviewItem(false)).toMatchObject({ href: "/overview", enabled: false });
-    expect(buildNavItems(t, undefined, null).find((i) => i.key === "overview")?.enabled).toBe(
-      false,
-    );
+  it("is in the menu for every company user", () => {
+    expect(portfolioItem(true)).toMatchObject({ href: "/portfolio", label: "Portfolio" });
+    expect(portfolioItem(false)).toMatchObject({ href: "/portfolio" });
+    expect(buildNavItems(t, undefined, null).find((i) => i.key === "portfolio")).toBeDefined();
   });
 
   it("is no longer a coming-soon slug (its own page serves it)", () => {

@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { Suspense } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import RegisterPage from "@/app/[locale]/(portal)/contracts/[id]/register/page";
 import ClockPage from "@/app/[locale]/(portal)/notices/[id]/page";
@@ -40,6 +40,7 @@ vi.mock("@/i18n/navigation", () => ({
     </a>
   ),
   usePathname: () => "/notices",
+  useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("@/lib/auth", () => ({
   getAccessToken: vi.fn(async () => "test-token"),
@@ -257,6 +258,7 @@ function renderRegister(view: RegisterView, locale: "en" | "ar" = "en") {
 }
 
 function mockClockPage(clock: ClockDetail) {
+  vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([]);
   vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
   vi.spyOn(noticesApi, "getContract").mockResolvedValue(contract);
   vi.spyOn(noticesApi, "getRegister").mockResolvedValue(register());
@@ -407,6 +409,15 @@ describe("register on both sides", () => {
 });
 
 describe("deadlines on both sides", () => {
+  // The first card's clock beside the list: the clock page's calls.
+  beforeEach(() => {
+    vi.spyOn(noticesApi, "getContract").mockResolvedValue(contract);
+    vi.spyOn(noticesApi, "getRegister").mockResolvedValue(register());
+    vi.spyOn(noticesApi, "listEvents").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listDrafts").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "getClock").mockResolvedValue(watching());
+  });
+
   it("deadlines split by side, theirs hidden when empty", async () => {
     signedInAs("viewer");
     vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue(users);
