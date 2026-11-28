@@ -21,11 +21,10 @@ import { projectHref } from "@/lib/nav";
 import { formatDualTimestamp } from "@/lib/hijri";
 import { noticesApi, useNoticeError, type ProjectView } from "@/lib/notices-api";
 import { overviewApi, isUnavailable } from "@/lib/overview-api";
-import { CONTRACT_ROLES } from "@/lib/pmo-api";
 import {
   PROJECT_FILTERS,
   filterProjects,
-  roleOf,
+  sideOf,
   searchProjects,
   summariseProjects,
 } from "@/lib/summaries/projects";
@@ -141,13 +140,27 @@ export default function ProjectsPage() {
   // "Behind schedule" follows the role and the search.
   const bySearch = summariseProjects(searchProjects(all, filters.q), lateIds);
   const behind = summariseProjects(
-    searchProjects(all, filters.q).filter((p) => !filters.role || roleOf(p) === filters.role),
+    searchProjects(all, filters.q).filter((p) => !filters.role || sideOf(p) === filters.role),
     lateIds,
   ).behind;
   const cards: SummaryCard[] = [
     { key: "total", label: tSummary("total"), value: bySearch.total, tone: "lapis" },
-    { key: "contractor", label: tSummary("contractor"), value: bySearch.contractor, tone: "lapis" },
-    { key: "developer", label: tSummary("developer"), value: bySearch.developer, tone: "lapis" },
+    {
+      key: "contractor",
+      label: tSummary("contractor"),
+      value: bySearch.contractor,
+      tone: "lapis",
+      pressed: filters.role === "contractor",
+      onToggle: () => set({ role: filters.role === "contractor" ? null : "contractor" }),
+    },
+    {
+      key: "developer",
+      label: tSummary("developer"),
+      value: bySearch.developer,
+      tone: "lapis",
+      pressed: filters.role === "developer",
+      onToggle: () => set({ role: filters.role === "developer" ? null : "developer" }),
+    },
   ];
   if (late === "loading" || behind !== null) {
     cards.push({
@@ -236,11 +249,8 @@ export default function ProjectsPage() {
             onChange={(e) => set({ role: e.target.value || null })}
           >
             <option value="">{tFilters("any")}</option>
-            {CONTRACT_ROLES.map((r) => (
-              <option key={r} value={r}>
-                {tRoles(`roles.${r}`)}
-              </option>
-            ))}
+            <option value="contractor">{tRoles("roles.contractor")}</option>
+            <option value="developer">{tRoles("roles.employer")}</option>
           </Field>
         </FilterBar>
       )}

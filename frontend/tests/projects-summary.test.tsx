@@ -82,7 +82,10 @@ describe("Projects summary functions", () => {
   });
 
   it("filters by role, search and behind", () => {
-    expect(filterProjects(PROJECTS, { role: "employer" }, null).map((p) => p.id)).toEqual(["4"]);
+    expect(filterProjects(PROJECTS, { role: "developer" }, null).map((p) => p.id)).toEqual([
+      "4",
+      "5",
+    ]);
     expect(filterProjects(PROJECTS, { q: "tower" }, null)).toHaveLength(2);
     expect(filterProjects(PROJECTS, { q: "to-1" }, null).map((p) => p.id)).toEqual(["1"]);
     expect(filterProjects(PROJECTS, { behind: "1" }, new Set(["2"])).map((p) => p.id)).toEqual([
@@ -108,6 +111,31 @@ describe("Projects cards", () => {
     expect(card("Behind schedule")).toHaveAttribute("aria-pressed", "true");
     expect(bodyRows()).toHaveLength(1);
     expect(bodyRows()[0]).toHaveTextContent("Tower B");
+  });
+
+  it("clicking Developer leaves employer and employer_agent rows, as many as the card says", async () => {
+    mockApis({ project_ids: [] });
+    renderPage();
+    await screen.findByRole("table");
+    const developer = card("As developer");
+    await userEvent.click(developer);
+    expect(window.location.search).toBe("?role=developer");
+    expect(developer).toHaveAttribute("aria-pressed", "true");
+    expect(bodyRows().map((r) => within(r).getAllByRole("cell")[0].textContent)).toEqual([
+      "Mall D",
+      "Villas E",
+    ]);
+    expect(developer).toHaveTextContent(String(bodyRows().length));
+    await userEvent.click(developer);
+    expect(bodyRows()).toHaveLength(6);
+  });
+
+  it("clicking As contractor leaves the contractor rows, including a project with no role", async () => {
+    mockApis({ project_ids: [] });
+    renderPage("?role=contractor");
+    await screen.findByRole("table");
+    expect(bodyRows()).toHaveLength(4);
+    expect(card("As contractor")).toHaveAttribute("aria-pressed", "true");
   });
 
   it("opens ?role=contractor&q=Tower with the same rows", async () => {

@@ -1,12 +1,16 @@
 import type { ProjectView } from "@/lib/notices-api";
-import { CONTRACT_ROLES, type ContractRole } from "@/lib/pmo-api";
+import type { ContractRole } from "@/lib/pmo-api";
 
 /** The Projects screen's filters in the address: `behind=1` keeps the late projects. */
 export const PROJECT_FILTERS = {
-  role: { kind: "enum", values: CONTRACT_ROLES },
+  role: { kind: "enum", values: ["contractor", "developer"] },
   behind: { kind: "flag" },
   q: { kind: "text" },
 } as const;
+
+/** Our side of a project: contractor, or developer (employer or its agent). */
+export const sideOf = (p: ProjectView): "contractor" | "developer" =>
+  roleOf(p) === "contractor" ? "contractor" : "developer";
 
 export type ProjectFilters = { role?: string; behind?: string; q?: string };
 
@@ -56,7 +60,7 @@ export function filterProjects(
 ): ProjectView[] {
   return searchProjects(rows, filters.q).filter(
     (p) =>
-      (!filters.role || roleOf(p) === filters.role) &&
+      (!filters.role || sideOf(p) === filters.role) &&
       (filters.behind !== "1" || late === null || late.has(p.id)),
   );
 }

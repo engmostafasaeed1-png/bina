@@ -23,14 +23,13 @@ import { CACHE_KEYS, useCached } from "@/lib/cache";
 import { isAuthDisabled } from "@/lib/guard";
 import { formatHijriDayMonth } from "@/lib/hijri";
 import { overviewApi } from "@/lib/overview-api";
-import { CONTRACT_ROLES } from "@/lib/pmo-api";
 import { scopeRows, type TableFilter } from "@/lib/portfolio";
 import { useListFilters } from "@/lib/useListFilters";
 
 /** The Portfolio's filters, kept in the address (`all` is the default and never shows there). */
 const PORTFOLIO_FILTERS = {
-  role: { kind: "enum", values: CONTRACT_ROLES },
-  attention: { kind: "enum", values: ["all", "attention", "week"] },
+  role: { kind: "enum", values: ["contractor", "developer"] },
+  attention: { kind: "enum", values: ["all", "attention", "week", "behind", "over"] },
   q: { kind: "text" },
 } as const;
 
@@ -101,13 +100,8 @@ export default function PortfolioPage() {
   );
   const error = failure ? toNotice(failure) : null;
   const { filters, set, clear, active } = useListFilters(PORTFOLIO_FILTERS);
-  // Behind schedule and Over budget are card filters only; they replace the address's `attention`
-  const [cardFilter, setCardFilter] = useState<"behind" | "over" | null>(null);
-  const filter: TableFilter = cardFilter ?? (filters.attention as TableFilter | undefined) ?? "all";
-  const setFilter = (next: TableFilter) => {
-    setCardFilter(next === "behind" || next === "over" ? next : null);
-    set({ attention: next === "all" || next === "behind" || next === "over" ? null : next });
-  };
+  const filter = (filters.attention ?? "all") as TableFilter;
+  const setFilter = (next: TableFilter) => set({ attention: next === "all" ? null : next });
   const scoped = rows ? scopeRows(rows, filters) : [];
 
   const hour = now.getHours();
@@ -170,13 +164,7 @@ export default function PortfolioPage() {
       )}
       {rows && rows.length > 0 && (
         <div className="space-y-4">
-          <FilterBar
-            active={active || cardFilter !== null}
-            onClear={() => {
-              setCardFilter(null);
-              clear();
-            }}
-          >
+          <FilterBar active={active} onClear={clear}>
             <ListSearch
               label={t("filters.search")}
               value={filters.q ?? ""}
@@ -189,11 +177,8 @@ export default function PortfolioPage() {
               onChange={(e) => set({ role: e.target.value || null })}
             >
               <option value="">{tf("any")}</option>
-              {CONTRACT_ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {t(`table.roles.${r}`)}
-                </option>
-              ))}
+              <option value="contractor">{t("table.roles.contractor")}</option>
+              <option value="developer">{t("table.roles.employer")}</option>
             </Field>
           </FilterBar>
           <PortfolioKpis rows={scoped} filter={filter} onFilter={setFilter} now={now} />

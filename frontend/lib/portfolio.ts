@@ -162,7 +162,7 @@ export function filterRows(rows: readonly PortfolioRow[], filter: TableFilter): 
   }
 }
 
-/** The rows of the chosen contract role whose name or code holds the search (both optional). */
+/** The rows of our side (contractor, or developer = employer or its agent) whose name or code holds the search (both optional). */
 export function scopeRows(
   rows: readonly PortfolioRow[],
   scope: { role?: string; q?: string },
@@ -170,7 +170,7 @@ export function scopeRows(
   const needle = scope.q?.trim().toLocaleLowerCase() ?? "";
   return rows.filter(
     (r) =>
-      (!scope.role || r.contract_role === scope.role) &&
+      (!scope.role || (scope.role === "contractor") === !isDeveloperSide(r)) &&
       (!needle ||
         r.name.toLocaleLowerCase().includes(needle) ||
         (r.code ?? "").toLocaleLowerCase().includes(needle)),

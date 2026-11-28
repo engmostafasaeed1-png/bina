@@ -615,6 +615,30 @@ describe("Portfolio filters in the address", () => {
     expect(window.location.search).toBe("");
   });
 
+  it.each([
+    ["behind", /Behind schedule/, ["Tower A", "Mall extension"]],
+    ["over", /Over budget/, ["Villas Phase 2"]],
+  ])("opens ?attention=%s with that card pressed and its rows", async (value, label, expected) => {
+    renderPage(WEEK_ROWS, "en", `?attention=${value}`);
+    await screen.findByRole("table");
+    expect(names()).toEqual(expected);
+    expect(screen.getByRole("button", { name: label })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("puts the Behind schedule card in the URL, and a reload keeps it", async () => {
+    renderPage(WEEK_ROWS);
+    await screen.findByRole("table");
+    await userEvent.click(screen.getByRole("button", { name: /Behind schedule/ }));
+    expect(window.location.search).toBe("?attention=behind");
+  });
+
+  it("filters Developer as employer plus employer_agent", async () => {
+    renderPage(ROWS, "en", "?role=developer");
+    await screen.findByRole("table");
+    expect(names()).toEqual(["Tower A", "Mall extension", "School block C"]);
+    expect(screen.getByRole("button", { name: /^Projects/ })).toHaveTextContent("3");
+  });
+
   it("ignores an unknown value as if absent", async () => {
     renderPage(ROWS, "en", "?role=nobody&attention=sideways");
     await screen.findByRole("table");
