@@ -223,6 +223,8 @@
     "pageCount": "{count, plural, zero {# صفحة} one {صفحة واحدة} two {صفحتان} few {# صفحات} many {# صفحة} other {# صفحة}}",
     "back": "كل العقود",
     "find": "ابحث عن مستند",
+    "summaryLabel": "المستندات في لمحة",
+    "dateRange": "تاريخ الرفع بين",
     "openExisting": "افتح المستند الموجود",
     "errors": {
       "generic": "حدث خطأ. حاول مرة أخرى.",
@@ -2272,6 +2274,14 @@
       "d7": "تستحق خلال 7 أيام",
       "d30": "تستحق خلال 30 يومًا",
       "failed": "تذكيرات فشلت"
+    },
+    "documents": {
+      "total": "المستندات",
+      "contract": "عقود",
+      "tender": "مناقصات",
+      "correspondence": "مراسلات",
+      "other": "أخرى",
+      "noText": "بلا نص"
     },
     "projects": {
       "total": "المشاريع",

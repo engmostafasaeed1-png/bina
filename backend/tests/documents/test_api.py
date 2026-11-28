@@ -3,6 +3,7 @@
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +91,17 @@ async def test_list_returns_newest_first_and_only_own_tenant(
 
     assert response.status_code == 200
     assert [d["id"] for d in response.json()] == [second["id"], first["id"]]
+
+
+async def test_list_includes_uploaded_at(
+    client: httpx.AsyncClient, tenants: list[uuid.UUID]
+) -> None:
+    created = (await upload(client, tenants[0], blank_pdf(1), title="Dated")).json()
+
+    rows = (await client.get("/documents", headers=auth(tenants[0]))).json()
+
+    row = next(d for d in rows if d["id"] == created["id"])
+    assert datetime.fromisoformat(row["uploaded_at"]).tzinfo is not None
 
 
 async def test_get_document(client: httpx.AsyncClient, tenants: list[uuid.UUID]) -> None:

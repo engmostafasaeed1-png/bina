@@ -223,6 +223,8 @@
     "pageCount": "{count, plural, one {# page} other {# pages}}",
     "back": "All contracts",
     "find": "Find a document",
+    "summaryLabel": "Documents at a glance",
+    "dateRange": "Uploaded between",
     "openExisting": "Open the existing document",
     "errors": {
       "generic": "Something went wrong. Try again.",
@@ -2272,6 +2274,14 @@
       "d7": "Due in 7 days",
       "d30": "Due in 30 days",
       "failed": "Reminders failed"
+    },
+    "documents": {
+      "total": "Documents",
+      "contract": "Contracts",
+      "tender": "Tenders",
+      "correspondence": "Correspondence",
+      "other": "Other",
+      "noText": "No text"
     },
     "projects": {
       "total": "Projects",
