@@ -1,6 +1,6 @@
 # Screen dashboards and filters — design
 
-Status: draft for owner approval · 2026-11-28 · branch `dashboards-filters`, cut from `main` after PRs #2–#6
+Status: approved by the owner ("Proceed") · 2026-11-28 · branch `dashboards-filters`, cut from `main` after PRs #2–#6
 
 ## 1. Intent and why
 
