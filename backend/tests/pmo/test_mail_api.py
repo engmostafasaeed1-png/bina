@@ -1,15 +1,17 @@
 """The mail routes: the register list with its filters, one mail with its thread, isolation."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db import tenant_session
+from app.notices import clocks
 from app.worker.handlers import WorkerContext
 from evals.pmo.synth import (
     SynthMail,
@@ -312,3 +314,103 @@ async def test_has_reply_counts_only_answers_from_the_other_side(
         "F-1": True,
         "F-2": False,  # the earlier mail of the other side does not answer it
     }
+
+
+async def summary(
+    client: httpx.AsyncClient, tenant: uuid.UUID, project: uuid.UUID, **params: Any
+) -> dict[str, Any]:
+    response = await client.get(
+        f"/projects/{project}/pmo/mail/summary", headers=bearer(tenant, "viewer"), params=params
+    )
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def pin_today(monkeypatch: pytest.MonkeyPatch, day: date) -> None:
+    monkeypatch.setattr(clocks, "today", lambda tz: day)
+
+
+async def test_mail_summary_matches_list(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seeded(client, worker_ctx, tenant, tmp_path)
+    # a company "today" that puts some reply-by dates inside the next 7 days, and mid-month
+    reply_by = sorted(m.response_required_by for m in MAILSET.mails if m.response_required_by)
+    today = reply_by[2] - timedelta(days=2)
+    pin_today(monkeypatch, today)
+
+    for filters in ({}, {"category": "notice"}, {"from_org": "gulf"}, {"q": "works"}):
+        cards = await summary(client, tenant, project, **filters)
+        month = {"sent_from": cards["month_from"], "sent_to": cards["month_to"]}
+        assert (
+            cards["awaiting"]
+            == (await listing(client, tenant, project, status="awaiting", **filters))["total"]
+        )
+        assert (
+            cards["due_7d"]
+            == (await listing(client, tenant, project, due="7d", **filters))["total"]
+        )
+        assert (
+            cards["in_month"]
+            == (await listing(client, tenant, project, direction="incoming", **month, **filters))[
+                "total"
+            ]
+        )
+        assert (
+            cards["out_month"]
+            == (await listing(client, tenant, project, direction="outgoing", **month, **filters))[
+                "total"
+            ]
+        )
+
+    cards = await summary(client, tenant, project)
+    assert cards["month_from"] == today.replace(day=1).isoformat()
+    assert (
+        cards["month_to"]
+        == (
+            date(today.year + (today.month == 12), today.month % 12 + 1, 1) - timedelta(days=1)
+        ).isoformat()
+    )
+    assert cards["awaiting"] > cards["due_7d"] > 0
+    assert cards["in_month"] > 0 and cards["out_month"] > 0
+    # awaiting and replied are the incoming mail with a reply-by date, split by whether it has one
+    replied = await listing(client, tenant, project, status="replied")
+    assert {i["direction"] for i in replied["items"]} == {"incoming"}
+    assert all(i["has_reply"] for i in replied["items"])
+    window = await listing(client, tenant, project, due="7d")
+    assert all(
+        today <= date.fromisoformat(i["response_required_by"]) <= today + timedelta(days=7)
+        and not i["has_reply"]
+        for i in window["items"]
+    )
+
+
+async def test_mail_summary_empty_project(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+
+    cards = await summary(client, tenant, project)
+
+    assert [cards[k] for k in ("awaiting", "due_7d", "in_month", "out_month")] == [0, 0, 0, 0]
+    assert date.fromisoformat(cards["month_from"]).day == 1
+
+
+async def test_mail_summary_other_tenant(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant, other = pmo_tenants
+    project = await seed_project(tenant)
+
+    foreign = await client.get(
+        f"/projects/{project}/pmo/mail/summary", headers=bearer(other, "viewer")
+    )
+
+    assert (foreign.status_code, foreign.json()["code"]) == (404, "project_not_found")

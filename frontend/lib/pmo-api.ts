@@ -309,6 +309,9 @@ export type Page<T> = { items: T[]; total: number };
 /** Rows a list screen asks for at a time. */
 export const PAGE_SIZE = 50;
 
+export const MAIL_STATUSES = ["awaiting", "replied"] as const;
+export const MAIL_DUE = ["7d"] as const;
+
 export type MailFilters = {
   category?: string;
   direction?: string;
@@ -316,6 +319,20 @@ export type MailFilters = {
   sent_from?: string;
   sent_to?: string;
   q?: string;
+  /** "awaiting" (no reply yet) or "replied". */
+  status?: string;
+  /** "7d": awaiting mail whose reply-by date falls in the next 7 days. */
+  due?: string;
+};
+
+/** The register's cards; the month is the company's current one. */
+export type MailSummary = {
+  awaiting: number;
+  due_7d: number;
+  in_month: number;
+  out_month: number;
+  month_from: string;
+  month_to: string;
 };
 
 export type ChangeRecordFilters = {
@@ -640,6 +657,18 @@ export const pmoApi = {
     limit = PAGE_SIZE,
   ): Promise<Page<MailView>> {
     return request(`/projects/${id(projectId)}/pmo/mail?${listQuery(filters, offset, limit)}`);
+  },
+  /** The cards' figures: they follow `category`, `from_org` and `q` only. */
+  getMailSummary(
+    projectId: string,
+    filters: Pick<MailFilters, "category" | "from_org" | "q">,
+  ): Promise<MailSummary> {
+    const query = new URLSearchParams();
+    for (const [name, value] of Object.entries(filters)) {
+      if (value?.trim()) query.set(name, value.trim());
+    }
+    const text = query.toString();
+    return request(`/projects/${id(projectId)}/pmo/mail/summary${text ? `?${text}` : ""}`);
   },
   getMail(mailId: string): Promise<MailDetail> {
     return request(`/pmo/mail/${id(mailId)}`);

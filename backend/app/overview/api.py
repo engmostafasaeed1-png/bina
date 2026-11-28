@@ -51,7 +51,7 @@ from app.notices.models import Clock, NoticeDuty
 from app.pmo import cost
 from app.pmo.cost_api import CostTotals
 from app.pmo.earned_value import EvResult, earned_value, earned_values, without_cost
-from app.pmo.mail_api import HAS_REPLY
+from app.pmo.mail_api import AWAITING_REPLY
 from app.pmo.models import MailItem, PmoLink, PmoProject, SnapshotKind, UnifierRecord
 from app.pmo.schedule import UpdateView, list_updates, list_updates_many
 from app.pmo.settings import ensure_project
@@ -330,13 +330,6 @@ async def _cost(session: AsyncSession, project_id: uuid.UUID) -> CostBlock:
         left_out=await cost.left_out_counts(session, project_id),
         as_of=await cost.snapshot_dates(session, project_id, erp_system),
     )
-
-
-AWAITING_REPLY: Final = (  # incoming mail with a reply-by date that nothing in its thread answers
-    MailItem.direction == "incoming",
-    MailItem.response_required_by.is_not(None),
-    ~HAS_REPLY,
-)
 
 
 async def _correspondence(

@@ -7,13 +7,17 @@ import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { MasterDetail } from "@/components/ui/MasterDetail";
 import { SkeletonCards } from "@/components/ui/Skeleton";
+import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
 import { projectHref } from "@/lib/nav";
 import {
+  MAIL_DUE,
+  MAIL_STATUSES,
   PAGE_SIZE,
   pmoApi,
   todayIso,
   type MailFilters as Filters,
+  type MailSummary,
   type MailView,
   type Page,
 } from "@/lib/pmo-api";
@@ -27,8 +31,24 @@ import { usePmoErrorNotice } from "./reasonText";
 import { ToolHeader } from "./ToolHeader";
 import { Notice, Pager } from "./ui";
 
-const FILTER_KEYS = ["category", "direction", "from_org", "sent_from", "sent_to", "q"] as const;
+const FILTER_KEYS = [
+  "category",
+  "direction",
+  "from_org",
+  "sent_from",
+  "sent_to",
+  "q",
+  "status",
+  "due",
+] as const;
 const KEYS = [...FILTER_KEYS, "offset"] as const;
+/** The values the address may carry for the cards' filters; any other is ignored. */
+const ALLOWED: Partial<Record<(typeof FILTER_KEYS)[number], readonly string[]>> = {
+  status: MAIL_STATUSES,
+  due: MAIL_DUE,
+};
+/** What the cards' figures follow: the other filters are the cards' own. */
+const SUMMARY_KEYS = ["category", "from_org", "q"] as const;
 
 type Props = { projectId: string; selectedId?: string };
 
@@ -52,12 +72,20 @@ export function CorrespondenceView(props: Props) {
 
 function Correspondence({ projectId, selectedId }: Props) {
   const t = useTranslations("pmo.mail");
+  const tSummary = useTranslations("summary.mail");
   const toNotice = usePmoErrorNotice();
   const { values, set, query } = useQueryState(KEYS);
   const [page, setPage] = useState<Page<MailView> | null>(null);
+  const [summary, setSummary] = useState<MailSummary | null>(null);
+  const [summaryFailed, setSummaryFailed] = useState(false);
   const [error, setError] = useState<ErrorNotice | null>(null);
 
-  const filterText = JSON.stringify(FILTER_KEYS.map((k) => values[k] ?? ""));
+  const filterText = JSON.stringify(
+    FILTER_KEYS.map((k) => {
+      const v = values[k] ?? "";
+      return ALLOWED[k] && !ALLOWED[k].includes(v) ? "" : v;
+    }),
+  );
   // The form is drawn again from the address on Back and Forward, not after its own Apply.
   const form = useFormKey(filterText);
   const filters = useMemo<Filters>(() => {
@@ -67,6 +95,10 @@ function Correspondence({ projectId, selectedId }: Props) {
     ) as Filters;
   }, [filterText]);
   const offset = Number(values.offset ?? 0) || 0;
+  const summaryFilters = useMemo<Filters>(
+    () => Object.fromEntries(SUMMARY_KEYS.flatMap((k) => (filters[k] ? [[k, filters[k]]] : []))),
+    [filters],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -82,6 +114,58 @@ function Correspondence({ projectId, selectedId }: Props) {
       cancelled = true;
     };
   }, [projectId, filters, offset, toNotice]);
+
+  // The cards run beside the list and follow only the filters they do not own.
+  useEffect(() => {
+    let cancelled = false;
+    pmoApi
+      .getMailSummary(projectId, summaryFilters)
+      .then((s) => {
+        if (cancelled) return;
+        setSummary(s);
+        setSummaryFailed(false);
+      })
+      .catch(() => !cancelled && setSummaryFailed(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, summaryFilters]);
+
+  // A card sets exactly its own filters and clears the other cards', so the list shows its figure.
+  const CARD_KEYS = ["status", "due", "direction", "sent_from", "sent_to"] as const;
+  const choose = (own: Record<string, string>) => () => {
+    const pressed = Object.entries(own).every(([k, v]) => filters[k as keyof Filters] === v);
+    set({
+      ...Object.fromEntries(CARD_KEYS.map((k) => [k, null])),
+      ...(pressed ? {} : own),
+      offset: null,
+    });
+  };
+  const monthOwn = (direction: string): Record<string, string> => ({
+    direction,
+    ...(summary ? { sent_from: summary.month_from, sent_to: summary.month_to } : {}),
+  });
+  const isPressed = (own: Record<string, string>) =>
+    CARD_KEYS.every((k) => (filters[k] ?? "") === (own[k] ?? ""));
+  const card = (
+    key: string,
+    value: number | undefined,
+    tone: SummaryCard["tone"],
+    own: Record<string, string>,
+  ): SummaryCard => ({
+    key,
+    label: tSummary(key),
+    value: value ?? 0,
+    tone,
+    pressed: isPressed(own),
+    onToggle: choose(own),
+  });
+  const cards: SummaryCard[] = [
+    card("awaiting", summary?.awaiting, "amber", { status: "awaiting" }),
+    card("due7d", summary?.due_7d, "amber", { due: "7d" }),
+    card("inMonth", summary?.in_month, "lapis", monthOwn("incoming")),
+    card("outMonth", summary?.out_month, "lapis", monthOwn("outgoing")),
+  ];
 
   const listHref = projectHref(projectId, "correspondence");
   const detailId = selectedId ?? page?.items[0]?.id ?? null;
@@ -101,6 +185,9 @@ function Correspondence({ projectId, selectedId }: Props) {
           }}
         />
       </div>
+      {!summaryFailed && (
+        <SummaryStrip cards={cards} loading={summary === null} label={t("summaryLabel")} />
+      )}
       {error && <Notice notice={error} />}
       {emptyList && <EmptyState title={t("empty")} />}
       {/* A failed reload keeps the list last loaded, under the notice. */}

@@ -1524,6 +1524,7 @@
       "title": "Correspondence",
       "loading": "Loading the correspondence…",
       "empty": "No mail matches.",
+      "summaryLabel": "Correspondence at a glance",
       "directionHint": "Incoming and outgoing are relative to our organisation name in Settings.",
       "filters": {
         "title": "Filter the mail",
@@ -2269,6 +2270,12 @@
     }
   },
   "summary": {
+    "mail": {
+      "awaiting": "Waiting for our reply",
+      "due7d": "Reply due in 7 days",
+      "inMonth": "Received this month",
+      "outMonth": "Sent this month"
+    },
     "deadlines": {
       "overdue": "Overdue",
       "d7": "Due in 7 days",
