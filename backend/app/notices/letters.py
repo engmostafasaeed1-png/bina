@@ -533,6 +533,10 @@ async def _store(job: ClaimedJob, loaded: LetterInput, result: ExtractResult) ->
         if letter is None:
             return  # removed meanwhile
         letter.model = result.model
+        # Where it came from: stored only on a reading that ends done (set below), never on a
+        # failure. Uncited parts dropped from a done reading do not make it a failure.
+        letter.ai_provider = None
+        letter.ai_verification = None
         if result.status != "done":
             letter.reading_status = "failed"
             letter.error_code = (
@@ -552,6 +556,8 @@ async def _store(job: ClaimedJob, loaded: LetterInput, result: ExtractResult) ->
             )
         )
         session.add_all(events)
+        letter.ai_provider = result.provider
+        letter.ai_verification = result.verification
         letter.reading_status = "done"
         letter.error_code = None
         letter.uncited_count = mapped.uncited

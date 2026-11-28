@@ -33,7 +33,8 @@ def scripted(
     *pairs: MatchedPair, status: Literal["done", "refused", "error"] = "done"
 ) -> FakeBackend:
     code = "ai_unavailable" if status == "error" else None
-    return FakeBackend(match_script={TASK: MatchResult(status, list(pairs), "fake", 0, 0, code)})
+    result = MatchResult(status, list(pairs), "fake", 0, 0, code, retryable=status == "error")
+    return FakeBackend(match_script={TASK: result})
 
 
 def ctx_with(worker_ctx: WorkerContext, backend: FakeBackend) -> WorkerContext:
@@ -185,7 +186,9 @@ async def test_ai_failure_keeps_rule_proposals_and_flags_ai_unavailable(
     assert (body["total"], body["proposing"], body["ai_unavailable"]) == (1, False, True)
 
 
-@pytest.mark.parametrize("code", ["no_ai_key", "ai_off", "spend_cap_reached"])
+@pytest.mark.parametrize(
+    "code", ["no_ai_key", "ai_off", "spend_cap_reached", "provider_off", "provider_not_passed"]
+)
 async def test_company_without_ai_ends_the_job_at_once_with_its_code(
     client: httpx.AsyncClient,
     pmo_tenants: list[uuid.UUID],
@@ -266,8 +269,9 @@ def _result(
     status: Literal["done", "refused", "error"],
     code: str | None = None,
     *pairs: MatchedPair,
+    retryable: bool = False,
 ) -> MatchResult:
-    return MatchResult(status, list(pairs), "fake", 0, 0, code)
+    return MatchResult(status, list(pairs), "fake", 0, 0, code, retryable=retryable)
 
 
 @pytest.mark.parametrize(
@@ -315,7 +319,11 @@ async def test_refused_or_permanent_chunk_skipped_later_chunks_still_proposed(
 
 @pytest.mark.parametrize(
     "failure",
-    [_result("error", "ai_unavailable"), _result("error", None), TimeoutError()],
+    [
+        _result("error", "ai_unavailable", retryable=True),
+        _result("error", None, retryable=True),
+        TimeoutError(),
+    ],
 )
 async def test_transient_error_still_raises_ai_unavailable(
     pmo_tenants: list[uuid.UUID],
@@ -586,7 +594,7 @@ async def test_retry_after_a_transient_error_uses_only_the_remaining_calls(
     tenant = pmo_tenants[0]
     project = await seed_project(tenant)
     await _slabs(tenant, project, 151)  # unbounded: (150, 1) then (1, 1)
-    backend = SequenceBackend(_result("error", "ai_unavailable"), _result("done"))
+    backend = SequenceBackend(_result("error", "ai_unavailable", retryable=True), _result("done"))
     ctx = ctx_with(worker_ctx, backend)
 
     await run_job(tenant, project, ctx)  # attempt 1: the first call fails, the job is requeued
@@ -682,3 +690,45 @@ async def test_without_the_budget_reached_there_is_no_resume_point(
     first, second = await _job_results(owner_engine, project)
     assert (first["calls_used"], first["resume_after"], first["warning"]) == (2, None, None)
     assert second["start_after"] is None
+
+
+@pytest.mark.parametrize(
+    ("code", "ai_error"),
+    [
+        ("provider_off", "provider_off"),
+        ("provider_not_passed", "provider_not_passed"),
+        # not flagged retryable (a refused provider address, say): every chunk would fail alike
+        ("ai_unavailable", None),
+        (None, None),
+    ],
+)
+async def test_permanent_refusal_stops_the_run_at_the_first_chunk(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    code: str | None,
+    ai_error: str | None,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    # 151 activities that all share "slab" with the one element: two calls, 150 then 1
+    await _slabs(tenant, project, 151)
+    backend = SequenceBackend(_result("error", code), _result("done"))
+
+    await run_job(tenant, project, ctx_with(worker_ctx, backend))
+
+    # the second chunk is never sent, and the job is not retried
+    assert [(len(r.left), len(r.right)) for r in backend.match_requests] == [(150, 1)]
+    async with owner_engine.connect() as conn:
+        job = (
+            await conn.execute(
+                text("select status, attempts, last_error from jobs where ref_id = :p"),
+                {"p": project},
+            )
+        ).one()
+    assert (job.status, job.attempts) == ("failed", 1)
+    assert (code or "ai_unavailable") in job.last_error
+    response = await client.get(f"/projects/{project}/pmo/links", headers=bearer(tenant, "viewer"))
+    body: dict[str, Any] = response.json()
+    assert (body["proposing"], body["ai_unavailable"], body["ai_error"]) == (False, True, ai_error)

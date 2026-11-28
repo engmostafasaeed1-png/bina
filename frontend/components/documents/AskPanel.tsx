@@ -12,6 +12,7 @@ import { api, QUESTION_ERROR_CODES, type QuestionView } from "@/lib/api";
 
 import { CitationList } from "./CitationList";
 import { SignInAgainButton } from "./SignInAgainButton";
+import { VerifiedQuotesLabel } from "./VerifiedQuotesLabel";
 import { useErrorNotice, type ErrorNotice } from "./useErrorNotice";
 
 const MAX_QUESTION = 2000;
@@ -155,6 +156,12 @@ function ResultView({ result }: { result: Result }) {
           );
         })}
       </div>
+      {/* Where the answer came from; only reached for an answered question. */}
+      {view.ai_verification === "quotes" && (
+        <p className="mt-3">
+          <VerifiedQuotesLabel verification={view.ai_verification} provider={view.ai_provider} />
+        </p>
+      )}
     </Card>
   );
 }

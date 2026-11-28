@@ -43,6 +43,15 @@ class AskResult:
     error_message: str | None = None
     # Machine-readable reason for status "error", so the UI can show it in the user's language.
     error_code: str | None = None
+    # How the citations were checked: by the provider's own document citations ("native") or by
+    # finding each quoted passage in the page text ("quotes"). Set on answered results.
+    verification: Literal["native", "quotes"] | None = None
+    # A transient failure (connection, timeout, rate limit, server error) that another provider
+    # may be tried for. Read by the router; never shown.
+    retryable: bool = False
+    # The display name of the provider that answered, set by the router; None when no provider
+    # was called (or outside the router). Nothing else about the provider reaches a result.
+    provider: str | None = None
 
 
 @dataclass
@@ -73,6 +82,9 @@ class ExtractResult:
     input_tokens: int
     output_tokens: int
     error_code: str | None = None
+    verification: Literal["native", "quotes"] | None = None  # as on AskResult; set when done
+    retryable: bool = False  # as on AskResult
+    provider: str | None = None  # as on AskResult
 
 
 @dataclass
@@ -106,6 +118,8 @@ class MatchResult:
     input_tokens: int
     output_tokens: int
     error_code: str | None = None
+    retryable: bool = False  # as on AskResult
+    provider: str | None = None  # as on AskResult
 
 
 class ModelBackend(Protocol):

@@ -2,22 +2,22 @@
 
 ``BINA_AI_BACKEND`` picks the mode:
 
-- ``claude`` and ``fake``: one process-wide backend for every company, as before
-  (``FixedBackends``). Nothing is recorded and no cap applies.
-- ``settings``: chosen per company from ``platform_settings`` on every request
-  (``SettingsBackends.for_tenant``, the plan's ``backend_for(tenant_id)``):
+- ``claude``: one process-wide Claude backend with the environment's key (``FixedBackends``).
+  Every call is recorded in ``ai_usage`` as provider ``Claude``, priced with Claude's default
+  prices; no switch and no cap apply. The providers, routing and pins are not read, so the
+  console refuses routing, pins and switching a provider on (``routing_not_active``).
+- ``fake``: one process-wide fake backend; nothing is recorded. Routing and pins are not read
+  either; the console still takes them (the end-to-end tests run in this mode) and says they
+  are not used.
+- ``settings``: chosen per company on every request (``SettingsBackends.for_tenant``):
 
   - the demo company gets the demo backend (``demo_backend_factory``, by default the scripted
     demo backend of ``app.demo.scripted``);
-  - any other company gets Claude with the stored key and model, wrapped in
-    ``UsageRecordingBackend`` (cap checked before every call, usage recorded after), when a key
-    is set, AI is on and this month's spend is below the cap;
-  - otherwise ``UnavailableBackend`` with ``no_ai_key``, ``ai_off`` or ``spend_cap_reached``:
-    a customer company never gets scripted or fake output.
+  - any other company gets a ``RoutingBackend`` (``app.ai.router``), which reads the master
+    switch, the cap, the company's pin and the job's routing before every call, sends it to
+    the right provider and records it. A customer company never gets scripted or fake output.
 """
 
-import hashlib
-import logging
 from collections.abc import Callable
 from datetime import date
 from typing import Protocol
@@ -27,13 +27,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.claude_backend import ClaudeBackend
 from app.ai.fake_backend import FakeBackend
+from app.ai.router import ProviderClients, RoutingBackend
 from app.ai.types import ModelBackend
-from app.ai.unavailable import AI_OFF, NO_AI_KEY, SPEND_CAP_REACHED, UnavailableBackend
-from app.ai.usage import UsageRecordingBackend, month_spend_usd
+from app.ai.usage import UsageRecordingBackend
 from app.config import Settings
 from app.db import get_engine
 from app.platform.models import PlatformSettings
-from app.platform.secrets import decrypt
 
 __all__ = [
     "BackendResolver",
@@ -44,8 +43,6 @@ __all__ = [
     "get_backend",
     "make_backends",
 ]
-
-logger = logging.getLogger(__name__)
 
 # Builds the demo company's backend from the seed its answers are rebuilt from
 # (platform_settings.demo_seed_day and demo_seed).
@@ -70,12 +67,16 @@ def get_backend(settings: Settings) -> ModelBackend:
 
 
 class FixedBackends:
-    """The same backend for every company: the ``claude`` and ``fake`` modes, and tests."""
+    """The same backend for every company: the ``claude`` and ``fake`` modes, and tests. With
+    ``record`` each company's calls are recorded (``UsageRecordingBackend``)."""
 
-    def __init__(self, backend: ModelBackend) -> None:
+    def __init__(self, backend: ModelBackend, *, record: bool = False) -> None:
         self.backend = backend
+        self.record = record
 
     async def for_tenant(self, tenant_id: UUID) -> ModelBackend:
+        if self.record:
+            return UsageRecordingBackend(self.backend, tenant_id)
         return self.backend
 
     async def aclose(self) -> None:
@@ -92,15 +93,19 @@ def _scripted_demo(seed_day: date | None, seed: int | None) -> ModelBackend:
 
 
 class SettingsBackends:
-    """The ``settings`` mode: each company's backend from ``platform_settings``.
+    """The ``settings`` mode: the demo company's scripted backend, or a ``RoutingBackend``.
 
-    Claude clients are cached per (key fingerprint, model). A change of key or model closes the
-    old client; ``aclose`` closes the rest at shutdown.
+    The providers' clients (``ProviderClients``) are shared by every company and cached per
+    provider settings; ``aclose`` closes them at shutdown.
     """
 
-    def __init__(self, demo_backend_factory: DemoBackendFactory = _scripted_demo) -> None:
+    def __init__(
+        self,
+        demo_backend_factory: DemoBackendFactory = _scripted_demo,
+        clients: ProviderClients | None = None,
+    ) -> None:
         self._demo_backend_factory = demo_backend_factory
-        self._clients: dict[tuple[str, str], ClaudeBackend] = {}
+        self.clients = clients if clients is not None else ProviderClients()
 
     async def for_tenant(self, tenant_id: UUID) -> ModelBackend:
         # A plain session on the runtime engine: the platform tables have no row-level security.
@@ -110,37 +115,10 @@ class SettingsBackends:
                 raise RuntimeError("platform_settings row 1 is missing")
             if row.demo_tenant_id is not None and row.demo_tenant_id == tenant_id:
                 return self._demo_backend_factory(row.demo_seed_day, row.demo_seed)
-            if row.api_key_encrypted is None:
-                return UnavailableBackend(NO_AI_KEY)
-            if not row.enabled:
-                return UnavailableBackend(AI_OFF)
-            if await month_spend_usd(session) >= row.monthly_cap_usd:
-                return UnavailableBackend(SPEND_CAP_REACHED)
-            stored, model = bytes(row.api_key_encrypted), row.model
-        claude = await self._claude(decrypt(stored), model)
-        return UsageRecordingBackend(claude, tenant_id)
-
-    async def _claude(self, api_key: str, model: str) -> ClaudeBackend:
-        cache_key = (hashlib.sha256(api_key.encode("utf-8")).hexdigest(), model)
-        found = self._clients.get(cache_key)
-        if found is not None:
-            return found
-        # One key and one model are current at a time: whatever else is cached is stale.
-        await self._close_all()
-        client = ClaudeBackend(api_key=api_key, model=model)
-        self._clients[cache_key] = client
-        return client
-
-    async def _close_all(self) -> None:
-        stale, self._clients = list(self._clients.values()), {}
-        for client in stale:
-            try:
-                await client.aclose()
-            except Exception as exc:
-                logger.warning("Closing a Claude client failed with %s", type(exc).__name__)
+        return RoutingBackend(tenant_id, self.clients)
 
     async def aclose(self) -> None:
-        await self._close_all()
+        await self.clients.aclose()
 
 
 def make_backends(
@@ -149,4 +127,4 @@ def make_backends(
     """The process's resolver for ``settings.ai_backend``."""
     if settings.ai_backend == "settings":
         return SettingsBackends(demo_backend_factory or _scripted_demo)
-    return FixedBackends(get_backend(settings))
+    return FixedBackends(get_backend(settings), record=settings.ai_backend == "claude")

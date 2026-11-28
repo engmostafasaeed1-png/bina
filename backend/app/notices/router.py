@@ -67,6 +67,9 @@ NOT_FOUND_IN_DOCUMENTS = "Not found in the uploaded documents."
 NO_CHECKLIST_MESSAGE = "No built-in checklist for this contract form."
 STANDARD_LABEL = "Standard clause — General Conditions not uploaded."
 PREVIOUS_LABEL = "Previous version"
+# How a reading's or a draft's citations were checked: by the provider's own citations
+# ("native") or by finding each quoted passage in the page text ("quotes").
+Verification = Literal["native", "quotes"]
 
 
 def _conflict(code: str, message: str) -> JSONResponse:
@@ -88,6 +91,10 @@ class RegisterSummary(BaseModel):
     uncited_count: int
     invalid_count: int
     model: str | None
+    ai_provider: str | None = (
+        None  # where the reading came from (null unless it ended successfully)
+    )
+    ai_verification: Verification | None = None
     created_at: datetime
 
 
@@ -285,6 +292,8 @@ async def get_register(
                     "uncited_count": latest.uncited_count,
                     "invalid_count": latest.invalid_count,
                     "model": latest.model,
+                    "ai_provider": latest.ai_provider,
+                    "ai_verification": latest.ai_verification,
                     "created_at": latest.created_at,
                 }
             )
@@ -495,6 +504,10 @@ class LetterView(BaseModel):
     uncited_count: int
     invalid_count: int
     model: str | None
+    ai_provider: str | None = (
+        None  # where the reading came from (null unless it ended successfully)
+    )
+    ai_verification: Verification | None = None
     created_at: datetime
     events: list[EventView]
 
@@ -709,6 +722,8 @@ async def get_letter(
                 "uncited_count": letter.uncited_count,
                 "invalid_count": letter.invalid_count,
                 "model": letter.model,
+                "ai_provider": letter.ai_provider,
+                "ai_verification": letter.ai_verification,
                 "created_at": letter.created_at,
                 "events": await _event_views(session, events),
             }
@@ -1368,6 +1383,8 @@ class DraftView(BaseModel):
     clause_title: str
     citations: list[CitationView]
     model: str | None
+    ai_provider: str | None = None  # where the draft came from (null unless it ended successfully)
+    ai_verification: Verification | None = None
     created_by: str
     created_at: datetime
     sent: bool  # the clock is marked sent; until then the Word file says "Draft — not sent"
@@ -1390,6 +1407,8 @@ async def _draft_view(session: AsyncSession, draft: LetterDraft, clock: Clock) -
             "clause_title",
             "citations",
             "model",
+            "ai_provider",
+            "ai_verification",
             "created_by",
             "created_at",
         )

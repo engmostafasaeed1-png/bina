@@ -2,10 +2,11 @@
 
 import uuid
 from datetime import date
+from decimal import Decimal
 
 import pytest
 
-from app.ai.pricing import estimate_usd
+from app.ai.pricing import claude_default_prices
 from app.ai.types import (
     AskRequest,
     ExtractRequest,
@@ -205,7 +206,7 @@ def test_topics_match_whole_words(question: str, topic: str | None) -> None:
 
 
 def test_the_demo_model_is_free() -> None:
-    assert estimate_usd(MODEL, 1_000_000, 1_000_000) == 0
+    assert claude_default_prices(MODEL) == (Decimal(0), Decimal(0))
 
 
 async def test_scripted_never_says_fake() -> None:

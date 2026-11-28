@@ -27,6 +27,7 @@ STORAGE_MESSAGE = "This document can't be opened right now. Try again in a few m
 ASK_TASK = "ask_document"  # the usage records' label for a document question
 
 QuestionStatus = Literal["answered", "no_source", "refused", "error"]
+Verification = Literal["native", "quotes"]
 _AUDIT_OUTCOME: dict[QuestionStatus, Literal["ok", "failed", "refused"]] = {
     "answered": "ok",
     "no_source": "ok",
@@ -60,6 +61,11 @@ class QuestionView(BaseModel):
     # Why a status "error" happened (ai_unavailable, storage_unavailable, document_too_large,
     # answer_cut_off), so the UI can say it in the user's language. None otherwise.
     code: str | None = None
+    # Where an answer came from: the provider's display name and how its citations were checked
+    # ("native": the provider's own citations; "quotes": each quote found in the page text).
+    # Only on an answer; None on a failure, and on questions asked before this was recorded.
+    ai_provider: str | None = None
+    ai_verification: Verification | None = None
 
 
 def _jsonable(parts: list[AnswerPart]) -> list[dict[str, Any]]:
@@ -143,10 +149,17 @@ async def ask_document(
         code: str | None = fault_code
         parts: list[AnswerPart] = []
         model, input_tokens, output_tokens = None, None, None
+        provider: str | None = None
+        verification: Verification | None = None
     else:
         status, message, code = _classify(result)
         parts = result.parts
         model, input_tokens, output_tokens = result.model, result.input_tokens, result.output_tokens
+        # Recorded only for a question that ends answered: a failure, or an answer without a
+        # source, names no provider, even one that was tried.
+        answered = status == "answered"
+        provider = result.provider if answered else None
+        verification = result.verification if answered else None
 
     row = Question(
         id=uuid.uuid4(),
@@ -159,6 +172,8 @@ async def ask_document(
         model=model,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
+        ai_provider=provider,
+        ai_verification=verification,
     )
     async with tenant_session(user.tenant_id) as session:
         session.add(row)
@@ -186,4 +201,6 @@ async def ask_document(
         parts=[PartView.model_validate(part) for part in shown],
         message=message,
         code=code,
+        ai_provider=provider,
+        ai_verification=verification,
     )

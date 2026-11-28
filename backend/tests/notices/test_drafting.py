@@ -4,7 +4,7 @@ import io
 import logging
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any
 from urllib.parse import quote
@@ -731,3 +731,66 @@ async def test_letter_drafts_force_row_level_security(owner_engine: AsyncEngine)
             )
         ).one()
     assert tuple(row) == (True, True)
+
+
+async def test_draft_shows_where_it_came_from(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = register_tenants[0]
+    s = await running_clock(client, owner_engine, store, tenant)
+    r = await request_draft(client, tenant, s.clock_id)
+    assert r.status_code == 202, r.text
+    assert (r.json()["ai_provider"], r.json()["ai_verification"]) == (None, None)
+    done = replace(result(draft_record(s)), provider="Local model", verification="quotes")
+    await run_draft(
+        owner_engine,
+        store,
+        tenant,
+        uuid.UUID(r.json()["id"]),
+        FakeBackend(extract_script={"notice_letter": done}),
+    )
+    [draft] = await drafts(client, tenant, s.clock_id)
+    assert draft["status"] == "ready", draft
+    assert (draft["ai_provider"], draft["ai_verification"]) == ("Local model", "quotes")
+
+    # A refused draft names no provider.
+    r = await request_draft(client, tenant, s.clock_id)
+    assert r.status_code == 202, r.text
+    refused = replace(result(status="refused"), provider="Local model")
+    await run_draft(
+        owner_engine,
+        store,
+        tenant,
+        uuid.UUID(r.json()["id"]),
+        FakeBackend(extract_script={"notice_letter": refused}),
+    )
+    latest = next(d for d in await drafts(client, tenant, s.clock_id) if d["id"] == r.json()["id"])
+    assert latest["status"] == "failed", latest
+    assert (latest["ai_provider"], latest["ai_verification"]) == (None, None)
+
+
+async def test_draft_that_fails_our_checks_names_no_provider(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """The provider finished, but the draft failed no_source: nothing is stored about it."""
+    tenant = register_tenants[0]
+    s = await running_clock(client, owner_engine, store, tenant)
+    r = await request_draft(client, tenant, s.clock_id)
+    assert r.status_code == 202, r.text
+    scripted = replace(result(uncited=1), provider="Local model", verification="quotes")
+    await run_draft(
+        owner_engine,
+        store,
+        tenant,
+        uuid.UUID(r.json()["id"]),
+        FakeBackend(extract_script={"notice_letter": scripted}),
+    )
+    latest = next(d for d in await drafts(client, tenant, s.clock_id) if d["id"] == r.json()["id"])
+    assert (latest["status"], latest["error_code"]) == ("failed", "no_source")
+    assert (latest["ai_provider"], latest["ai_verification"]) == (None, None)

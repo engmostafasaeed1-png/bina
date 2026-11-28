@@ -91,6 +91,9 @@ class Letter(Base):
     reading_status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"))
     error_code: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str | None] = mapped_column(Text)
+    # Where the reading came from (migration 0032), as on ``Question``.
+    ai_provider: Mapped[str | None] = mapped_column(Text)
+    ai_verification: Mapped[str | None] = mapped_column(Text)
     uncited_count: Mapped[int] = mapped_column(server_default=text("0"))
     invalid_count: Mapped[int] = mapped_column(server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

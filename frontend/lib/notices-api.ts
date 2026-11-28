@@ -2,7 +2,15 @@ import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
-import { api, ApiError, request, requestBlob, type Citation, type DocumentView } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  request,
+  requestBlob,
+  type AiVerification,
+  type Citation,
+  type DocumentView,
+} from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import { OVERVIEW_PREFIX, PROJECTS_PREFIX, written } from "@/lib/cache";
 import type { ContractRole } from "@/lib/pmo-api";
@@ -88,6 +96,9 @@ export type RegisterSummary = {
   uncited_count: number;
   invalid_count: number;
   model: string | null;
+  /** Where the reading came from: null unless it ended ready. */
+  ai_provider: string | null;
+  ai_verification: AiVerification | null;
   created_at: string;
 };
 
@@ -244,6 +255,9 @@ export type LetterView = {
   uncited_count: number;
   invalid_count: number;
   model: string | null;
+  /** Where the reading came from: null unless it ended done. */
+  ai_provider: string | null;
+  ai_verification: AiVerification | null;
   created_at: string;
   events: EventView[];
 };
@@ -410,6 +424,9 @@ export type DraftView = {
   citations: Citation[];
   /** Null for a version written by a person. */
   model: string | null;
+  /** Where the draft came from: null unless it ended ready (and on a person's version). */
+  ai_provider: string | null;
+  ai_verification: AiVerification | null;
   created_by: string;
   created_at: string;
   /** The clock is marked sent; until then the letter is a draft, not sent. */
@@ -843,8 +860,10 @@ export const DRAFT_ERROR_CODES = [
  * Every code a failed draft can carry, with its own sentence under `draft.failed` (no_source has
  * its own): drafting.py (no_source, invalid_output, document_unreadable, storage_unavailable,
  * timeout, ai_unavailable, refused), the AI gateway (ai_unavailable, document_too_large,
- * answer_cut_off, and no_ai_key, ai_off, spend_cap_reached when the company may not use the AI) and worker/ai_jobs.py (interrupted, internal_error). Any other code gets the
- * generic sentence.
+ * answer_cut_off, and no_ai_key, ai_off, spend_cap_reached when the company may not use the AI), the
+ * AI router (provider_off, provider_not_passed, scanned_needs_claude), quote-and-verify
+ * (answer_not_verified) and worker/ai_jobs.py (interrupted, internal_error). Any other code gets
+ * the generic sentence.
  */
 export const DRAFT_FAILURE_CODES = [
   "no_source",
@@ -861,6 +880,10 @@ export const DRAFT_FAILURE_CODES = [
   "timeout",
   "interrupted",
   "internal_error",
+  "answer_not_verified",
+  "scanned_needs_claude",
+  "provider_not_passed",
+  "provider_off",
 ] as const;
 
 function useCodedError(
@@ -903,4 +926,8 @@ export const LETTER_FAILURE_CODES = [
   "timeout",
   "interrupted",
   "register_not_confirmed",
+  "answer_not_verified",
+  "scanned_needs_claude",
+  "provider_not_passed",
+  "provider_off",
 ] as const;

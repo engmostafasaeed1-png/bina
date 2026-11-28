@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { CitationList } from "@/components/documents/CitationList";
+import { VerifiedQuotesLabel } from "@/components/documents/VerifiedQuotesLabel";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Card } from "@/components/ui/Card";
 import { NOTICE } from "@/components/ui/notice";
@@ -295,6 +296,9 @@ function DraftPanel({ draft, clock, gaveUp, onCheckAgain, onSaved }: PanelProps)
           <Pill tone="red" data-testid="draft-not-sent">
             {t("notSent")}
           </Pill>
+        )}
+        {draft.status === "ready" && (
+          <VerifiedQuotesLabel verification={draft.ai_verification} provider={draft.ai_provider} />
         )}
       </p>
       <dl className="space-y-2 text-sm">

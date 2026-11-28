@@ -632,6 +632,10 @@ async def _store(
         if draft is None or draft.status != "generating":
             return  # removed, or finished by another run meanwhile
         draft.model = result.model
+        # Where it came from: stored only on a draft that ends ready (set below), never on a
+        # failure, even one where the provider finished but our own checks refused the result.
+        draft.ai_provider = None
+        draft.ai_verification = None
         code: str | None = None
         mapped: list[tuple[str, dict[str, Any]]] = []
         fields: dict[str, str | None] | None = None
@@ -653,6 +657,8 @@ async def _store(
             draft.status, draft.error_code = "failed", code or INVALID_OUTPUT
             logger.info("Draft %s failed: %s", draft.id, draft.error_code)
             return
+        draft.ai_provider = result.provider
+        draft.ai_verification = result.verification
         draft.reference = fields["reference"]
         draft.addressee = fields["addressee"]
         draft.subject = fields["subject"]

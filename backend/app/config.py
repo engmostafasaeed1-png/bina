@@ -53,11 +53,13 @@ class Settings(BaseSettings):
     smtp_password: SecretStr = SecretStr("")
     smtp_starttls: bool = False
     anthropic_api_key: SecretStr = SecretStr("")
-    # Fernet key (urlsafe base64 of 32 bytes) that encrypts the AI key in platform_settings.
+    # Fernet key (urlsafe base64 of 32 bytes) that encrypts the AI providers' keys.
     # Unset or malformed: saving or using a stored key fails with ``secrets_key_missing``.
     secrets_key: SecretStr | None = None
     # No default: a deployment that forgot it must not silently serve scripted fake answers.
-    # "settings": chosen per company from platform_settings (key, model, on/off, monthly cap).
+    # "settings": per company, the AI providers and the routing of jobs to them (with company
+    # pins), under platform_settings' master switch and monthly cap. "claude": one Claude
+    # backend with BINA_ANTHROPIC_API_KEY for every company. "fake": scripted answers.
     ai_backend: Literal["claude", "fake", "settings"]
     # No default either: the edition decides which licences a deployment accepts.
     edition: Literal["saas", "on_premise"]

@@ -54,6 +54,12 @@ paths = [
   '''^backend/tests/platform/test_ai_settings_api\.py$''',
   '''^backend/tests/ai/test_backend_per_tenant\.py$''',
   '''^frontend/tests/platform\.test\.tsx$''',
+  '''^backend/tests/platform/test_ai_providers_api\.py$''',
+  '''^backend/tests/platform/test_ai_routing_api\.py$''',
 ]
 regexTarget = "line"
-regexes = ['''^\s*(const )?(OTHER_)?KEY = "sk-ant-(api03|other)-(test-key|a-new)-[A-Za-z0-9_\-]+";?\s*$''']
+regexes = [
+  '''^\s*(const )?(OTHER_|CLAUDE_)?KEY = "sk-ant-(api03|other)-(test-key|test|a-new)-[A-Za-z0-9_\-]+";?\s*$''',
+  # The env-mode tests set a fake environment key: monkeypatch.setenv("BINA_ANTHROPIC_API_KEY", "sk-ant-api03-mode-…")
+  '''^\s*monkeypatch\.setenv\("BINA_ANTHROPIC_API_KEY", "sk-ant-api03-mode-[A-Za-z0-9_\-]+"\)\s*$''',
+]

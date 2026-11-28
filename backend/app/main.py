@@ -19,8 +19,11 @@ from app.licensing.router import me_router as me_router
 from app.licensing.router import router as licence_router
 from app.notices.router import router as notices_router
 from app.overview.api import router as overview_router
+from app.platform.ai_providers_api import router as platform_ai_providers_router
+from app.platform.ai_routing_api import router as platform_ai_routing_router
 from app.platform.ai_settings_api import router as platform_ai_router
 from app.platform.ai_settings_api import secrets_error_handler
+from app.platform.ai_usage_api import router as platform_ai_usage_router
 from app.platform.companies_api import router as platform_companies_router
 from app.platform.import_check_api import router as platform_import_check_router
 from app.platform.import_check_api import upload_router as platform_import_upload_router
@@ -83,6 +86,9 @@ def create_app() -> FastAPI:
     app.include_router(notices_router)
     app.include_router(overview_router)
     app.include_router(platform_ai_router)
+    app.include_router(platform_ai_providers_router)
+    app.include_router(platform_ai_routing_router)
+    app.include_router(platform_ai_usage_router)
     app.include_router(platform_companies_router)
     app.include_router(platform_import_check_router)
     app.include_router(platform_import_upload_router)

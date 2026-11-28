@@ -414,8 +414,22 @@ describe("PMO links", () => {
     mockApi({ ai_unavailable: true });
     page();
     expect(await screen.findByTestId("ai-unavailable")).toHaveTextContent(
-      "AI suggestions are unavailable right now; rule-based proposals are shown.",
+      "AI suggestions are unavailable right now. Some suggestions may be missing: rule-based " +
+        "proposals are shown, with any AI suggestions made before it stopped.",
     );
+  });
+
+  it("a run that stopped mid-way does not say only rule-based proposals are shown", () => {
+    // AI suggestions from the chunks before the stop are listed too.
+    for (const messages of [en, ar]) {
+      for (const said of [
+        messages.pmo.codes.provider_off,
+        messages.pmo.codes.provider_not_passed,
+        messages.pmo.links.aiUnavailable,
+      ]) {
+        expect(said).toMatch(messages === en ? /Some suggestions may be missing/ : /قد تنقص/);
+      }
+    }
   });
 
   it.each([
@@ -425,6 +439,10 @@ describe("PMO links", () => {
     ["no_ai_key", "ar"],
     ["ai_off", "ar"],
     ["spend_cap_reached", "ar"],
+    ["provider_off", "en"],
+    ["provider_not_passed", "en"],
+    ["provider_off", "ar"],
+    ["provider_not_passed", "ar"],
   ] as const)("ai error %s says why (%s)", async (code, locale) => {
     signedInAs("viewer");
     mockApi({ ai_unavailable: true, ai_error: code });

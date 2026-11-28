@@ -62,9 +62,10 @@ async def test_every_tenant_table_forces_row_level_security(owner_engine: AsyncE
     tables = {row.relname: (row.relrowsecurity, row.relforcerowsecurity) for row in rows}
 
     assert {"audit_events", "documents", "questions"} <= tables.keys()
-    # ai_usage is a platform table (0030): it records which company a call was for, but the
-    # platform owner reads it across companies, so it has no tenant policy.
-    platform_tables = {"ai_usage"}
+    # ai_usage (0030) and ai_company_pins (0031) are platform tables: they record which company
+    # a call or a pin is for, but the platform owner reads them across companies, so neither has
+    # a tenant policy.
+    platform_tables = {"ai_usage", "ai_company_pins"}
     unprotected = sorted(
         name
         for name, flags in tables.items()

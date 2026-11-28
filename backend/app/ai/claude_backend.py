@@ -68,6 +68,8 @@ class _Failure:
     model: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    # A transient fault (connection, timeout, 429, 5xx) another provider may be tried for.
+    retryable: bool = False
 
 
 def parse_records(
@@ -268,13 +270,17 @@ class ClaudeBackend:
             ) as stream:
                 message = await stream.get_final_message()
         except anthropic.APIStatusError as exc:
-            logger.exception("Claude request failed with status %s", exc.status_code)
+            # The type and status only: the provider's message may quote the request.
+            logger.error(
+                "Claude request failed with status %s (%s)", exc.status_code, type(exc).__name__
+            )
             if exc.status_code in _PERMANENT_STATUSES:
                 return _Failure("document_too_large", TOO_LARGE_MESSAGE)
-            return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE)
-        except anthropic.APIConnectionError:
-            logger.exception("Claude request failed")
-            return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE)
+            retryable = exc.status_code == 429 or exc.status_code >= 500
+            return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE, retryable=retryable)
+        except anthropic.APIConnectionError as exc:  # APITimeoutError included
+            logger.error("Claude request failed: %s", type(exc).__name__)
+            return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE, retryable=True)
 
         if message.stop_reason not in ("end_turn", "refusal"):
             # max_tokens, model_context_window_exceeded, ...: never present a partial answer.
@@ -299,6 +305,7 @@ class ClaudeBackend:
                 output_tokens=message.output_tokens,
                 error_message=message.message,
                 error_code=message.code,
+                retryable=message.retryable,
             )
         input_tokens = message.usage.input_tokens
         output_tokens = message.usage.output_tokens
@@ -321,6 +328,7 @@ class ClaudeBackend:
             model=message.model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            verification="native",
         )
 
     async def extract(self, req: ExtractRequest) -> ExtractResult:
@@ -334,6 +342,7 @@ class ClaudeBackend:
                 input_tokens=message.input_tokens,
                 output_tokens=message.output_tokens,
                 error_code=message.code,
+                retryable=message.retryable,
             )
         input_tokens = message.usage.input_tokens
         output_tokens = message.usage.output_tokens
@@ -361,7 +370,15 @@ class ClaudeBackend:
                 records.append(ExtractedRecord(fields=fields, citations=citations))
             else:
                 uncited += 1
-        return ExtractResult("done", records, uncited, message.model, input_tokens, output_tokens)
+        return ExtractResult(
+            "done",
+            records,
+            uncited,
+            message.model,
+            input_tokens,
+            output_tokens,
+            verification="native",
+        )
 
     async def match(self, req: MatchRequest) -> MatchResult:
         """Pair items of two lists; text only, so no documents and no citations."""
@@ -374,6 +391,7 @@ class ClaudeBackend:
                 input_tokens=message.input_tokens,
                 output_tokens=message.output_tokens,
                 error_code=message.code,
+                retryable=message.retryable,
             )
         input_tokens = message.usage.input_tokens
         output_tokens = message.usage.output_tokens

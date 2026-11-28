@@ -2,6 +2,7 @@
 
 import asyncio
 import uuid
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
@@ -462,3 +463,35 @@ async def test_letter_contract_must_belong_to_its_project(
                 ),
                 {"t": seeded.tenant_id, "l": letter_id, "c": seeded.contract_id},
             )
+
+
+async def test_letter_records_where_the_reading_came_from(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    seeded, _, letter_id, doc_id = await ready(owner_engine, store, register_tenants[0])
+    done = replace(result(letter_record(doc_id)), provider="Claude", verification="native")
+    await run(seeded, store, letter_id, FakeBackend(extract_script={"letter_events": done}))
+    row = await letter_row(owner_engine, letter_id)
+    assert (row.reading_status, row.ai_provider, row.ai_verification) == (
+        "done",
+        "Claude",
+        "native",
+    )
+
+    # Uncited parts dropped from a done reading are still a success: the provider stays.
+    partly = replace(
+        result(letter_record(doc_id), uncited=2), provider="Local model", verification="quotes"
+    )
+    await run(seeded, store, letter_id, FakeBackend(extract_script={"letter_events": partly}))
+    row = await letter_row(owner_engine, letter_id)
+    assert (row.reading_status, row.ai_provider, row.ai_verification) == (
+        "done",
+        "Local model",
+        "quotes",
+    )
+
+    # A rerun that is refused clears where the earlier reading came from.
+    refused = replace(result(status="refused"), provider="Claude")
+    await run(seeded, store, letter_id, FakeBackend(extract_script={"letter_events": refused}))
+    row = await letter_row(owner_engine, letter_id)
+    assert (row.reading_status, row.ai_provider, row.ai_verification) == ("failed", None, None)

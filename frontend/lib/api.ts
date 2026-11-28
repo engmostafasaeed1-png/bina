@@ -32,7 +32,19 @@ export const QUESTION_ERROR_CODES = [
   "storage_unavailable",
   "document_too_large",
   "answer_cut_off",
+  // Plan 08: a quote not found in the page text, a scanned PDF only Claude can read, and the
+  // company's AI service for the job switched off or not cleared for it.
+  "answer_not_verified",
+  "scanned_needs_claude",
+  "provider_not_passed",
+  "provider_off",
 ] as const;
+
+/**
+ * How an AI result's citations were checked: by the provider's own document citations
+ * ("native") or by finding each quoted passage in the page text ("quotes").
+ */
+export type AiVerification = "native" | "quotes";
 
 export type QuestionView = {
   id: string;
@@ -42,6 +54,10 @@ export type QuestionView = {
   message: string | null;
   /** Set for status "error" (see QUESTION_ERROR_CODES); absent on older answers. */
   code?: string | null;
+  /** The display name of the provider that answered; only on an answer, else null. */
+  ai_provider: string | null;
+  /** How the answer's citations were checked; only on an answer, else null. */
+  ai_verification: AiVerification | null;
 };
 
 /** API error codes the UI has its own (localised) sentence for. */

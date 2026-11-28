@@ -66,8 +66,10 @@ WarningCode = Literal[
 # Warnings of the link proposal job, shown on the Links screen (``proposal_state``).
 LinkWarningCode = Literal["ai_budget_reached"]
 # Why the link proposal job's AI step could not run at all for this company (the gateway's
-# unavailable codes): the job ends failed at once, with no retries.
-LinkErrorCode = Literal["no_ai_key", "ai_off", "spend_cap_reached"]
+# unavailable codes, and the router's set-up codes): the job ends failed at once, with no retries.
+LinkErrorCode = Literal[
+    "no_ai_key", "ai_off", "spend_cap_reached", "provider_off", "provider_not_passed"
+]
 
 # Why earned value is not shown (``EvReason``), or why its CPI is not (``CpiReason``).
 EvReason = Literal["no_schedule", "no_links", "no_budget", "no_baseline", "no_counted_elements"]
@@ -157,6 +159,13 @@ MESSAGES: Final[dict[str, str]] = {
     "no_ai_key": "AI is not set up for this company. Rule-based proposals are shown.",
     "ai_off": "AI is switched off for this company. Rule-based proposals are shown.",
     "spend_cap_reached": "This month's AI spend limit is reached. Rule-based proposals are shown.",
+    "provider_off": (
+        "The AI service for link suggestions is switched off. Rule-based proposals are shown."
+    ),
+    "provider_not_passed": (
+        "The AI service for link suggestions is not cleared for use yet. "
+        "Rule-based proposals are shown."
+    ),
     # earned value not shown, or its CPI not shown
     "no_schedule": "No P6 update imported yet.",
     "no_links": "No P6 activities are linked to cost elements yet.",

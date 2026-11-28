@@ -8,6 +8,7 @@ import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { SeatNotice } from "@/components/licence/SeatNotice";
 import { useCoreAccess, useNoticesAccess } from "@/components/licence/useAccess";
 import { ChecklistGaps } from "@/components/notices/ChecklistGaps";
+import { VerifiedQuotesLabel } from "@/components/documents/VerifiedQuotesLabel";
 import { ContractDocuments } from "@/components/notices/ContractDocuments";
 import { RegisterTable } from "@/components/notices/RegisterTable";
 import { Button, buttonClass } from "@/components/ui/Button";
@@ -267,6 +268,15 @@ export function ContractRegister({ id, embedded = false }: { id: string; embedde
 
           {summary && summary.status !== "reading" && (
             <>
+              {/* Where the duties came from: a ready reading only, never a failed one. */}
+              {summary.status === "ready" && summary.ai_verification === "quotes" && (
+                <p>
+                  <VerifiedQuotesLabel
+                    verification={summary.ai_verification}
+                    provider={summary.ai_provider}
+                  />
+                </p>
+              )}
               {(summary.uncited_count > 0 || summary.invalid_count > 0) && (
                 <p className="text-sm text-muted">
                   {summary.uncited_count > 0 && t("dropped", { count: summary.uncited_count })}{" "}

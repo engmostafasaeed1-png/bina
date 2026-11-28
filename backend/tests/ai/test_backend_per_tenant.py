@@ -1,4 +1,6 @@
-"""The AI backend chosen per tenant from platform settings, the spend cap and usage records.
+"""The AI backend chosen per tenant (demo, router, fixed modes), prices and call sites.
+
+The routing itself, the cap and the usage records of routed calls are in ``test_router``.
 
 These tests share the one ``platform_settings`` row and the platform-wide ``ai_usage`` table
 with the rest of the suite, so each puts the row back afterwards and deletes only the usage
@@ -31,7 +33,8 @@ from app.ai.gateway import (
     get_backend,
     make_backends,
 )
-from app.ai.pricing import PRICES, estimate_usd
+from app.ai.pricing import PRICES, claude_default_prices, estimate_usd
+from app.ai.router import RoutingBackend
 from app.ai.types import (
     AskRequest,
     AskResult,
@@ -40,7 +43,7 @@ from app.ai.types import (
     MatchRequest,
     MatchResult,
 )
-from app.ai.unavailable import AI_NOT_AVAILABLE_CODES, UnavailableBackend
+from app.ai.unavailable import AI_NOT_AVAILABLE_CODES, ROUTING_CODES, UnavailableBackend
 from app.ai.usage import UsageRecordingBackend, month_spend_usd
 from app.auth import CurrentUser
 from app.config import Settings, get_settings
@@ -160,41 +163,6 @@ class Billed:
 
 
 @pytest.mark.usefixtures("platform_row", "secrets_key")
-async def test_customer_tenant_without_key_fails_closed(
-    owner_engine: AsyncEngine, test_tenants: list[uuid.UUID]
-) -> None:
-    customer, demo = test_tenants[0], test_tenants[1]
-    await _set(
-        owner_engine,
-        api_key_encrypted=None,
-        api_key_last4=None,
-        enabled=True,
-        demo_tenant_id=demo,
-    )
-    backends = SettingsBackends()
-    try:
-        backend = await backends.for_tenant(customer)
-        assert isinstance(backend, UnavailableBackend)
-        assert not isinstance(backend, FakeBackend)
-        ask = await backend.ask(_ask())
-        extract = await backend.extract(_extract())
-        match = await backend.match(_match())
-        assert (ask.status, ask.error_code, ask.parts) == ("error", "no_ai_key", [])
-        assert (extract.status, extract.error_code, extract.records) == ("error", "no_ai_key", [])
-        assert (match.status, match.error_code, match.pairs) == ("error", "no_ai_key", [])
-
-        # a key that is switched off fails closed too, with its own code
-        await _set(
-            owner_engine, api_key_encrypted=encrypt(KEY), api_key_last4="ABCD", enabled=False
-        )
-        off = await (await backends.for_tenant(customer)).extract(_extract())
-        assert (off.status, off.error_code) == ("error", "ai_off")
-    finally:
-        await backends.aclose()
-    assert await _usage(owner_engine, customer) == []  # nothing was called, nothing billed
-
-
-@pytest.mark.usefixtures("platform_row", "secrets_key")
 async def test_demo_tenant_gets_demo_backend(
     owner_engine: AsyncEngine, test_tenants: list[uuid.UUID]
 ) -> None:
@@ -211,7 +179,7 @@ async def test_demo_tenant_gets_demo_backend(
     try:
         assert await backends.for_tenant(demo) is built  # no key needed for the demo company
         assert len(seen) == 1
-        assert isinstance(await backends.for_tenant(customer), UnavailableBackend)
+        assert isinstance(await backends.for_tenant(customer), RoutingBackend)
     finally:
         await backends.aclose()
 
@@ -244,150 +212,21 @@ async def test_backend_for_demo_is_scripted(
         await backends.aclose()
 
 
-@pytest.mark.usefixtures("platform_row", "secrets_key")
-async def test_customer_with_key_under_cap_gets_claude(
-    owner_engine: AsyncEngine, test_tenants: list[uuid.UUID], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    customer = test_tenants[0]
-    cap = (await _spend()) + Decimal(10)
-    await _set(
-        owner_engine,
-        api_key_encrypted=encrypt(KEY),
-        api_key_last4="ABCD",
-        enabled=True,
-        model="claude-sonnet-5-5",
-        monthly_cap_usd=cap,
-        demo_tenant_id=None,
-    )
-    closed: list[str] = []
-
-    async def close(self: ClaudeBackend) -> None:
-        closed.append(self._model)
-
-    monkeypatch.setattr(ClaudeBackend, "aclose", close)
-    backends = SettingsBackends()
-    try:
-        backend = await backends.for_tenant(customer)
-        assert isinstance(backend, UsageRecordingBackend)
-        assert backend.tenant_id == customer
-        claude = backend.inner
-        assert isinstance(claude, ClaudeBackend)
-        assert claude._model == "claude-sonnet-5-5"
-        again = await backends.for_tenant(customer)
-        assert isinstance(again, UsageRecordingBackend)
-        assert again.inner is claude  # one client per key and model, not one per job
-        assert closed == []
-
-        await _set(owner_engine, model="claude-haiku-5-5")
-        changed = await backends.for_tenant(customer)
-        assert isinstance(changed, UsageRecordingBackend)
-        assert changed.inner is not claude
-        assert closed == ["claude-sonnet-5-5"]  # the old client is closed on change
-
-        # at the cap, the next job gets no Claude at all
-        await _set(owner_engine, monthly_cap_usd=0)
-        capped = await backends.for_tenant(customer)
-        assert isinstance(capped, UnavailableBackend)
-        assert (await capped.match(_match())).error_code == "spend_cap_reached"
-    finally:
-        await backends.aclose()
-    assert closed == ["claude-sonnet-5-5", "claude-haiku-5-5"]  # and at shutdown
-
-
-@pytest.mark.usefixtures("platform_row", "secrets_key")
-async def test_cap_stops_next_call(
+async def test_claude_mode_records_usage_per_call_with_estimate(
     owner_engine: AsyncEngine, test_tenants: list[uuid.UUID]
 ) -> None:
+    """The ``claude`` mode records each call as provider Claude, priced by the model that
+    answered (here a fallback model) with Claude's default prices."""
     customer = test_tenants[0]
-    # each call costs $1.00: the 2nd reaches the cap and is still recorded; the 3rd never starts
-    await _set(
-        owner_engine,
-        api_key_encrypted=encrypt(KEY),
-        enabled=True,
-        monthly_cap_usd=(await _spend()) + Decimal("1.50"),
-    )
-    claude = Billed()
-    backend = UsageRecordingBackend(claude, customer)
-
-    first = await backend.match(_match())
-    second = await backend.extract(_extract())
-    third = await backend.ask(_ask())
-    fourth = await backend.match(_match())
-
-    assert (first.status, second.status) == ("done", "done")
-    assert (third.status, third.error_code) == ("error", "spend_cap_reached")
-    assert (fourth.status, fourth.error_code) == ("error", "spend_cap_reached")
-    assert claude.calls == ["pmo_link_match", "contract_register"]  # the 3rd never reached it
-    assert [row.usd_estimate for row in await _usage(owner_engine, customer)] == [
-        Decimal(1),
-        Decimal(1),
-    ]
-
-
-@pytest.mark.usefixtures("platform_row", "secrets_key")
-@pytest.mark.parametrize(
-    ("change", "code"),
-    [
-        ({"enabled": False}, "ai_off"),
-        ({"api_key_encrypted": None, "api_key_last4": None}, "no_ai_key"),
-    ],
-    ids=["switched_off", "key_cleared"],
-)
-async def test_owner_stops_ai_in_the_middle_of_a_job(
-    owner_engine: AsyncEngine,
-    test_tenants: list[uuid.UUID],
-    change: dict[str, Any],
-    code: str,
-) -> None:
-    """A multi-call job holds one backend for all its calls (the links job makes up to 40). When
-    the owner switches the AI off, or clears the key, while the job runs, the next call is
-    refused with that code and never reaches Claude."""
-    customer = test_tenants[0]
-    await _set(
-        owner_engine,
-        api_key_encrypted=encrypt(KEY),
-        api_key_last4="ABCD",
-        enabled=True,
-        monthly_cap_usd=(await _spend()) + Decimal(1000),
-    )
-    claude = Billed()
-    backend = UsageRecordingBackend(claude, customer)
-
-    first = await backend.match(_match())
-    second = await backend.match(_match())
-    await _set(owner_engine, **change)  # the owner acts in the console between two calls
-    third = await backend.match(_match())
-    fourth = await backend.extract(_extract())
-    fifth = await backend.ask(_ask())
-
-    assert (first.status, second.status) == ("done", "done")
-    assert (third.status, third.error_code) == ("error", code)
-    assert (fourth.status, fourth.error_code) == ("error", code)
-    assert (fifth.status, fifth.error_code) == ("error", code)
-    assert claude.calls == ["pmo_link_match", "pmo_link_match"]  # nothing after the change
-    assert len(await _usage(owner_engine, customer)) == 2
-
-
-@pytest.mark.usefixtures("platform_row", "secrets_key")
-async def test_usage_recorded_per_call_with_estimate(
-    owner_engine: AsyncEngine, test_tenants: list[uuid.UUID]
-) -> None:
-    customer = test_tenants[0]
-    await _set(
-        owner_engine,
-        api_key_encrypted=encrypt(KEY),
-        enabled=True,
-        monthly_cap_usd=(await _spend()) + Decimal(1000),
-    )
-    # the fallback model answered: the estimate uses the model the result names
     claude = Billed(model="claude-haiku-5-5", input_tokens=1200, output_tokens=300)
-    backend = UsageRecordingBackend(claude, customer)
+    backend = await FixedBackends(claude, record=True).for_tenant(customer)
+    assert isinstance(backend, UsageRecordingBackend)
 
     await backend.ask(_ask())
     await backend.extract(_extract())
     await backend.match(_match())
 
-    expected = estimate_usd("claude-haiku-5-5", 1200, 300)
+    expected = estimate_usd(*claude_default_prices("claude-haiku-5-5"), 1200, 300)
     assert expected == Decimal("0.00027")
     assert await _usage(owner_engine, customer) == [
         ("ask_document", "claude-haiku-5-5", 1200, 300, expected),
@@ -399,15 +238,22 @@ async def test_usage_recorded_per_call_with_estimate(
 def test_prices_and_estimates() -> None:
     assert PRICES["claude-opus-5-5"] == (Decimal(4), Decimal(20))
     assert PRICES["claude-sonnet-5-5"] == (Decimal(2), Decimal(10))
-    assert estimate_usd("claude-opus-5-5", 1_000_000, 1_000_000) == Decimal(24)
-    assert estimate_usd("claude-sonnet-5-5", 500_000, 100_000) == Decimal(2)
-    # Haiku 5.5 is tiered by prompt size: above 100K input tokens the whole call costs more
-    assert estimate_usd("claude-haiku-5-5", 100_000, 10_000) == Decimal("0.015")
-    assert estimate_usd("claude-haiku-5-5", 100_001, 10_000) == Decimal("0.0750005")
+    opus, sonnet = (
+        claude_default_prices("claude-opus-5-5"),
+        claude_default_prices("claude-sonnet-5-5"),
+    )
+    assert estimate_usd(*opus, 1_000_000, 1_000_000) == Decimal(24)
+    assert estimate_usd(*sonnet, 500_000, 100_000) == Decimal(2)
+    assert estimate_usd(*claude_default_prices("claude-haiku-5-5"), 100_000, 10_000) == Decimal(
+        "0.015"
+    )
     # a dated model id prices as its family; an unknown model at the highest price
-    assert estimate_usd("claude-sonnet-5-5-20261101", 1_000_000, 0) == Decimal(2)
-    assert estimate_usd("some-new-model", 1_000_000, 1_000_000) == Decimal(24)
-    assert estimate_usd("fake", 0, 0) == Decimal(0)
+    assert claude_default_prices("claude-sonnet-5-5-20261101") == (Decimal(2), Decimal(10))
+    assert claude_default_prices("some-new-model") == (Decimal(4), Decimal(20))
+    assert claude_default_prices("fake") == (Decimal(0), Decimal(0))
+    # a provider's own prices, free included
+    assert estimate_usd(Decimal("0.5"), Decimal("1.5"), 2_000_000, 1_000_000) == Decimal("2.5")
+    assert estimate_usd(Decimal(0), Decimal(0), 9_000_000, 9_000_000) == Decimal(0)
 
 
 def _settings(backend: str, key: str = "key") -> Settings:
@@ -431,9 +277,12 @@ async def test_claude_and_fake_modes_unchanged() -> None:
 
     claude = make_backends(_settings("claude"))
     try:
-        claude_backend = await claude.for_tenant(a)
-        assert type(claude_backend) is ClaudeBackend
-        assert await claude.for_tenant(b) is claude_backend  # one process-wide backend
+        for_a, for_b = await claude.for_tenant(a), await claude.for_tenant(b)
+        # each company's calls are recorded; the Claude client is one for the process
+        assert isinstance(for_a, UsageRecordingBackend) and isinstance(for_b, UsageRecordingBackend)
+        assert type(for_a.inner) is ClaudeBackend
+        assert for_b.inner is for_a.inner
+        assert (for_a.tenant_id, for_b.tenant_id) == (a, b)
     finally:
         await claude.aclose()
 
@@ -576,7 +425,8 @@ def test_gateway_module_keeps_get_backend_for_evals() -> None:
 
 
 def test_unavailable_codes_are_the_links_job_ending_codes() -> None:
-    assert set(get_args(LinkErrorCode)) == AI_NOT_AVAILABLE_CODES
-    assert links_module.LINK_ERROR_CODES == AI_NOT_AVAILABLE_CODES
+    # the router's set-up codes end a links job at once too: no chunk can pass them
+    assert set(get_args(LinkErrorCode)) == AI_NOT_AVAILABLE_CODES | ROUTING_CODES
+    assert links_module.LINK_ERROR_CODES == AI_NOT_AVAILABLE_CODES | ROUTING_CODES
     with pytest.raises(ValueError):
         UnavailableBackend("ai_unavailable")  # the transient code is not a set-up code

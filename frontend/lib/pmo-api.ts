@@ -482,7 +482,13 @@ export type LinkPage = Page<LinkItem> & {
   proposing: boolean;
   ai_unavailable: boolean;
   /** Why, when the company may not use the AI (the proposal job ended at once). */
-  ai_error: "no_ai_key" | "ai_off" | "spend_cap_reached" | null;
+  ai_error:
+    | "no_ai_key"
+    | "ai_off"
+    | "spend_cap_reached"
+    | "provider_off"
+    | "provider_not_passed"
+    | null;
   ai_warning: "ai_budget_reached" | null;
   ai_pairs_not_sent: number | null;
 };
