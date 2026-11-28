@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
+import { VerifiedQuotesLabel } from "@/components/documents/VerifiedQuotesLabel";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { SeatNotice } from "@/components/licence/SeatNotice";
 import { useNoticesAccess } from "@/components/licence/useAccess";
@@ -171,6 +172,16 @@ export default function LetterPage({ params }: { params: Promise<{ id: string }>
           )}
           {status === "failed" && (
             <Alert notice={{ text: failedText(letter.error_code), signInAgain: false }} />
+          )}
+
+          {/* Where the events came from: a reading that ended done only. */}
+          {status === "done" && letter.ai_verification === "quotes" && (
+            <p>
+              <VerifiedQuotesLabel
+                verification={letter.ai_verification}
+                provider={letter.ai_provider}
+              />
+            </p>
           )}
 
           {status === "done" && (letter.uncited_count > 0 || letter.invalid_count > 0) && (

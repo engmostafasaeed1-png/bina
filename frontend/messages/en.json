@@ -266,9 +266,15 @@
       "spend_cap_reached": "This month's AI spend limit is reached.",
       "storage_unavailable": "This document can't be opened right now. Try again in a few minutes.",
       "document_too_large": "This document is too large or complex for the AI to read. Split it into smaller PDFs.",
-      "answer_cut_off": "The answer was cut off. Ask a narrower question."
+      "answer_cut_off": "The answer was cut off. Ask a narrower question.",
+      "answer_not_verified": "The answer could not be verified against the document, so it is not shown. Try again.",
+      "scanned_needs_claude": "This document is scanned and needs Claude. Upload a PDF with selectable text, or contact your administrator.",
+      "provider_not_passed": "The AI service for this work is not cleared for use yet. Contact your administrator.",
+      "provider_off": "The AI service for this work is switched off. Contact your administrator."
     },
-    "openAtPage": "Open {title}, p. {page}"
+    "openAtPage": "Open {title}, p. {page}",
+    "verifiedQuotes": "Verified quotes",
+    "verifiedQuotesFrom": "Verified quotes · <name>{provider}</name>"
   },
   "projects": {
     "tableCaption": "Projects with their code, our role and the date created",
@@ -524,6 +530,10 @@
       "storage_unavailable": "The letter can't be opened right now. Try again in a few minutes.",
       "document_too_large": "This letter is too large or complex for the AI to read. Split it into smaller PDFs.",
       "answer_cut_off": "The reading was cut off. Split the letter into smaller PDFs.",
+      "answer_not_verified": "The reading could not be verified against the letter, so nothing was proposed. Read it again, or log the event by hand.",
+      "scanned_needs_claude": "This letter is scanned and needs Claude. Upload a PDF with selectable text, or log the event by hand.",
+      "provider_not_passed": "The AI service for reading letters is not cleared for use yet. Log the event by hand, or contact your administrator.",
+      "provider_off": "The AI service for reading letters is switched off. Log the event by hand, or contact your administrator.",
       "refused": "The AI could not read this letter. Log the event by hand.",
       "timeout": "Reading the letter took too long. Upload it again.",
       "interrupted": "Reading the letter was interrupted. Upload it again.",
@@ -938,6 +948,10 @@
       "document_too_large": "The cited documents are too large to draft from.",
       "document_unreadable": "A cited document couldn't be read.",
       "answer_cut_off": "The draft was cut off. Try again.",
+      "answer_not_verified": "The draft could not be verified against the cited documents. Try again.",
+      "scanned_needs_claude": "A cited document is scanned and needs Claude. Contact your administrator.",
+      "provider_not_passed": "The AI service for drafting letters is not cleared for use yet. Contact your administrator.",
+      "provider_off": "The AI service for drafting letters is switched off. Contact your administrator.",
       "refused": "The AI declined to draft this letter.",
       "timeout": "Drafting took too long. Try again.",
       "interrupted": "Drafting was interrupted. Try again.",

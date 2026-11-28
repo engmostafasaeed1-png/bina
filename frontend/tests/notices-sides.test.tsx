@@ -123,6 +123,8 @@ const register = (over: Partial<RegisterView> = {}): RegisterView => ({
     uncited_count: 0,
     invalid_count: 0,
     model: "fake",
+    ai_provider: null,
+    ai_verification: null,
     created_at: "2027-01-01T00:00:00Z",
   },
   duties: [duty(), theirDuty],

@@ -61,6 +61,8 @@ const view = (over: Partial<QuestionView>): QuestionView => ({
   status: "answered",
   parts: [],
   message: null,
+  ai_provider: null,
+  ai_verification: null,
   ...over,
 });
 
@@ -179,6 +181,93 @@ describe("ask panel", () => {
     expect(within(answer).getByRole("button", { name: /p\. 2/ })).toBeInTheDocument();
     expect(screen.queryByText("Reading the document…")).not.toBeInTheDocument();
   });
+
+  it.each([
+    ["en", "Verified quotes · Acme LLM"],
+    ["ar", "اقتباسات مُتحقَّق منها · Acme LLM"],
+  ] as const)("a quotes-verified answer names its provider (%s)", async (locale, label) => {
+    vi.spyOn(api, "ask").mockResolvedValue(
+      view({
+        parts: [{ text: "Eighteen months.", citations: [cite()] }],
+        ai_provider: "Acme LLM",
+        ai_verification: "quotes",
+      }),
+    );
+    const user = userEvent.setup();
+    wrap(<AskPanel documentId="d1" />, locale);
+    await user.type(screen.getByRole("textbox"), "Q");
+    await user.click(screen.getByRole("button", { name: (locale === "ar" ? ar : en).ask.submit }));
+    const answer = await screen.findByTestId("answer");
+    const pill = within(answer).getByTestId("verified-quotes");
+    expect(pill).toHaveTextContent(label);
+    expect(pill.className).toContain("bg-tint-grey");
+    // the provider's name keeps its own direction inside an Arabic sentence
+    expect(within(pill).getByText("Acme LLM").tagName).toBe("BDI");
+  });
+
+  it.each([["native"], [null]] as const)(
+    "an answer verified %s shows no source label",
+    async (verification) => {
+      vi.spyOn(api, "ask").mockResolvedValue(
+        view({
+          parts: [{ text: "Eighteen months.", citations: [cite()] }],
+          ai_provider: "Claude",
+          ai_verification: verification,
+        }),
+      );
+      const user = userEvent.setup();
+      wrap(<AskPanel documentId="d1" />);
+      await user.type(screen.getByRole("textbox"), "Q");
+      await user.click(screen.getByRole("button", { name: "Ask" }));
+      await screen.findByTestId("answer");
+      expect(screen.queryByTestId("verified-quotes")).not.toBeInTheDocument();
+      expect(screen.queryByText(/Verified quotes/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Claude")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(["no_source", "refused", "error"] as const)(
+    "a %s question never shows the source label",
+    async (status) => {
+      vi.spyOn(api, "ask").mockResolvedValue(
+        view({
+          status,
+          code: status === "error" ? "answer_not_verified" : null,
+          ai_provider: "Acme LLM",
+          ai_verification: "quotes",
+        }),
+      );
+      const user = userEvent.setup();
+      wrap(<AskPanel documentId="d1" />);
+      await user.type(screen.getByRole("textbox"), "Q");
+      await user.click(screen.getByRole("button", { name: "Ask" }));
+      await screen.findByTestId("notice");
+      expect(screen.queryByTestId("verified-quotes")).not.toBeInTheDocument();
+      expect(screen.queryByText(/Acme LLM/)).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(["answer_not_verified", "scanned_needs_claude", "provider_not_passed", "provider_off"])(
+    "the new reason %s is said in English and Arabic",
+    async (code) => {
+      for (const [locale, messages] of [
+        ["en", en],
+        ["ar", ar],
+      ] as const) {
+        vi.spyOn(api, "ask").mockResolvedValue(view({ status: "error", code, message: "English." }));
+        const user = userEvent.setup();
+        const { unmount } = wrap(<AskPanel documentId="d1" />, locale);
+        await user.type(screen.getByRole("textbox"), "Q");
+        await user.click(screen.getByRole("button", { name: messages.ask.submit }));
+        const notice = await screen.findByTestId("notice");
+        const said = (messages.ask.notices as Record<string, string>)[code];
+        expect(said).toBeTruthy();
+        expect(notice).toHaveTextContent(said);
+        expect(notice).not.toHaveTextContent("English.");
+        unmount();
+      }
+    },
+  );
 
   it("shows Reading the document in Arabic", async () => {
     vi.spyOn(api, "ask").mockReturnValue(new Promise(() => {}));

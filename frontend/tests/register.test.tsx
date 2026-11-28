@@ -135,6 +135,8 @@ const register = (over: Partial<RegisterView> = {}): RegisterView => ({
     uncited_count: 0,
     invalid_count: 0,
     model: "fake",
+    ai_provider: null,
+    ai_verification: null,
     created_at: "2026-11-20T10:00:00Z",
   },
   duties: [duty()],
@@ -377,6 +379,65 @@ describe("missing records", () => {
       }),
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(en.ask.notices.ai_unavailable);
+  });
+
+  it.each(["answer_not_verified", "scanned_needs_claude", "provider_not_passed", "provider_off"])(
+    "a register failed with the new reason %s says it in English and Arabic",
+    async (code) => {
+      signedInAs("viewer");
+      for (const [locale, messages] of [
+        ["en", en],
+        ["ar", ar],
+      ] as const) {
+        const failed = { ...register().register!, status: "failed" as const, error_code: code };
+        const { unmount } = renderPage(register({ duties: [], register: failed }), locale);
+        const said = (messages.ask.notices as Record<string, string>)[code];
+        expect(said).toBeTruthy();
+        expect(await screen.findByRole("alert")).toHaveTextContent(said);
+        unmount();
+        vi.restoreAllMocks();
+      }
+    },
+  );
+
+  it.each([
+    ["en", "Verified quotes · Acme LLM"],
+    ["ar", "اقتباسات مُتحقَّق منها · Acme LLM"],
+  ] as const)("a ready register read through verified quotes names its provider (%s)", async (locale, label) => {
+    signedInAs("viewer");
+    const ready = {
+      ...register().register!,
+      ai_provider: "Acme LLM",
+      ai_verification: "quotes" as const,
+    };
+    renderPage(register({ register: ready }), locale);
+    expect(await screen.findByTestId("verified-quotes")).toHaveTextContent(label);
+  });
+
+  it("a natively cited register, or a failed one, shows no source label", async () => {
+    signedInAs("viewer");
+    const native = {
+      ...register().register!,
+      ai_provider: "Claude",
+      ai_verification: "native" as const,
+    };
+    const { unmount } = renderPage(register({ register: native }));
+    await screen.findByText("Notice of claim");
+    expect(screen.queryByTestId("verified-quotes")).not.toBeInTheDocument();
+    unmount();
+    vi.restoreAllMocks();
+    // a failed row never carries a source; even if one came, nothing is shown
+    const failed = {
+      ...register().register!,
+      status: "failed" as const,
+      error_code: "answer_not_verified",
+      ai_provider: "Acme LLM",
+      ai_verification: "quotes" as const,
+    };
+    renderPage(register({ duties: [], register: failed }));
+    await screen.findByRole("alert");
+    expect(screen.queryByTestId("verified-quotes")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Acme LLM/)).not.toBeInTheDocument();
   });
 });
 

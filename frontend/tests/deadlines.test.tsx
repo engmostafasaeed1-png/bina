@@ -218,6 +218,8 @@ const draft = (over: Partial<DraftView> = {}): DraftView => ({
   clause_title: "Notice of claim",
   citations: [],
   model: "fake",
+  ai_provider: null,
+  ai_verification: null,
   created_by: "kc-ali",
   created_at: "2027-03-05T09:00:00Z",
   sent: false,
@@ -1291,6 +1293,43 @@ describe("letter draft", () => {
     expect(screen.getByRole("alert")).not.toHaveTextContent("mystery");
     await userEvent.click(within(versions).getByRole("button", { name: /Version 4/ }));
     expect(screen.getByRole("alert")).toHaveTextContent(en.draft.failed.internal_error);
+  });
+
+  it("a failed draft says the new AI reasons, in English and Arabic", async () => {
+    signedInAs("contracts_manager");
+    const codes = ["answer_not_verified", "scanned_needs_claude", "provider_not_passed", "provider_off"];
+    for (const code of codes) {
+      for (const [locale, messages] of [
+        ["en", en],
+        ["ar", ar],
+      ] as const) {
+        mockClockPage(detail(), [draft({ status: "failed", error_code: code, body: null })]);
+        const view = renderClockPage(locale);
+        await openTab(messages.clock.tabs.draft);
+        const said = (messages.draft.failed as Record<string, string>)[code];
+        expect(said).toBeTruthy();
+        expect(await screen.findByRole("alert")).toHaveTextContent(said);
+        view.unmount();
+        vi.restoreAllMocks();
+      }
+    }
+  });
+
+  it("a ready draft written through verified quotes names its provider; native shows none", async () => {
+    signedInAs("contracts_manager");
+    mockClockPage(detail(), [draft({ ai_provider: "Acme LLM", ai_verification: "quotes" })]);
+    const view = renderClockPage();
+    await openTab(en.clock.tabs.draft);
+    expect(await screen.findByTestId("verified-quotes")).toHaveTextContent(
+      "Verified quotes · Acme LLM",
+    );
+    view.unmount();
+    vi.restoreAllMocks();
+    mockClockPage(detail(), [draft({ ai_provider: "Claude", ai_verification: "native" })]);
+    renderClockPage();
+    await openTab(en.clock.tabs.draft);
+    await screen.findByTestId("draft-body");
+    expect(screen.queryByTestId("verified-quotes")).not.toBeInTheDocument();
   });
 
   it("editing a ready draft saves a new version, and the versions are listed", async () => {

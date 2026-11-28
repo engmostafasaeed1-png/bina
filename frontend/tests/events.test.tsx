@@ -104,6 +104,8 @@ const letter = (over: Partial<LetterView> = {}): LetterView => ({
   uncited_count: 0,
   invalid_count: 0,
   model: "fake",
+  ai_provider: null,
+  ai_verification: null,
   created_at: "2027-03-04T09:00:00Z",
   events: [event()],
   ...over,
@@ -150,6 +152,8 @@ const register = (over: Partial<RegisterView> = {}): RegisterView => ({
     uncited_count: 0,
     invalid_count: 0,
     model: "fake",
+    ai_provider: null,
+    ai_verification: null,
     created_at: "2027-01-01T00:00:00Z",
   },
   duties: [
@@ -343,6 +347,57 @@ describe("letter page", () => {
     const item = await screen.findByTestId("event-e1");
     expect(item).toHaveTextContent(en.events.kinds.received_notice);
     expect(item).toHaveTextContent(en.events.replyNeeded);
+  });
+
+  it.each(["answer_not_verified", "scanned_needs_claude", "provider_not_passed", "provider_off"])(
+    "a letter failed with the new reason %s says it in English and Arabic",
+    async (code) => {
+      signedInAs("viewer");
+      for (const [locale, messages] of [
+        ["en", en],
+        ["ar", ar],
+      ] as const) {
+        vi.spyOn(noticesApi, "getLetter").mockResolvedValue(
+          letter({ reading_status: "failed", error_code: code, events: [] }),
+        );
+        const { unmount } = renderLetterPage(locale);
+        const said = (messages.letters.failed as Record<string, string>)[code];
+        expect(said).toBeTruthy();
+        expect(await screen.findByRole("alert")).toHaveTextContent(said);
+        unmount();
+      }
+    },
+  );
+
+  it("a letter read through verified quotes names its provider; native or failed shows none", async () => {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "getLetter").mockResolvedValue(
+      letter({ ai_provider: "Acme LLM", ai_verification: "quotes" }),
+    );
+    const first = renderLetterPage("ar");
+    expect(await screen.findByTestId("verified-quotes")).toHaveTextContent(
+      "اقتباسات مُتحقَّق منها · Acme LLM",
+    );
+    first.unmount();
+    vi.spyOn(noticesApi, "getLetter").mockResolvedValue(
+      letter({ ai_provider: "Claude", ai_verification: "native" }),
+    );
+    const second = renderLetterPage();
+    await screen.findByText(event().what);
+    expect(screen.queryByTestId("verified-quotes")).not.toBeInTheDocument();
+    second.unmount();
+    vi.spyOn(noticesApi, "getLetter").mockResolvedValue(
+      letter({
+        reading_status: "failed",
+        error_code: "provider_off",
+        events: [],
+        ai_provider: "Acme LLM",
+        ai_verification: "quotes",
+      }),
+    );
+    renderLetterPage();
+    await screen.findByRole("alert");
+    expect(screen.queryByTestId("verified-quotes")).not.toBeInTheDocument();
   });
 
   it("an unknown failure code shows the generic sentence", async () => {
