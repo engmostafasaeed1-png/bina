@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Manara preview: analytics and predictions</title>
+<style>
+/* Layout: app shell — top bar with hazard stripe, tab strip, one working view at a time; Manara tokens */
+:root{
+  --ink:#14181b; --safety:#f5b301; --steel:#1d4e89; --urgent:#c62f2f; --soon:#e07b24; --done:#2f8f5b;
+  --bg:#e9e8e4; --surface:#ffffff; --text:#14181b; --muted:#5b6168; --line:#d4d2cb; --tint:#f3f2ee;
+  --steel-soft:#e3ebf5; --urgent-soft:#f9e3e3; --soon-soft:#fbeadb; --done-soft:#e0f0e7; --safety-soft:#fdf1cc;
+  --font-body:"Segoe UI", Tahoma, "Noto Sans Arabic", "Helvetica Neue", Arial, sans-serif;
+  --font-display:"Segoe UI", Tahoma, "Noto Sans Arabic", "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#1c1f22; --surface:#25292d; --text:#eceae4; --muted:#a3a8ad; --line:#383d42; --tint:#2c3135;
+  --steel:#6c9fd8; --steel-soft:#22344a; --urgent:#e86a6a; --urgent-soft:#432526; --soon:#f0a05a; --soon-soft:#43301f;
+  --done:#5cc08a; --done-soft:#1f3a2b; --safety-soft:#3d3416; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#1c1f22; --surface:#25292d; --text:#eceae4; --muted:#a3a8ad; --line:#383d42; --tint:#2c3135;
+  --steel:#6c9fd8; --steel-soft:#22344a; --urgent:#e86a6a; --urgent-soft:#432526; --soon:#f0a05a; --soon-soft:#43301f;
+  --done:#5cc08a; --done-soft:#1f3a2b; --safety-soft:#3d3416; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:var(--font-body);font-size:14px;line-height:1.5}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--ink)}
+.wrap{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));max-width:1240px;margin:0 auto}
+header.top{background:var(--ink);color:#f3f2ee;position:sticky;top:env(safe-area-inset-top,0px);z-index:5}
+.hazard{height:6px;background-image:repeating-linear-gradient(45deg,var(--safety) 0 14px,var(--ink) 14px 28px)}
+.topbar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding-block:10px}
+.brand{font-family:var(--font-display);font-weight:700;font-size:20px;letter-spacing:.02em;display:flex;align-items:center;gap:8px}
+.brand i{display:inline-block;width:12px;height:12px;background:var(--safety);transform:rotate(45deg)}
+.proj{display:flex;flex-direction:column;min-width:0}
+.proj b{font-weight:600;font-size:13px}.proj span{font-size:12px;color:#a3a8ad}
+.spacer{flex:1}
+.pill-demo{font-size:11px;letter-spacing:.06em;text-transform:uppercase;background:var(--safety);color:var(--ink);padding:3px 8px;border-radius:3px;font-weight:700}
+button{font:inherit;cursor:pointer}
+.lang{background:transparent;color:#f3f2ee;border:1px solid #5b6168;border-radius:4px;padding:5px 10px}
+.lang:focus-visible,.tab:focus-visible,.btn:focus-visible{outline:2px solid var(--safety);outline-offset:2px}
+nav.tabs{background:var(--surface);border-bottom:1px solid var(--line)}
+.tabrow{display:flex;gap:4px;overflow-x:auto}
+.tab{background:none;border:0;border-bottom:3px solid transparent;padding:12px 14px;color:var(--muted);font-weight:600;white-space:nowrap}
+.tab[aria-selected="true"]{color:var(--text);border-bottom-color:var(--safety)}
+main{padding-block:20px 48px}
+h1{font-family:var(--font-display);font-size:22px;margin:0 0 4px;text-wrap:balance}
+h2{font-family:var(--font-display);font-size:16px;margin:0 0 10px;text-wrap:balance}
+.sub{color:var(--muted);margin:0 0 18px;max-width:75ch}
+.grid{display:grid;gap:14px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.two{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
+@media (max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:16px;min-width:0}
+.kpi .lab{font-size:12px;color:var(--muted);letter-spacing:.02em}
+.kpi .val{font-family:var(--font-display);font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:2px}
+.kpi .note{font-size:12px;margin-top:4px}
+.kpi{border-top:4px solid var(--line)}
+.kpi.bad{border-top-color:var(--urgent)}.kpi.warn{border-top-color:var(--soon)}.kpi.ok{border-top-color:var(--done)}.kpi.info{border-top-color:var(--steel)}
+.t-bad{color:var(--urgent)}.t-warn{color:var(--soon)}.t-ok{color:var(--done)}.t-muted{color:var(--muted)}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.chip.bad{background:var(--urgent-soft);color:var(--urgent)}.chip.warn{background:var(--soon-soft);color:var(--soon)}
+.chip.ok{background:var(--done-soft);color:var(--done)}.chip.info{background:var(--steel-soft);color:var(--steel)}.chip.neutral{background:var(--tint);color:var(--muted)}
+.chip.y{background:var(--safety-soft);color:var(--text)}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th{font-size:12px;color:var(--muted);font-weight:600;text-align:start;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+.num{text-align:end;white-space:nowrap}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
+.date{white-space:nowrap}.date small{display:block;color:var(--muted);font-size:11.5px}
+.list{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px 16px;display:grid;gap:10px;min-width:0}
+.card.urgent{border-inline-start:5px solid var(--urgent)}.card.soon{border-inline-start:5px solid var(--soon)}.card.calm{border-inline-start:5px solid var(--steel)}
+.card.hazard-edge{border-inline-start:6px solid transparent;border-image:repeating-linear-gradient(45deg,var(--safety) 0 8px,var(--ink) 8px 16px) 6}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 16px;font-size:13px}
+.meta div span{display:block;font-size:11.5px;color:var(--muted)}
+.quote{background:var(--tint);border-inline-start:3px solid var(--steel);padding:8px 12px;border-radius:3px;font-size:13px}
+.quote cite{display:block;font-style:normal;font-size:11.5px;color:var(--muted);margin-top:4px}
+.btn{border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:4px;padding:7px 12px;font-weight:600}
+.btn.primary{background:var(--steel);border-color:var(--steel);color:#fff}
+.btn.y{background:var(--safety);border-color:var(--safety);color:var(--ink)}
+.btn:disabled{opacity:.5;cursor:default}
+.calc{font-size:13px;background:var(--done-soft);color:var(--text);padding:8px 12px;border-radius:4px}
+.banner{display:flex;gap:10px;align-items:flex-start;background:var(--safety-soft);border:1px solid var(--line);border-radius:6px;padding:10px 14px;margin-bottom:16px;font-size:13px}
+.banner b{white-space:nowrap}
+svg text{fill:var(--muted);font-size:11px;font-family:var(--font-body)}
+.chart-wrap{overflow-x:auto}
+.draft{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:20px;position:relative;overflow:hidden}
+.draft::after{content:attr(data-wm);position:absolute;inset:auto -20% 40% -20%;text-align:center;transform:rotate(-18deg);font-family:var(--font-display);font-size:44px;font-weight:700;color:var(--urgent);opacity:.08;pointer-events:none}
+.draft p{max-width:70ch;margin:0 0 10px}
+.draft .hd{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:12px}
+sup.cite{color:var(--steel);font-weight:700;cursor:help}
+.src{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.src .panel{display:grid;gap:10px;align-content:start}
+.logo{font-family:var(--font-display);font-weight:700;font-size:13px;letter-spacing:.04em;color:var(--steel)}
+.counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center}
+.counts div{background:var(--tint);border-radius:4px;padding:6px}
+.counts b{display:block;font-family:var(--font-display);font-size:17px;font-variant-numeric:tabular-nums}
+.counts span{font-size:11px;color:var(--muted)}
+.foot{color:var(--muted);font-size:12px;margin-top:28px;max-width:80ch}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.three{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:6px}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-inline-end:6px;border-radius:2px}
+.tl{display:flex;flex-direction:column;gap:8px}
+.tl div{display:grid;grid-template-columns:62px minmax(0,1fr);gap:10px;align-items:start;font-size:13px}
+.tl b{font-family:var(--font-display);font-variant-numeric:tabular-nums}
+.chat{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:14px}
+@media (max-width:860px){.chat{grid-template-columns:minmax(0,1fr)}}
+.thread{display:flex;flex-direction:column;gap:12px;min-height:360px}
+.msg{max-width:min(720px,92%);padding:10px 14px;border-radius:8px;font-size:13.5px;line-height:1.6}
+.msg.user{align-self:flex-end;background:var(--steel);color:#fff;border-end-end-radius:2px}
+.msg.bot{align-self:flex-start;background:var(--surface);border:1px solid var(--line);border-end-start-radius:2px}
+.msg.bot .who{font-size:11.5px;color:var(--muted);font-weight:600;margin-bottom:4px;display:flex;align-items:center;gap:6px}
+.msg.bot .who i{width:9px;height:9px;background:var(--safety);transform:rotate(45deg);display:inline-block}
+.msg ul{margin:6px 0;padding-inline-start:20px}
+.srcs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.srcs span{font-size:11.5px;background:var(--steel-soft);color:var(--steel);border-radius:3px;padding:2px 7px}
+.ask{display:flex;gap:8px;margin-top:12px}
+.ask input{flex:1;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font:inherit}
+.sugg{display:flex;flex-direction:column;gap:8px}
+.sugg button{text-align:start;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:9px 11px;color:var(--text);font-size:13px}
+.sugg button:hover{border-color:var(--steel)}
+.typing{font-size:12px;color:var(--muted)}
+.about{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;background:var(--surface);border:1px solid var(--line);border-radius:6px;margin-bottom:18px;overflow:hidden}
+@media (max-width:760px){.about{grid-template-columns:minmax(0,1fr)}}
+.about-c{padding:12px 16px;border-inline-start:1px solid var(--line);min-width:0}
+.about-c:first-child{border-inline-start:0}
+@media (max-width:760px){.about-c{border-inline-start:0;border-top:1px solid var(--line)}.about-c:first-child{border-top:0}}
+.about-c span{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;font-weight:700;color:var(--steel);margin-bottom:4px}
+.about-c.v{background:var(--safety-soft)}
+.about-c.v span{color:var(--text)}
+.about-c p{margin:0;font-size:13px;line-height:1.55}
+@media (prefers-reduced-motion:no-preference){.card,.panel{transition:border-color .2s}}
+.preview-banner{position:sticky;top:0;z-index:20;background:var(--safety);color:var(--ink);font-weight:700;padding:8px 16px;text-align:center;font-size:13px;border-bottom:2px solid var(--ink)}
+.framed .preview-banner,.framed #langBtn{display:none}
+header.top{position:static}
+.framed header.top{position:sticky}
+</style>
+</head>
+<body>
+<div class="preview-banner" id="banner" role="note"></div>
+<header class="top">
+  <div class="hazard"></div>
+  <div class="wrap topbar">
+    <div class="brand"><svg width="34" height="34" viewBox="0 0 128 128" aria-hidden="true"><rect width="128" height="128" rx="28" fill="#20262b"/><path d="M24 80 C24 50 42 30 64 30 C86 30 104 50 104 80 Z" fill="#ffffff"/><path d="M56 31.5 C58 30.6 61 30 64 30 C67 30 70 30.6 72 31.5 L72 80 L56 80 Z" fill="#e9e8e4"/><rect x="14" y="80" width="100" height="11" rx="5.5" fill="#ffffff"/><path d="M64 40 L73 70 L64 63 L55 70 Z" fill="#f5b301"/><path d="M64 40 L64 63 L55 70 Z" fill="#d99c00"/><rect x="40" y="102" width="48" height="4" rx="2" fill="#f5b301"/></svg><span id="brandName">Manara</span></div>
+    <div class="proj"><b id="projName"></b><span id="projSub"></span></div>
+    <div class="spacer"></div>
+    <span class="pill-demo" id="demoPill"></span>
+    <button class="lang" id="langBtn" type="button"></button>
+  </div>
+</header>
+<main class="wrap" id="app"></main>
+<script>
+(function(){
+const T={
+ en:{brand:"Manara",proj:"Wadi Al-Noor Resort — Package C2 (Marine Works & Villas)",projSub:"Employer: Noor Coast Development Co. · FIDIC Yellow Book 2017 · SAR 1.86 bn",demo:"Sample data",lang:"العربية",
+  banner:"Preview of features in development, on sample data. Not your project's figures.",
+  foot:"Manara — AI for contractors and developers. Sample data; every figure is illustrative. Arabic wording to be reviewed by a native speaker before customer use."},
+ ar:{brand:"منارة",proj:"منتجع وادي النور — الحزمة C2 (الأعمال البحرية والفلل)",projSub:"المالك: شركة ساحل النور للتطوير · فيديك الكتاب الأصفر 2017 · 1.86 مليار ريال",demo:"بيانات نموذجية",lang:"English",
+  banner:"معاينة لميزات قيد التطوير، على بيانات نموذجية. ليست أرقام مشروعكم.",
+  foot:"منارة — ذكاء اصطناعي للمقاولين والمطورين. بيانات نموذجية، وجميع الأرقام توضيحية. تُراجع الصياغة العربية من متحدث أصلي قبل الاستخدام مع العملاء."}
+};
+const INFO={};
+let state={lang:"en"};
+try{ const q=new URLSearchParams(location.search).get("lang"); const s=q||localStorage.getItem("manara-preview-lang"); if(s==="ar"||s==="en") state.lang=s; }catch(e){}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+const tx = o => o && typeof o==="object" && "en" in o ? o[state.lang] : o;
+const L = (en, ar) => ({en, ar});
+function kpiRow(list){ return `<div class="grid kpis">${list.map(k=>`<div class="panel kpi ${k[2]}"><div class="lab">${k[0]}</div><div class="val">${k[1]}</div></div>`).join("")}</div>`; }
+const dist = [1,2,4,7,11,15,17,15,11,8,5,3,1]; // weekly buckets of finish date, % of simulations
+const distStart = L("17 Aug 2028","17 أغسطس 2028");
+const BASE = {p50:52, p80:68, p90:79, eac50:1958, eac80:1989};
+let scen = {r1:false, r2:false, zc:false, eot:false};
+function forecast(){ let d=0, c=0; if(scen.r1){d-=11;c+=2.4;} if(scen.r2){d-=6;} if(scen.zc){d+=33;c+=9.5;} const e = scen.eot?36:0;
+  return {p50:BASE.p50+d-e, p80:BASE.p80+d-e, p90:BASE.p90+d-e, eac50:BASE.eac50+c, eac80:BASE.eac80+c}; }
+const preds = [
+ {k:"bad",p:78,t:L("Breakwater armour will finish about 24 days late","سينتهي تدريع كاسر الأمواج متأخراً نحو 24 يوماً"),d:L("Rock deliveries at 62% of plan for 9 weeks; placement rate 410 t/day against 600 planned.","توريد الصخور عند 62% من المخطط منذ 9 أسابيع؛ معدل الوضع 410 طن يومياً مقابل 600 مخطط."),a:L("Open a second quarry source now; it needs 5 weeks to start.","فتح مصدر محجر ثانٍ الآن؛ يحتاج 5 أسابيع للبدء.")},
+ {k:"bad",p:71,t:L("Villa Zone C access will be late again","سيتأخر الوصول إلى منطقة الفلل C مجدداً"),d:L("Enabling works by others are 6 weeks behind; the same pattern preceded the Zone B delay.","الأعمال التمهيدية من قبل الغير متأخرة 6 أسابيع؛ وهو النمط نفسه الذي سبق تأخير المنطقة B."),a:L("Write to the Employer for a confirmed Zone C date; prepare the notice in advance.","مخاطبة المالك لتأكيد موعد المنطقة C؛ وتجهيز الإشعار مسبقاً.")},
+ {k:"warn",p:64,t:L("IPC 22 will also be paid late","ستتأخر الشهادة 22 أيضاً"),d:L("Last 4 certificates paid 41–68 days after submission; Employer's cash pattern unchanged.","دُفعت آخر 4 شهادات بعد 41–68 يوماً من التقديم؛ ونمط السيولة لدى المالك لم يتغير."),a:L("Escalate IPC 21 now and note financing charges under 14.8.","تصعيد الشهادة 21 الآن والإشارة إلى تكاليف التمويل وفق 14.8.")},
+ {k:"warn",p:58,t:L("SUB-C2-0917 will be rejected a third time","ستُرفض SUB-C2-0917 للمرة الثالثة"),d:L("Same reviewer comments repeated on rev A and B; similar items took 31 more days on past projects.","تكررت ملاحظات المراجع نفسها على المراجعتين A وB؛ واستغرقت بنود مماثلة 31 يوماً إضافية في مشاريع سابقة."),a:L("Hold a design review meeting with the Engineer before resubmitting.","عقد اجتماع مراجعة تصميم مع المهندس قبل إعادة التقديم.")},
+ {k:"ok",p:82,t:L("The Zone B claim is likely to be granted in large part","يُرجح قبول مطالبة المنطقة B بنسبة كبيرة"),d:L("Notice in time, contemporaneous records complete, clear driving path; similar claims granted 70–90% of days.","الإشعار في موعده، والسجلات المعاصرة مكتملة، والمسار المسبب واضح؛ وقُبلت مطالبات مماثلة بنسبة 70–90% من الأيام."),a:L("Submit the fully detailed claim early, before 25 Dec.","تقديم المطالبة المفصلة مبكراً قبل 25 ديسمبر.")}];
+const causes = [[L("Employer: late access","المالك: تأخر الوصول"),49,"var(--steel)"],[L("Employer: design changes","المالك: تغييرات التصميم"),13,"#4f7fb8"],[L("Contractor: supply and productivity","المقاول: التوريد والإنتاجية"),28,"var(--soon)"],[L("Neutral: weather","محايد: الطقس"),10,"var(--muted)"]];
+const leading = [
+ [L("Piling productivity (piles/day)","إنتاجية الخوازيق (خازوق/يوم)"),[14,13,13,11,9,8],"bad",L("Falling 6 weeks in a row","انخفاض 6 أسابيع متتالية")],
+ [L("Submittal review time (days)","مدة مراجعة الاعتمادات (أيام)"),[18,19,21,24,26,27],"bad",L("Engineer review slowing","تباطؤ مراجعة المهندس")],
+ [L("Rock delivered (% of plan)","الصخور الموردة (% من المخطط)"),[88,80,71,66,63,62],"bad",L("Supply gap widening","اتساع فجوة التوريد")],
+ [L("Days to certify an IPC","أيام اعتماد شهادة الدفع"),[28,31,35,38,41,41],"warn",L("Stabilising at 41","استقرار عند 41")],
+ [L("Safety: lost-time injury frequency","السلامة: معدل الإصابات المضيعة للوقت"),[0.42,0.38,0.35,0.31,0.30,0.28],"ok",L("Improving","تحسن")]];
+const backtest = [[L("Aug 2026 forecast","توقع أغسطس 2026"),L("+38 days (P50)","+38 يوماً (P50)"),L("+45 actual today","+45 الفعلي اليوم"),"ok"],[L("Sep 2026 forecast","توقع سبتمبر 2026"),L("+41 days (P50)","+41 يوماً (P50)"),L("+45 actual today","+45 الفعلي اليوم"),"ok"],[L("P6 deterministic, Aug","P6 الحتمي، أغسطس"),L("−4 days","−4 أيام"),L("+45 actual today","+45 الفعلي اليوم"),"bad"]];
+function spark(vals, k){ const W=120,H=32,mx=Math.max(...vals),mn=Math.min(...vals),r=(mx-mn)||1; const pts=vals.map((v,i)=>`${4+i*(W-8)/(vals.length-1)},${H-4-(v-mn)*(H-8)/r}`).join(" ");
+  const c=k==="bad"?"var(--urgent)":k==="warn"?"var(--soon)":"var(--done)"; const last=pts.split(" ").pop().split(",");
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="${c}" stroke-width="2"/><circle cx="${last[0]}" cy="${last[1]}" r="3" fill="${c}"/></svg>`; }
+function plusDate(days){ const d=new Date(Date.UTC(2028,6,31)); d.setUTCDate(d.getUTCDate()+days); const m=tx(L(["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"],["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"])); return d.getUTCDate()+" "+m[d.getUTCMonth()]+" "+d.getUTCFullYear(); }
+function analyticsView(){
+  const ar=state.lang==="ar", f=forecast(), sh=f.p50-BASE.p50;
+  const W=560,H=190,pl=30,pr=10,pt=12,pb=34,bw=(W-pl-pr)/dist.length, mx=18;
+  let g=""; dist.forEach((v,i)=>{ const x=pl+i*bw+sh/7*bw, h=v*(H-pt-pb)/mx; g+=`<rect x="${x+2}" y="${H-pb-h}" width="${bw-4}" height="${h}" fill="var(--steel)" opacity="${0.45+v/40}" rx="2"/>`; });
+  const xd=days=>pl+(days-10)/7*bw; // bucket 0 starts at +10 days (10 Aug 2028); median falls in bucket 6
+  [["P50",f.p50,"var(--text)"],["P80",f.p80,"var(--soon)"],["P90",f.p90,"var(--urgent)"]].forEach(p=>{ const x=Math.max(pl,Math.min(W-pr,xd(p[1]))); g+=`<line x1="${x}" x2="${x}" y1="${pt}" y2="${H-pb}" stroke="${p[2]}" stroke-width="2" stroke-dasharray="4 3"/><text x="${x}" y="${H-pb+14}" text-anchor="middle" style="fill:${p[2]};font-weight:700">${p[0]}</text>`; });
+  const x0=Math.max(pl,xd(0)); g+=`<line x1="${x0}" x2="${x0}" y1="${pt}" y2="${H-pb}" stroke="var(--done)" stroke-width="2"/><text x="${x0+4}" y="${pt+10}" style="fill:var(--done)">${ar?"التعاقدي ←":"← contract 31 Jul"}</text>`;
+  g+=`<text x="${pl}" y="${H-4}">${ar?"تاريخ الإنجاز المتوقع ←":"Forecast completion →"}</text>`;
+  const sw=(k,lab)=>`<label style="display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer"><input type="checkbox" id="sc-${k}" data-scen="${k}" ${scen[k]?"checked":""} style="accent-color:var(--steel)">${lab}</label>`;
+  const total=causes.reduce((a,c)=>a+c[1],0); let acc=0;
+  const bar=`<div style="display:flex;height:22px;border-radius:4px;overflow:hidden;margin:6px 0 10px">${causes.map(c=>`<div title="${esc(tx(c[0]))}" style="width:${c[1]/total*100}%;background:${c[2]}"></div>`).join("")}</div>`;
+  return `<h1>${ar?"التحليلات والتنبؤات":"Analytics and predictions"}</h1><p class="sub">${ar?"تنبؤات احتمالية مبنية على تحديثات P6 السابقة وسجل المخاطر وأداء مشاريعكم الماضية. كل تنبؤ يذكر أسبابه ودرجة الثقة، والقرار للإنسان.":"Probability-based forecasts built from past P6 updates, the risk register and your company's past projects. Every prediction shows its drivers and confidence; people decide what to do."}</p>
+  <div class="grid kpis">
+   <div class="panel kpi bad"><div class="lab">${ar?"الإنجاز — احتمال 50% (P50)":"Completion — 50% likely (P50)"}</div><div class="val">${plusDate(f.p50)}</div><div class="note t-bad">+${f.p50} ${ar?"يوماً بعد التعاقدي":"days after contract"}</div></div>
+   <div class="panel kpi warn"><div class="lab">${ar?"الإنجاز — احتمال 80% (P80)":"Completion — 80% likely (P80)"}</div><div class="val">${plusDate(f.p80)}</div><div class="note t-warn">+${f.p80}</div></div>
+   <div class="panel kpi info"><div class="lab">${ar?"احتمال الإنجاز في الموعد التعاقدي":"Chance of finishing by contract date"}</div><div class="val">${Math.max(1,Math.round(4 - sh/6))}%</div><div class="note t-muted">${ar?"دون تمديد للمدة":"without an extension of time"}</div></div>
+   <div class="panel kpi warn"><div class="lab">${ar?"التكلفة عند الإنجاز P50 / P80":"Final cost P50 / P80"}</div><div class="val">${ar?f.eac50.toFixed(0)+" / "+f.eac80.toFixed(0):"SAR "+f.eac50.toFixed(0)+" / "+f.eac80.toFixed(0)+" m"}</div><div class="note t-muted">${ar?"مليون ريال · الموازنة 1,860":"Budget SAR 1,860 m"}</div></div></div>
+  <div class="grid two" style="margin-top:14px">
+   <div class="panel"><h2>${ar?"توزيع تاريخ الإنجاز (10,000 محاكاة)":"Completion date range (10,000 simulations)"}</h2><div class="chart-wrap"><svg viewBox="0 0 ${W} ${H}" width="100%" style="min-width:360px;max-width:100%">${g}</svg></div>
+    <p class="t-muted" style="font-size:12px;margin:6px 0 0">${ar?"الخط الأخضر: الإنجاز التعاقدي 31 يوليو 2028. الأعمدة: نسبة المحاكاة التي تنتهي في كل أسبوع.":"Green line: contract completion 31 Jul 2028. Bars: share of simulations finishing in each week."}</p></div>
+   <div class="panel"><h2>${ar?"سيناريوهات":"Scenarios"}</h2><div class="list" style="gap:10px">
+    ${sw("r1",ar?"حفّارة خوازيق ثانية في المنطقة B (−11 يوماً، +2.4 مليون)":"Second piling rig in Zone B (−11 days, +SAR 2.4 m)")}
+    ${sw("r2",ar?"إعادة ترتيب قواعد الخوازيق (−6 أيام)":"Re-sequence pile caps (−6 days)")}
+    ${sw("zc",ar?"تأخر الوصول للمنطقة C 45 يوماً (+33 يوماً)":"Zone C access 45 days late (+33 days)")}
+    ${sw("eot",ar?"منح تمديد المنطقة B (36 يوماً)":"Zone B extension granted (36 days)")}</div>
+    <p class="t-muted" style="font-size:12.5px;margin:12px 0 0">${ar?"تُحدّث الأرقام والرسم فوراً.":"The figures and chart update straight away."}</p></div></div>
+  <h2 style="margin-top:20px">${ar?"تنبؤات تحتاج انتباهك":"Predictions that need your attention"}</h2>
+  <div class="grid three">${preds.map(p=>`<div class="card ${p.k==="bad"?"urgent":p.k==="warn"?"soon":"calm"}"><div class="row" style="justify-content:space-between"><b>${tx(p.t)}</b><span class="chip ${p.k}">${p.p}% ${ar?"احتمال":"likely"}</span></div><div class="t-muted" style="font-size:13px"><b>${ar?"لماذا:":"Why:"}</b> ${tx(p.d)}</div><div style="font-size:13px"><b>${ar?"المقترح:":"Suggested:"}</b> ${tx(p.a)}</div></div>`).join("")}</div>
+  <div class="grid two" style="margin-top:14px">
+   <div class="panel"><h2>${ar?"أسباب التأخير (+45 يوماً)":"What is behind the delay (+45 days)"}</h2>${bar}<div class="list" style="gap:6px">${causes.map(c=>`<div class="row" style="justify-content:space-between;font-size:13px"><span><span class="dot" style="background:${c[2]}"></span> ${tx(c[0])}</span><b class="mono">${c[1]}%</b></div>`).join("")}</div>
+    <p class="t-muted" style="font-size:12.5px;margin:10px 0 0">${ar?"62% من التأخير من مخاطر المالك وقابل للمطالبة.":"62% of the delay is at the Employer's risk and claimable."}</p></div>
+   <div class="panel tbl"><h2>${ar?"مؤشرات إنذار مبكر (آخر 6 أسابيع)":"Early-warning indicators (last 6 weeks)"}</h2><table><tbody>${leading.map(l=>`<tr><td>${tx(l[0])}</td><td>${spark(l[1],l[2])}</td><td class="num mono">${l[1][5]}</td><td><span class="chip ${l[2]}">${tx(l[3])}</span></td></tr>`).join("")}</tbody></table></div></div>
+  <div class="panel tbl" style="margin-top:14px"><h2>${ar?"هل نثق بالتنبؤات؟ مقارنة بالتوقعات السابقة":"Can you trust the forecast? Past forecasts against today"}</h2><table><tbody>${backtest.map(b=>`<tr><td>${tx(b[0])}</td><td>${tx(b[1])}</td><td>${tx(b[2])}</td><td><span class="chip ${b[3]}">${b[3]==="ok"?(ar?"قريب":"Close"):(ar?"بعيد":"Missed")}</span></td></tr>`).join("")}</tbody></table>
+   <p class="t-muted" style="font-size:12.5px;margin:8px 0 0">${ar?"تنبؤ منارة الاحتمالي قبل 3 أشهر كان أقرب للواقع من التاريخ الحتمي في P6، الذي افترض عدم حدوث أي تأخير.":"Manara's probability forecast from three months ago was close to today's position; P6's single date assumed no further delay."}</p></div>${methodPanel()}${modelsPanel()}`;
+}
+const METHODS = [
+ {n:L("Completion date and final cost range","نطاق تاريخ الإنجاز والتكلفة النهائية"),
+  how:L("Monte Carlo simulation, 10,000 runs of the P6 network. Each remaining activity's duration is drawn from a range learned from how similar activities actually performed on your past projects (for example, piling ran 0.8–1.4× its planned duration). Open risks from the register are switched on in each run by their probability. P50, P80 and P90 are the dates that 50%, 80% and 90% of runs finish by.","محاكاة مونت كارلو، 10,000 تشغيل لشبكة P6. تُسحب مدة كل نشاط متبقٍ من نطاق مستخلص من أداء أنشطة مماثلة فعلياً في مشاريعكم السابقة (مثلاً، استغرقت الخوازيق 0.8–1.4 من مدتها المخططة). وتُفعَّل المخاطر المفتوحة في السجل في كل تشغيل حسب احتمالها. وP50 وP80 وP90 هي التواريخ التي ينتهي قبلها 50% و80% و90% من التشغيلات."),
+  data:L("6 P6 updates · 1,412 remaining activities · 23 open risks · 3 past projects (9,850 completed activities)","6 تحديثات P6 · 1,412 نشاطاً متبقياً · 23 خطراً مفتوحاً · 3 مشاريع سابقة (9,850 نشاطاً منجزاً)"),
+  acc:L("Average error ±9 days at 3 months ahead; actual finish fell before the P80 date in 79% of past forecasts","متوسط الخطأ ±9 أيام قبل 3 أشهر؛ وجاء الإنجاز الفعلي قبل تاريخ P80 في 79% من التوقعات السابقة"),
+  test:L("Tested on 24 monthly forecasts from 3 finished projects, each compared with what actually happened","اختُبر على 24 توقعاً شهرياً من 3 مشاريع منجزة، قورن كل منها بما حدث فعلاً"),k:"ok"},
+ {n:L("Problem predictions (e.g. 'armour will finish 24 days late')","تنبؤ المشاكل (مثل: «سينتهي التدريع متأخراً 24 يوماً»)"),
+  how:L("Trend analysis on leading indicators — delivery rates, productivity, review times — projected forward against the remaining quantity, plus pattern matching against warning signs that came before delays on past projects. The likelihood is the share of similar past situations where the problem happened.","تحليل اتجاه لمؤشرات الإنذار المبكر — معدلات التوريد والإنتاجية ومدد المراجعة — يُسقَط على الكميات المتبقية، مع مطابقة أنماط العلامات التي سبقت التأخيرات في مشاريع سابقة. والاحتمال هو نسبة الحالات المماثلة السابقة التي وقعت فيها المشكلة."),
+  data:L("Daily reports, Fusion receipts, Aconex review dates · 112 past alerts","التقارير اليومية، واستلامات Fusion، وتواريخ المراجعة في Aconex · 112 تنبيهاً سابقاً"),
+  acc:L("74% of alerts were correct (precision); 81% of real problems were flagged in advance (recall); median warning 5 weeks before the problem showed in P6","74% من التنبيهات كانت صحيحة (الدقة)؛ ورُصد 81% من المشاكل الفعلية مسبقاً (الاستدعاء)؛ وبمتوسط إنذار 5 أسابيع قبل ظهورها في P6"),
+  test:L("112 alerts the model would have raised on past projects, checked against what happened","112 تنبيهاً كان النموذج سيطلقها في مشاريع سابقة، مقارنة بما حدث"),k:"ok"},
+ {n:L("Claim success likelihood","احتمال قبول المطالبات"),
+  how:L("A scoring model built on past claims and determinations. It weighs: notice given in time, completeness of contemporary records, a clear driving path in P6, the clause relied on, and how the same Engineer decided similar claims.","نموذج تقييم مبني على مطالبات وقرارات سابقة. يزن: الإشعار في موعده، واكتمال السجلات المعاصرة، ووضوح المسار المسبب في P6، والبند المستند إليه، وكيف قرر المهندس نفسه في مطالبات مماثلة."),
+  data:L("46 past claims with known outcomes (anonymised, your company only)","46 مطالبة سابقة معروفة النتيجة (مجهولة الهوية، من شركتكم فقط)"),
+  acc:L("Right on 77% of past claims (granted mostly / partly / rejected); this is the weakest model and improves most as more claims are closed","صحيح في 77% من المطالبات السابقة (قُبلت غالباً / جزئياً / رُفضت)؛ وهو أضعف النماذج ويتحسن أكثر كلما أُغلقت مطالبات أكثر"),
+  test:L("Leave-one-out test on the 46 claims","اختبار الاستبعاد الفردي على 46 مطالبة"),k:"warn"},
+ {n:L("Cash forecast","توقع السيولة"),
+  how:L("Planned earned value from P6 turned into monthly applications, minus retention and advance recovery, paid after the Employer's actual payment delay (rolling average of the last 6 IPCs); outflow from Fusion commitments and subcontractor payment terms.","القيمة المكتسبة المخططة من P6 تُحوَّل إلى طلبات دفع شهرية، بعد خصم المحتجزات واسترداد الدفعة المقدمة، وتُدفع بعد التأخير الفعلي لدى المالك (متوسط متحرك لآخر 6 شهادات)؛ والتدفق الخارج من التزامات Fusion وشروط الدفع لمقاولي الباطن."),
+  data:L("21 IPCs · 1,904 open commitments · subcontract payment terms","21 شهادة دفع · 1,904 التزاماً مفتوحاً · شروط الدفع في عقود الباطن"),
+  acc:L("Average monthly error ±6% over the last 12 months","متوسط الخطأ الشهري ±6% خلال آخر 12 شهراً"),
+  test:L("Each month's forecast from 3 months earlier compared with Fusion actuals","توقع كل شهر قبل 3 أشهر مقارنة بالفعلي في Fusion"),k:"ok"}];
+function methodPanel(){ const ar=state.lang==="ar";
+  const kp=[[ar?"دقة تاريخ الإنجاز (قبل 3 أشهر)":"Completion accuracy (3 months ahead)","±9 "+(ar?"أيام":"days"),"ok"],[ar?"معايرة P80":"P80 calibration","79%","ok"],[ar?"دقة التنبيهات":"Alert precision","74%","ok"],[ar?"دقة نتائج المطالبات":"Claim outcome accuracy","77%","warn"]];
+  return `<h2 style="margin-top:22px">${ar?"الدقة وطريقة الحساب":"Accuracy and how it is calculated"}</h2>
+  <p class="sub" style="margin-bottom:12px">${ar?"كل تنبؤ يُختبر على مشاريعكم المنجزة قبل استخدامه: نشغّل النموذج كما لو كنا في الماضي ونقارن بما حدث فعلاً. تُعرض الدقة مع حجم العينة، وتُحدَّث كل شهر.":"Every prediction is tested on your finished projects before it is used: we run the model as if it were the past and compare with what really happened. Accuracy is shown with the sample size and refreshed every month."}</p>
+  ${kpiRow(kp)}
+  <div class="list" style="margin-top:14px">${METHODS.map(m=>`<div class="card calm"><div class="row" style="justify-content:space-between"><b>${tx(m.n)}</b><span class="chip ${m.k}">${tx(m.acc).split(";")[0].split("؛")[0]}</span></div>
+   <div class="meta" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr)"><div><span>${ar?"طريقة الحساب":"How it is calculated"}</span>${tx(m.how)}</div><div><span>${ar?"البيانات المستخدمة":"Data used"}</span>${tx(m.data)}<span style="margin-top:8px">${ar?"كيف اختُبر":"How it was tested"}</span>${tx(m.test)}</div></div>
+   <div class="calc">${ar?"الدقة:":"Accuracy:"} ${tx(m.acc)}</div></div>`).join("")}</div>
+  <div class="banner" style="margin-top:14px"><b>${ar?"ملاحظة:":"Note:"}</b><span>${ar?"الأرقام هنا نموذجية للعرض. في المنتج الفعلي تُحسب من مشاريعكم أنتم، وتقل الدقة لشركة ليس لديها سجل كافٍ في البداية ثم تتحسن مع كل مشروع منجز. لا يغيّر أي تنبؤ شيئاً تلقائياً؛ القرار للإنسان.":"Figures here are samples for the demo. In the live product they are calculated from your own projects; accuracy starts lower for a company with little history and improves with every finished project. No prediction changes anything on its own; people decide."}</span></div>`;
+}
+Object.assign(INFO,{analytics:{en:["P6 update history, the risk register, notice and claims records, Oracle Fusion costs and productivity, and anonymised history from your company's past projects.","Runs thousands of simulations to give a completion date and final cost range (P50, P80, P90), predicts specific problems weeks ahead with a likelihood and the reasons, breaks the delay down by cause, and tracks early-warning trends. Scenarios show the effect of recovery actions.","You act on problems before they appear in the schedule. Directors get an honest range instead of one optimistic date, and the business can set contingency and claims strategy on evidence."],
+ ar:["سجل تحديثات P6، وسجل المخاطر، وسجلات الإشعارات والمطالبات، وتكاليف وإنتاجية Oracle Fusion، وسجل مجهول الهوية من مشاريع شركتكم السابقة.","يُجري آلاف المحاكاة لتقديم نطاق لتاريخ الإنجاز والتكلفة النهائية (P50 وP80 وP90)، ويتنبأ بمشاكل محددة قبل أسابيع مع درجة الاحتمال والأسباب، ويحلل التأخير حسب السبب، ويتابع مؤشرات الإنذار المبكر. وتُظهر السيناريوهات أثر إجراءات الاستعادة.","تتصرفون قبل أن تظهر المشكلة في الجدول الزمني. وتحصل الإدارة على نطاق واقعي بدلاً من تاريخ واحد متفائل، ويُبنى الاحتياطي واستراتيجية المطالبات على أدلة."]}});
+const MODELS = [
+ {id:"m1",n:L("Completion and cost range — Monte Carlo simulation","نطاق الإنجاز والتكلفة — محاكاة مونت كارلو"),
+  f:"For run r = 1 … 10,000:\n  for each remaining activity a:\n    d(a) ~ Triangular(min, mode, max) × planned duration\n  for each open risk k:\n    if U(0,1) < p(k): add impact(k) to its activities\n  finish(r) = forward pass of the P6 network (keeps logic and calendars)\nP50 = 50th percentile of finish(r);  P80 = 80th;  P90 = 90th",
+  inputs:[[L("Duration ranges by activity type, from past projects","نطاقات المدد حسب نوع النشاط من مشاريع سابقة"),"0.8–1.4× (piling)"],[L("Open risks: probability × impact","المخاطر المفتوحة: الاحتمال × الأثر"),"23 risks"],[L("P6 logic, calendars, data date","منطق P6 والتقاويم وتاريخ البيانات"),"U18"]],
+  ex:L("Piling C2-VIL-1100: 42 days left, past range 0.8–1.4× → one run draws 1.17 → 49 days. Zone C access risk (p = 0.71, +45 days) fires in this run. The network gives finish = 24 Sep 2028 for this run. Sorting all 10,000 finishes, the 5,000th is 21 Sep 2028 (P50) and the 8,000th is 7 Oct 2028 (P80).","الخوازيق C2-VIL-1100: متبقٍ 42 يوماً، والنطاق السابق 0.8–1.4 ← يسحب أحد التشغيلات 1.17 ← 49 يوماً. ويقع خطر الوصول للمنطقة C (احتمال 0.71، +45 يوماً) في هذا التشغيل. وتعطي الشبكة إنجازاً في 24 سبتمبر 2028 لهذا التشغيل. وبترتيب الـ 10,000 نتيجة، تكون رقم 5,000 في 21 سبتمبر 2028 (P50) ورقم 8,000 في 7 أكتوبر 2028 (P80).")},
+ {id:"m2",n:L("Problem warnings — trend projection","تنبيهات المشاكل — إسقاط الاتجاه"),
+  f:"rate(t) = a + b·t          (least-squares fit on the last 6 weeks)\nremaining_days = remaining_quantity / rate(now)\nslip = remaining_days − planned_remaining_days\nlikelihood = share of past cases with the same warning pattern\n             where the slip actually happened",
+  inputs:[[L("Weekly delivery / production rate","معدل التوريد / الإنتاج الأسبوعي"),"6 weeks"],[L("Remaining quantity from P6 and Fusion","الكمية المتبقية من P6 وFusion"),"182,000 t"],[L("Past cases with the same pattern","حالات سابقة بالنمط نفسه"),"23 cases"]],
+  ex:L("Armour rock: remaining 182,000 t ÷ current rate 410 t/day = 444 days. Planned remaining = 420 days. Slip = 444 − 420 = <b>+24 days</b>. In 18 of 23 past cases with falling supply for 8+ weeks the slip happened → 18 ÷ 23 = <b>78%</b>.","صخور التدريع: المتبقي 182,000 طن ÷ المعدل الحالي 410 طن/يوم = 444 يوماً. المخطط المتبقي = 420 يوماً. التأخير = 444 − 420 = <b>+24 يوماً</b>. وفي 18 من 23 حالة سابقة بانخفاض التوريد لأكثر من 8 أسابيع وقع التأخير ← 18 ÷ 23 = <b>78%</b>.")},
+ {id:"m3",n:L("Claim success — logistic scoring model","نجاح المطالبات — نموذج تقييم لوجستي"),
+  f:"score = β0 + β1·notice_on_time + β2·records_complete + β3·clear_driving_path\n        + β4·clause_strength + β5·engineer_history\nprobability = 1 / (1 + e^(−score))",
+  inputs:[[L("Notice on time (0/1)","الإشعار في موعده (0/1)"),"β1 = 1.9"],[L("Records completeness (0–1)","اكتمال السجلات (0–1)"),"β2 = 1.4"],[L("Clear driving path in P6 (0/1)","وضوح المسار المسبب في P6 (0/1)"),"β3 = 1.1"],[L("Clause strength (0–1)","قوة البند (0–1)"),"β4 = 0.8"],[L("Engineer's past grant rate (0–1)","نسبة قبول المهندس سابقاً (0–1)"),"β5 = 0.9"],[L("Constant","الثابت"),"β0 = −3.4"]],
+  ex:L("Zone B claim: 1.9×1 + 1.4×0.95 + 1.1×1 + 0.8×0.9 + 0.9×0.62 − 3.4 = 1.9 + 1.33 + 1.1 + 0.72 + 0.56 − 3.4 = <b>2.21</b>. Probability = 1 ÷ (1 + e^−2.21) = <b>0.90</b>; shown as 82% after calibration against the 46 past claims.","مطالبة المنطقة B: 1.9×1 + 1.4×0.95 + 1.1×1 + 0.8×0.9 + 0.9×0.62 − 3.4 = 1.9 + 1.33 + 1.1 + 0.72 + 0.56 − 3.4 = <b>2.21</b>. الاحتمال = 1 ÷ (1 + e^−2.21) = <b>0.90</b>؛ ويُعرض 82% بعد المعايرة على 46 مطالبة سابقة.")},
+ {id:"m4",n:L("Cash forecast — payment cycle model","توقع السيولة — نموذج دورة الدفع"),
+  f:"IPC(m) = EV_planned(m) × (1 − retention 10%) − advance recovery(m)\ncash_in(m + lag) = IPC(m),   lag = average of last 6 payment delays\ncash_out(m) = Σ commitments due(m) under each subcontract's terms\nnet(m) = net(m − 1) + cash_in(m) − cash_out(m)",
+  inputs:[[L("Planned earned value by month (P6)","القيمة المكتسبة المخططة شهرياً (P6)"),"SAR m"],[L("Retention and advance recovery","المحتجزات واسترداد الدفعة المقدمة"),"10% · 6.6%"],[L("Employer payment delay","تأخر دفع المالك"),"41 + 56 days"],[L("Fusion commitments and terms","التزامات Fusion وشروطها"),"1,904"]],
+  ex:L("January: EV planned 91 → IPC = 91 × 0.9 − 6.0 = 75.9, paid in March after the 41-day certification and 56-day payment period. January out = 86. Net moves from +20 to +8.","يناير: القيمة المخططة 91 ← الشهادة = 91 × 0.9 − 6.0 = 75.9، تُدفع في مارس بعد 41 يوماً للاعتماد و56 يوماً لفترة الدفع. التدفق الخارج في يناير = 86. فينتقل الصافي من +20 إلى +8.")},
+ {id:"m5",n:L("Subcontractor risk — weighted indicator score","مخاطر مقاولي الباطن — مؤشر مرجّح"),
+  f:"risk = Σ wᵢ · normalised indicatorᵢ        (each indicator scaled 0–1)\nlikelihood = calibrated from past subcontractor outcomes",
+  inputs:[[L("Output trend","اتجاه الإنتاج"),"w = 0.35"],[L("Late wage / supplier payments","تأخر الأجور / دفعات الموردين"),"w = 0.25"],[L("Idle plant","معدات متوقفة"),"w = 0.15"],[L("Invoice factoring","إحالة الفواتير للتمويل"),"w = 0.15"],[L("NCRs","تقارير عدم المطابقة"),"w = 0.10"]],
+  ex:L("Coastal Piling: 0.35×0.9 + 0.25×0.6 + 0.15×1 + 0.15×1 + 0.10×0.3 = 0.315 + 0.15 + 0.15 + 0.15 + 0.03 = <b>0.80</b> → in the past, scores above 0.75 led to serious delay or failure in 46% of cases.","الساحل للخوازيق: 0.35×0.9 + 0.25×0.6 + 0.15×1 + 0.15×1 + 0.10×0.3 = 0.315 + 0.15 + 0.15 + 0.15 + 0.03 = <b>0.80</b> ← وفي السابق أدت الدرجات فوق 0.75 إلى تأخير جسيم أو تعثر في 46% من الحالات.")}];
+let modelOpen = {};
+function modelsPanel(){ const ar=state.lang==="ar";
+  return `<h2 style="margin-top:22px">${ar?"الخوارزميات والنماذج":"Algorithms and models"}</h2><p class="sub" style="margin-bottom:12px">${ar?"كل رقم في هذه الصفحة يمكن تتبعه إلى معادلة ومدخلات. افتح مثالاً لترى الحساب خطوة بخطوة.":"Every figure on this page can be traced to a formula and its inputs. Open an example to see the calculation step by step."}</p>
+  <div class="list">${MODELS.map(m=>`<div class="card calm"><div class="row" style="justify-content:space-between"><b>${tx(m.n)}</b><button class="btn" type="button" data-model="${m.id}">${modelOpen[m.id]?(ar?"إخفاء المثال":"Hide example"):(ar?"عرض مثال محسوب":"Show worked example")}</button></div>
+   <div class="grid two" style="gap:12px"><pre class="mono" dir="ltr" style="margin:0;white-space:pre-wrap;background:var(--tint);padding:10px 12px;border-radius:4px;font-size:12px;line-height:1.55;overflow-x:auto">${esc(m.f)}</pre>
+   <div class="tbl"><table><thead><tr><th>${ar?"المدخل":"Input"}</th><th>${ar?"القيمة / الوزن":"Value / weight"}</th></tr></thead><tbody>${m.inputs.map(i=>`<tr><td>${tx(i[0])}</td><td class="mono">${i[1]}</td></tr>`).join("")}</tbody></table></div></div>
+   ${modelOpen[m.id]?`<div class="calc">${tx(m.ex)}</div>`:""}</div>`).join("")}</div>`;
+}
+
+// agent options extension
+function infoBox(){
+  const i=INFO.analytics; if(!i) return "";
+  const v=i[state.lang], h=state.lang==="ar"?["ما يحتاجه","ما يفعله","القيمة لكم"]:["What it needs","What it does","Value to you"];
+  return `<section class="about" aria-label="${state.lang==="ar"?"عن هذه الصفحة":"About this page"}">${v.map((x,k)=>`<div class="about-c${k===2?" v":""}"><span>${h[k]}</span><p>${x}</p></div>`).join("")}</section>`;
+}
+function render(){
+  const t=T[state.lang];
+  document.documentElement.lang=state.lang; document.documentElement.dir=state.lang==="ar"?"rtl":"ltr";
+  document.getElementById("brandName").textContent=t.brand;
+  document.getElementById("projName").textContent=t.proj;
+  document.getElementById("projSub").textContent=t.projSub;
+  document.getElementById("demoPill").textContent=t.demo;
+  document.getElementById("langBtn").textContent=t.lang;
+  document.getElementById("banner").textContent=t.banner;
+  document.getElementById("app").innerHTML=infoBox()+analyticsView()+`<p class="foot">${t.foot}</p>`;
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(!b) return;
+  if(b.id==="langBtn"){ state.lang=state.lang==="en"?"ar":"en"; try{localStorage.setItem("manara-preview-lang",state.lang)}catch(_){} render(); return; }
+  if(b.dataset.model){ modelOpen[b.dataset.model]=!modelOpen[b.dataset.model]; render(); return; }
+});
+document.addEventListener("change",e=>{
+  const k=e.target.dataset && e.target.dataset.scen; if(!k) return;
+  scen[k]=e.target.checked; render(); const c=document.getElementById("sc-"+k); if(c) c.focus();
+});
+try{ if(new URLSearchParams(location.search).get("framed")==="1") document.body.classList.add("framed"); }catch(e){}
+render();
+})();
+</script>
+</body>
+</html>

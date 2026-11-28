@@ -299,3 +299,50 @@ async def test_jwks_refresh_failure_serves_stale_cached_keys(
     clock[0] += 5
     assert (await _get(make_token(TENANT, []))).status_code == 200
     assert calls == 2
+
+
+# --- Keycloak reached inside the container network (ruling F14) ---------------------------
+
+_REAL_FETCH_JWKS = auth.fetch_jwks  # captured before the fixture patches it
+
+
+def test_backchannel_url_moves_the_issuer_base_to_the_internal_url() -> None:
+    issuer = "https://manara.local/auth/realms/manara"
+    internal = "http://keycloak:8080/auth"
+    assert (
+        auth.backchannel_url(f"{issuer}/protocol/openid-connect/certs", issuer, internal)
+        == "http://keycloak:8080/auth/realms/manara/protocol/openid-connect/certs"
+    )
+    # Already internal (hostname-backchannel-dynamic), or no internal URL: unchanged.
+    certs = "http://keycloak:8080/auth/realms/manara/protocol/openid-connect/certs"
+    assert auth.backchannel_url(certs, issuer, internal) == certs
+    assert auth.backchannel_url(f"{issuer}/x", issuer, "") == f"{issuer}/x"
+
+
+async def test_jwks_fetched_from_the_internal_url_while_iss_stays_public(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.config import get_settings
+
+    monkeypatch.setenv("BINA_OIDC_INTERNAL_URL", "http://keycloak:8080/auth/")
+    get_settings.cache_clear()
+    issuer = "https://manara.local/auth/realms/manara"
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.url.path.endswith("/.well-known/openid-configuration"):
+            # Keycloak may still name the public host; the fetch must not follow it.
+            return httpx.Response(
+                200, json={"issuer": issuer, "jwks_uri": f"{issuer}/protocol/openid-connect/certs"}
+            )
+        return httpx.Response(200, json=JWKS)
+
+    jwks = await _REAL_FETCH_JWKS(issuer, transport=httpx.MockTransport(handler))
+
+    assert jwks == JWKS
+    assert seen == [
+        "http://keycloak:8080/auth/realms/manara/.well-known/openid-configuration",
+        "http://keycloak:8080/auth/realms/manara/protocol/openid-connect/certs",
+    ]
+    get_settings.cache_clear()

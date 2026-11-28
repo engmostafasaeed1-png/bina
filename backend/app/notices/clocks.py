@@ -20,6 +20,7 @@ came is ``late_by_days``. Only the dates and the count are stated: people decide
 """
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Literal
@@ -1174,13 +1175,25 @@ def facts(clock: Clock, on: date) -> ClockFacts:
 
 
 async def deadline_clocks(
-    session: AsyncSession, on: date, side: OwedBy | None = None
+    session: AsyncSession,
+    on: date,
+    side: OwedBy | None = None,
+    contract_ids: Collection[uuid.UUID] | None = None,
 ) -> list[tuple[Clock, NoticeDuty]]:
     """The tenant's clocks for the Deadlines list, with their duties: running and proposed ones
     soonest due first, then the other side's notices received in the last
     ``RECEIVED_LISTED_DAYS`` days up to ``on``, newest first (ruling F13). ``side`` keeps one
-    side's (whose comes from the duty, ruling F29)."""
+    side's (whose comes from the duty, ruling F29). ``contract_ids`` keeps one project's
+    contracts, and then every notice of theirs received is listed, however long ago, as the
+    Overview counts them (ruling T8-R1)."""
     sides = [] if side is None else [NoticeDuty.owed_by == side]
+    if contract_ids is not None:
+        sides.append(Clock.contract_id.in_(list(contract_ids)))
+    window = (
+        []
+        if contract_ids is not None
+        else [Clock.received_on >= on - timedelta(days=RECEIVED_LISTED_DAYS)]
+    )
     open_rows = await session.execute(
         select(Clock, NoticeDuty)
         .join(NoticeDuty, NoticeDuty.id == Clock.duty_id)
@@ -1193,7 +1206,7 @@ async def deadline_clocks(
         .where(
             Clock.status == "received",
             NoticeDuty.owed_by == "other_side",
-            Clock.received_on >= on - timedelta(days=RECEIVED_LISTED_DAYS),
+            *window,
             *sides,
         )
         .order_by(Clock.received_on.desc(), Clock.created_at.desc(), Clock.id)

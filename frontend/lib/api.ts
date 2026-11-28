@@ -26,6 +26,9 @@ export type AnswerPart = { text: string; citations: Citation[] };
 /** Why a question ended in status "error"; the UI says it in the user's language. */
 export const QUESTION_ERROR_CODES = [
   "ai_unavailable",
+  "no_ai_key",
+  "ai_off",
+  "spend_cap_reached",
   "storage_unavailable",
   "document_too_large",
   "answer_cut_off",

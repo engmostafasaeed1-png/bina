@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.ai.types import ExtractResult
 from app.db import tenant_session
 from app.directory import FakeDirectory
@@ -431,7 +432,10 @@ async def run_job(
     await extract_register(
         job,
         WorkerContext(
-            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+            store=store,
+            backends=FixedBackends(backend),
+            directory=FakeDirectory({}),
+            mailer=MemoryMailer(),
         ),
     )
     return backend

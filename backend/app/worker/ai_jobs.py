@@ -43,6 +43,11 @@ class JobStepError(Exception):
     """A step of an AI job failed. The message is a short error code, never model text."""
 
 
+class JobEndedError(JobStepError):
+    """A step failed in a way no retry can fix (the company may not use the AI, say): the
+    worker marks the job ``failed`` at once, and ``run_ai_job`` marks its row on any attempt."""
+
+
 async def latest_job_failed(session: AsyncSession, kind: JobKind, ref_id: uuid.UUID) -> bool:
     """True when the latest ``kind`` job for ``ref_id`` ended ``failed`` or ``skipped``, or none."""
     status = (
@@ -102,15 +107,15 @@ async def run_ai_job(
 ) -> None:
     """Run ``steps`` under the AI-job failure policy.
 
-    If ``steps`` raises on the job's final attempt (``job.attempts >= MAX_ATTEMPTS``),
-    ``mark_failed(job, code)`` runs first, best effort. ``code`` is the ``JobStepError``
-    message, or ``internal_error``. The exception is always raised again, so the worker
-    records the failure or retries.
+    If ``steps`` raises on the job's final attempt (``job.attempts >= MAX_ATTEMPTS``), or
+    raises ``JobEndedError`` on any attempt, ``mark_failed(job, code)`` runs first, best
+    effort. ``code`` is the ``JobStepError`` message, or ``internal_error``. The exception is
+    always raised again, so the worker records the failure or retries.
     """
     try:
         await steps()
     except Exception as exc:
-        if job.attempts >= MAX_ATTEMPTS:
+        if job.attempts >= MAX_ATTEMPTS or isinstance(exc, JobEndedError):
             code = str(exc) if isinstance(exc, JobStepError) else INTERNAL_ERROR
             try:
                 await mark_failed(job, code)

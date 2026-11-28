@@ -107,7 +107,7 @@ _ATTACHMENTS = (
 )
 _SIDES = ("incoming", "outgoing")
 _LATER = aliased(MailItem)
-_HAS_REPLY = (
+HAS_REPLY = (
     exists()
     .where(
         _LATER.project_id == MailItem.project_id,
@@ -205,7 +205,7 @@ async def list_mail(
             await session.execute(select(func.count()).select_from(MailItem).where(*where))
         ).scalar_one()
         found = await session.execute(
-            select(MailItem, _ATTACHMENTS, _HAS_REPLY)
+            select(MailItem, _ATTACHMENTS, HAS_REPLY)
             .where(*where)
             .order_by(*_ORDER)
             .limit(limit)
@@ -222,7 +222,7 @@ async def get_mail(
     async with tenant_session(user.tenant_id) as session:
         found = (
             await session.execute(
-                select(MailItem, _ATTACHMENTS, _HAS_REPLY).where(MailItem.id == mail_id)
+                select(MailItem, _ATTACHMENTS, HAS_REPLY).where(MailItem.id == mail_id)
             )
         ).one_or_none()
         if found is None:

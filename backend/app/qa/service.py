@@ -24,6 +24,7 @@ REFUSED_MESSAGE = (
 )
 UNAVAILABLE_MESSAGE = "The AI service is unavailable. Try again in a few minutes."
 STORAGE_MESSAGE = "This document can't be opened right now. Try again in a few minutes."
+ASK_TASK = "ask_document"  # the usage records' label for a document question
 
 QuestionStatus = Literal["answered", "no_source", "refused", "error"]
 _AUDIT_OUTCOME: dict[QuestionStatus, Literal["ok", "failed", "refused"]] = {
@@ -131,6 +132,7 @@ async def ask_document(
             question=question,
             documents=[SourceDocument(document_id=document_id, title=title, pdf_bytes=pdf_bytes)],
             instructions=SYSTEM_INSTRUCTIONS,
+            task=ASK_TASK,
         )
         result = await _call_backend(backend, request)
         fault_message, fault_code = UNAVAILABLE_MESSAGE, "ai_unavailable"

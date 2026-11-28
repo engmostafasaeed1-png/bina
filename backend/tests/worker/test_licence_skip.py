@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.ai.types import AskRequest, AskResult, ExtractRequest, ExtractResult
 from app.db import tenant_session
 from app.directory import DirectoryUser, FakeDirectory
@@ -78,7 +79,7 @@ async def tenants(
 def worker(backend: FakeBackend, mailer: MemoryMailer | None = None) -> WorkerContext:
     return WorkerContext(
         store=ObjectStore.from_settings(),
-        backend=backend,
+        backends=FixedBackends(backend),
         directory=FakeDirectory({}),
         mailer=mailer or MemoryMailer(),
     )
@@ -279,7 +280,7 @@ async def test_job_skip_reason_by_state(tenants: list[uuid.UUID]) -> None:
 
 
 def test_every_job_kind_has_a_skip_handler_and_a_module() -> None:
-    # A kind missing from either map raises KeyError in _run_job and is retried forever.
+    # A kind missing from either map raises KeyError in run_job and is retried forever.
     assert set(ON_SKIP) == set(HANDLERS) == set(JOB_MODULES) == set(get_args(JobKind))
 
 
@@ -308,7 +309,7 @@ async def test_reminders_still_sent_when_read_only_and_when_notices_dropped(
     owner = DirectoryUser(OWNER, "Omar Owner", "owner@tenant.test", frozenset({"project_user"}))
     ctx = WorkerContext(
         store=store,
-        backend=NoModelBackend(),
+        backends=FixedBackends(NoModelBackend()),
         directory=FakeDirectory({tenant: [owner]}),
         mailer=mailer,
     )

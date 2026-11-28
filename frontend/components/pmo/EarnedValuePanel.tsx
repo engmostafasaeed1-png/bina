@@ -19,9 +19,18 @@ function Ratio({ value }: { value: string }) {
 /**
  * PV, EV, AC, SPI and CPI on the latest update's data date, with the BAC and where it came
  * from; or the sentence that says why earned value is not shown. What the backend left out is
- * said in words in both cases.
+ * said in words in both cases. `hideTitle` keeps the heading for screen readers only (a
+ * dashboard tile carries its own).
  */
-export function EarnedValuePanel({ ev, currency }: { ev: EarnedValue; currency: string | null }) {
+export function EarnedValuePanel({
+  ev,
+  currency,
+  hideTitle = false,
+}: {
+  ev: EarnedValue;
+  currency: string | null;
+  hideTitle?: boolean;
+}) {
   const t = useTranslations("pmo.ev");
   const codes = useTranslations("pmo.codes");
   const locale = useLocale() === "ar" ? "ar" : "en";
@@ -55,7 +64,10 @@ export function EarnedValuePanel({ ev, currency }: { ev: EarnedValue; currency: 
       aria-labelledby="pmo-ev-title"
       className="space-y-2 rounded-sm bg-surface p-3 text-sm"
     >
-      <h3 id="pmo-ev-title" className="font-display text-base font-medium">
+      <h3
+        id="pmo-ev-title"
+        className={hideTitle ? "sr-only" : "font-display text-base font-medium"}
+      >
         {t("title")}
       </h3>
       {!ev.shown ? (

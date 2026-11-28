@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 from uuid import UUID
 
 
@@ -15,6 +15,7 @@ class AskRequest:
     question: str
     documents: list[SourceDocument]
     instructions: str
+    task: str = "ask"  # names the call in usage records and logs; not sent to the model
 
 
 @dataclass
@@ -105,3 +106,11 @@ class MatchResult:
     input_tokens: int
     output_tokens: int
     error_code: str | None = None
+
+
+class ModelBackend(Protocol):
+    async def ask(self, req: AskRequest) -> AskResult: ...
+
+    async def extract(self, req: ExtractRequest) -> ExtractResult: ...
+
+    async def match(self, req: MatchRequest) -> MatchResult: ...

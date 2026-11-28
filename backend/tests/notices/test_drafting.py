@@ -20,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.ai.types import Citation, ExtractedRecord, ExtractRequest, ExtractResult
 from app.directory import get_directory
 from app.documents.router import get_object_store
@@ -202,7 +203,9 @@ async def run_draft(
     job = ClaimedJob(
         id=job_id, tenant_id=tenant, kind="draft_letter", ref_id=draft_id, attempts=attempts
     )
-    ctx = WorkerContext(store=store, backend=backend, directory=owners(), mailer=MemoryMailer())
+    ctx = WorkerContext(
+        store=store, backends=FixedBackends(backend), directory=owners(), mailer=MemoryMailer()
+    )
     await draft_letter(job, ctx)
 
 
@@ -598,7 +601,9 @@ async def test_failure_marks_failed_only_on_final_attempt(
     job = ClaimedJob(
         id=uuid.uuid4(), tenant_id=tenant, kind="draft_letter", ref_id=uuid.uuid4(), attempts=1
     )
-    ctx = WorkerContext(store=store, backend=backend, directory=owners(), mailer=MemoryMailer())
+    ctx = WorkerContext(
+        store=store, backends=FixedBackends(backend), directory=owners(), mailer=MemoryMailer()
+    )
     await draft_letter(job, ctx)
 
 

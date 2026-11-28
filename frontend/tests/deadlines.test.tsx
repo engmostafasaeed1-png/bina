@@ -1,7 +1,8 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { Suspense } from "react";
+import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
+import { Suspense, useEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ClockPage from "@/app/[locale]/(portal)/notices/[id]/page";
@@ -981,14 +982,14 @@ describe("strings and navigation", () => {
     );
     expect(notices).toMatchObject({ enabled: true, href: "/notices" });
     expect(COMING_SOON_SLUGS).not.toContain("notices");
-    // The disabled Overview item no longer points at the home screen.
+    // The Overview item (Soon for non-admins) no longer points at the home screen.
     expect(
       buildNavItems((k) => k, undefined, FULL_LICENCE).find((i) => i.key === "overview"),
     ).toMatchObject({
       enabled: false,
       href: "/overview",
     });
-    expect(COMING_SOON_SLUGS).toContain("overview");
+    expect(COMING_SOON_SLUGS).not.toContain("overview"); // its own page (admins only)
     expect(activeKeyForPath("/")).toBe("notices");
     expect(activeKeyForPath("/notices")).toBe("notices");
     expect(activeKeyForPath("/notices/k1")).toBe("notices");
@@ -1100,5 +1101,177 @@ describe("failed reminders and system reasons", () => {
     expect(await screen.findByTestId("deadline-f1")).toHaveTextContent(
       "سُجّل إرسال الإشعار بموجب البند 20.2.1",
     );
+  });
+});
+
+/**
+ * Stands in for Next's router around a page: the address's search params, updated as Next
+ * updates them on a navigation (`navigate`), on back and forward (popstate) and after
+ * `history.replaceState`.
+ */
+function AddressHarness({ children }: { children: React.ReactNode }) {
+  const read = () => new URLSearchParams(window.location.search);
+  const [params, setParams] = useState(read);
+  useEffect(() => {
+    const sync = () => setParams(read());
+    window.addEventListener("popstate", sync);
+    const original = window.history.replaceState.bind(window.history);
+    window.history.replaceState = (...args: Parameters<History["replaceState"]>) => {
+      original(...args);
+      sync();
+    };
+    return () => {
+      window.removeEventListener("popstate", sync);
+      window.history.replaceState = original;
+    };
+  }, []);
+  return <SearchParamsContext.Provider value={params}>{children}</SearchParamsContext.Provider>;
+}
+
+/** A client-side navigation that changes only the query (the page stays mounted). */
+const navigate = (url: string) =>
+  act(() => {
+    window.history.pushState(null, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+
+/** Back or forward, waiting for jsdom's popstate. */
+const traverse = (step: "back" | "forward") =>
+  act(async () => {
+    const moved = new Promise((resolve) =>
+      window.addEventListener("popstate", resolve, { once: true }),
+    );
+    window.history[step]();
+    await moved;
+  });
+
+describe("deadlines filtered by project (ruling T8-R1)", () => {
+  const tower = deadline(3, { project_id: "p1", project_name: "Tower A" });
+  const villa = deadline(5, { project_id: "p2", project_name: "Villa B" });
+
+  /** The list API: one project's clocks with a project id, everyone's without. */
+  function mockList() {
+    signedInAs("viewer");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    return vi
+      .spyOn(noticesApi, "listDeadlines")
+      .mockImplementation(async (_side, project) =>
+        project === "p1" ? [tower] : project ? [] : [tower, villa],
+      );
+  }
+
+  const page = (locale: "en" | "ar" = "en") =>
+    wrap(
+      <AddressHarness>
+        <DeadlinesPage />
+      </AddressHarness>,
+      locale,
+    );
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("reads ?project, shows a clearable chip and names each card's project", async () => {
+    window.history.replaceState(null, "", "/notices?project=p1");
+    const list = mockList();
+    page();
+
+    const chip = await screen.findByTestId("project-filter");
+    expect(chip).toHaveTextContent("Project: Tower A");
+    expect(list).toHaveBeenCalledWith(undefined, "p1");
+    expect(list).not.toHaveBeenCalledWith(); // never an unfiltered list first
+    expect(within(screen.getByTestId("deadline-k3")).getByTestId("project-name")).toHaveTextContent(
+      "Tower A",
+    );
+    expect(screen.queryByTestId("deadline-k5")).toBeNull();
+
+    await userEvent.click(within(chip).getByRole("button", { name: en.deadlines.clearProject }));
+    await waitFor(() => expect(screen.queryByTestId("project-filter")).toBeNull());
+    expect(list).toHaveBeenLastCalledWith();
+    expect(window.location.search).toBe("");
+    expect(await screen.findByTestId("deadline-k5")).toHaveTextContent("Villa B");
+  });
+
+  it("filtered to unfiltered after mount (the menu's Deadlines item) clears the chip", async () => {
+    window.history.replaceState(null, "", "/notices?project=p1");
+    const list = mockList();
+    page();
+    await screen.findByTestId("project-filter");
+
+    await navigate("/notices");
+    await waitFor(() => expect(screen.queryByTestId("project-filter")).toBeNull());
+    expect(list).toHaveBeenLastCalledWith();
+    expect(await screen.findByTestId("deadline-k5")).toBeInTheDocument();
+  });
+
+  it("unfiltered to filtered after mount shows the chip and one project's clocks", async () => {
+    window.history.replaceState(null, "", "/notices");
+    const list = mockList();
+    page();
+    await screen.findByTestId("deadline-k5");
+    expect(screen.queryByTestId("project-filter")).toBeNull();
+
+    await navigate("/notices?project=p1");
+    expect(await screen.findByTestId("project-filter")).toHaveTextContent("Project: Tower A");
+    expect(list).toHaveBeenLastCalledWith(undefined, "p1");
+    await waitFor(() => expect(screen.queryByTestId("deadline-k5")).toBeNull());
+  });
+
+  it("back and forward follow the address", async () => {
+    window.history.replaceState(null, "", "/notices");
+    const list = mockList();
+    page();
+    await screen.findByTestId("deadline-k5");
+    await navigate("/notices?project=p1");
+    await screen.findByTestId("project-filter");
+
+    await traverse("back");
+    expect(window.location.search).toBe("");
+    await waitFor(() => expect(screen.queryByTestId("project-filter")).toBeNull());
+    expect(list).toHaveBeenLastCalledWith();
+    expect(await screen.findByTestId("deadline-k5")).toBeInTheDocument();
+
+    await traverse("forward");
+    expect(await screen.findByTestId("project-filter")).toHaveTextContent("Project: Tower A");
+    expect(list).toHaveBeenLastCalledWith(undefined, "p1");
+    await waitFor(() => expect(screen.queryByTestId("deadline-k5")).toBeNull());
+  });
+
+  it("an unknown project says so, with no chip, and offers every project", async () => {
+    window.history.replaceState(null, "", "/notices?project=gone");
+    const list = mockList();
+    list.mockImplementation(async (_side, project) => {
+      if (project) throw new ApiError(404, "Project not found.");
+      return [tower, villa];
+    });
+    page();
+
+    expect(await screen.findByTestId("project-not-found")).toHaveTextContent(
+      en.deadlines.projectNotFound,
+    );
+    expect(screen.queryByTestId("project-filter")).toBeNull();
+    expect(screen.queryByText(en.deadlines.loading)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: en.deadlines.clearProject }));
+    await waitFor(() => expect(screen.queryByTestId("project-not-found")).toBeNull());
+    expect(await screen.findByTestId("deadline-k5")).toBeInTheDocument();
+    expect(list).toHaveBeenLastCalledWith();
+  });
+
+  it("names the project in the chip in Arabic", async () => {
+    window.history.replaceState(null, "", "/notices?project=p1");
+    mockList().mockResolvedValue([deadline(3, { project_id: "p1", project_name: "برج أ" })]);
+    page("ar");
+    expect(await screen.findByTestId("project-filter")).toHaveTextContent("المشروع: برج أ");
+  });
+
+  it("asks without a project when the address has none", async () => {
+    window.history.replaceState(null, "", "/notices");
+    const list = mockList();
+    page();
+    await screen.findByTestId("deadline-k3");
+    expect(list).toHaveBeenCalledWith();
+    expect(list).not.toHaveBeenCalledWith(undefined, expect.anything());
+    expect(screen.queryByTestId("project-filter")).toBeNull();
   });
 });

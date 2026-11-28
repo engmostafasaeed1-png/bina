@@ -25,6 +25,7 @@ from app.licensing.envelope import MAX_BYTES, LicenceFileError
 from app.licensing.seats import SeatError, SeatKey, SeatUsage
 from app.licensing.state import LicenceStatus, VerifiedLicence, load_state
 from app.licensing.store import accept_licence, audit_refusal
+from app.platform.auth import PLATFORM_OWNER
 from app.roles import ForbiddenError, forbidden_handler, require_roles
 
 TOO_LARGE_MESSAGE = "This file is over 64 KB. Upload the .bina-licence file you were sent."
@@ -303,6 +304,8 @@ class MeEntitlementsView(BaseModel):
     seat_mode: str | None
     dev_licence: bool
     is_admin: bool
+    # The platform owner (realm role ``platform_owner``): the menu shows the platform console.
+    is_platform_owner: bool
     modules: list[ModuleEntitlement]
 
 
@@ -336,5 +339,6 @@ async def my_entitlements(
         seat_mode=ent.seat_mode,
         dev_licence=ent.dev_licence,
         is_admin="admin" in user.roles,
+        is_platform_owner=PLATFORM_OWNER in user.roles,
         modules=modules,
     )

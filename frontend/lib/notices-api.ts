@@ -325,6 +325,9 @@ export type DeadlineView = ClockView & {
   failed_reminders?: number;
   /** The title of the letter the clock came from (Deadlines list only; null: none). */
   letter_title?: string | null;
+  /** The project of the clock's contract (Deadlines list only). */
+  project_id?: string | null;
+  project_name?: string | null;
 };
 
 /** A stable code for one part of a reason Bina wrote itself (backend notices/reasons.py). */
@@ -506,9 +509,16 @@ export const noticesApi = {
   listDirectoryUsers(): Promise<DirectoryUser[]> {
     return request("/directory/users");
   },
-  /** Both sides' deadlines; `side` keeps ours ("us") or the other side's only. */
-  listDeadlines(side?: OwedBy): Promise<DeadlineView[]> {
-    return request(side ? `/deadlines?side=${encodeURIComponent(side)}` : "/deadlines");
+  /**
+   * Both sides' deadlines; `side` keeps ours ("us") or the other side's only, `projectId` one
+   * project's (with every notice of theirs received on it, however long ago).
+   */
+  listDeadlines(side?: OwedBy, projectId?: string): Promise<DeadlineView[]> {
+    const query = new URLSearchParams();
+    if (side) query.set("side", side);
+    if (projectId) query.set("project_id", projectId);
+    const qs = query.toString();
+    return request(qs ? `/deadlines?${qs}` : "/deadlines");
   },
   getClock(clockId: string): Promise<ClockDetail> {
     return request(`/clocks/${id(clockId)}`);
@@ -802,13 +812,16 @@ export const DRAFT_ERROR_CODES = [
  * Every code a failed draft can carry, with its own sentence under `draft.failed` (no_source has
  * its own): drafting.py (no_source, invalid_output, document_unreadable, storage_unavailable,
  * timeout, ai_unavailable, refused), the AI gateway (ai_unavailable, document_too_large,
- * answer_cut_off) and worker/ai_jobs.py (interrupted, internal_error). Any other code gets the
+ * answer_cut_off, and no_ai_key, ai_off, spend_cap_reached when the company may not use the AI) and worker/ai_jobs.py (interrupted, internal_error). Any other code gets the
  * generic sentence.
  */
 export const DRAFT_FAILURE_CODES = [
   "no_source",
   "invalid_output",
   "ai_unavailable",
+  "no_ai_key",
+  "ai_off",
+  "spend_cap_reached",
   "storage_unavailable",
   "document_too_large",
   "document_unreadable",
@@ -849,6 +862,9 @@ export function useDraftError(): (error: unknown) => ErrorNotice {
 /** Why a letter's reading failed, with its own sentence under `letters.failed`. */
 export const LETTER_FAILURE_CODES = [
   "ai_unavailable",
+  "no_ai_key",
+  "ai_off",
+  "spend_cap_reached",
   "storage_unavailable",
   "document_too_large",
   "answer_cut_off",

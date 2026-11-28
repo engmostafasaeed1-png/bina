@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+PING_TIMEOUT_SECONDS = 15.0
 UNAVAILABLE_MESSAGE = "The AI service is unavailable. Try again in a few minutes."
 TOO_LARGE_MESSAGE = (
     "This document is too large or complex for the AI to read. Split it into smaller PDFs."
@@ -44,6 +45,17 @@ _CONFIDENCES: dict[str, Literal["low", "medium", "high"]] = {
 # large) will fail again on retry; everything else (429, 5xx, connection) is transient.
 _PERMANENT_STATUSES = frozenset({400, 413})
 _KEY_RE = re.compile(r"[a-z][a-z0-9_]*")
+_ERROR_TYPE_RE = re.compile(r"[a-z][a-z_]{0,63}")
+# Used when an error body carries no readable type.
+_ERROR_TYPE_BY_STATUS = {
+    400: "invalid_request_error",
+    401: "authentication_error",
+    403: "permission_error",
+    404: "not_found_error",
+    413: "request_too_large",
+    429: "rate_limit_error",
+    529: "overloaded_error",
+}
 _RECORD_RE = re.compile(r"@@record[^\n]*\n(.*?)@@end", re.DOTALL)
 
 
@@ -180,6 +192,16 @@ def _matched_pairs(text: str, req: MatchRequest) -> list[MatchedPair]:
     return pairs
 
 
+def _error_type(exc: anthropic.APIStatusError) -> str:
+    """The ``error.type`` of an API error body, or one derived from the status."""
+    body = exc.body
+    error = body.get("error") if isinstance(body, dict) else None
+    found = error.get("type") if isinstance(error, dict) else None
+    if isinstance(found, str) and _ERROR_TYPE_RE.fullmatch(found):
+        return found
+    return _ERROR_TYPE_BY_STATUS.get(exc.status_code, "api_error")
+
+
 class ClaudeBackend:
     """The only place that talks to the Anthropic API."""
 
@@ -189,6 +211,30 @@ class ClaudeBackend:
 
     async def aclose(self) -> None:
         await self._client.close()
+
+    async def ping(self) -> str | None:
+        """One ``max_tokens=1`` call to check the key and model. Returns None when the API
+        answered, otherwise the Anthropic error type (``authentication_error``,
+        ``permission_error``, ``not_found_error``, ``rate_limit_error``, ``connection_error``,
+        ...). Never the error message, which may quote the request."""
+        try:
+            # No ``thinking``: it cannot be switched off on Opus 5.5, and max_tokens 1 is enough
+            # (a 200 that stopped at max_tokens is a working key).
+            # A short wait and no retries: the owner is waiting on the console button.
+            client = self._client.with_options(timeout=PING_TIMEOUT_SECONDS, max_retries=0)
+            await client.messages.create(
+                model=self._model,
+                max_tokens=1,
+                messages=[{"role": "user", "content": "ping"}],
+            )
+        except anthropic.APIStatusError as exc:
+            code = _error_type(exc)
+            logger.warning("Claude ping failed with status %s (%s)", exc.status_code, code)
+            return code
+        except anthropic.APIConnectionError:
+            logger.warning("Claude ping could not connect")
+            return "connection_error"
+        return None
 
     async def _call(
         self, system: str, documents: list[SourceDocument], user_text: str

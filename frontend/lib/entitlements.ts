@@ -32,6 +32,8 @@ export type Entitlements = {
   seat_mode: "pooled" | "per_module" | null;
   dev_licence: boolean;
   is_admin: boolean;
+  /** The platform owner: the menu shows only the platform console (ruling F23). */
+  is_platform_owner: boolean;
   modules: ModuleEntitlement[];
 };
 

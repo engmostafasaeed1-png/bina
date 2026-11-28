@@ -1,0 +1,14 @@
+# Build context of frontend/Dockerfile (the laptop image). No dev env files: the image reads its
+# sign-in settings at runtime from /config.json.
+node_modules/
+.next/
+.env*
+test-results/
+playwright-report/
+tsconfig.tsbuildinfo
+Dockerfile
+.dockerignore
+e2e/.auth/
+e2e/.notices/
+e2e/.pmo/
+e2e/screenshots/

@@ -16,4 +16,8 @@ describe("next.config", () => {
       },
     ]);
   });
+
+  it("builds a standalone server for the laptop image (frontend/Dockerfile)", () => {
+    expect(nextConfig.output).toBe("standalone");
+  });
 });

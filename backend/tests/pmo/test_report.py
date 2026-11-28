@@ -17,6 +17,7 @@ def test_every_code_has_an_english_sentence() -> None:
         | set(get_args(reasons.EvReason))
         | set(get_args(reasons.CpiReason))
         | set(get_args(reasons.LinkWarningCode))
+        | set(get_args(reasons.LinkErrorCode))
     )
     assert codes <= set(reasons.MESSAGES)
     assert set(reasons.MESSAGES) <= codes  # no message without a code
@@ -180,6 +181,7 @@ def test_frontend_code_list_matches_reasons() -> None:
         "import_errors": list(get_args(reasons.ImportErrorCode)),
         "warnings": list(get_args(reasons.WarningCode)),
         "link_warnings": list(get_args(reasons.LinkWarningCode)),
+        "link_errors": list(get_args(reasons.LinkErrorCode)),
         "ev_reasons": list(get_args(reasons.EvReason)),
         "cpi_reasons": list(get_args(reasons.CpiReason)),
         "request_errors": list(get_args(reasons.RequestErrorCode)),

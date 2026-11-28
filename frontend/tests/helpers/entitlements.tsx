@@ -20,6 +20,7 @@ export function entitlements(
     seat_mode: "pooled",
     dev_licence: false,
     is_admin: false,
+    is_platform_owner: false,
     modules: MODULE_KEYS.map((key) => ({
       key,
       licensed: true,

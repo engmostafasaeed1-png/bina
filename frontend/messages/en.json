@@ -11,7 +11,11 @@
     "quotes": "Quotes",
     "pmo": "PMO",
     "soon": "Soon",
-    "admin": "Licence & seats"
+    "preview": "Coming next",
+    "admin": "Licence & seats",
+    "platformAi": "AI settings",
+    "platformCompanies": "Companies",
+    "platformImportCheck": "Import check"
   },
   "topbar": {
     "switcher": "Company and project",
@@ -25,9 +29,95 @@
     "chooseProject": "Choose a project",
     "noProjects": "No projects yet"
   },
+  "preview": {
+    "title": "Coming next",
+    "banner": "Preview of features in development, on sample data. Not your project's figures.",
+    "frameTitle": "Preview of analytics, predictions and models, on sample data"
+  },
   "comingSoon": {
     "title": "Coming soon",
     "body": "This area is not available yet. Contracts is the first module."
+  },
+  "overview": {
+    "title": "Overview",
+    "intro": "Every project at a glance. Manara counts each figure from the same data as the screen behind it: open a tile for the detail.",
+    "asOf": "As of {date}",
+    "loading": "Loading the overview…",
+    "empty": "No projects yet.",
+    "notLicensed": "Not in your licence",
+    "noValue": "None yet",
+    "view": "View {screen}",
+    "portfolio": {
+      "title": "Projects",
+      "forecastFinish": "Forecast finish",
+      "noFinish": "No schedule update yet",
+      "spi": "SPI",
+      "cpi": "CPI",
+      "due14": "Our notices due within 14 days",
+      "theirsLate": "Their notices received after the period ended",
+      "linksToReview": "Links waiting for review"
+    },
+    "dashboard": "Dashboard of {name}",
+    "tiles": {
+      "finish": {
+        "title": "Finish date trend",
+        "screen": "Schedule",
+        "empty": "No schedule updates yet."
+      },
+      "earnedValue": {
+        "title": "Earned value",
+        "screen": "Cost"
+      },
+      "cost": {
+        "title": "Cost against budget",
+        "screen": "Cost"
+      },
+      "deadlines": {
+        "title": "Our deadlines",
+        "screen": "Deadlines",
+        "overdue": "Overdue",
+        "d7": "Due within 7 days",
+        "d14": "Due within 14 days",
+        "d30": "Due within 30 days",
+        "cumulative": "Our running deadlines not yet overdue. Each window includes the shorter ones."
+      },
+      "watching": {
+        "title": "Watching the other side",
+        "screen": "Deadlines",
+        "running": "Their periods running",
+        "received": "Their notices received",
+        "late": "Received after the period ended",
+        "allReceived": "Counts every notice of theirs received, however long ago."
+      },
+      "correspondence": {
+        "title": "Correspondence",
+        "screen": "Correspondence",
+        "awaiting": "Awaiting our reply",
+        "overdue": "Past the reply-by date"
+      },
+      "changeRecords": {
+        "title": "Change records",
+        "screen": "Change records",
+        "byStatus": "Records by status, as exported",
+        "approved": "Approved",
+        "approvedValue": "Approved value",
+        "noApprovedValue": "No approved amount in the records.",
+        "noStatus": "No status",
+        "empty": "No change records yet."
+      },
+      "dataHealth": {
+        "title": "Data health",
+        "screen": "Imports",
+        "source": "Source",
+        "lastImport": "Last import",
+        "skipped": "Rows skipped",
+        "empty": "No import has finished yet.",
+        "links": "Links",
+        "proposed": "Proposed",
+        "confirmed": "Confirmed",
+        "viewLinks": "View links"
+      }
+    }
   },
   "documents": {
     "title": "Contracts",
@@ -91,6 +181,9 @@
       "no_source": "No source found in this document.",
       "refused": "This question can't be answered by the AI. Rephrase it or ask a contracts specialist.",
       "ai_unavailable": "The AI service is unavailable. Try again in a few minutes.",
+      "no_ai_key": "AI is not set up for this company.",
+      "ai_off": "AI is switched off for this company.",
+      "spend_cap_reached": "This month's AI spend limit is reached.",
       "storage_unavailable": "This document can't be opened right now. Try again in a few minutes.",
       "document_too_large": "This document is too large or complex for the AI to read. Split it into smaller PDFs.",
       "answer_cut_off": "The answer was cut off. Ask a narrower question."
@@ -342,6 +435,9 @@
     "failed": {
       "generic": "Reading the letter failed. Upload it again, or log the event by hand.",
       "ai_unavailable": "The AI service is unavailable. Try again in a few minutes.",
+      "no_ai_key": "AI is not set up for this company.",
+      "ai_off": "AI is switched off for this company.",
+      "spend_cap_reached": "This month's AI spend limit is reached.",
       "storage_unavailable": "The letter can't be opened right now. Try again in a few minutes.",
       "document_too_large": "This letter is too large or complex for the AI to read. Split it into smaller PDFs.",
       "answer_cut_off": "The reading was cut off. Split the letter into smaller PDFs.",
@@ -492,6 +588,10 @@
     "theirs": "Watching the other side",
     "theirsHint": "Periods the other side must keep under the contract. Manara sends no reminders for them.",
     "theirsReceived": "Their notice received",
+    "project": "Project: {name}",
+    "clearProject": "Show every project",
+    "projectNotFound": "Project not found. It may have been removed, or the link is not for this company.",
+    "allReceivedOnProject": "Every notice of theirs received on this project, however long ago.",
     "theirPeriodEnded": "{count, plural, one {Their period ended # day ago. No notice recorded.} other {Their period ended # days ago. No notice recorded.}}",
     "periodEnded": "Period ended",
     "noStart": "No start date yet",
@@ -746,6 +846,9 @@
       "no_source": "No source: Bina couldn't find the clause, or the event in the letter, to cite, so it wrote no letter. Check the register and the letter, then try again.",
       "invalid_output": "The draft came back unusable. Try again.",
       "ai_unavailable": "The AI service is unavailable. Try again in a few minutes.",
+      "no_ai_key": "AI is not set up for this company.",
+      "ai_off": "AI is switched off for this company.",
+      "spend_cap_reached": "This month's AI spend limit is reached.",
       "storage_unavailable": "The documents couldn't be read from storage. Try again in a few minutes.",
       "document_too_large": "The cited documents are too large to draft from.",
       "document_unreadable": "A cited document couldn't be read.",
@@ -1217,6 +1320,9 @@
       "period_ignored": "The lines have ids, so the period you entered was ignored.",
       "date_order_assumed": "Every date in a column could be read day first or month first, so the usual date order of this export type was used. Check the dates, or import again with the date order you need.",
       "ai_budget_reached": "AI suggestions stopped at the limit for this run. Ask for proposals again to continue.",
+      "no_ai_key": "AI is not set up for this company. Rule-based proposals are shown.",
+      "ai_off": "AI is switched off for this company. Rule-based proposals are shown.",
+      "spend_cap_reached": "This month's AI spend limit is reached. Rule-based proposals are shown.",
       "no_schedule": "No P6 update imported yet.",
       "no_links": "No P6 activities are linked to cost elements yet.",
       "no_baseline": "Flag a baseline update to compute planned value.",
@@ -1546,6 +1652,128 @@
         "created": "Link created and confirmed.",
         "exists": "These two records are already linked. Status of that link: {status}."
       }
+    }
+  },
+  "platform": {
+    "ownerOnly": "This page is for the Manara platform owner.",
+    "ai": {
+      "title": "AI settings",
+      "intro": "The AI that every customer company on this installation uses. The key is saved encrypted and is never shown again.",
+      "demoNote": "The demo company always uses the scripted AI: it never calls Claude, needs no key and adds nothing to this month's spend.",
+      "loading": "Loading the AI settings…",
+      "status": "Status",
+      "statuses": {
+        "ok": "Ready",
+        "no_key": "No key",
+        "cap_reached": "Monthly limit reached",
+        "off": "Off"
+      },
+      "statusHelp": {
+        "ok": "Customer companies can use the AI.",
+        "no_key": "Customer companies cannot use the AI until a key is saved.",
+        "cap_reached": "Customer companies cannot use the AI until next month, or until the limit is raised.",
+        "off": "The AI is switched off for customer companies."
+      },
+      "provider": "Provider: Anthropic (Claude)",
+      "key": "API key",
+      "keySaved": "Saved key: {masked}",
+      "noKey": "No key is saved.",
+      "replaceKey": "Replace key",
+      "addKey": "Add a key",
+      "newKey": "New key",
+      "newKeyHint": "Paste a key that starts with sk-ant-. It is saved encrypted and is never shown again.",
+      "saveKey": "Save key",
+      "cancel": "Cancel",
+      "removeKey": "Remove key",
+      "removeConfirm": "Remove the saved key? Customer companies cannot use the AI until a new key is saved.",
+      "removeKeyConfirm": "Yes, remove the key",
+      "model": "Model",
+      "enabled": "AI on for customer companies",
+      "cap": "Monthly spend limit (USD)",
+      "spend": "Spent this month",
+      "spendOf": "{spend} of {cap}",
+      "spendNote": "An estimate from the tokens each call used, at Anthropic's list prices.",
+      "save": "Save settings",
+      "saving": "Saving…",
+      "saved": "Saved.",
+      "test": "Test connection",
+      "testing": "Testing…",
+      "testOk": "The connection works: the key and the model answered.",
+      "testFailed": "The connection test did not go through: {reason}",
+      "codes": {
+        "no_ai_key": "No key is saved.",
+        "invalid_api_key": "The key does not look like an Anthropic key (it starts with sk-ant- and has at least 40 characters).",
+        "authentication_error": "Anthropic did not accept the key.",
+        "permission_error": "The key has no access to this model.",
+        "not_found_error": "Anthropic did not find this model for the key.",
+        "rate_limit_error": "Anthropic is limiting requests for this key. Try again in a minute.",
+        "overloaded_error": "Anthropic is busy. Try again in a few minutes.",
+        "connection_error": "Anthropic could not be reached. Check the internet connection.",
+        "api_error": "Anthropic answered with an error. Try again later.",
+        "secrets_key_missing": "This installation has no encryption key (BINA_SECRETS_KEY). Run the set-up again.",
+        "secret_unreadable": "The saved key cannot be read with this installation's encryption key. Save the key again."
+      },
+      "unknownCode": "error code {code}"
+    },
+    "companies": {
+      "title": "Companies",
+      "intro": "Every company on this installation. This list is read-only: companies are created and wiped only from the command line on this laptop.",
+      "loading": "Loading the companies…",
+      "empty": "No companies yet.",
+      "name": "Company",
+      "tenantId": "Tenant id",
+      "users": "Users",
+      "projects": "Projects",
+      "licence": "Licence",
+      "licenceTo": "Until {date}",
+      "noLicence": "No licence",
+      "usersUnknown": "Not available",
+      "usersUnknownNote": "The user counts could not be read from the sign-in service.",
+      "labels": {
+        "platform": "Platform",
+        "demo": "Demo"
+      },
+      "wipeThis": "Wipe command",
+      "commands": {
+        "title": "Commands",
+        "intro": "Run these in PowerShell in the Manara laptop folder. Replace the values in angle brackets. Passwords are asked for at the prompt, never typed into the command.",
+        "create": "Create a company and its first administrator",
+        "addUser": "Add a user to a company",
+        "list": "List the companies",
+        "wipe": "Wipe a company, with its data, files and users. This cannot be undone.",
+        "cleanup": "Remove the sign-in users left over from a removed company"
+      },
+      "copy": "Copy",
+      "copied": "Copied"
+    },
+    "importCheck": {
+      "title": "Import check",
+      "intro": "Check a mapping profile against a real export before a customer imports it. The file is read once and is not stored.",
+      "profile": "Mapping profile",
+      "chooseProfile": "Choose a profile",
+      "file": "File (CSV or Excel)",
+      "sheet": "Worksheet (Excel only, optional)",
+      "run": "Check the file",
+      "running": "Checking…",
+      "headerRow": "Header row: {row}",
+      "mapping": "Proposed mapping",
+      "field": "Field",
+      "column": "Column",
+      "need": "Need",
+      "required": "Required",
+      "optional": "Optional",
+      "noColumn": "No column",
+      "missing": "Required fields with no column: {fields}",
+      "missingNone": "Every required field has a column.",
+      "rowsNotChecked": "The rows are checked once every required field has a column.",
+      "rows": "Rows read: {read}. Readable: {readable}. Skipped: {skipped}.",
+      "skips": "First rows that cannot be read",
+      "row": "Row",
+      "reason": "Reason",
+      "passed": "The profile reads every row of this file.",
+      "notPassed": "Adjust the profile or the file, then check again.",
+      "refused": "The file cannot be read: {reason}",
+      "warning": "Note: {warning}"
     }
   }
 }

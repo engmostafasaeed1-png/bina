@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.ai.types import ExtractRequest, ExtractResult
 from app.db import tenant_session
 from app.directory import FakeDirectory
@@ -69,7 +70,10 @@ async def run(
     await read_letter(
         job(seeded, letter_id, attempts),
         WorkerContext(
-            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+            store=store,
+            backends=FixedBackends(backend),
+            directory=FakeDirectory({}),
+            mailer=MemoryMailer(),
         ),
     )
 

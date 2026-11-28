@@ -171,6 +171,21 @@ async def test_install_refused_on_saas_edition(
     assert await tenant_count(owner_engine) == before
 
 
+async def test_install_needs_owner_url(on_prem: Settings) -> None:
+    fake = FakeKeycloak()
+    async with client(fake) as http:
+        with pytest.raises(InstallError, match="BINA_DATABASE_OWNER_URL"):
+            await cli.install(
+                on_prem.model_copy(update={"database_owner_url": ""}),
+                http,
+                "Acme",
+                "SA",
+                EMAIL,
+                new=True,
+            )
+    assert fake.requests == []
+
+
 async def test_install_refuses_user_of_other_tenant(
     on_prem: Settings, owner_engine: AsyncEngine
 ) -> None:

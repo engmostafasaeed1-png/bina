@@ -9,7 +9,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.ai.types import ExtractRequest, ExtractResult
+from app.ai.unavailable import UnavailableBackend
 from app.db import tenant_session
 from app.directory import FakeDirectory
 from app.documents.storage import ObjectStore
@@ -59,7 +61,10 @@ async def run(
     await extract_register(
         job,
         WorkerContext(
-            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+            store=store,
+            backends=FixedBackends(backend),
+            directory=FakeDirectory({}),
+            mailer=MemoryMailer(),
         ),
     )
     return register_id
@@ -299,6 +304,19 @@ async def test_refused_or_error_marks_register_failed(
     assert await duty_rows(owner_engine, register_id) == []
 
 
+@pytest.mark.parametrize("code", ["no_ai_key", "ai_off", "spend_cap_reached"])
+async def test_company_without_ai_fails_closed_with_its_code(
+    register_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore, code: str
+) -> None:
+    seeded = await seed_contract(owner_engine, store, register_tenants[0])
+
+    register_id = await run(seeded, store, owner_engine, UnavailableBackend(code))
+
+    reg = await register_row(owner_engine, register_id)
+    assert (reg.status, reg.error_code) == ("failed", code)  # at once, not after retries
+    assert await duty_rows(owner_engine, register_id) == []
+
+
 class SlowBackend(FakeBackend):
     async def extract(self, req: ExtractRequest) -> ExtractResult:
         await asyncio.sleep(5)
@@ -339,7 +357,7 @@ async def test_slow_model_times_out_into_retry_then_fails_on_last_attempt(
             job,
             WorkerContext(
                 store=store,
-                backend=SlowBackend(),
+                backends=FixedBackends(SlowBackend()),
                 directory=FakeDirectory({}),
                 mailer=MemoryMailer(),
             ),
@@ -365,7 +383,10 @@ async def test_rerun_after_interruption_does_not_duplicate(
     await extract_register(
         job,
         WorkerContext(
-            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+            store=store,
+            backends=FixedBackends(backend),
+            directory=FakeDirectory({}),
+            mailer=MemoryMailer(),
         ),
     )
 
@@ -388,7 +409,10 @@ async def test_missing_register_ends_cleanly(
     await extract_register(
         job,
         WorkerContext(
-            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+            store=store,
+            backends=FixedBackends(backend),
+            directory=FakeDirectory({}),
+            mailer=MemoryMailer(),
         ),
     )
 
@@ -417,7 +441,10 @@ async def test_documents_detached_after_start_fail_the_register(
     await extract_register(
         job,
         WorkerContext(
-            store=store, backend=FakeBackend(), directory=FakeDirectory({}), mailer=MemoryMailer()
+            store=store,
+            backends=FixedBackends(FakeBackend()),
+            directory=FakeDirectory({}),
+            mailer=MemoryMailer(),
         ),
     )
 

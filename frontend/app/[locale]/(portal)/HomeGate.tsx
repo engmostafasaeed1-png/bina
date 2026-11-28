@@ -1,9 +1,10 @@
 "use client";
 
 import { useTranslations } from "next-intl";
+import { useEffect } from "react";
 
 import { useEntitlements } from "@/components/licence/EntitlementsProvider";
-import { Link } from "@/i18n/navigation";
+import { Link, useRouter } from "@/i18n/navigation";
 import { isReadable } from "@/lib/entitlements";
 
 import DeadlinesPage from "./notices/page";
@@ -11,9 +12,19 @@ import DeadlinesPage from "./notices/page";
 const link =
   "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel";
 
+/** The platform owner has no company to show: their home is the AI settings page. */
+function PlatformHome() {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace("/platform/ai");
+  }, [router]);
+  return null;
+}
+
 /**
  * The home screen: Deadlines while the notices module is readable (licensed, or dropped but
- * kept readable); otherwise a Core landing page, so no one lands on a 403.
+ * kept readable); otherwise a Core landing page, so no one lands on a 403. The platform owner
+ * goes to the platform console.
  */
 export default function HomeGate() {
   const t = useTranslations("licence.home");
@@ -22,6 +33,7 @@ export default function HomeGate() {
   const { data: ent, error } = useEntitlements();
   // Before the first answer there is nothing to show; if it failed, the Core landing is safe.
   if (!ent && !error) return null;
+  if (ent?.is_platform_owner) return <PlatformHome />;
   if (isReadable(ent, "notices_claims")) return <DeadlinesPage />;
   return (
     <section className="space-y-6">

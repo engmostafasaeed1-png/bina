@@ -147,7 +147,7 @@ export default function PmoLinksPage({ params }: { params: Promise<{ projectId: 
           data-testid="ai-unavailable"
           className="rounded-sm border-s-4 border-s-safety bg-surface p-2 text-sm"
         >
-          {t("aiUnavailable")}
+          {page.ai_error ? codes(page.ai_error) : t("aiUnavailable")}
         </p>
       )}
       {page?.ai_warning && (

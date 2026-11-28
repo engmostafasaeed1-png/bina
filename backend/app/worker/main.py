@@ -3,8 +3,9 @@
 import asyncio
 import logging
 import signal
+from pathlib import Path
 
-from app.ai.gateway import get_backend
+from app.ai.gateway import make_backends
 from app.config import get_settings
 from app.db import check_runtime_role, get_engine
 from app.directory import KeycloakDirectory
@@ -14,13 +15,17 @@ from app.licensing.keys import require_release_keys
 from app.licensing.warnings import send_licence_warnings
 from app.mail import SmtpMailer
 from app.notices.reminders import send_due_reminders
+from app.worker.ai_jobs import JobEndedError
 from app.worker.handlers import HANDLERS, ON_SKIP, WorkerContext
+from app.worker.heartbeat import write_heartbeat
 from app.worker.queue import ClaimedJob, claim, complete, fail, skip
 
 logger = logging.getLogger(__name__)
 
 
-async def _run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
+async def run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
+    """Run one claimed job: skipped when its module is not licensed, else its handler, then
+    complete it or record the failure (retried with backoff, or final)."""
     reason = await licence_jobs.job_skip_reason(job.tenant_id, job.kind)
     if reason is not None:
         # The module is not licensed (or the licence is read-only): the model is never called.
@@ -40,7 +45,7 @@ async def _run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
             job.attempts,
             type(exc).__name__,
         )
-        await fail(job, f"{type(exc).__name__}: {exc}")
+        await fail(job, f"{type(exc).__name__}: {exc}", final=isinstance(exc, JobEndedError))
     else:
         await complete(job)
 
@@ -51,6 +56,7 @@ async def run_worker(
     poll_seconds: float = 5.0,
     once: bool = False,
     stop: asyncio.Event | None = None,
+    heartbeat: Path | None = None,
 ) -> None:
     """Claim and run one job per loop, then send due reminders and licence warnings; sleep when
     the queue is empty.
@@ -62,17 +68,25 @@ async def run_worker(
     A failing step (database blip, reminder send) is logged by class and retried after
     ``poll_seconds``; it never ends the loop. A job whose result could not be recorded stays
     ``running`` and comes back when its lease expires. Cancellation still propagates.
+
+    With ``heartbeat``, that file is touched at the start of every round (a failure to write it
+    is logged and never stops the loop).
     """
     if stop is None:
         stop = asyncio.Event()
     while not stop.is_set():
+        if heartbeat is not None:
+            try:
+                write_heartbeat(heartbeat)
+            except OSError as exc:
+                logger.warning("Could not write the heartbeat file (%s)", type(exc).__name__)
         idle = True
         job: ClaimedJob | None = None
         try:
             job = await claim(list(HANDLERS))
             if job is not None:
                 idle = False
-                await _run_job(job, ctx)
+                await run_job(job, ctx)
         except Exception as exc:
             idle = True
             logger.warning(
@@ -126,23 +140,23 @@ async def main() -> None:
     await check_runtime_role(get_engine())  # tenant isolation depends on RLS applying
     store = ObjectStore.from_settings()
     await store.ensure_bucket()
-    backend = get_backend(settings)
+    backends = make_backends(settings)
     directory = KeycloakDirectory.from_settings(settings)
+    heartbeat = Path(settings.worker_heartbeat_file) if settings.worker_heartbeat_file else None
     stop = asyncio.Event()
     _install_stop_signals(stop)
     logger.info("Worker started; handling %s", ", ".join(HANDLERS) or "no job kinds yet")
     try:
         await run_worker(
             WorkerContext(
-                store=store, backend=backend, directory=directory, mailer=SmtpMailer(settings)
+                store=store, backends=backends, directory=directory, mailer=SmtpMailer(settings)
             ),
             stop=stop,
+            heartbeat=heartbeat,
         )
     finally:
         await directory.aclose()
-        close = getattr(backend, "aclose", None)
-        if close is not None:
-            await close()
+        await backends.aclose()
         await store.aclose()
         await get_engine().dispose()
         logger.info("Worker stopped")

@@ -508,14 +508,17 @@ async def _load(job: ClaimedJob) -> LetterInput | None:
         )
 
 
-async def _call_model(ctx: "WorkerContext", loaded: LetterInput) -> ExtractResult:
+async def _call_model(
+    ctx: "WorkerContext", tenant_id: uuid.UUID, loaded: LetterInput
+) -> ExtractResult:
     try:
         pdf_bytes = await ctx.store.get(loaded.storage_key)
     except Exception as exc:
         raise ReadingError("storage_unavailable") from exc
     request = build_request(loaded, pdf_bytes)
+    backend = await ctx.backends.for_tenant(tenant_id)
     try:
-        return await asyncio.wait_for(ctx.backend.extract(request), timeout=MODEL_TIMEOUT_SECONDS)
+        return await asyncio.wait_for(backend.extract(request), timeout=MODEL_TIMEOUT_SECONDS)
     except TimeoutError as exc:
         raise ReadingError("timeout") from exc
     except Exception as exc:  # a backend bug or network fault; its message may quote text
@@ -596,7 +599,7 @@ async def _read(job: ClaimedJob, ctx: "WorkerContext") -> None:
     loaded = await _load(job)
     if loaded is None:
         return
-    result = await _call_model(ctx, loaded)
+    result = await _call_model(ctx, job.tenant_id, loaded)
     await _store(job, loaded, result)
 
 

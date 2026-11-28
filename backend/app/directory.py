@@ -118,8 +118,11 @@ class KeycloakDirectory:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "KeycloakDirectory":
-        """The issuer ``{base}/realms/{realm}`` gives the Keycloak base URL and realm."""
+        """The issuer ``{base}/realms/{realm}`` gives the realm and the Keycloak base URL;
+        ``BINA_OIDC_INTERNAL_URL``, when set, replaces that base (Keycloak as the containers
+        reach it)."""
         base, _, realm = settings.oidc_issuer.rstrip("/").rpartition("/realms/")
+        base = settings.oidc_internal_url.strip().rstrip("/") or base
         if not settings.directory_client_secret.get_secret_value():
             logger.warning("user directory not configured; owner checks will fail with 503")
         return cls(

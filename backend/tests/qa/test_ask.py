@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app import main
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.ai.types import AnswerPart, AskRequest, AskResult, Citation
 from app.db import get_engine
 from app.documents.router import get_object_store
@@ -476,13 +477,14 @@ async def test_lifespan_builds_one_backend_and_closes_it(monkeypatch: pytest.Mon
         async def aclose(self) -> None: ...
 
     monkeypatch.setattr(ObjectStore, "from_settings", classmethod(lambda cls: StubStore()))
-    monkeypatch.setattr(main, "get_backend", lambda settings: Closing())
+    monkeypatch.setattr(main, "make_backends", lambda settings: FixedBackends(Closing()))
 
     async def role_ok(engine: object) -> None: ...
 
     monkeypatch.setattr(main, "check_runtime_role", role_ok)  # covered in test_db_safety.py
     app = create_app()
     async with app.router.lifespan_context(app):
-        assert isinstance(app.state.model_backend, Closing)
+        assert isinstance(app.state.backends, FixedBackends)
+        assert isinstance(app.state.backends.backend, Closing)
         assert closed == []
     assert closed == [True]

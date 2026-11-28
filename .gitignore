@@ -13,3 +13,8 @@ backend/tests/notices/out/
 # Generated notices-eval output (built PDFs, inspection runs); case sources stay in cases/
 backend/evals/notices/out/
 backend/evals/notices/**/*.pdf
+# Laptop run kit: generated secrets, state written by manara.ps1 and the CLIs, local backups
+/laptop/.state/
+/laptop/.env.local
+/laptop/backups/
+/laptop/tests/.smoke.env

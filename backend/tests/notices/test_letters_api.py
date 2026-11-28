@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
 from app.ai.types import ExtractResult
 from app.directory import FakeDirectory
 from app.documents.router import get_object_store
@@ -137,7 +138,10 @@ async def read_job(
     await read_letter(
         job,
         WorkerContext(
-            store=store, backend=backend, directory=FakeDirectory({}), mailer=MemoryMailer()
+            store=store,
+            backends=FixedBackends(backend),
+            directory=FakeDirectory({}),
+            mailer=MemoryMailer(),
         ),
     )
 

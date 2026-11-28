@@ -104,6 +104,7 @@ const linkPage = (over: Partial<LinkPage> = {}): LinkPage => ({
   total: LINKS.length,
   proposing: false,
   ai_unavailable: false,
+  ai_error: null,
   ai_warning: null,
   ai_pairs_not_sent: null,
   ...over,
@@ -418,6 +419,21 @@ describe("PMO links", () => {
     expect(await screen.findByTestId("ai-unavailable")).toHaveTextContent(
       "AI suggestions are unavailable right now; rule-based proposals are shown.",
     );
+  });
+
+  it.each([
+    ["no_ai_key", "en"],
+    ["ai_off", "en"],
+    ["spend_cap_reached", "en"],
+    ["no_ai_key", "ar"],
+    ["ai_off", "ar"],
+    ["spend_cap_reached", "ar"],
+  ] as const)("ai error %s says why (%s)", async (code, locale) => {
+    signedInAs("viewer");
+    mockApi({ ai_unavailable: true, ai_error: code });
+    page(locale);
+    const said = (locale === "en" ? en : ar).pmo.codes[code];
+    expect(await screen.findByTestId("ai-unavailable")).toHaveTextContent(said);
   });
 
   it("ai budget reached notice, with the pairs not sent", async () => {

@@ -1,0 +1,71 @@
+# Caddy for the laptop run kit. manara.ps1 writes laptop/.state/caddy/Caddyfile from this template
+# (the ADDRESS placeholder in double braces is the laptop's name or IP) at setup and on `manara.ps1 address`.
+# One HTTPS origin: the app at /, the API at /api, Keycloak at /auth, the sign-in settings at
+# /config.json, and Caddy's local CA certificate at /manara-ca.crt for customer devices.
+{
+	local_certs
+	skip_install_trust
+	# Only 443 is published: no HTTP listener, so no HTTP-to-HTTPS redirect either.
+	auto_https disable_redirects
+	# Browsers send no SNI when the address is an IP: serve that address's certificate then.
+	default_sni {{ADDRESS}}
+}
+
+https://{{ADDRESS}} {
+	tls internal
+
+	handle /auth/* {
+		# An allow-list (ruling T11-R2): only the manara realm (sign-in, tokens, keys, account),
+		# static resources and robots.txt reach Keycloak. Everything else under /auth answers 404:
+		# the admin console and API, the master realm, health and metrics, and any other path.
+		# manara.ps1 manages Keycloak with kcadm inside its container instead.
+		@keycloak_public path /auth/realms/manara/* /auth/resources/* /auth/robots.txt
+		# Matrix parameters (;), encoded slashes, backslashes, semicolons or dots, and dot segments
+		# in the raw path could be read differently by Keycloak than by this matcher: refused.
+		@keycloak_odd vars_regexp {http.request.orig_uri} "(?i)^[^?]*(;|\\|%2f|%5c|%3b|%2e|/\.\.?(/|\?|$))"
+		handle @keycloak_odd {
+			respond 404
+		}
+		handle @keycloak_public {
+			reverse_proxy keycloak:8080
+		}
+		handle {
+			respond 404
+		}
+	}
+
+	# Straight to the API with the /api prefix removed (the frontend's build-time rewrites do
+	# not apply). Cited answers over long contracts can take minutes.
+	handle_path /api/* {
+		reverse_proxy api:8000 {
+			transport http {
+				response_header_timeout 10m
+			}
+		}
+	}
+
+	handle /config.json {
+		# laptop/.state/public holds only config.json (never the demo users file).
+		root * /srv/public
+		header Cache-Control "no-store"
+		file_server
+	}
+
+	handle /manara-ca.crt {
+		root * /data/caddy/pki/authorities/local
+		rewrite * /root.crt
+		header Content-Type "application/x-x509-ca-cert"
+		file_server
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+
+	encode gzip
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+}

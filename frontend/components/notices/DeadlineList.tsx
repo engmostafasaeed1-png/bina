@@ -138,6 +138,11 @@ export function DeadlineSummary({ clock, ownerName }: SummaryProps) {
           </span>
         )}
       </p>
+      {clock.project_name && (
+        <p data-testid="project-name" className="text-xs text-muted">
+          {t("project", { name: clock.project_name })}
+        </p>
+      )}
       {receivedOn && (
         <>
           <p className="text-sm tabular-nums">

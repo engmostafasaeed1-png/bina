@@ -2,7 +2,8 @@
 
 No other module adds a code without adding it here. A report's skip reasons are ``ReasonCode``,
 an import's ``error_code`` is an ``ImportErrorCode`` (or a licence code written by the worker),
-``warnings`` are ``WarningCode``, the link proposal job warns with ``LinkWarningCode``, earned
+``warnings`` are ``WarningCode``, the link proposal job warns with ``LinkWarningCode`` (or
+fails with ``LinkErrorCode``), earned
 value says why it is not shown with ``EvReason`` or ``CpiReason``, and a refused request
 answers ``{"detail", "code"}`` with a ``RequestErrorCode`` or an ``ImportErrorCode``. The
 screens show these in words in English and Arabic; ``MESSAGES`` is the English text the API
@@ -64,6 +65,9 @@ WarningCode = Literal[
 
 # Warnings of the link proposal job, shown on the Links screen (``proposal_state``).
 LinkWarningCode = Literal["ai_budget_reached"]
+# Why the link proposal job's AI step could not run at all for this company (the gateway's
+# unavailable codes): the job ends failed at once, with no retries.
+LinkErrorCode = Literal["no_ai_key", "ai_off", "spend_cap_reached"]
 
 # Why earned value is not shown (``EvReason``), or why its CPI is not (``CpiReason``).
 EvReason = Literal["no_schedule", "no_links", "no_budget", "no_baseline", "no_counted_elements"]
@@ -149,6 +153,10 @@ MESSAGES: Final[dict[str, str]] = {
     "ai_budget_reached": (
         "AI suggestions stopped at the limit for this run. Ask for proposals again to continue."
     ),
+    # link proposal errors: the AI step could not run for this company; rule proposals stand
+    "no_ai_key": "AI is not set up for this company. Rule-based proposals are shown.",
+    "ai_off": "AI is switched off for this company. Rule-based proposals are shown.",
+    "spend_cap_reached": "This month's AI spend limit is reached. Rule-based proposals are shown.",
     # earned value not shown, or its CPI not shown
     "no_schedule": "No P6 update imported yet.",
     "no_links": "No P6 activities are linked to cost elements yet.",

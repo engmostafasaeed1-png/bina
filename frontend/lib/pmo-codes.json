@@ -48,6 +48,7 @@
     "date_order_assumed"
   ],
   "link_warnings": ["ai_budget_reached"],
+  "link_errors": ["no_ai_key", "ai_off", "spend_cap_reached"],
   "ev_reasons": ["no_schedule", "no_links", "no_budget", "no_baseline", "no_counted_elements"],
   "cpi_reasons": ["no_actuals"],
   "request_errors": [

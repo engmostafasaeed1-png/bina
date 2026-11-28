@@ -1,0 +1,232 @@
+"""The scripted demo backend: answers from the pack's truth, through the product's own mapping."""
+
+import uuid
+from datetime import date
+
+import pytest
+
+from app.ai.pricing import estimate_usd
+from app.ai.types import (
+    AskRequest,
+    ExtractRequest,
+    MatchItem,
+    MatchRequest,
+    SourceDocument,
+)
+from app.demo.pack import CONTRACTOR, DEVELOPER, EMPTY_TRUTH, LINK_PAIRS, build_demo_truth
+from app.demo.scripted import (
+    COST,
+    DEFAULT_ANSWER,
+    DELAY,
+    MODEL,
+    NOTICE,
+    ScriptedDemoBackend,
+    demo_backend,
+    topic_of,
+)
+from app.notices import letters, register
+from app.notices.drafting import TASK as DRAFT_TASK
+from app.notices.prompts import draft_instructions
+from app.notices.sides import owed_by_for
+from app.pmo.links import element_text
+from app.pmo.prompts import LINK_MATCH_INSTRUCTIONS, LINK_MATCH_TASK
+from app.projects.models import ContractRole
+
+TODAY = date(2026, 11, 26)
+TRUTH = build_demo_truth(TODAY)
+
+
+def _doc(title: str) -> SourceDocument:
+    return SourceDocument(uuid.uuid4(), title, b"%PDF-1.4 demo")
+
+
+def _register_input(role: ContractRole) -> register.RegisterInput:
+    return register.RegisterInput(
+        contract_id=uuid.uuid4(),
+        form="fidic_2017_red",
+        governing_law="SA",
+        sources=[
+            register.RegisterSource(uuid.uuid4(), "Particular Conditions", "particular_conditions"),
+            register.RegisterSource(uuid.uuid4(), "General Conditions", "general_conditions"),
+        ],
+        gc_missing=False,
+        role=role,
+    )
+
+
+@pytest.mark.parametrize(("project", "role"), [(CONTRACTOR, "contractor"), (DEVELOPER, "employer")])
+async def test_scripted_register_matches_truth(project: str, role: ContractRole) -> None:
+    loaded = _register_input(role)
+    docs = [SourceDocument(s.document_id, s.title, b"%PDF-") for s in loaded.sources]
+    result = await ScriptedDemoBackend(TRUTH).extract(register.build_request(loaded, docs))
+
+    mapped = register.map_result(uuid.uuid4(), uuid.uuid4(), loaded, result)
+
+    truth = TRUTH.duties[project]  # type: ignore[index]
+    assert (mapped.uncited, mapped.invalid, mapped.unstated_party) == (0, 0, 0)
+    assert len(result.records) == len(truth)
+    assert {(d.clause_ref, d.kind, d.owing_party) for d in mapped.duties} == {
+        (d.clause_ref, d.kind, d.owing_party) for d in truth
+    }
+    assert all(c["start_page"] == 1 for d in mapped.duties for c in d.citations)
+    if project == DEVELOPER:  # an "either" duty is split into ours and theirs (Plan 04b)
+        sides = {d.owed_by for d in mapped.duties if d.clause_ref == "20.2.1"}
+        assert sides == {"us", "other_side"}
+    else:
+        assert {d.owed_by for d in mapped.duties} == {"us", "other_side"}  # 20.2.2 the Engineer's
+
+
+def _letter_input(
+    title: str, role: ContractRole, duties: list[letters.LetterDuty]
+) -> letters.LetterInput:
+    return letters.LetterInput(uuid.uuid4(), uuid.uuid4(), title, "key", duties, role)
+
+
+async def test_scripted_letter_events_by_mail_number() -> None:
+    backend = ScriptedDemoBackend(TRUTH)
+    for number, events in TRUTH.letter_events.items():
+        developer = not number.startswith("C2-")
+        role: ContractRole = "employer" if developer else "contractor"
+        project = DEVELOPER if developer else CONTRACTOR
+        duties = [
+            letters.LetterDuty(uuid.uuid4(), d.clause_ref, d.title, d.kind, d.trigger, None, side)
+            for d in TRUTH.duties[project]
+            for side in (
+                ("us", "other_side")
+                if d.owing_party == "either" and d.kind in register.SPLIT_EITHER_KINDS
+                else (owed_by_for(role, d.owing_party),)  # type: ignore[arg-type]
+            )
+        ]
+        loaded = _letter_input(f"{number} Some subject", role, duties)
+        result = await backend.extract(letters.build_request(loaded, b"%PDF-"))
+        mapped = letters.map_result(uuid.uuid4(), uuid.uuid4(), loaded, result)
+        assert (mapped.uncited, mapped.invalid) == (0, 0)
+        assert [(e.kind, e.event_date) for e in mapped.events] == [
+            (e.kind, e.event_date) for e in events
+        ]
+        assert all(e.duty_id is not None for e in mapped.events), number  # matched to a duty
+    other = _letter_input("MOM-019 Progress meeting", "contractor", [])
+    none = await backend.extract(letters.build_request(other, b"%PDF-"))
+    assert (none.status, none.records) == ("done", [])
+
+
+async def test_scripted_match_only_among_offered() -> None:
+    backend = ScriptedDemoBackend(TRUTH)
+    (a1, e1), (a2, e2), *_ = LINK_PAIRS
+    ids = {e1: str(uuid.uuid4()), e2: str(uuid.uuid4()), "GEN-FAC": str(uuid.uuid4())}
+    names = {e1: "Marine piling works", e2: "Marine dredging works", "GEN-FAC": "Facilities"}
+
+    def element(code: str) -> MatchItem:
+        return MatchItem(
+            ids[code], element_text(type("E", (), {"code": code, "name": names[code]}))
+        )
+
+    request = MatchRequest(
+        task=LINK_MATCH_TASK,
+        left=[MatchItem(a1, f"{a1} — Quay wall piling"), MatchItem("A002", "A002 — Survey")],
+        right=[element(e1), element("GEN-FAC")],  # e2 is not offered
+        instructions=LINK_MATCH_INSTRUCTIONS,
+    )
+    result = await backend.match(request)
+    assert result.status == "done"
+    assert [(p.left_key, p.right_key) for p in result.pairs] == [(a1, ids[e1])]
+    # a2 is not sent, so its pair is not made even with its element offered
+    request.right.append(element(e2))
+    again = await backend.match(request)
+    assert [(p.left_key, p.right_key) for p in again.pairs] == [(a1, ids[e1])]
+    assert a2 not in {i.key for i in request.left}
+
+
+def _draft_request(language: str, role: ContractRole, docs: list[SourceDocument]) -> ExtractRequest:
+    return ExtractRequest(
+        task=DRAFT_TASK,
+        documents=docs,
+        instructions=draft_instructions(
+            language, {"clause": "20.2.1"}, {"what": "x"}, {"due": "soon"}, [], role=role
+        ),
+        max_records=1,
+    )
+
+
+async def test_scripted_draft_in_the_request_language() -> None:
+    backend = ScriptedDemoBackend(TRUTH)
+    docs = [_doc("Contract, pages 1"), _doc("Letter, pages 1")]
+    english = await backend.extract(_draft_request("en", "contractor", docs))
+    arabic = await backend.extract(_draft_request("ar", "employer", docs))
+    en, ar = english.records[0], arabic.records[0]
+    assert "demo draft" in en.fields["body"]
+    assert en.fields["addressee"] == "The Engineer"
+    assert any("؀" <= ch <= "ۿ" for ch in ar.fields["body"])
+    assert ar.fields["addressee"] == "المقاول"
+    assert [c.document_id for c in en.citations] == [d.document_id for d in docs]
+
+
+async def test_scripted_ask_answers_by_keyword_with_a_citation() -> None:
+    backend = ScriptedDemoBackend(TRUTH)
+    doc = _doc("Contract")
+    delay = await backend.ask(AskRequest("Is the project delayed?", [doc], ""))
+    assert delay.status == "answered"
+    assert "critical path" in delay.parts[0].text
+    assert TRUTH.slipped_chain[0][1] in delay.parts[0].text
+    assert delay.parts[0].citations[0].document_id == doc.document_id
+    other = await backend.ask(AskRequest("Who is the architect?", [doc], ""))
+    assert other.parts[0].text == DEFAULT_ANSWER
+    arabic = await backend.ask(AskRequest("ما هي التكلفة؟", [doc], ""))
+    assert "Fusion" in arabic.parts[0].text
+
+
+async def test_delay_answer_names_the_truths_critical_path() -> None:
+    """The delay answer (EN and AR) names the slipped chain and the branch the critical path
+    moved to, from the truth, so it says what the Schedule pages show."""
+    backend = ScriptedDemoBackend(TRUTH)
+    assert TRUTH.slipped_chain[0] == ("A034", "Villa internal walls")
+    for question in ("Is the project delayed?", "هل يوجد تأخير في المشروع؟"):
+        text = (await backend.ask(AskRequest(question, [], ""))).parts[0].text
+        for code, name in (*TRUTH.slipped_chain, *TRUTH.critical_branch):
+            assert f"{code} {name}" in text, (question, code)
+        assert "quay wall" not in text.lower()
+    empty = await ScriptedDemoBackend(EMPTY_TRUTH).ask(AskRequest("Any delay?", [], ""))
+    assert "no demo schedule" in empty.parts[0].text
+
+
+@pytest.mark.parametrize(
+    ("question", "topic"),
+    [
+        ("What's the latest cost?", COST),  # "latest" is not "late"
+        ("Is the work late?", DELAY),
+        ("How do the documents relate?", None),
+        ("Has the quay wall slipped?", DELAY),
+        ("When is the claim deadline?", NOTICE),
+        ("ما هي مهلة الإشعار؟", NOTICE),
+    ],
+)
+def test_topics_match_whole_words(question: str, topic: str | None) -> None:
+    assert topic_of(question) == topic
+
+
+def test_the_demo_model_is_free() -> None:
+    assert estimate_usd(MODEL, 1_000_000, 1_000_000) == 0
+
+
+async def test_scripted_never_says_fake() -> None:
+    backend = ScriptedDemoBackend(TRUTH)
+    doc = _doc("C2-COR-0291 Engineer's Instruction")
+    outputs: list[object] = [
+        await backend.ask(AskRequest(q, [doc], "")) for q in ("delay", "notice", "cost", "?")
+    ]
+    outputs.append(
+        await backend.extract(register.build_request(_register_input("contractor"), [doc]))
+    )
+    outputs.append(await backend.extract(ExtractRequest(letters.TASK, [doc], "")))
+    outputs.append(await backend.extract(_draft_request("en", "contractor", [doc])))
+    outputs.append(await backend.extract(ExtractRequest("something_else", [doc], "")))
+    outputs.append(await backend.match(MatchRequest(LINK_MATCH_TASK, [], [], "")))
+    for out in outputs:
+        assert "fake" not in repr(out).lower()
+
+
+def test_demo_backend_rebuilds_the_truth_from_the_seed() -> None:
+    backend = demo_backend(TODAY, 7)
+    assert backend.truth == TRUTH
+    assert demo_backend(TODAY, 7).truth is backend.truth  # cached in the process
+    assert demo_backend(None, None).truth == EMPTY_TRUTH

@@ -668,6 +668,13 @@ def _guards(route: Any) -> int:
     return walk(route.dependant)
 
 
+def _has_platform_owner_check(dependant: Any) -> bool:
+    name = getattr(dependant.call, "__qualname__", "")
+    return name.startswith("require_platform_owner.") or any(
+        _has_platform_owner_check(d) for d in dependant.dependencies
+    )
+
+
 def _effective_routes(routes: list[Any]) -> list[Any]:
     """Every route with its effective dependencies; FastAPI keeps included routers lazy."""
     found: list[Any] = []
@@ -685,6 +692,10 @@ def test_every_mutating_route_is_guarded() -> None:
     for route in routes:
         if route.path.startswith("/licence"):
             assert _guards(route) == 0, route.path
+        elif route.path.startswith("/platform"):
+            # The Platform tenant has no licence: owner routes carry require_platform_owner.
+            assert _guards(route) == 0, route.path
+            assert _has_platform_owner_check(route.dependant), route.path
         elif not route.methods <= {"GET", "HEAD"}:
             assert _guards(route) == 1, (sorted(route.methods), route.path)  # exactly one
             checked += 1

@@ -9,6 +9,10 @@ font or uharfbuzz an Arabic document cannot be built and its case is skipped.
 Write the built PDFs out to look at them:
 
     uv run python -m evals.notices.build_pdfs --out evals/notices/out [--font PATH]
+
+Write the demo company's contract PDFs (committed under ``app/demo/data``):
+
+    uv run python -m evals.notices.build_pdfs --demo --out app/demo/data
 """
 
 import argparse
@@ -86,6 +90,32 @@ def render_pdf(pages: list[str], language: str, font: Path | None) -> bytes:
     return bytes(pdf.output())
 
 
+def _renamed(page: str, renames: tuple[tuple[str, str], ...]) -> str:
+    """The page with each paragraph on one line and the case's names replaced by the demo's."""
+    text = "\n\n".join(" ".join(p.split()) for p in page.strip().split("\n\n"))
+    for old, new in renames:
+        text = text.replace(old, new)
+    return text
+
+
+def demo_contract_pdfs(cases_dir: Path) -> dict[str, bytes]:
+    """The demo company's contract PDFs (``app.demo.pack.CONTRACT_DOCUMENTS``) by file name:
+    each project's notices eval contract case with the demo's names (English, core font)."""
+    from app.demo.pack import CONTRACT_DOCUMENTS, CONTRACT_RENAMES, CONTRACT_SOURCES
+    from evals.notices.run import load_cases
+
+    contracts = {c.id: c for c in load_cases(cases_dir).contracts}
+    out: dict[str, bytes] = {}
+    for project, documents in CONTRACT_DOCUMENTS.items():
+        case = contracts[CONTRACT_SOURCES[project]]
+        for demo in documents:
+            source = next(d for d in case.documents if d.role == demo.role)
+            assert source.pages is not None
+            pages = [_renamed(p, CONTRACT_RENAMES[project]) for p in source.pages]
+            out[demo.filename] = render_pdf(pages, "en", None)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     from evals.notices.run import DEFAULT_CASES_DIR, CaseError, built_documents
 
@@ -93,7 +123,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True, help="folder to write the PDFs to")
     parser.add_argument("--cases-dir", type=Path, default=DEFAULT_CASES_DIR)
     parser.add_argument("--font", type=Path, default=None, help=f"Arabic font (or {FONT_ENV})")
+    parser.add_argument(
+        "--demo", action="store_true", help="write the demo company's contract PDFs instead"
+    )
     args = parser.parse_args(argv)
+    if args.demo:
+        args.out.mkdir(parents=True, exist_ok=True)
+        for filename, data in demo_contract_pdfs(args.cases_dir).items():
+            (args.out / filename).write_bytes(data)
+            print(f"wrote {args.out / filename}")
+        return 0
     font = resolve_font(args.font)
     try:
         documents = built_documents(args.cases_dir)
