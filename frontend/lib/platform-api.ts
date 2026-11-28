@@ -242,6 +242,76 @@ export const AI_CODES = [
   "secret_unreadable",
 ] as const;
 
+/** How `GET /platform/ai/usage` groups the calls. */
+export const USAGE_GROUPS = ["day", "company", "job", "provider"] as const;
+export type UsageGroup = (typeof USAGE_GROUPS)[number];
+
+/** Recorded outcomes of a call (backend `ai_usage.outcome`). */
+export const USAGE_OUTCOMES = ["answered", "refused", "error", "not_verified"] as const;
+export type UsageOutcome = (typeof USAGE_OUTCOMES)[number];
+
+/** The years the usage month filter accepts (backend `MIN_YEAR`, `MAX_YEAR`). */
+export const USAGE_MIN_YEAR = 2000;
+export const USAGE_MAX_YEAR = 9998;
+
+/** The calls page size of the Token use screen (the API takes 1 to 200). */
+export const USAGE_PAGE_SIZE = 50;
+
+/** Figures of a group or of the whole month. `usd_estimate` is a decimal string: never a float. */
+export type UsageTotals = {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  usd_estimate: string;
+};
+
+/**
+ * One group. `day`: key and label `YYYY-MM-DD` (UTC); `company`: key the company id, label its
+ * name (the id when removed); `job`: the job; `provider`: key `<provider>|<model>`, label
+ * `<provider> · <model>`.
+ */
+export type UsageRow = UsageTotals & { key: string; label: string };
+
+/** `GET /platform/ai/usage`: one UTC month of filtered calls, grouped; `totals` sum the rows. */
+export type Usage = { month: string; totals: UsageTotals; rows: UsageRow[] };
+
+/** The filters of both usage calls. `month` is `YYYY-MM`; absent means the current UTC month. */
+export type UsageFilter = {
+  month?: string;
+  tenant_id?: string;
+  job?: string;
+  provider?: string;
+};
+
+/** One recorded call. `tenant_name` is null when the company no longer exists. */
+export type UsageCall = {
+  at: string;
+  tenant_id: string;
+  tenant_name: string | null;
+  job: string;
+  task: string;
+  provider: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  usd_estimate: string;
+  outcome: UsageOutcome | string;
+};
+
+/** `GET /platform/ai/usage/calls`: newest first; `total` counts every filtered call. */
+export type UsageCalls = { total: number; items: UsageCall[] };
+
+/** `?month=…&tenant_id=…` of the given filter and extras; empty values are left out. */
+function usageQuery(filter: UsageFilter, extra: Record<string, string | number> = {}): string {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries({ ...filter, ...extra })) {
+    if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
+  }
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
 /** One row of `GET /platform/companies`: the fields of `company list`. */
 export type CompanyRow = {
   name: string;
@@ -351,6 +421,12 @@ export const platformApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(change),
     });
+  },
+  getUsage(filter: UsageFilter, group: UsageGroup): Promise<Usage> {
+    return request(`/platform/ai/usage${usageQuery(filter, { group })}`);
+  },
+  getUsageCalls(filter: UsageFilter, limit: number, offset: number): Promise<UsageCalls> {
+    return request(`/platform/ai/usage/calls${usageQuery(filter, { limit, offset })}`);
   },
   listCompanies(): Promise<CompanyRow[]> {
     return request("/platform/companies");

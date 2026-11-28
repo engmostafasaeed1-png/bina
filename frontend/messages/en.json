@@ -1996,6 +1996,68 @@
           "unpinned": "{name} is unpinned."
         }
       },
+      "usage": {
+        "loading": "Loading token use…",
+        "intro": "AI calls of one calendar month (UTC). Estimated cost = tokens × the provider's prices at the time of the call.",
+        "filters": {
+          "label": "Filters",
+          "month": "Month",
+          "year": "Year",
+          "company": "Company",
+          "job": "Job",
+          "provider": "Provider",
+          "allCompanies": "All companies",
+          "allJobs": "All jobs",
+          "allProviders": "All providers",
+          "clear": "Clear filters"
+        },
+        "viewLabel": "Show",
+        "views": {
+          "day": "By day",
+          "company": "By company",
+          "job": "By job",
+          "provider": "By provider",
+          "calls": "Calls"
+        },
+        "kpi": {
+          "label": "Totals of {month}",
+          "calls": "Calls",
+          "tokensIn": "Tokens in",
+          "tokensOut": "Tokens out",
+          "cost": "Estimated cost (USD)",
+          "costHint": "An estimate, from the provider's prices",
+          "callsHint": "{month}, UTC"
+        },
+        "columns": {
+          "day": "Day (UTC)",
+          "company": "Company",
+          "job": "Job",
+          "provider": "Provider and model",
+          "calls": "Calls",
+          "tokensIn": "Tokens in",
+          "tokensOut": "Tokens out",
+          "tokensTotal": "Total tokens",
+          "cost": "Cost (USD, estimate)",
+          "at": "Time (UTC)",
+          "task": "Task",
+          "providerName": "Provider",
+          "model": "Model",
+          "outcome": "Outcome"
+        },
+        "total": "Total",
+        "totalAllPages": "Total, all pages",
+        "caption": "Token use {view}, {month}",
+        "callsCaption": "AI calls of {month}, newest first",
+        "companyRemoved": "Company removed",
+        "outcomes": {
+          "answered": "Answered",
+          "refused": "Refused",
+          "error": "Error",
+          "not_verified": "Not verified"
+        },
+        "emptyTitle": "No AI calls in {month}",
+        "emptyBody": "Calls are recorded here as companies use the AI. Choose another month or clear the filters."
+      },
       "unknownCode": "error code {code}",
       "capRequired": "Fill this in.",
       "capInvalid": "Enter an amount of 0 or more, with up to 8 digits before and 2 after the decimal mark."
