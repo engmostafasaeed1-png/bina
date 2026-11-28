@@ -12,6 +12,7 @@ import {
   REMOVE_KEY,
   type AiSettings,
   type Provider,
+  type Routing,
 } from "@/lib/platform-api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
@@ -185,6 +186,25 @@ describe("AI console: layout", () => {
     await waitFor(() => expect(screen.getByTestId("ai-status")).toHaveTextContent(P.statuses.off));
   });
 
+  it("an empty or invalid cap shows a field error, not Saved", async () => {
+    mockApi();
+    const put = vi.spyOn(platformApi, "putAi");
+    const user = userEvent.setup();
+    wrap();
+    const cap = await screen.findByLabelText(P.cap);
+    await user.clear(cap);
+    await user.click(screen.getByRole("button", { name: P.save }));
+    expect(cap).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText(P.capRequired)).toBeInTheDocument();
+    expect(screen.queryByText(P.saved)).toBeNull();
+
+    await user.type(cap, "12.345");
+    await user.click(screen.getByRole("button", { name: P.save }));
+    expect(screen.getByText(P.capInvalid)).toBeInTheDocument();
+    expect(screen.queryByText(P.saved)).toBeNull();
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it("reads in Arabic", async () => {
     mockApi();
     wrap("ar");
@@ -345,13 +365,21 @@ describe("AI console: providers", () => {
       confirmed: false,
       enabled: false,
     });
-    // The form now edits the saved provider; its key field is empty and never prefilled.
-    const edit = await screen.findByRole("form", {
+    // The form closes; focus goes to the new row's Edit button; the key is nowhere.
+    const editButton = await screen.findByRole("button", {
+      name: `${P.providers.edit} Groq fast`,
+    });
+    expect(screen.queryByRole("form", { name: P.form.addTitle })).toBeNull();
+    await waitFor(() => expect(editButton).toHaveFocus());
+    expect(screen.getByText(P.providers.saved.replace("{name}", "Groq fast"))).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toContain(OTHER_KEY);
+
+    // Opened again, its key field is empty and never prefilled.
+    await user.click(editButton);
+    const edit = screen.getByRole("form", {
       name: P.form.editTitle.replace("{name}", "Groq fast"),
     });
     expect(within(edit).getByLabelText(P.form.key)).toHaveValue("");
-    expect(within(edit).getByText(P.form.saved)).toBeInTheDocument();
-    expect(document.body.innerHTML).not.toContain(OTHER_KEY);
 
     // Saving again does not send the key a second time.
     await user.type(within(edit).getByLabelText(P.form.model), "-x");
@@ -514,8 +542,47 @@ describe("AI console: providers", () => {
     ).toBeInTheDocument();
   });
 
-  it("switching off a provider in use asks, then sends force", async () => {
-    mockApi([provider()]);
+  it("switching off a provider in use lists what stops, then sends force", async () => {
+    mockApi([provider(), openrouter()]);
+    const routing: Routing = {
+      jobs: {
+        questions: {
+          primary_id: "p-claude",
+          fallback_id: null,
+          cited: true,
+          primary_ok: true,
+          fallback_ok: null,
+        },
+        reading: {
+          primary_id: "p-or",
+          fallback_id: "p-claude",
+          cited: true,
+          primary_ok: false,
+          fallback_ok: true,
+        },
+        drafting: {
+          primary_id: "p-or",
+          fallback_id: null,
+          cited: true,
+          primary_ok: false,
+          fallback_ok: null,
+        },
+        links: {
+          primary_id: "p-or",
+          fallback_id: null,
+          cited: false,
+          primary_ok: true,
+          fallback_ok: null,
+        },
+      },
+      pins: [
+        { tenant_id: "t-noor", tenant_name: "Al Noor", provider_id: "p-claude", ok: true },
+        { tenant_id: "t-gone", tenant_name: null, provider_id: "p-claude", ok: true },
+        { tenant_id: "t-other", tenant_name: "Other Co", provider_id: "p-or", ok: false },
+      ],
+      companies: [],
+    };
+    const getRouting = vi.spyOn(platformApi, "getRouting").mockResolvedValue(routing);
     const update = vi
       .spyOn(platformApi, "updateProvider")
       .mockRejectedValueOnce(new ApiError(409, "in use", "provider_in_use"))
@@ -527,10 +594,169 @@ describe("AI console: providers", () => {
     await user.click(within(form).getByLabelText(P.form.enabled));
     await user.click(within(form).getByRole("button", { name: P.form.save }));
     expect(await within(form).findByText(P.form.switchOffWarn)).toBeInTheDocument();
+    const stops = await within(form).findByRole("list", { name: P.form.switchOffStops });
+    expect(getRouting).toHaveBeenCalledTimes(1);
+    const items = within(stops)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(items).toEqual([
+      P.form.stopsPrimary.replace("{job}", P.jobs.questions),
+      P.form.stopsFallback.replace("{job}", P.jobs.reading),
+      P.form.stopsPin.replace("{company}", "Al Noor"),
+      P.form.stopsPin.replace("{company}", P.form.removedCompany),
+    ]);
     await user.click(within(form).getByRole("button", { name: P.form.switchOffAnyway }));
     await waitFor(() =>
       expect(update).toHaveBeenLastCalledWith("p-claude", { enabled: false, force: true }),
     );
+  });
+
+  it("focuses the form's heading when it opens and Add provider again on Close", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    wrap();
+    const add = await screen.findByRole("button", { name: P.providers.add });
+    await user.click(add);
+    expect(screen.getByRole("heading", { name: P.form.addTitle })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: P.form.close }));
+    const again = screen.getByRole("button", { name: P.providers.add });
+    await waitFor(() => expect(again).toHaveFocus());
+  });
+
+  it("returns focus to the row's Edit button on Close and after saving an edit", async () => {
+    mockApi();
+    vi.spyOn(platformApi, "updateProvider").mockResolvedValue(openrouter({ model: "m-2" }));
+    const user = userEvent.setup();
+    wrap();
+    const edit = () => screen.getByRole("button", { name: `${P.providers.edit} OpenRouter free` });
+    await user.click(
+      await screen.findByRole("button", { name: `${P.providers.edit} OpenRouter free` }),
+    );
+    expect(
+      screen.getByRole("heading", {
+        name: P.form.editTitle.replace("{name}", "OpenRouter free"),
+      }),
+    ).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: P.form.close }));
+    await waitFor(() => expect(edit()).toHaveFocus());
+
+    await user.click(edit());
+    const model = screen.getByLabelText(P.form.model);
+    await user.clear(model);
+    await user.type(model, "m-2");
+    await user.click(screen.getByRole("button", { name: P.form.save }));
+    await waitFor(() => expect(edit()).toHaveFocus());
+  });
+
+  it("focuses the status notice after a delete", async () => {
+    mockApi();
+    vi.spyOn(platformApi, "deleteProvider").mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    wrap();
+    await user.click(
+      await screen.findByRole("button", { name: `${P.providers.delete} OpenRouter free` }),
+    );
+    await user.click(screen.getByRole("button", { name: P.providers.deleteYes }));
+    const done = await screen.findByText(P.providers.deleted.replace("{name}", "OpenRouter free"));
+    await waitFor(() => expect(done).toHaveFocus());
+  });
+
+  it("asks before discarding unsaved changes when another row's Edit is pressed", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    wrap();
+    await user.click(await screen.findByRole("button", { name: `${P.providers.edit} Claude` }));
+    // No change yet: switching rows needs no question.
+    await user.click(screen.getByRole("button", { name: `${P.providers.edit} OpenRouter free` }));
+    expect(screen.queryByText(P.providers.discardAsk)).toBeNull();
+    const orForm = screen.getByRole("form", {
+      name: P.form.editTitle.replace("{name}", "OpenRouter free"),
+    });
+    await user.type(within(orForm).getByLabelText(P.form.model), "-changed");
+
+    await user.click(screen.getByRole("button", { name: `${P.providers.edit} Claude` }));
+    expect(screen.getByText(P.providers.discardAsk)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: P.providers.discardNo }));
+    expect(screen.queryByText(P.providers.discardAsk)).toBeNull();
+    expect(within(orForm).getByLabelText(P.form.model)).toHaveValue("meta/llama-free-changed");
+
+    await user.click(screen.getByRole("button", { name: `${P.providers.edit} Claude` }));
+    const yes = screen.getByRole("button", { name: P.providers.discardYes });
+    expect(yes.className).toContain("bg-nav");
+    await user.click(yes);
+    expect(
+      screen.getByRole("form", { name: P.form.editTitle.replace("{name}", "Claude") }),
+    ).toBeInTheDocument();
+  });
+
+  it("reads prices with Arabic-Indic digits and a comma, and refuses too many digits", async () => {
+    mockApi();
+    const create = vi.spyOn(platformApi, "createProvider").mockResolvedValue(openrouter());
+    const user = userEvent.setup();
+    wrap();
+    const form = await openAdd(user);
+    const f = within(form);
+    await user.type(f.getByLabelText(P.form.name), "Local");
+    await user.selectOptions(f.getByLabelText(P.form.kind), "openai_compatible");
+    await user.selectOptions(f.getByLabelText(P.form.preset), "ollama");
+    await user.type(f.getByLabelText(P.form.model), "qwen");
+    const priceIn = f.getByLabelText(P.form.priceIn);
+    const priceOut = f.getByLabelText(P.form.priceOut);
+    expect(priceIn).toHaveAttribute("type", "text");
+    expect(priceIn).toHaveAttribute("inputmode", "decimal");
+    await user.type(priceIn, "٠٫٥٩");
+    await user.type(priceOut, "1,1234567");
+    await user.type(f.getByLabelText(P.form.context), "١٢٨٠٠٠");
+    await user.click(f.getByRole("button", { name: P.form.save }));
+    expect(priceOut).toHaveAttribute("aria-invalid", "true");
+    expect(f.getByText(P.form.priceInvalid)).toBeInTheDocument();
+    expect(priceIn).not.toHaveAttribute("aria-invalid");
+    expect(create).not.toHaveBeenCalled();
+
+    await user.clear(priceOut);
+    await user.type(priceOut, "1234567");
+    await user.click(f.getByRole("button", { name: P.form.save }));
+    expect(priceOut).toHaveAttribute("aria-invalid", "true");
+    expect(create).not.toHaveBeenCalled();
+
+    await user.clear(priceOut);
+    await user.type(priceOut, "15,5");
+    await user.click(f.getByRole("button", { name: P.form.save }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][0]).toMatchObject({
+      price_in_usd: "0.59",
+      price_out_usd: "15.5",
+      context_tokens: 128000,
+    });
+  });
+
+  it("refuses a context size above the backend's maximum", async () => {
+    mockApi();
+    const user = userEvent.setup();
+    wrap();
+    const form = await openAdd(user);
+    const context = within(form).getByLabelText(P.form.context);
+    await user.type(context, "100000001");
+    await user.click(within(form).getByRole("button", { name: P.form.save }));
+    expect(context).toHaveAttribute("aria-invalid", "true");
+    expect(within(form).getByText(P.form.contextInvalid)).toBeInTheDocument();
+  });
+
+  it("asks to save or type the key before testing a changed saved provider", async () => {
+    mockApi();
+    const test = vi.spyOn(platformApi, "testProvider");
+    const user = userEvent.setup();
+    wrap();
+    await user.click(
+      await screen.findByRole("button", { name: `${P.providers.edit} OpenRouter free` }),
+    );
+    const form = screen.getByRole("form", {
+      name: P.form.editTitle.replace("{name}", "OpenRouter free"),
+    });
+    await user.type(within(form).getByLabelText(P.form.model), "-2");
+    await user.click(within(form).getByRole("button", { name: P.form.test }));
+    expect(within(form).getByText(P.form.testNeedsSave)).toBeInTheDocument();
+    expect(test).not.toHaveBeenCalled();
   });
 });
 

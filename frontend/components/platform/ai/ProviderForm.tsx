@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { apiCode, useAiCodes } from "@/components/platform/ai/aiCodes";
@@ -12,24 +12,30 @@ import { Field } from "@/components/ui/Field";
 import { NOTICE } from "@/components/ui/notice";
 import { formatDualTimestamp } from "@/lib/hijri";
 import {
+  AI_JOBS,
   platformApi,
   PROVIDER_KINDS,
   PROVIDER_PRESETS,
   REMOVE_KEY,
+  toAsciiNumber,
   type AiTestResult,
   type Provider,
   type ProviderChange,
   type ProviderIn,
   type ProviderKind,
   type ProviderTest,
+  type Routing,
 } from "@/lib/platform-api";
 
 type FieldName = "name" | "address" | "model" | "key" | "priceIn" | "priceOut" | "context";
 type Errors = Partial<Record<FieldName, string>>;
 
-const PRICE = /^\d+(\.\d+)?$/;
+// The backend stores prices as Numeric(12, 6): up to 6 digits before the mark and 6 after.
+const PRICE = /^\d{1,6}(\.\d{1,6})?$/;
 const WHOLE = /^\d+$/;
+// The backend's bounds on context_tokens.
 const MIN_CONTEXT = 1000;
+const MAX_CONTEXT = 100_000_000;
 
 /** `errors` without these fields. */
 function clear(errors: Errors, ...fields: FieldName[]): Errors {
@@ -52,29 +58,56 @@ function fieldsOf(p: Provider | null) {
     enabled: p?.enabled ?? false,
   };
 }
+type Fields = ReturnType<typeof fieldsOf>;
+
+function sameFields(a: Fields, b: Fields): boolean {
+  return (Object.keys(a) as (keyof Fields)[]).every((k) => a[k] === b[k]);
+}
+
+/** What stops when this provider is switched off: its routing roles and pinned companies. */
+type Stop =
+  | { kind: "primary" | "fallback"; job: (typeof AI_JOBS)[number] }
+  | { kind: "pin"; company: string | null };
+
+function stopsOf(routing: Routing, id: string): Stop[] {
+  const out: Stop[] = [];
+  for (const job of AI_JOBS) {
+    const choice = routing.jobs[job];
+    if (!choice) continue;
+    if (choice.primary_id === id) out.push({ kind: "primary", job });
+    if (choice.fallback_id === id) out.push({ kind: "fallback", job });
+  }
+  for (const pin of routing.pins) {
+    if (pin.provider_id === id) out.push({ kind: "pin", company: pin.tenant_name });
+  }
+  return out;
+}
 
 /**
  * Add or edit one provider. The key field is a password field that starts empty and never
  * shows a saved key (only the mask the API returns); the typed key is sent once and cleared
  * from state as soon as the save succeeds, and "Remove key" sends the API's remove signal.
- * "On" can be ticked only once the customer-document confirmation is. After adding, the form
- * goes on as the edit form of the saved provider, so it can be tested straight away.
+ * "On" can be ticked only once the customer-document confirmation is. The heading takes the
+ * focus when the form opens; `onDirty` says whether anything typed is unsaved.
  */
 export function ProviderForm({
   initial,
   onSaved,
   onClose,
+  onDirty,
 }: {
   initial: Provider | null;
   onSaved: (p: Provider) => void;
   onClose: () => void;
+  onDirty?: (dirty: boolean) => void;
 }) {
   const t = useTranslations("platform.ai");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const { codeText, failure } = useAiCodes();
   const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
 
-  const [base, setBase] = useState<Provider | null>(initial);
+  const base = initial;
   const [f, setF] = useState(() => fieldsOf(initial));
   const [preset, setPreset] = useState("");
   const [key, setKey] = useState("");
@@ -82,23 +115,38 @@ export function ProviderForm({
   const [errors, setErrors] = useState<Errors>({});
   const [notice, setNotice] = useState<ErrorNotice | null>(null);
   const [askForce, setAskForce] = useState(false);
+  const [stops, setStops] = useState<Stop[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<AiTestResult | null>(null);
+  const [testNeedsSave, setTestNeedsSave] = useState(false);
+
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+
+  const dirty = !sameFields(f, fieldsOf(base)) || key !== "" || removeKey;
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
 
   const open = f.kind === "openai_compatible";
 
   const touch = (field?: FieldName) => {
-    setSaved(false);
     setTestResult(null);
+    setTestNeedsSave(false);
     setAskForce(false);
     if (field) setErrors((prev) => clear(prev, field));
   };
-  const set = <K extends keyof typeof f>(name: K, value: (typeof f)[K], field?: FieldName) => {
+  const set = <K extends keyof Fields>(name: K, value: Fields[K], field?: FieldName) => {
     setF((prev) => ({ ...prev, [name]: value }));
     touch(field);
   };
+
+  // Prices and the context size as the API takes them: Latin digits, "." as the decimal mark.
+  const priceIn = toAsciiNumber(f.priceIn);
+  const priceOut = toAsciiNumber(f.priceOut);
+  const context = toAsciiNumber(f.context);
 
   /** Errors that need no API call: required fields, prices and the context size. */
   const check = (forTest: boolean): Errors => {
@@ -108,14 +156,18 @@ export function ProviderForm({
     if (forTest) return out;
     if (!f.name.trim()) out.name = t("form.required");
     for (const [field, value] of [
-      ["priceIn", f.priceIn],
-      ["priceOut", f.priceOut],
+      ["priceIn", priceIn],
+      ["priceOut", priceOut],
     ] as const) {
-      if (!value.trim()) out[field] = t("form.required");
-      else if (!PRICE.test(value.trim())) out[field] = t("form.priceInvalid");
+      if (!value) out[field] = t("form.required");
+      else if (!PRICE.test(value)) out[field] = t("form.priceInvalid");
     }
-    if (!f.context.trim()) out.context = t("form.required");
-    else if (!WHOLE.test(f.context.trim()) || Number(f.context) < MIN_CONTEXT) {
+    if (!context) out.context = t("form.required");
+    else if (
+      !WHOLE.test(context) ||
+      Number(context) < MIN_CONTEXT ||
+      Number(context) > MAX_CONTEXT
+    ) {
       out.context = t("form.contextInvalid");
     }
     return out;
@@ -144,9 +196,9 @@ export function ProviderForm({
     ...(open ? { base_url: f.baseUrl.trim() } : {}),
     model: f.model.trim(),
     ...(typedKey ? { api_key: typedKey } : {}),
-    price_in_usd: f.priceIn.trim(),
-    price_out_usd: f.priceOut.trim(),
-    context_tokens: Number(f.context.trim()),
+    price_in_usd: priceIn,
+    price_out_usd: priceOut,
+    context_tokens: Number(context),
     confirmed: f.confirmed,
     enabled: f.enabled,
   });
@@ -159,19 +211,28 @@ export function ProviderForm({
     if (f.model.trim() !== p.model) out.model = f.model.trim();
     if (removeKey) out.api_key = REMOVE_KEY;
     else if (typedKey) out.api_key = typedKey;
-    if (Number(f.priceIn) !== p.price_in_usd) out.price_in_usd = f.priceIn.trim();
-    if (Number(f.priceOut) !== p.price_out_usd) out.price_out_usd = f.priceOut.trim();
-    if (Number(f.context) !== p.context_tokens) out.context_tokens = Number(f.context.trim());
+    if (Number(priceIn) !== p.price_in_usd) out.price_in_usd = priceIn;
+    if (Number(priceOut) !== p.price_out_usd) out.price_out_usd = priceOut;
+    if (Number(context) !== p.context_tokens) out.context_tokens = Number(context);
     if (f.confirmed !== (p.confirmed_at !== null)) out.confirmed = f.confirmed;
     if (f.enabled !== p.enabled) out.enabled = f.enabled;
     return out;
+  };
+
+  /** Loads what stops if this provider goes off; without it the warning still stands. */
+  const loadStops = async (id: string) => {
+    setStops(null);
+    try {
+      setStops(stopsOf(await platformApi.getRouting(), id));
+    } catch {
+      setStops(null);
+    }
   };
 
   const save = async (force = false) => {
     const found = check(false);
     setErrors(found);
     setNotice(null);
-    setSaved(false);
     setAskForce(false);
     if (Object.keys(found).length > 0) return;
     let change: ProviderChange | null = null;
@@ -179,7 +240,7 @@ export function ProviderForm({
       change = changeOf(base);
       if (force) change.force = true;
       if (Object.keys(change).length === 0) {
-        setSaved(true);
+        onSaved(base);
         return;
       }
     }
@@ -191,14 +252,11 @@ export function ProviderForm({
       // The typed key has done its job: it leaves the component's state now.
       setKey("");
       setRemoveKey(false);
-      setBase(next);
-      setF(fieldsOf(next));
-      setPreset("");
-      setSaved(true);
       onSaved(next);
     } catch (err) {
-      if (apiCode(err) === "provider_in_use" && change?.enabled === false && !force) {
+      if (apiCode(err) === "provider_in_use" && base && change?.enabled === false && !force) {
         setAskForce(true);
+        void loadStops(base.id);
       } else {
         refused(err);
       }
@@ -207,15 +265,13 @@ export function ProviderForm({
     }
   };
 
+  const changedTarget =
+    base !== null &&
+    (f.model.trim() !== base.model || (open && f.baseUrl.trim() !== (base.base_url ?? "")));
+
   /** A saved provider as saved (`id`), else a draft with what is typed (the key used once). */
   const testBody = (): ProviderTest => {
-    const unchanged =
-      base &&
-      !typedKey &&
-      !removeKey &&
-      f.model.trim() === base.model &&
-      (!open || f.baseUrl.trim() === (base.base_url ?? ""));
-    if (unchanged) return { id: base.id };
+    if (base && !typedKey && !removeKey && !changedTarget) return { id: base.id };
     return {
       kind: f.kind,
       ...(open ? { base_url: f.baseUrl.trim() } : {}),
@@ -229,7 +285,14 @@ export function ProviderForm({
     setErrors(found);
     setNotice(null);
     setTestResult(null);
+    setTestNeedsSave(false);
     if (Object.keys(found).length > 0) return;
+    // A changed model or address cannot be tested with the saved key (it is never sent to an
+    // address typed here), and a test without it would only say "no key".
+    if (base?.key_set && changedTarget && !typedKey && !removeKey) {
+      setTestNeedsSave(true);
+      return;
+    }
     setTesting(true);
     try {
       setTestResult(await platformApi.testProvider(testBody()));
@@ -239,6 +302,13 @@ export function ProviderForm({
       setTesting(false);
     }
   };
+
+  const stopText = (s: Stop) =>
+    s.kind === "pin"
+      ? t("form.stopsPin", { company: s.company ?? t("form.removedCompany") })
+      : t(s.kind === "primary" ? "form.stopsPrimary" : "form.stopsFallback", {
+          job: t(`jobs.${s.job}`),
+        });
 
   const title = base ? t("form.editTitle", { name: base.name }) : t("form.addTitle");
   const keyHint = base?.key_set
@@ -258,7 +328,12 @@ export function ProviderForm({
           void save();
         }}
       >
-        <h3 id={headingId} className="font-display text-lg font-semibold">
+        <h3
+          id={headingId}
+          ref={heading}
+          tabIndex={-1}
+          className="font-display text-lg font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
+        >
           {title}
         </h3>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -370,39 +445,36 @@ export function ProviderForm({
             )}
           </div>
           <Field
-            type="number"
+            type="text"
             label={t("form.priceIn")}
             hint={t("form.priceHint")}
             dir="ltr"
             required
-            min={0}
-            step="any"
+            autoComplete="off"
             inputMode="decimal"
             value={f.priceIn}
             error={errors.priceIn}
             onChange={(e) => set("priceIn", e.target.value, "priceIn")}
           />
           <Field
-            type="number"
+            type="text"
             label={t("form.priceOut")}
             hint={t("form.priceHint")}
             dir="ltr"
             required
-            min={0}
-            step="any"
+            autoComplete="off"
             inputMode="decimal"
             value={f.priceOut}
             error={errors.priceOut}
             onChange={(e) => set("priceOut", e.target.value, "priceOut")}
           />
           <Field
-            type="number"
+            type="text"
             label={t("form.context")}
             hint={t("form.contextHint")}
             dir="ltr"
             required
-            min={MIN_CONTEXT}
-            step={1}
+            autoComplete="off"
             inputMode="numeric"
             value={f.context}
             error={errors.context}
@@ -456,6 +528,16 @@ export function ProviderForm({
         {askForce && (
           <div className={`${NOTICE.warn} space-y-2`}>
             <p>{t("form.switchOffWarn")}</p>
+            {stops && stops.length > 0 && (
+              <>
+                <p id={`${headingId}-stops`}>{t("form.switchOffStops")}</p>
+                <ul aria-labelledby={`${headingId}-stops`} className="list-disc space-y-1 ps-5">
+                  {stops.map((s, i) => (
+                    <li key={i}>{stopText(s)}</li>
+                  ))}
+                </ul>
+              </>
+            )}
             <Button kind="dark" disabled={busy} onClick={() => void save(true)}>
               {t("form.switchOffAnyway")}
             </Button>
@@ -472,12 +554,12 @@ export function ProviderForm({
           <Button kind="ghost" onClick={onClose}>
             {t("form.close")}
           </Button>
-          {saved && (
-            <span role="status" className="text-sm">
-              {t("form.saved")}
-            </span>
-          )}
         </p>
+        {testNeedsSave && (
+          <p role="status" className={NOTICE.info}>
+            {t("form.testNeedsSave")}
+          </p>
+        )}
         {testResult && (
           <p role="status" className={testResult.ok ? NOTICE.ok : NOTICE.warn}>
             {testResult.ok

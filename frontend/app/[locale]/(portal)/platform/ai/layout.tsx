@@ -15,7 +15,12 @@ import { NOTICE } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Link, usePathname } from "@/i18n/navigation";
-import { platformApi, type AiSettings, type AiSettingsChange } from "@/lib/platform-api";
+import {
+  platformApi,
+  toAsciiNumber,
+  type AiSettings,
+  type AiSettingsChange,
+} from "@/lib/platform-api";
 
 const TABS = [
   { key: "providers", href: "/platform/ai" },
@@ -25,6 +30,8 @@ const TABS = [
 type TabKey = (typeof TABS)[number]["key"];
 
 const USAGE_HREF = "/platform/ai/usage";
+// The backend stores the cap as Numeric(10, 2): up to 8 digits before the mark and 2 after.
+const CAP = /^\d{1,8}(\.\d{1,2})?$/;
 
 /** The tab of an address under /platform/ai (Providers for the console's own page). */
 function tabFor(pathname: string): TabKey {
@@ -78,6 +85,7 @@ function SwitchCard() {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<ErrorNotice | null>(null);
+  const [capError, setCapError] = useState<string | null>(null);
 
   const show = (s: AiSettings) => {
     setSettings(s);
@@ -113,19 +121,22 @@ function SwitchCard() {
     );
   }
 
+  const capValue = toAsciiNumber(cap);
+
   const change = (): AiSettingsChange => {
     const out: AiSettingsChange = {};
     if (enabled !== settings.enabled) out.enabled = enabled;
-    if (cap.trim() !== "" && Number(cap) !== settings.monthly_cap_usd) {
-      out.monthly_cap_usd = cap.trim();
-    }
+    if (Number(capValue) !== settings.monthly_cap_usd) out.monthly_cap_usd = capValue;
     return out;
   };
 
   const save = async () => {
-    setBusy(true);
     setSaved(false);
     setError(null);
+    const capProblem = !capValue ? t("capRequired") : CAP.test(capValue) ? null : t("capInvalid");
+    setCapError(capProblem);
+    if (capProblem) return;
+    setBusy(true);
     try {
       show(await platformApi.putAi(change()));
       setSaved(true);
@@ -187,15 +198,17 @@ function SwitchCard() {
           <span className="font-medium">{t("enabled")}</span>
         </label>
         <Field
-          type="number"
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
           label={t("cap")}
-          min={0}
-          step="0.01"
           dir="ltr"
           wrapperClassName="max-w-xs"
           value={cap}
+          error={capError ?? undefined}
           onChange={(e) => {
             setCap(e.target.value);
+            setCapError(null);
             setSaved(false);
           }}
         />

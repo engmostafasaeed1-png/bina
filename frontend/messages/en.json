@@ -1824,7 +1824,11 @@
         "deleteConfirm": "Delete the provider {name}? This cannot be undone.",
         "deleteYes": "Yes, delete",
         "cancel": "Cancel",
-        "deleted": "The provider {name} was deleted."
+        "deleted": "The provider {name} was deleted.",
+        "saved": "The provider {name} was saved.",
+        "discardAsk": "Discard the changes you have not saved?",
+        "discardYes": "Discard changes",
+        "discardNo": "Keep editing"
       },
       "form": {
         "addTitle": "Add a provider",
@@ -1865,14 +1869,19 @@
         "enabledHint": "Tick the confirmation first: a provider cannot be switched on without it.",
         "save": "Save provider",
         "saving": "Saving…",
-        "saved": "Saved.",
         "test": "Test connection",
         "close": "Close",
         "required": "Fill this in.",
-        "priceInvalid": "Enter a price of 0 or more.",
-        "contextInvalid": "Enter a whole number of at least 1000.",
+        "priceInvalid": "Enter a price of 0 or more, with up to 6 digits before and 6 after the decimal mark.",
+        "contextInvalid": "Enter a whole number from 1000 to 100000000.",
         "switchOffWarn": "Routing or a company still uses this provider. Switching it off stops that AI work until routing is changed.",
-        "switchOffAnyway": "Switch off anyway"
+        "switchOffAnyway": "Switch off anyway",
+        "testNeedsSave": "Save first, or type the key, to test the changed settings.",
+        "switchOffStops": "This stops until routing is changed:",
+        "stopsPrimary": "{job}: primary provider",
+        "stopsFallback": "{job}: fallback provider",
+        "stopsPin": "{company}: pinned company",
+        "removedCompany": "A removed company"
       },
       "accuracy": {
         "listLabel": "Accuracy results of {name}",
@@ -1911,7 +1920,9 @@
         "secrets_key_missing": "This installation has no encryption key (BINA_SECRETS_KEY). Run the set-up again.",
         "secret_unreadable": "The saved key cannot be read with this installation's encryption key. Save the key again."
       },
-      "unknownCode": "error code {code}"
+      "unknownCode": "error code {code}",
+      "capRequired": "Fill this in.",
+      "capInvalid": "Enter an amount of 0 or more, with up to 8 digits before and 2 after the decimal mark."
     },
     "companies": {
       "tableCaption": "Companies of this installation with their users, projects and licence",

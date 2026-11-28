@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { AccuracyResults } from "@/components/platform/ai/AccuracyResults";
@@ -26,6 +26,9 @@ type RowNote =
 /** The form being shown: a new provider, or an existing one (`id`). `n` remounts it. */
 type Editing = { id: string | null; n: number };
 
+/** Where the focus goes after the next render: Add provider, a row's Edit, or the notice. */
+type FocusTarget = { to: "add" } | { to: "edit"; id: string } | { to: "done" };
+
 /**
  * The providers of the installation: a table with Edit, Test and Delete per row, and the form
  * to add or edit one. Keys appear only as the mask the API returns.
@@ -40,7 +43,24 @@ export function ProviderList() {
   const [editing, setEditing] = useState<Editing | null>(null);
   const [notes, setNotes] = useState<Record<string, RowNote>>({});
   const [busy, setBusy] = useState<string | null>(null);
-  const [deleted, setDeleted] = useState<string | null>(null);
+  // The last save or delete, said in words (and focused after a delete).
+  const [done, setDone] = useState<string | null>(null);
+  const [focus, setFocus] = useState<FocusTarget | null>(null);
+  // The form asked to open while the open one has unsaved changes (`id` null: a new one).
+  const [pending, setPending] = useState<{ id: string | null } | null>(null);
+  const dirty = useRef(false);
+  const box = useRef<HTMLDivElement>(null);
+  const onDirty = useCallback((d: boolean) => {
+    dirty.current = d;
+  }, []);
+
+  useEffect(() => {
+    if (!focus || !box.current) return;
+    const selector =
+      focus.to === "edit" ? `[data-focus="edit-${focus.id}"]` : `[data-focus="${focus.to}"]`;
+    box.current.querySelector<HTMLElement>(selector)?.focus();
+    setFocus(null);
+  }, [focus]);
 
   useEffect(() => {
     let cancelled = false;
@@ -61,9 +81,25 @@ export function ProviderList() {
       return next;
     });
 
-  const startEdit = (id: string | null) => {
-    setDeleted(null);
+  const openForm = (id: string | null) => {
+    setPending(null);
+    setDone(null);
+    dirty.current = false;
     setEditing((prev) => ({ id, n: (prev?.n ?? 0) + 1 }));
+  };
+
+  /** Opens the form, but asks first when the open one has unsaved changes. */
+  const startEdit = (id: string | null) => {
+    if (editing && dirty.current) setPending({ id });
+    else openForm(id);
+  };
+
+  const closeForm = () => {
+    const id = editing?.id ?? null;
+    setEditing(null);
+    setPending(null);
+    dirty.current = false;
+    setFocus(id ? { to: "edit", id } : { to: "add" });
   };
 
   const saved = (p: Provider) => {
@@ -73,7 +109,11 @@ export function ProviderList() {
         ? list.map((r) => (r.id === p.id ? p : r))
         : [...list, p];
     });
-    setEditing((prev) => (prev ? { ...prev, id: p.id } : prev));
+    setEditing(null);
+    setPending(null);
+    dirty.current = false;
+    setDone(t("providers.saved", { name: p.name }));
+    setFocus({ to: "edit", id: p.id });
   };
 
   const test = async (p: Provider) => {
@@ -89,7 +129,7 @@ export function ProviderList() {
   };
 
   const askDelete = (p: Provider) => {
-    setDeleted(null);
+    setDone(null);
     // Routing or a pin refers to it: the API would refuse, so say why straight away.
     note(
       p.id,
@@ -105,8 +145,13 @@ export function ProviderList() {
       await platformApi.deleteProvider(p.id);
       note(p.id, null);
       setRows((prev) => (prev ?? []).filter((r) => r.id !== p.id));
-      if (editing?.id === p.id) setEditing(null);
-      setDeleted(p.name);
+      if (editing?.id === p.id) {
+        setEditing(null);
+        setPending(null);
+        dirty.current = false;
+      }
+      setDone(t("providers.deleted", { name: p.name }));
+      setFocus({ to: "done" });
     } catch (err) {
       note(p.id, { kind: "error", notice: failure(err) });
     } finally {
@@ -206,55 +251,71 @@ export function ProviderList() {
   const editRow = editing?.id ? ((rows ?? []).find((r) => r.id === editing.id) ?? null) : null;
 
   return (
-    <Card as="section" aria-labelledby="ai-providers" className="space-y-4 p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id="ai-providers" className="font-display text-lg font-semibold">
-            {t("providers.title")}
-          </h2>
-          <p className="text-sm text-muted">{t("providers.intro")}</p>
+    <div ref={box}>
+      <Card as="section" aria-labelledby="ai-providers" className="space-y-4 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 id="ai-providers" className="font-display text-lg font-semibold">
+              {t("providers.title")}
+            </h2>
+            <p className="text-sm text-muted">{t("providers.intro")}</p>
+          </div>
+          {rows && !editing && (
+            <Button kind="brass" data-focus="add" onClick={() => startEdit(null)}>
+              {t("providers.add")}
+            </Button>
+          )}
         </div>
-        {rows && !editing && (
-          <Button kind="brass" onClick={() => startEdit(null)}>
-            {t("providers.add")}
-          </Button>
-        )}
-      </div>
 
-      {editing && (
-        <ProviderForm
-          key={editing.n}
-          initial={editRow}
-          onSaved={saved}
-          onClose={() => setEditing(null)}
-        />
-      )}
-      {deleted && (
-        <p role="status" className={NOTICE.ok}>
-          {t("providers.deleted", { name: deleted })}
-        </p>
-      )}
-      {loadError && <Notice notice={loadError} />}
-      {!rows && !loadError && (
-        <>
-          <p role="status" className="sr-only">
-            {t("providers.loading")}
+        {pending && (
+          <div className={`${NOTICE.warn} space-y-2`}>
+            <p>{t("providers.discardAsk")}</p>
+            <p className="flex flex-wrap gap-2">
+              <Button kind="dark" onClick={() => openForm(pending.id)}>
+                {t("providers.discardYes")}
+              </Button>
+              <Button kind="ghost" onClick={() => setPending(null)}>
+                {t("providers.discardNo")}
+              </Button>
+            </p>
+          </div>
+        )}
+        {editing && (
+          <ProviderForm
+            key={editing.n}
+            initial={editRow}
+            onSaved={saved}
+            onClose={closeForm}
+            onDirty={onDirty}
+          />
+        )}
+        {done && (
+          <p role="status" tabIndex={-1} data-focus="done" className={NOTICE.ok}>
+            {done}
           </p>
-          <Skeleton lines={4} />
-        </>
-      )}
-      {rows && rows.length === 0 && (
-        <EmptyState compact title={t("providers.empty")} body={t("providers.emptyBody")} />
-      )}
-      {rows && rows.length > 0 && (
-        <DataTable
-          caption={t("providers.tableCaption")}
-          columns={columns}
-          rows={rows}
-          rowKey={(p) => p.id}
-        />
-      )}
-    </Card>
+        )}
+        {loadError && <Notice notice={loadError} />}
+        {!rows && !loadError && (
+          <>
+            <p role="status" className="sr-only">
+              {t("providers.loading")}
+            </p>
+            <Skeleton lines={4} />
+          </>
+        )}
+        {rows && rows.length === 0 && (
+          <EmptyState compact title={t("providers.empty")} body={t("providers.emptyBody")} />
+        )}
+        {rows && rows.length > 0 && (
+          <DataTable
+            caption={t("providers.tableCaption")}
+            columns={columns}
+            rows={rows}
+            rowKey={(p) => p.id}
+          />
+        )}
+      </Card>
+    </div>
   );
 }
 
@@ -283,7 +344,7 @@ function RowActions({
   return (
     <div className="min-w-56 space-y-2">
       <p className="flex flex-wrap gap-2">
-        <Button kind="ghost" className="text-sm" onClick={onEdit}>
+        <Button kind="ghost" className="text-sm" data-focus={`edit-${p.id}`} onClick={onEdit}>
           {t("editNamed", { name: p.name })}
         </Button>
         <Button kind="ghost" className="text-sm" disabled={busy} onClick={onTest}>

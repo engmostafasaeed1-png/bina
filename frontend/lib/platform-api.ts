@@ -116,6 +116,50 @@ export type ProviderTest =
   | { id: string }
   | { kind: ProviderKind; base_url?: string | null; model: string; api_key?: string | null };
 
+/** One job of `GET /platform/ai/routing`. `*_ok`: the choice is allowed right now (reports only). */
+export type RoutingJob = {
+  /** Null only when the job has no routing row (a broken install). */
+  primary_id: string | null;
+  fallback_id: string | null;
+  cited: boolean;
+  primary_ok: boolean;
+  /** Null when the job has no fallback. */
+  fallback_ok: boolean | null;
+};
+
+/** A company pinned to one provider: every job of it goes there, with no fallback. */
+export type RoutingPin = {
+  tenant_id: string;
+  /** Null when the company no longer exists. */
+  tenant_name: string | null;
+  provider_id: string;
+  ok: boolean;
+};
+
+/** A company that can be pinned (not the demo company, not the Platform company). */
+export type CompanyOption = { tenant_id: string; name: string };
+
+/** `GET /platform/ai/routing`. Providers appear by id only. */
+export type Routing = {
+  jobs: Record<AiJob, RoutingJob>;
+  pins: RoutingPin[];
+  companies: CompanyOption[];
+};
+
+// Arabic-Indic (U+0660-0669) and Eastern Arabic-Indic (U+06F0-06F9) digits.
+const ARABIC_DIGITS = /[٠-٩۰-۹]/g;
+
+/**
+ * A number as typed, in Latin digits with "." as the decimal mark: Arabic-Indic digits are
+ * converted, and "," or the Arabic decimal mark "٫" becomes ".". Nothing else is changed.
+ */
+export function toAsciiNumber(value: string): string {
+  return value
+    .trim()
+    .replace(ARABIC_DIGITS, (d) => String(d.charCodeAt(0) & 0xf))
+    .replace(/[,٫]/g, ".");
+}
+
 /**
  * Codes the AI console says in words (`platform.ai.codes`): API refusals and the error types
  * of a connection test. Anything else is shown as the code.
@@ -246,6 +290,9 @@ export const platformApi = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+  },
+  getRouting(): Promise<Routing> {
+    return request("/platform/ai/routing");
   },
   listCompanies(): Promise<CompanyRow[]> {
     return request("/platform/companies");
