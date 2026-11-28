@@ -18,7 +18,7 @@ import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
 import { projectHref } from "@/lib/nav";
 import {
-  CHANGE_RECORD_OPEN,
+  BP_CATEGORIES,
   PAGE_SIZE,
   pmoApi,
   type ChangeRecordFilters as Filters,
@@ -28,37 +28,26 @@ import {
   type Page,
 } from "@/lib/pmo-api";
 import { useFormKey } from "@/lib/useFormKey";
-import { isDate } from "@/lib/useListFilters";
+import { cleanFilters, type FilterSpec } from "@/lib/useListFilters";
 import { useQueryState, withQuery } from "@/lib/useQueryState";
 
-const FILTER_KEYS = [
-  "bp_type",
-  "category",
-  "status",
-  "q",
-  "overdue",
-  "created_from",
-  "created_to",
-] as const;
-type FilterKey = (typeof FILTER_KEYS)[number];
+/** What the address may carry for each filter; any other value is ignored as if absent. */
+const SPEC = {
+  bp_type: { kind: "text" },
+  category: { kind: "enum", values: BP_CATEGORIES },
+  status: { kind: "text" },
+  q: { kind: "text" },
+  open: { kind: "flag" },
+  overdue: { kind: "flag" },
+  created_from: { kind: "date" },
+  created_to: { kind: "date" },
+} as const satisfies FilterSpec;
+const FILTER_KEYS = Object.keys(SPEC) as (keyof typeof SPEC)[];
 const KEYS = [...FILTER_KEYS, "offset", "record"] as const;
 /** What the cards' figures follow: the other filters are the cards' own. */
 const SUMMARY_KEYS = ["bp_type", "category", "q", "created_from", "created_to"] as const;
 /** The cards' filters: a card sets its own and clears the other's. */
-const CARD_KEYS = ["status", "overdue"] as const;
-
-/**
- * The address's filters as the list takes them: a flag other than "1", a malformed date and a
- * range that ends before it starts are ignored as if absent.
- */
-function cleaned(values: Partial<Record<FilterKey, string>>): string[] {
-  const v = (k: FilterKey) => values[k] ?? "";
-  const range = isDate(v("created_from")) && isDate(v("created_to")) && v("created_from") > v("created_to");
-  const date = (k: FilterKey) => (isDate(v(k)) && !range ? v(k) : "");
-  return FILTER_KEYS.map((k) =>
-    k === "overdue" ? (v(k) === "1" ? "1" : "") : k.startsWith("created_") ? date(k) : v(k),
-  );
-}
+const CARD_KEYS = ["open", "overdue"] as const;
 
 /** The money of one card: an amount per currency, or a plain 0 when there is none. */
 function Amounts({ list }: { list: CurrencyAmount[] }) {
@@ -102,7 +91,8 @@ function ChangeRecords({ projectId }: { projectId: string }) {
   const [bpTypes, setBpTypes] = useState<string[]>([]);
   const [error, setError] = useState<ErrorNotice | null>(null);
 
-  const filterText = JSON.stringify(cleaned(values));
+  const clean = cleanFilters(SPEC, values, ["created_from", "created_to"]);
+  const filterText = JSON.stringify(FILTER_KEYS.map((k) => clean[k] ?? ""));
   // The form is drawn again from the address on Back and Forward, not after its own Apply.
   const form = useFormKey(filterText);
   const filters = useMemo<Filters>(() => {
@@ -174,7 +164,7 @@ function ChangeRecords({ projectId }: { projectId: string }) {
   });
   // The money cards are figures only: no filter of the list gives their sums.
   const cards: SummaryCard[] = [
-    toggle("open", summary?.open, "amber", { status: CHANGE_RECORD_OPEN }),
+    toggle("open", summary?.open, "amber", { open: "1" }),
     toggle("overdue", summary?.overdue, "red", { overdue: "1" }),
     {
       key: "claimed",

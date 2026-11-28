@@ -11,6 +11,8 @@ import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
 import { projectHref } from "@/lib/nav";
 import {
+  MAIL_CATEGORIES,
+  MAIL_DIRECTIONS,
   MAIL_DUE,
   MAIL_STATUSES,
   PAGE_SIZE,
@@ -22,6 +24,7 @@ import {
   type Page,
 } from "@/lib/pmo-api";
 import { useFormKey } from "@/lib/useFormKey";
+import { cleanFilters, type FilterSpec } from "@/lib/useListFilters";
 import { useQueryState } from "@/lib/useQueryState";
 
 import { MailDetail } from "./MailDetail";
@@ -31,22 +34,19 @@ import { usePmoErrorNotice } from "./reasonText";
 import { ToolHeader } from "./ToolHeader";
 import { Notice, Pager } from "./ui";
 
-const FILTER_KEYS = [
-  "category",
-  "direction",
-  "from_org",
-  "sent_from",
-  "sent_to",
-  "q",
-  "status",
-  "due",
-] as const;
+/** What the address may carry for each filter; any other value is ignored as if absent. */
+const SPEC = {
+  category: { kind: "enum", values: MAIL_CATEGORIES },
+  direction: { kind: "enum", values: MAIL_DIRECTIONS },
+  from_org: { kind: "text" },
+  sent_from: { kind: "date" },
+  sent_to: { kind: "date" },
+  q: { kind: "text" },
+  status: { kind: "enum", values: MAIL_STATUSES },
+  due: { kind: "enum", values: MAIL_DUE },
+} as const satisfies FilterSpec;
+const FILTER_KEYS = Object.keys(SPEC) as (keyof typeof SPEC)[];
 const KEYS = [...FILTER_KEYS, "offset"] as const;
-/** The values the address may carry for the cards' filters; any other is ignored. */
-const ALLOWED: Partial<Record<(typeof FILTER_KEYS)[number], readonly string[]>> = {
-  status: MAIL_STATUSES,
-  due: MAIL_DUE,
-};
 /** What the cards' figures follow: the other filters are the cards' own. */
 const SUMMARY_KEYS = ["category", "from_org", "q"] as const;
 
@@ -80,12 +80,8 @@ function Correspondence({ projectId, selectedId }: Props) {
   const [summaryFailed, setSummaryFailed] = useState(false);
   const [error, setError] = useState<ErrorNotice | null>(null);
 
-  const filterText = JSON.stringify(
-    FILTER_KEYS.map((k) => {
-      const v = values[k] ?? "";
-      return ALLOWED[k] && !ALLOWED[k].includes(v) ? "" : v;
-    }),
-  );
+  const clean = cleanFilters(SPEC, values, ["sent_from", "sent_to"]);
+  const filterText = JSON.stringify(FILTER_KEYS.map((k) => clean[k] ?? ""));
   // The form is drawn again from the address on Back and Forward, not after its own Apply.
   const form = useFormKey(filterText);
   const filters = useMemo<Filters>(() => {
@@ -157,8 +153,8 @@ function Correspondence({ projectId, selectedId }: Props) {
     label: tSummary(key),
     value: value ?? 0,
     tone,
-    pressed: isPressed(own),
-    onToggle: choose(own),
+    // Not a button until the summary is in: a month card needs the month's dates.
+    ...(summary === null ? {} : { pressed: isPressed(own), onToggle: choose(own) }),
   });
   const cards: SummaryCard[] = [
     card("awaiting", summary?.awaiting, "amber", { status: "awaiting" }),

@@ -20,7 +20,7 @@ export function isDate(value: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
 }
 
-function accepts(rule: FilterSpec[string], value: string): boolean {
+export function accepts(rule: FilterSpec[string], value: string): boolean {
   switch (rule.kind) {
     case "enum":
       return rule.values.includes(value);
@@ -31,6 +31,29 @@ function accepts(rule: FilterSpec[string], value: string): boolean {
     case "text":
       return value.length > 0;
   }
+}
+
+/**
+ * The address's values as a screen's spec takes them: a value that does not fit its rule is
+ * dropped, and so are both ends of a range (`range`, default `from`/`to`) whose start is after
+ * its end. For screens that keep their own form instead of `useListFilters`.
+ */
+export function cleanFilters<S extends FilterSpec>(
+  spec: S,
+  values: Partial<Record<string, string>>,
+  range: readonly [string, string] = ["from", "to"],
+): ListFilters<S> {
+  const out: Record<string, string> = {};
+  for (const k of Object.keys(spec)) {
+    const v = values[k];
+    if (v !== undefined && accepts(spec[k], v)) out[k] = v;
+  }
+  const [from, to] = range;
+  if (out[from] && out[to] && out[from] > out[to]) {
+    delete out[from];
+    delete out[to];
+  }
+  return out as ListFilters<S>;
 }
 
 /**
@@ -47,18 +70,8 @@ export function useListFilters<S extends FilterSpec>(
   const { values, set: setQuery } = useQueryState(specKeys);
 
   const filters = useMemo(() => {
-    const out: ListFilters<S> = {};
-    for (const k of specKeys) {
-      const v = values[k];
-      if (v !== undefined && accepts(spec[k], v)) out[k] = v;
-    }
-    const f = out as Record<string, string | undefined>;
-    if (f.from && f.to && f.from > f.to) {
-      delete f.from;
-      delete f.to;
-    }
-    return out;
-  }, [values, specKeys, spec]);
+    return cleanFilters(spec, values);
+  }, [values, spec]);
 
   const resetCsv = resetKeys.join(",");
   const reset = useMemo(

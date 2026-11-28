@@ -5,7 +5,12 @@ import { useState } from "react";
 
 import { Card } from "@/components/ui/Card";
 import { ListSearch } from "@/components/ui/ListSearch";
-import { MAIL_CATEGORIES, MAIL_DIRECTIONS, type MailFilters as Filters } from "@/lib/pmo-api";
+import {
+  MAIL_CATEGORIES,
+  MAIL_DIRECTIONS,
+  MAIL_STATUSES,
+  type MailFilters as Filters,
+} from "@/lib/pmo-api";
 
 import { usePmoText } from "./reasonText";
 import { field, primary } from "./ui";
@@ -14,8 +19,8 @@ const EMPTY: Filters = {};
 
 /**
  * Filters of the mail register: category, direction (relative to our organisation), from
- * organisation (part of the name), sent date range and a search of number or subject. The
- * filters apply when the form is sent.
+ * organisation (part of the name), reply status, sent date range and a search of number or
+ * subject. The filters apply when the form is sent; the "due in 7 days" card's filter rides along.
  */
 export function MailFilters({
   initial = EMPTY,
@@ -61,6 +66,17 @@ export function MailFilters({
           {MAIL_DIRECTIONS.map((d) => (
             <option key={d} value={d}>
               {td(d)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex flex-col gap-1">
+        {t("status")}
+        <select className={field} value={value.status ?? ""} onChange={set("status")}>
+          <option value="">{tf("any")}</option>
+          {MAIL_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {t(s === "awaiting" ? "statusAwaiting" : "statusReplied")}
             </option>
           ))}
         </select>

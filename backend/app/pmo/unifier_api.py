@@ -80,23 +80,24 @@ def _record_where(
     category: str | None = None,
     status: str | None = None,
     q: str | None = None,
+    open: bool = False,
     overdue: bool = False,
     created_from: date | None = None,
     created_to: date | None = None,
     on: date,
 ) -> list[ColumnElement[bool]]:
-    """The list's conditions, shared by the list and its summary. ``status="open"`` is every
-    record that is not approved; any other ``status`` is the whole status as exported. ``overdue``
-    is not approved and due before ``on``, the company's today."""
+    """The list's conditions, shared by the list and its summary. ``status`` is the whole status
+    as exported (any case). ``open`` is every record that is not approved. ``overdue`` is not
+    approved and due before ``on``, the company's today."""
     where: list[ColumnElement[bool]] = [UnifierRecord.project_id == project_id]
     if bp_type:
         where.append(UnifierRecord.bp_type == bp_type)
     if category:
         where.append(UnifierRecord.category == category)
-    if status == "open":
-        where.append(~approved_sql(UnifierRecord.status_raw))
-    elif status:
+    if status:
         where.append(func.lower(UnifierRecord.status_raw) == status.strip().lower())
+    if open:
+        where.append(~approved_sql(UnifierRecord.status_raw))
     if q:
         pattern = _like(q)
         where.append(
@@ -129,6 +130,7 @@ async def list_change_records(
     category: Category | None = None,
     status: Annotated[str | None, Query(max_length=200)] = None,
     q: Annotated[str | None, Query(max_length=200)] = None,
+    open: bool = False,
     overdue: bool = False,
     created_from: date | None = None,
     created_to: date | None = None,
@@ -137,7 +139,7 @@ async def list_change_records(
 ) -> ChangeRecordPage:
     """The project's records, newest first. ``bp_type`` is the whole business-process type,
     ``status`` the whole status as the export wrote it (any case) and ``q`` part of a record
-    number or title (any case). ``status=open`` is every record not yet approved and ``overdue``
+    number or title (any case). ``open`` is every record not yet approved and ``overdue``
     the open ones due before the company's today; ``created_from`` / ``created_to`` are
     inclusive."""
     async with tenant_session(user.tenant_id) as session:
@@ -148,6 +150,7 @@ async def list_change_records(
             category=category,
             status=status,
             q=q,
+            open=open,
             overdue=overdue,
             created_from=created_from,
             created_to=created_to,
@@ -176,19 +179,19 @@ async def change_record_summary(
 ) -> ChangeRecordSummary:
     """The screen's cards: records not yet approved, those of them overdue, and the money of the
     approved ones (claimed and approved) per currency. ``open`` and ``overdue`` equal the list's
-    total with ``status=open`` / ``overdue=true``; every figure follows ``bp_type``, ``category``,
+    total with ``open=true`` / ``overdue=true``; every figure follows ``bp_type``, ``category``,
     ``q`` and the created dates, not ``status``."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
         on = await clocks.company_today(session, user.tenant_id)
 
-        def where(*, status: str | None = None, overdue: bool = False) -> list[ColumnElement[bool]]:
+        def where(*, open: bool = False, overdue: bool = False) -> list[ColumnElement[bool]]:
             return _record_where(
                 project_id,
                 bp_type=bp_type,
                 category=category,
-                status=status,
                 q=q,
+                open=open,
                 overdue=overdue,
                 created_from=created_from,
                 created_to=created_to,
@@ -212,7 +215,7 @@ async def change_record_summary(
         )
         rows = sorted(money.all(), key=lambda row: row[0] or "")
         return ChangeRecordSummary(
-            open=await count(where(status="open")),
+            open=await count(where(open=True)),
             overdue=await count(where(overdue=True)),
             claimed=[CurrencyAmount(currency=c, amount=a) for c, a, _ in rows if a is not None],
             approved=[CurrencyAmount(currency=c, amount=v) for c, _, v in rows if v is not None],

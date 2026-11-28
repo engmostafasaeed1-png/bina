@@ -345,15 +345,14 @@ export type MailSummary = {
   month_to: string;
 };
 
-/** The one status value the address may carry for the Open card: records not yet approved. */
-export const CHANGE_RECORD_OPEN = "open";
-
 export type ChangeRecordFilters = {
   bp_type?: string;
   category?: string;
-  /** The whole status as exported (any case), or "open": every record not yet approved. */
+  /** The whole status as exported (any case). */
   status?: string;
   q?: string;
+  /** "1": every record not yet approved. */
+  open?: string;
   /** "1": open records due before the company's today. */
   overdue?: string;
   created_from?: string;

@@ -1057,27 +1057,27 @@ describe("change record cards", () => {
   it("clicking Overdue sets ?overdue=1, drops the page and presses the card", async () => {
     const list = listMock();
     summaryMock();
-    open(at("?q=slab&offset=50&status=open"));
+    open(at("?q=slab&offset=50&open=1"));
     const card = await screen.findByRole("button", { name: new RegExp(en.summary.changes.overdue) });
     await userEvent.click(card);
     await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { q: "slab", overdue: "1" }, 0));
     const now = new URLSearchParams(window.location.search);
     expect(now.get("overdue")).toBe("1");
     expect(now.has("offset")).toBe(false);
-    expect(now.has("status")).toBe(false);
+    expect(now.has("open")).toBe(false);
     expect(card).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(card);
     await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { q: "slab" }, 0));
     expect(new URLSearchParams(window.location.search).has("overdue")).toBe(false);
   });
 
-  it("clicking Open sets ?status=open", async () => {
+  it("clicking Open sets ?open=1", async () => {
     const list = listMock();
     summaryMock();
     open(at("?offset=50"));
     const card = await screen.findByRole("button", { name: new RegExp(en.summary.changes.open) });
     await userEvent.click(card);
-    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { status: "open" }, 0));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { open: "1" }, 0));
     expect(new URLSearchParams(window.location.search).has("offset")).toBe(false);
     expect(card).toHaveAttribute("aria-pressed", "true");
   });
@@ -1166,5 +1166,91 @@ describe("change record cards", () => {
       `${en.summary.changes.overdue}0`,
     ]);
     expect(within(strip).getAllByText("0")).toHaveLength(4);
+  });
+
+  it("junk values in the address never reach the list or the cards", async () => {
+    const list = listMock();
+    const cards = summaryMock();
+    open(
+      at(
+        "?category=foo&open=2&overdue=yes&created_from=2026-13-40&created_to=bad&bp_type=Variation%20Order&status=Open",
+      ),
+    );
+    await screen.findAllByTestId("change-row");
+    expect(list).toHaveBeenCalledWith("p1", { bp_type: "Variation Order", status: "Open" }, 0);
+    expect(cards).toHaveBeenCalledWith("p1", { bp_type: "Variation Order" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops a reversed created range", async () => {
+    const list = listMock();
+    summaryMock();
+    open(at("?created_from=2027-03-01&created_to=2027-01-01&q=slab"));
+    await screen.findAllByTestId("change-row");
+    expect(list).toHaveBeenCalledWith("p1", { q: "slab" }, 0);
+  });
+
+  it("a real status Open is the exact status, apart from the Open card", async () => {
+    const list = listMock();
+    summaryMock();
+    open(at("?status=open"));
+    const card = await screen.findByRole("button", { name: new RegExp(en.summary.changes.open) });
+    expect(list).toHaveBeenCalledWith("p1", { status: "open" }, 0);
+    expect(card).toHaveAttribute("aria-pressed", "false");
+  });
+});
+
+describe("correspondence junk links and status", () => {
+  const openAt = (query: string) => {
+    window.history.replaceState(null, "", `/projects/p1/correspondence${query}`);
+    return wrap(
+      <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+        <PmoCorrespondencePage params={params({ id: "p1" })} />
+      </SearchParamsContext.Provider>,
+    );
+  };
+
+  it("junk values never reach the list or the cards", async () => {
+    const list = vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    const cards = vi.spyOn(pmoApi, "getMailSummary").mockResolvedValue(SUMMARY);
+    mockMailDetails();
+    openAt("?category=foo&direction=sideways&sent_from=2026-13-40&sent_to=x&status=maybe&due=9d&q=slab");
+    await screen.findAllByTestId("mail-row");
+    expect(list).toHaveBeenCalledWith("p1", { q: "slab" }, 0);
+    expect(cards).toHaveBeenCalledWith("p1", { q: "slab" });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops a reversed sent range", async () => {
+    const list = vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    vi.spyOn(pmoApi, "getMailSummary").mockResolvedValue(SUMMARY);
+    mockMailDetails();
+    openAt("?sent_from=2027-03-01&sent_to=2027-01-01");
+    await screen.findAllByTestId("mail-row");
+    expect(list).toHaveBeenCalledWith("p1", {}, 0);
+  });
+
+  it("the status select reaches Replied", async () => {
+    const list = vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    vi.spyOn(pmoApi, "getMailSummary").mockResolvedValue(SUMMARY);
+    mockMailDetails();
+    openAt("");
+    await screen.findAllByTestId("mail-row");
+    const f = en.pmo.mail.filters;
+    const form = screen.getByRole("form", { name: f.title });
+    await userEvent.selectOptions(within(form).getByLabelText(f.status), f.statusReplied);
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.apply }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", { status: "replied" }, 0));
+    expect(new URLSearchParams(window.location.search).get("status")).toBe("replied");
+  });
+
+  it("shows no card buttons until the summary is in", async () => {
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({ items: [mail()], total: 1 });
+    vi.spyOn(pmoApi, "getMailSummary").mockReturnValue(new Promise(() => {}));
+    mockMailDetails();
+    openAt("");
+    await screen.findAllByTestId("mail-row");
+    const strip = screen.getByRole("region", { name: en.pmo.mail.summaryLabel });
+    expect(within(strip).queryAllByRole("button")).toHaveLength(0);
   });
 });

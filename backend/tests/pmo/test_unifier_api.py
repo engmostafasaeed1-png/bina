@@ -236,7 +236,7 @@ async def test_change_record_summary_matches_list(
         cards = await summary(client, tenant, project, **filters)
         assert (
             cards["open"]
-            == (await listing(client, tenant, project, status="open", **filters))["total"]
+            == (await listing(client, tenant, project, open="true", **filters))["total"]
         )
         assert (
             cards["overdue"]
@@ -276,7 +276,7 @@ async def test_change_record_summary_matches_list(
                 client,
                 tenant,
                 project,
-                status="open",
+                open="true",
                 created_from=created[3],
                 created_to=created[8],
             )
@@ -324,3 +324,20 @@ async def test_change_record_summary_other_tenant(
     )
 
     assert (foreign.status_code, foreign.json()["code"]) == (404, "project_not_found")
+
+
+async def test_change_record_status_open_is_a_plain_status(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seeded(client, worker_ctx, tenant, tmp_path)
+
+    exact = await listing(client, tenant, project, status="open", limit=200)
+    not_approved = await listing(client, tenant, project, open="true", limit=200)
+
+    assert {i["status_raw"].lower() for i in exact["items"]} <= {"open"}
+    assert not_approved["total"] > exact["total"]
+    assert all(not is_approved(i["status_raw"]) for i in not_approved["items"])
