@@ -9,6 +9,7 @@ import { isLicenceCode } from "@/lib/entitlements";
 import {
   DRAFT_FAILURE_CODES,
   DRAFTABLE,
+  isTheirs,
   noticesApi,
   useDraftError,
   type ClockDetail,
@@ -39,6 +40,8 @@ type Props = {
  */
 export function DraftEditor({ clock, governingLanguage, canDecide }: Props) {
   const t = useTranslations("draft");
+  // The API refuses drafts on a watching clock (not_our_notice): there is no letter of ours.
+  if (isTheirs(clock)) return <p className="text-sm text-muted">{t("watching")}</p>;
   if (!canDecide) return <p className="text-sm text-muted">{t("readOnly")}</p>;
   if (clock.status === "withdrawn") return <p className="text-sm text-muted">{t("withdrawn")}</p>;
   if (!DRAFTABLE.includes(clock.status)) {

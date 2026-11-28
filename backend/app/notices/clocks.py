@@ -11,6 +11,12 @@ recorded ``skipped`` with a reason, and one ``new_deadline`` step goes out at on
 A start-date change or a reopen starts a new generation of steps; the old generation's unsent
 steps are cancelled with a reason. This module only maintains the step rows; the worker sends
 them.
+
+A clock of a duty the other side owes (``owed_by = 'other_side'``) is a *watching* clock: it
+counts their period the same way, with the same calendar, but plans no reminder steps, and our
+own actions (signed copy, mark sent) are refused on it. When their notice arrives the clock
+records ``received_on`` and becomes ``received``; how many days after their period ended it
+came is ``late_by_days``. Only the dates and the count are stated: people decide what it means.
 """
 
 import uuid
@@ -30,6 +36,7 @@ from app.documents.storage import ObjectStore
 from app.notices.calendar import DueDate, Period, WorkCalendar, compute_due, format_dual
 from app.notices.letters import confirmed_duties, normalise_ref
 from app.notices.models import Clock, NoticeDuty, PossibleEvent, ReminderStep, SignedCopy
+from app.notices.sides import OwedBy
 from app.projects.models import Contract, ContractDocument, Letter
 from app.tenants.settings import get_work_settings
 
@@ -55,6 +62,10 @@ MAYBE_DELIVERED_NOTE = "an earlier attempt may have been delivered"
 EVENT_DATE_REASON = "Event date"
 ENTERED_REASON = "Entered when confirming"
 FOLLOW_ON_REASON = "Notice under {clause_ref} marked sent"
+RECEIVED_FOLLOW_ON_REASON = "Their notice under {clause_ref} received"
+NO_START_REASON = "No start date known"  # their notice came before any start was entered
+# How long a received clock of the other side's stays on the Deadlines list (ruling F13).
+RECEIVED_LISTED_DAYS = 28
 # Steps not yet out. A step being sent right now ("sending") is left to the worker to finish;
 # a "failed" step gave up for good and keeps its reason (ruling R26).
 UNSENT = ("pending",)
@@ -77,6 +88,20 @@ class ClockError(Exception):
 
 def _invalid_state(clock: Clock) -> ClockError:
     return ClockError(409, "invalid_state", f"This is not possible for a {clock.status} clock.")
+
+
+def is_theirs(duty: NoticeDuty) -> bool:
+    """Whether the other side owes ``duty`` (a duty not yet flushed reads None: ours)."""
+    return duty.owed_by == "other_side"
+
+
+def _not_our_notice() -> ClockError:
+    return ClockError(
+        409,
+        "not_our_notice",
+        "The other side owes this notice. Your side does not send it, so there is nothing to "
+        "sign or mark sent.",
+    )
 
 
 def _required(value: str | None, code: str, message: str) -> str:
@@ -166,6 +191,14 @@ def _stored_due(due: DueDate) -> dict[str, Any]:
     }
 
 
+_NO_DUE: dict[str, Any] = {
+    "due_date": None,
+    "explanation_en": None,
+    "explanation_ar": None,
+    "falls_on_non_working_day": None,
+}
+
+
 def due_for(start: date, duty: NoticeDuty, work: WorkCalendar) -> DueDate:
     try:
         return compute_due(start, _period(duty), work)
@@ -188,7 +221,13 @@ async def _schedule(
     session: AsyncSession, clock: Clock, tz: ZoneInfo, *, keep_sent: bool = False
 ) -> dict[str, Any]:
     """Add a new generation of steps for ``clock``; with ``keep_sent``, steps already sent in
-    an earlier generation are not planned again. Returns a summary for the audit log."""
+    an earlier generation are not planned again. Returns a summary for the audit log.
+
+    A watching clock (the other side's duty) gets no steps (ruling F7): this one guard covers
+    every caller (confirm_event, confirm_proposed, edit_start and reopen).
+    """
+    if is_theirs(await _duty(session, clock.duty_id)) or clock.due_date is None:
+        return {"generation": None, "watching": True}
     generation = await _next_generation(session, clock.id)
     planned = plan_steps(clock.due_date, now(), tz)
     if keep_sent:
@@ -301,12 +340,22 @@ async def confirm_event(
     owner_user_id: str,
     directory: Directory,
     duty_id: uuid.UUID | None = None,
+    clock_id: uuid.UUID | None = None,
+    received_on: date | None = None,
 ) -> Clock:
     """Confirm a proposed event and start its clock.
 
     The duty is the event's, or ``duty_id`` (needed when the event has none). The start date is
     ``start_date``, else the event's date (needed when the event has none). The owner must be
-    a user of the tenant's directory (checked before any row is locked).
+    a user of the tenant's directory (checked before any row is locked). On a duty the other
+    side owes, the clock is a watching one (no reminder steps).
+
+    The other side's own notice (``other_side_notice``) starts nothing: it is recorded as
+    received, on ``received_on`` or else the event's date, by the running or proposed watching
+    clock of its duty (``clock_id`` picks one when there are several; rulings F10, FW-R2). A
+    ``start_date`` entered wins over that clock's start: its due date and lateness follow, and
+    the change is audited. With no such clock, a new ``received`` clock is made from
+    ``start_date`` when given, else with no start (ruling F11).
     """
     owner = await _known_owner(directory, user, owner_user_id)
     event = (
@@ -322,6 +371,19 @@ async def confirm_event(
     if chosen is None:
         raise ClockError(422, "duty_required", "Choose the notice duty this event starts.")
     duty = await _current_duty(session, event.contract_id, chosen)
+    if event.kind == "other_side_notice":
+        if not is_theirs(duty):
+            raise ClockError(422, "not_their_duty", NOT_THEIR_DUTY_MESSAGE)
+        return await _confirm_their_notice(
+            session,
+            user,
+            event,
+            duty,
+            owner=owner,
+            start_date=start_date,
+            clock_id=clock_id,
+            received_on=received_on or event.event_date,
+        )
     start = start_date or event.event_date
     if start is None:
         raise ClockError(422, "start_date_required", "Enter the date the clock starts from.")
@@ -382,17 +444,273 @@ async def confirm_event(
     return clock
 
 
+NOT_THEIR_DUTY_MESSAGE = "Only a notice or claim the other side owes can take their notice."
+
+
+def _check_received_on(received_on: date | None, tz: ZoneInfo) -> date:
+    if received_on is None:
+        raise ClockError(
+            422, "received_on_required", "Enter the date the other side's notice was received."
+        )
+    if received_on > today(tz):
+        raise ClockError(422, "received_in_future", "The received date cannot be in the future.")
+    return received_on
+
+
+async def _receiving_clock(
+    session: AsyncSession, duty: NoticeDuty, clock_id: uuid.UUID | None
+) -> Clock | None:
+    """The watching clock of ``duty`` that receives their notice (locked): a running or
+    proposed one (ruling FW-R2), the one ``clock_id`` names, else the only one; None when
+    there is none."""
+    query = select(Clock).where(Clock.duty_id == duty.id, Clock.status.in_(("running", "proposed")))
+    if clock_id is not None:
+        query = query.where(Clock.id == clock_id)
+    found = list(
+        (await session.execute(query.order_by(Clock.created_at, Clock.id).with_for_update()))
+        .scalars()
+        .all()
+    )
+    if clock_id is not None and not found:
+        raise ClockError(
+            422,
+            "invalid_clock",
+            "Choose a running or proposed clock of this duty to receive their notice.",
+        )
+    if len(found) > 1:
+        raise ClockError(
+            422,
+            "clock_required",
+            "Several clocks of this duty are waiting for a notice. Choose the one their notice "
+            "is for.",
+        )
+    return found[0] if found else None
+
+
+async def _confirm_their_notice(
+    session: AsyncSession,
+    user: CurrentUser,
+    event: PossibleEvent,
+    duty: NoticeDuty,
+    *,
+    owner: str,
+    start_date: date | None,
+    clock_id: uuid.UUID | None,
+    received_on: date | None,
+) -> Clock:
+    tz, work = await get_work_settings(session, user.tenant_id)
+    on = _check_received_on(received_on, tz)
+    clock = await _receiving_clock(session, duty, clock_id)
+    event.status = "confirmed"
+    event.duty_id = duty.id
+    event.decided_by = user.user_id
+    event.decided_at = func.now()
+    started = clock is None
+    if clock is not None and start_date is not None and start_date != clock.start_date:
+        await _enter_start(session, user, clock, duty, start_date, work)
+    if clock is None:
+        due = None if start_date is None else due_for(start_date, duty, work)
+        clock = Clock(
+            id=uuid.uuid4(),
+            tenant_id=user.tenant_id,
+            contract_id=event.contract_id,
+            duty_id=duty.id,
+            event_id=event.id,
+            parent_clock_id=None,
+            start_date=start_date,
+            start_reason=NO_START_REASON if start_date is None else ENTERED_REASON,
+            **(_NO_DUE if due is None else _stored_due(due)),
+            owner_user_id=owner,
+            status="received",
+            received_on=on,
+            received_letter_id=event.letter_id,
+            received_event_id=event.id,
+            created_by=user.user_id,
+        )
+        session.add(clock)
+    await session.flush()
+    await record_event(
+        session,
+        user,
+        "event.confirmed",
+        "event",
+        str(event.id),
+        data={
+            "contract_id": str(event.contract_id),
+            "duty_id": str(duty.id),
+            "clause_ref": duty.clause_ref,
+            "clock_id": str(clock.id),
+        },
+    )
+    if started:
+        await record_event(
+            session,
+            user,
+            "clock.started",
+            "clock",
+            str(clock.id),
+            data={
+                "event_id": str(event.id),
+                "duty_id": str(duty.id),
+                "clause_ref": duty.clause_ref,
+                "start_date": None if start_date is None else start_date.isoformat(),
+                "due_date": None if clock.due_date is None else clock.due_date.isoformat(),
+                "owner_user_id": owner,
+                "generation": None,
+                "watching": True,
+            },
+        )
+    await _record_receipt(session, user, clock, duty, on, event.letter_id, event.id, work)
+    await session.refresh(clock)
+    return clock
+
+
+async def _enter_start(
+    session: AsyncSession,
+    user: CurrentUser,
+    clock: Clock,
+    duty: NoticeDuty,
+    start_date: date,
+    work: WorkCalendar,
+) -> None:
+    """Give the watching ``clock`` the start the person entered (ruling FW-R2), auditing the
+    old and new start and due date. A watching clock has no reminder steps to replan."""
+    due = due_for(start_date, duty, work)
+    old_start, old_due = clock.start_date, clock.due_date
+    clock.start_date, clock.start_reason = start_date, ENTERED_REASON
+    for column, value in _stored_due(due).items():
+        setattr(clock, column, value)
+    await session.flush()
+    await record_event(
+        session,
+        user,
+        "clock.start_edited",
+        "clock",
+        str(clock.id),
+        data={
+            "old_start_date": None if old_start is None else old_start.isoformat(),
+            "start_date": start_date.isoformat(),
+            "old_due_date": None if old_due is None else old_due.isoformat(),
+            "due_date": due.due.isoformat(),
+            "reason": ENTERED_REASON,
+        },
+    )
+
+
+def late_by_days(clock: Clock) -> int | None:
+    """How many calendar days after the end of their period the other side's notice came
+    (negative: that many days before it ended); None when the start or receipt is not known.
+
+    The period itself counts in its own unit (working days, Hijri months), as for our clocks;
+    the lateness is always calendar days (ruling F28). It is a count, never a verdict.
+    """
+    if clock.start_date is None or clock.due_date is None or clock.received_on is None:
+        return None
+    return (clock.received_on - clock.due_date).days
+
+
+async def _record_receipt(
+    session: AsyncSession,
+    user: CurrentUser,
+    clock: Clock,
+    duty: NoticeDuty,
+    on: date,
+    letter_id: uuid.UUID | None,
+    event_id: uuid.UUID | None,
+    work: WorkCalendar,
+) -> list[Clock]:
+    """Mark ``clock`` received on ``on``, audit it and propose its duty's follow-ons from ``on``."""
+    previous = clock.status
+    clock.status = "received"
+    clock.received_on = on
+    clock.received_letter_id = letter_id
+    if event_id is not None:
+        clock.received_event_id = event_id
+    await session.flush()
+    await record_event(
+        session,
+        user,
+        "notice.clock.received",
+        "clock",
+        str(clock.id),
+        data={
+            "received_on": on.isoformat(),
+            "letter_id": None if letter_id is None else str(letter_id),
+            "event_id": None if event_id is None else str(event_id),
+            "previous_status": None if previous == "received" else previous,
+            "late_by_days": late_by_days(clock),
+        },
+    )
+    return await propose_follow_ons(
+        session,
+        user,
+        clock,
+        duty,
+        on,
+        work,
+        reason=RECEIVED_FOLLOW_ON_REASON.format(clause_ref=duty.clause_ref),
+        letter_id=letter_id,
+    )
+
+
+async def _letter_of_contract(
+    session: AsyncSession, letter_id: uuid.UUID, contract_id: uuid.UUID
+) -> bool:
+    found = (
+        await session.execute(
+            select(Letter.id).where(Letter.id == letter_id, Letter.contract_id == contract_id)
+        )
+    ).scalar_one_or_none()
+    return found is not None
+
+
+async def record_received(
+    session: AsyncSession,
+    user: CurrentUser,
+    clock_id: uuid.UUID,
+    received_on: date,
+    letter_id: uuid.UUID | None = None,
+) -> tuple[Clock, list[Clock]]:
+    """Record that the other side's notice of a watching clock arrived on ``received_on``
+    (through ``letter_id``, a letter of the clock's contract, when given).
+
+    Returns the clock and the follow-on clocks proposed from ``received_on`` (ruling F9). A
+    clock already received is refused (ruling F12).
+    """
+    clock = await _locked_clock(session, clock_id)
+    duty = await _duty(session, clock.duty_id)
+    if not is_theirs(duty):
+        raise ClockError(
+            409,
+            "not_their_notice",
+            "Your side owes this notice. There is no notice of the other side's to record on it.",
+        )
+    if clock.status not in ("running", "proposed"):
+        raise _invalid_state(clock)
+    tz, work = await get_work_settings(session, user.tenant_id)
+    on = _check_received_on(received_on, tz)
+    if letter_id is not None and not await _letter_of_contract(
+        session, letter_id, clock.contract_id
+    ):
+        raise ClockError(422, "invalid_letter", "Choose a letter filed against this contract.")
+    follow_ons = await _record_receipt(session, user, clock, duty, on, letter_id, None, work)
+    await session.refresh(clock)
+    return clock, follow_ons
+
+
 async def edit_start(
     session: AsyncSession, user: CurrentUser, clock_id: uuid.UUID, start_date: date, reason: str
 ) -> Clock:
     """Change a clock's start date (with a reason) and recompute its due date.
 
     For a running clock, the unsent steps of the old schedule are cancelled and a new
-    generation is planned without the steps already sent.
+    generation is planned without the steps already sent. A received clock of the other side's
+    may get its start here, also when it had none (ruling F4): its due date and lateness follow,
+    and no steps are planned.
     """
     reason = _required(reason, "reason_required", "A reason is required.")
     clock = await _locked_clock(session, clock_id)
-    if clock.status not in ("running", "proposed"):
+    if clock.status not in ("running", "proposed", "received"):
         raise _invalid_state(clock)
     duty = await _duty(session, clock.duty_id)
     tz, work = await get_work_settings(session, user.tenant_id)
@@ -403,12 +721,14 @@ async def edit_start(
         setattr(clock, column, value)
     await session.flush()
     data: dict[str, Any] = {
-        "old_start_date": old_start.isoformat(),
+        "old_start_date": None if old_start is None else old_start.isoformat(),
         "start_date": start_date.isoformat(),
-        "old_due_date": old_due.isoformat(),
+        "old_due_date": None if old_due is None else old_due.isoformat(),
         "due_date": due.due.isoformat(),
         "reason": reason,
     }
+    if clock.status == "received":
+        data["late_by_days"] = late_by_days(clock)
     if clock.status == "running":
         data["cancelled_steps"] = await _cancel_unsent(session, clock.id, START_CHANGED_REASON)
         data.update(await _schedule(session, clock, tz, keep_sent=True))
@@ -476,6 +796,8 @@ async def file_signed_copy(
     same project. Runs in the caller's tenant transaction; the upload is audited on the clock.
     """
     clock = await _locked_clock(session, clock_id)
+    if is_theirs(await _duty(session, clock.duty_id)):
+        raise _not_our_notice()
     if clock.status != "running":
         raise ClockError(409, "clock_not_running", "Only a running clock can get a signed copy.")
     reused, stored_key = False, None
@@ -547,6 +869,9 @@ async def mark_sent(
     while the licence is read-only or notices is dropped; nobody can confirm them then.
     """
     clock = await _locked_clock(session, clock_id)
+    duty = await _duty(session, clock.duty_id)
+    if is_theirs(duty):
+        raise _not_our_notice()
     if clock.status != "running":
         raise _invalid_state(clock)
     tz, work = await get_work_settings(session, user.tenant_id)
@@ -574,33 +899,101 @@ async def mark_sent(
         },
     )
 
-    duty = await _duty(session, clock.duty_id)
+    follow_ons = await propose_follow_ons(
+        session,
+        user,
+        clock,
+        duty,
+        sent_on,
+        work,
+        reason=FOLLOW_ON_REASON.format(clause_ref=duty.clause_ref),
+    )
+    await session.refresh(clock)
+    return follow_ons
+
+
+async def _started_from_letter(
+    session: AsyncSession, duty_id: uuid.UUID, letter_id: uuid.UUID | None
+) -> bool:
+    """Whether ``duty_id`` already has a running or proposed clock started from an event of
+    ``letter_id``: the same letter already gave that period (rulings F9, T5-R3). Two notices
+    on the same day are two claims, each with its own follow-on, so the start date is no test.
+    """
+    if letter_id is None:
+        return False
+    found = (
+        await session.execute(
+            select(Clock.id)
+            .where(
+                Clock.duty_id == duty_id,
+                Clock.status.in_(("running", "proposed")),
+                Clock.event_id.in_(
+                    select(PossibleEvent.id).where(PossibleEvent.letter_id == letter_id)
+                ),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return found is not None
+
+
+async def propose_follow_ons(
+    session: AsyncSession,
+    user: CurrentUser,
+    parent: Clock,
+    duty: NoticeDuty,
+    from_date: date,
+    work: WorkCalendar,
+    *,
+    reason: str,
+    letter_id: uuid.UUID | None = None,
+) -> list[Clock]:
+    """Propose a clock from ``from_date`` for each follow-on duty ``duty`` names: a confirmed
+    duty of the current register, with no clock proposed from ``parent`` yet and none already
+    started from an event of ``letter_id`` (rulings F9, T5-R3). A person confirms each before
+    it runs. Returns the clocks proposed.
+
+    Each side's duty is its own row, so a follow-on is proposed whatever its side (ruling
+    FW-R3): the Engineer's 3.7.2 after our 20.2.4 is a watching clock, with no reminders, and
+    the Engineer's 3.7.2 received proposes our 3.7.5. Only when ``duty`` itself is of "either"
+    party is the chain one claiming party's own, so the opposite-side twin of an "either"
+    follow-on is skipped: our 20.2.1 sent never proposes their 20.2.4. After a one-party duty
+    (our Engineer's 3.7.2 on an employer project) both halves of an "either" follow-on are
+    proposed, ours and theirs (a watching clock).
+
+    The follow-on counts from the day our notice was sent, or their notice received: the
+    same simplification for both.
+    """
     wanted = {normalise_ref(ref) for ref in duty.follow_on_refs}
+    side = duty.owed_by or "us"
+    own_chain = duty.owing_party == "either"
     proposed = set(
         (
-            await session.execute(select(Clock.duty_id).where(Clock.parent_clock_id == clock.id))
+            await session.execute(select(Clock.duty_id).where(Clock.parent_clock_id == parent.id))
         ).scalars()
     )
     follow_ons: list[Clock] = []
-    for follow in await confirmed_duties(session, clock.contract_id):
+    for follow in await confirmed_duties(session, parent.contract_id):
         if (
             follow.id == duty.id
             or follow.id in proposed
             or normalise_ref(follow.clause_ref) not in wanted
+            or (own_chain and follow.owing_party == "either" and (follow.owed_by or "us") != side)
+            or await _started_from_letter(session, follow.id, letter_id)
         ):
             continue
-        due = due_for(sent_on, follow, work)
+        due = due_for(from_date, follow, work)
         follow_on = Clock(
             id=uuid.uuid4(),
-            tenant_id=clock.tenant_id,
-            contract_id=clock.contract_id,
+            tenant_id=parent.tenant_id,
+            contract_id=parent.contract_id,
             duty_id=follow.id,
             event_id=None,
-            parent_clock_id=clock.id,
-            start_date=sent_on,
-            start_reason=FOLLOW_ON_REASON.format(clause_ref=duty.clause_ref),
+            parent_clock_id=parent.id,
+            start_date=from_date,
+            start_reason=reason,
             **_stored_due(due),
-            owner_user_id=clock.owner_user_id,
+            owner_user_id=parent.owner_user_id,
             status="proposed",
             created_by=user.user_id,
         )
@@ -614,16 +1007,15 @@ async def mark_sent(
             "clock",
             str(follow_on.id),
             data={
-                "parent_clock_id": str(clock.id),
+                "parent_clock_id": str(parent.id),
                 "duty_id": str(follow.id),
                 "clause_ref": follow.clause_ref,
-                "start_date": sent_on.isoformat(),
+                "start_date": from_date.isoformat(),
                 "due_date": due.due.isoformat(),
             },
         )
         await session.refresh(follow_on)
         follow_ons.append(follow_on)
-    await session.refresh(clock)
     return follow_ons
 
 
@@ -657,8 +1049,8 @@ async def confirm_proposed(
         data={
             "duty_id": str(duty.id),
             "clause_ref": duty.clause_ref,
-            "start_date": clock.start_date.isoformat(),
-            "due_date": clock.due_date.isoformat(),
+            "start_date": None if clock.start_date is None else clock.start_date.isoformat(),
+            "due_date": None if clock.due_date is None else clock.due_date.isoformat(),
             "owner_user_id": clock.owner_user_id,
             **schedule,
         },
@@ -670,10 +1062,12 @@ async def confirm_proposed(
 async def withdraw(
     session: AsyncSession, user: CurrentUser, clock_id: uuid.UUID, reason: str
 ) -> Clock:
-    """Stop a running clock, or decline a proposed one, with a reason; unsent steps cancel."""
+    """Stop a running clock, or decline a proposed one, with a reason; unsent steps cancel.
+
+    A received clock of the other side's can be withdrawn too (entered by mistake)."""
     reason = _required(reason, "reason_required", "A reason is required.")
     clock = await _locked_clock(session, clock_id)
-    if clock.status not in ("running", "proposed"):
+    if clock.status not in ("running", "proposed", "received"):
         raise _invalid_state(clock)
     previous = clock.status
     cancelled = await _cancel_unsent(session, clock.id, WITHDRAWN_REASON)
@@ -694,17 +1088,29 @@ async def withdraw(
 
 async def reopen(session: AsyncSession, user: CurrentUser, clock_id: uuid.UUID) -> Clock:
     """Reopen a withdrawn clock: one that had run runs again with a fresh schedule (a new
-    generation); a declined follow-on goes back to proposed."""
+    generation); a declined follow-on goes back to proposed; one that had received the other
+    side's notice is received again.
+
+    A clock had run when an event started it, it had reminder steps, or it was confirmed; a
+    watching clock has no steps, so the last two are both needed (ruling F8).
+    """
     clock = await _locked_clock(session, clock_id)
     if clock.status != "withdrawn":
         raise _invalid_state(clock)
     await _current_duty(session, clock.contract_id, clock.duty_id)
-    ran = await _next_generation(session, clock.id) > 1
-    clock.status = "running" if ran else "proposed"
+    ran = (
+        clock.event_id is not None
+        or await _next_generation(session, clock.id) > 1
+        or await _was_confirmed(session, clock.id)
+    )
+    if clock.received_on is not None:
+        clock.status = "received"
+    else:
+        clock.status = "running" if ran else "proposed"
     clock.withdraw_reason = None
     await session.flush()
     data: dict[str, Any] = {"status": clock.status}
-    if ran:
+    if clock.status == "running":
         tz, _ = await get_work_settings(session, user.tenant_id)
         data.update(await _schedule(session, clock, tz))
     await record_event(session, user, "clock.reopened", "clock", str(clock.id), data=data)
@@ -712,32 +1118,53 @@ async def reopen(session: AsyncSession, user: CurrentUser, clock_id: uuid.UUID) 
     return clock
 
 
+async def _was_confirmed(session: AsyncSession, clock_id: uuid.UUID) -> bool:
+    """Whether a person confirmed the proposed clock (its audit trail says so)."""
+    found = (
+        await session.execute(
+            text(
+                "select exists (select 1 from audit_events where target_type = 'clock' "
+                "and target_id = :id and action = 'clock.confirmed')"
+            ),
+            {"id": str(clock_id)},
+        )
+    ).scalar_one()
+    return bool(found)
+
+
 # --- Reading ------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class ClockFacts:
-    """What a clock shows: its countdown and its due date in both calendars, with the sum."""
+    """What a clock shows: its countdown and its due date in both calendars, with the sum.
 
-    days_left: int
-    urgency: Urgency
-    due_dual_en: str
-    due_dual_ar: str
-    explanation_en: str
-    explanation_ar: str
-    falls_on_non_working_day: bool
+    With no start there is no due date: every field is None. A received clock counts down no
+    more (days_left and urgency None); it shows ``late_by_days`` instead.
+    """
+
+    days_left: int | None
+    urgency: Urgency | None
+    due_dual_en: str | None
+    due_dual_ar: str | None
+    explanation_en: str | None
+    explanation_ar: str | None
+    falls_on_non_working_day: bool | None
 
 
 def facts(clock: Clock, on: date) -> ClockFacts:
     """The facts of ``clock`` as of tenant day ``on``.
 
     The calculation and the non-working-day flag are the ones stored when the due date was
-    computed; a later calendar change does not rewrite them.
+    computed; a later calendar change does not rewrite them. A watching clock past its due
+    date shows ``overdue`` like ours; the screen says it in the other side's words (F14).
     """
-    days_left = (clock.due_date - on).days
+    if clock.due_date is None:
+        return ClockFacts(None, None, None, None, None, None, None)
+    days_left = None if clock.status == "received" else (clock.due_date - on).days
     return ClockFacts(
         days_left=days_left,
-        urgency=urgency(days_left),
+        urgency=None if days_left is None else urgency(days_left),
         due_dual_en=format_dual(clock.due_date, "en"),
         due_dual_ar=format_dual(clock.due_date, "ar"),
         explanation_en=clock.explanation_en,
@@ -746,15 +1173,32 @@ def facts(clock: Clock, on: date) -> ClockFacts:
     )
 
 
-async def open_clocks(session: AsyncSession) -> list[tuple[Clock, NoticeDuty]]:
-    """Running and proposed clocks of the tenant with their duties, soonest due first."""
-    rows = await session.execute(
+async def deadline_clocks(
+    session: AsyncSession, on: date, side: OwedBy | None = None
+) -> list[tuple[Clock, NoticeDuty]]:
+    """The tenant's clocks for the Deadlines list, with their duties: running and proposed ones
+    soonest due first, then the other side's notices received in the last
+    ``RECEIVED_LISTED_DAYS`` days up to ``on``, newest first (ruling F13). ``side`` keeps one
+    side's (whose comes from the duty, ruling F29)."""
+    sides = [] if side is None else [NoticeDuty.owed_by == side]
+    open_rows = await session.execute(
         select(Clock, NoticeDuty)
         .join(NoticeDuty, NoticeDuty.id == Clock.duty_id)
-        .where(Clock.status.in_(("running", "proposed")))
+        .where(Clock.status.in_(("running", "proposed")), *sides)
         .order_by(Clock.due_date, Clock.created_at, Clock.id)
     )
-    return [(clock, duty) for clock, duty in rows]
+    received_rows = await session.execute(
+        select(Clock, NoticeDuty)
+        .join(NoticeDuty, NoticeDuty.id == Clock.duty_id)
+        .where(
+            Clock.status == "received",
+            NoticeDuty.owed_by == "other_side",
+            Clock.received_on >= on - timedelta(days=RECEIVED_LISTED_DAYS),
+            *sides,
+        )
+        .order_by(Clock.received_on.desc(), Clock.created_at.desc(), Clock.id)
+    )
+    return [(clock, duty) for clock, duty in [*open_rows, *received_rows]]
 
 
 async def clock_with_duty(

@@ -3,7 +3,7 @@
 import { useTranslations } from "next-intl";
 import { useId } from "react";
 
-import type { ChecklistGap } from "@/lib/notices-api";
+import { isTheirs, type ChecklistGap } from "@/lib/notices-api";
 
 /** Checklist items the register did not find: a deleted or renumbered clause gets a human look. */
 export function ChecklistGaps({ gaps }: { gaps: ChecklistGap[] }) {
@@ -33,6 +33,11 @@ export function ChecklistGaps({ gaps }: { gaps: ChecklistGap[] }) {
                   <span dir="auto">{t("gaps.typical", { period: g.typical_period })}</span>
                 </>
               )}
+            </p>
+            <p data-testid="gap-owed-by" className="text-muted">
+              {t("gaps.owedBy", {
+                side: t(isTheirs(g) ? "owedBy.other_side" : "owedBy.us"),
+              })}
             </p>
             {g.note && (
               <p dir="auto" className="text-muted">

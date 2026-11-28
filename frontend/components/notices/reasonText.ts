@@ -9,6 +9,9 @@ const KNOWN = new Set([
   "event_date",
   "entered_when_confirming",
   "follow_on",
+  "received_follow_on",
+  "no_start",
+  "watching",
   "started_after_step",
   "start_changed",
   "notice_sent",
@@ -44,8 +47,8 @@ export function useReasonText(): (
         const said =
           c.code === "gave_up"
             ? t("gave_up", { count: c.count ?? 0 })
-            : c.code === "follow_on"
-              ? t("follow_on", { clause: c.clause_ref ?? "" })
+            : c.code === "follow_on" || c.code === "received_follow_on"
+              ? t(c.code, { clause: c.clause_ref ?? "" })
               : t(c.code);
         return c.attempt ? t("attempt", { text: said, number: c.attempt }) : said;
       })

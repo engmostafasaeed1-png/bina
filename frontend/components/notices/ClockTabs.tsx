@@ -6,9 +6,16 @@ import { useId, useState } from "react";
 import { CitationList } from "@/components/documents/CitationList";
 import { Link } from "@/i18n/navigation";
 import { formatDualDateTimeInZone } from "@/lib/hijri";
-import type { ClockDetail, DutyView, EventView, HistoryView, StepView } from "@/lib/notices-api";
+import {
+  isTheirs,
+  type ClockDetail,
+  type DutyView,
+  type EventView,
+  type HistoryView,
+  type StepView,
+} from "@/lib/notices-api";
 
-import { ReminderFailedWarning, UrgencyBadge, useDaysLeftText } from "./DeadlineList";
+import { LatenessNote, ReminderFailedWarning, UrgencyBadge, useDaysLeftText } from "./DeadlineList";
 import { useDualDate } from "./EventReview";
 import { useReasonText } from "./reasonText";
 
@@ -33,14 +40,18 @@ export function ClockTabs({ clock, duty, event, ownerNames, draftPanel }: Props)
   const t = useTranslations("clock.tabs");
   const baseId = useId();
   const [tab, setTab] = useState<ClockTab>("general");
+  // A watching clock (the other side's notice) has no letter of ours to draft.
+  const tabs: readonly ClockTab[] = isTheirs(clock)
+    ? CLOCK_TABS.filter((name) => name !== "draft")
+    : CLOCK_TABS;
 
   function onKeyDown(e: React.KeyboardEvent) {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (!step) return;
     // Arrow keys follow the reading direction: in Arabic, ArrowLeft is "next".
     const rtl = getComputedStyle(e.currentTarget).direction === "rtl";
-    const i = CLOCK_TABS.indexOf(tab) + (rtl ? -step : step);
-    const next = CLOCK_TABS[(i + CLOCK_TABS.length) % CLOCK_TABS.length];
+    const i = tabs.indexOf(tab) + (rtl ? -step : step);
+    const next = tabs[(i + tabs.length) % tabs.length];
     setTab(next);
     document.getElementById(`${baseId}-tab-${next}`)?.focus(); // focus follows the selection
   }
@@ -53,7 +64,7 @@ export function ClockTabs({ clock, duty, event, ownerNames, draftPanel }: Props)
         onKeyDown={onKeyDown}
         className="flex flex-wrap gap-1 border-b border-line"
       >
-        {CLOCK_TABS.map((name) => (
+        {tabs.map((name) => (
           <button
             key={name}
             type="button"
@@ -76,7 +87,7 @@ export function ClockTabs({ clock, duty, event, ownerNames, draftPanel }: Props)
           <GeneralPanel clock={clock} duty={duty} event={event} ownerNames={ownerNames} />
         )}
         {tab === "evidence" && <EvidencePanel clock={clock} duty={duty} event={event} />}
-        {tab === "draft" && draftPanel}
+        {tab === "draft" && tabs.includes("draft") && draftPanel}
         {tab === "history" && <HistoryPanel clock={clock} ownerNames={ownerNames} />}
       </div>
     </div>
@@ -115,6 +126,7 @@ function GeneralPanel({ clock, duty, event, ownerNames }: PanelProps & Pick<Prop
   const periodText = usePeriodText();
   const reasonText = useReasonText();
   const ar = locale === "ar";
+  const theirs = isTheirs(clock);
   const dateOf = (iso: string) => dual(iso) ?? td("dateOutOfRange");
   const period = duty ? periodText(duty) : null;
 
@@ -168,7 +180,9 @@ function GeneralPanel({ clock, duty, event, ownerNames }: PanelProps & Pick<Prop
         ) : null}
       </Row>
       <Row label={t("general.start")}>
-        <p className="tabular-nums">{dateOf(clock.start_date)}</p>
+        <p className="tabular-nums">
+          {clock.start_date ? dateOf(clock.start_date) : t("general.noStart")}
+        </p>
         <p className="text-muted">
           {t("general.startReason")}{" "}
           <bdi data-testid="start-reason">
@@ -182,14 +196,16 @@ function GeneralPanel({ clock, duty, event, ownerNames }: PanelProps & Pick<Prop
       <Row label={t("general.due")}>
         <p className="flex flex-wrap items-center gap-2">
           <span className="font-medium tabular-nums">
-            {ar ? clock.due_dual_ar : clock.due_dual_en}
+            {(ar ? clock.due_dual_ar : clock.due_dual_en) ?? t("general.noStart")}
           </span>
-          {(clock.status === "running" || clock.status === "proposed") && (
-            <>
-              <UrgencyBadge urgency={clock.urgency} />
-              <span className="tabular-nums">{daysText(clock.days_left)}</span>
-            </>
-          )}
+          {(clock.status === "running" || clock.status === "proposed") &&
+            clock.urgency &&
+            clock.days_left !== null && (
+              <>
+                <UrgencyBadge urgency={clock.urgency} theirs={theirs} />
+                <span className="tabular-nums">{daysText(clock.days_left, theirs)}</span>
+              </>
+            )}
         </p>
         {clock.falls_on_non_working_day && (
           <p data-testid="non-working-day" className="font-medium">
@@ -204,6 +220,16 @@ function GeneralPanel({ clock, duty, event, ownerNames }: PanelProps & Pick<Prop
       <Row label={t("general.owner")}>
         <p>{ownerNames[clock.owner_user_id] ?? clock.owner_user_id}</p>
       </Row>
+      {clock.status === "received" && (
+        <Row label={t("statuses.received")}>
+          {clock.received_on && (
+            <p className="tabular-nums">
+              {t("general.receivedOn", { date: dateOf(clock.received_on) })}
+            </p>
+          )}
+          <LatenessNote lateBy={clock.late_by_days} />
+        </Row>
+      )}
       {clock.sent_on && (
         <Row label={t("statuses.sent")}>
           <p className="tabular-nums">{t("general.sentOn", { date: dateOf(clock.sent_on) })}</p>
@@ -388,7 +414,16 @@ const KNOWN_ACTIONS = [
   "withdrawn",
   "reopened",
   "signed_copy_uploaded",
+  "received",
 ];
+
+/** "clock.sent" → "sent"; their notice is audited as "notice.clock.received". */
+function clockAction(action: string): string | null {
+  for (const prefix of ["clock.", "notice.clock."]) {
+    if (action.startsWith(prefix)) return action.slice(prefix.length);
+  }
+  return null;
+}
 
 function AuditRow({
   row,
@@ -409,8 +444,9 @@ function AuditRow({
   const oldStart = text("old_start_date");
   const newStart = text("start_date");
   const sentOn = text("sent_on");
+  const receivedOn = text("received_on");
   const cancelled = typeof data.cancelled_steps === "number" ? data.cancelled_steps : 0;
-  const action = row.action.startsWith("clock.") ? row.action.slice(6) : null;
+  const action = clockAction(row.action);
   const outcome = ["ok", "failed", "refused"].includes(row.outcome)
     ? t(`outcomes.${row.outcome}`)
     : row.outcome;
@@ -438,6 +474,11 @@ function AuditRow({
       )}
       {sentOn && (
         <p className="text-xs tabular-nums">{t("sentOn", { date: dual(sentOn) ?? sentOn })}</p>
+      )}
+      {receivedOn && (
+        <p className="text-xs tabular-nums">
+          {t("receivedOn", { date: dual(receivedOn) ?? receivedOn })}
+        </p>
       )}
       {cancelled > 0 && <p className="text-xs">{t("cancelledSteps", { count: cancelled })}</p>}
       {reason && (

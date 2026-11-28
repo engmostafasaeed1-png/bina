@@ -8,7 +8,7 @@ import io
 import uuid
 from dataclasses import asdict
 from datetime import date, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, computed_field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.audit import record_event
 from app.auth import CurrentUser
@@ -28,7 +29,7 @@ from app.documents.storage import ObjectStore
 from app.licensing.enforce import module_guard
 from app.notices import clocks, drafting, letters, reasons
 from app.notices.calendar import MonthCalendar, Period, PeriodUnit, format_dual
-from app.notices.checklists import Checklist, checklist_for_form
+from app.notices.checklists import Checklist, checklist_for_form, checklist_owed_by
 from app.notices.models import (
     Clock,
     LetterDraft,
@@ -48,7 +49,8 @@ from app.notices.register import (
     refresh_unmatched,
     start_extraction,
 )
-from app.projects.models import Contract, Letter, Project
+from app.notices.sides import OwedBy, PartyLabel, role_for_contract
+from app.projects.models import Contract, ContractRole, Letter, Project
 from app.roles import CAN_DECIDE, CAN_READ, CAN_UPLOAD, require_roles
 from app.tenants.settings import LETTERHEAD_CONTENT_TYPE, get_work_settings
 
@@ -126,6 +128,9 @@ class DutyView(BaseModel):
     decided_at: datetime | None
     reject_reason: str | None
     label: str | None = None  # "Previous version" for confirmed duties of older versions
+    # Whose duty it is for the role the register was read for; the party owing it if stated.
+    owed_by: OwedBy = "us"
+    owing_party: PartyLabel | None = None
 
 
 class ChecklistGap(BaseModel):
@@ -136,6 +141,8 @@ class ChecklistGap(BaseModel):
     typical_period: str | None
     note: str | None
     message: str
+    # Whose the item's duty would be, for the role the register was read for.
+    owed_by: OwedBy = "us"
 
 
 class RegisterView(BaseModel):
@@ -151,12 +158,18 @@ class RegisterView(BaseModel):
     checklist_available: bool
     checklist_message: str | None
     checklists_verified: bool
+    # The role the latest version was read for (None: no register yet), and the project's
+    # role now; when they differ the duties were extracted for another side.
+    read_for_role: ContractRole | None = None
+    project_role: ContractRole = "contractor"
 
 
 class ConfirmIn(BaseModel):
     period_value: int | None = None
     period_unit: PeriodUnit | None = None
     month_calendar: MonthCalendar | None = None
+    # A person's correction of whose the duty is (audited); None keeps the extracted value.
+    owed_by: OwedBy | None = None
 
 
 class RejectIn(BaseModel):
@@ -208,6 +221,8 @@ def _duty_view(
         checklist_note=item.note if item else None,
         legal_note_code="uae_time_bar" if duty.legal_note == UAE_TIME_BAR_NOTE else None,
         label=label,
+        owed_by=duty.owed_by or "us",
+        owing_party=duty.owing_party,
     )
     return DutyView.model_validate(data)
 
@@ -289,6 +304,7 @@ async def get_register(
                 _duty_view(d, version, checklist, label=PREVIOUS_LABEL) for d, version in older
             ]
             if status == "ready" and checklist is not None:
+                owed = checklist_owed_by(contract.form, cast(ContractRole, latest.read_for_role))
                 gaps = [
                     ChecklistGap(
                         key=item.key,
@@ -298,6 +314,7 @@ async def get_register(
                         typical_period=item.typical_period,
                         note=item.note,
                         message=NOT_FOUND_IN_DOCUMENTS,
+                        owed_by=owed[item.key],
                     )
                     for key in latest.unmatched_checklist
                     if (item := checklist.item(key)) is not None
@@ -316,6 +333,8 @@ async def get_register(
             checklist_available=checklist is not None,
             checklist_message=None if checklist is not None else NO_CHECKLIST_MESSAGE,
             checklists_verified=checklist.verified if checklist is not None else False,
+            read_for_role=None if latest is None else cast(ContractRole, latest.read_for_role),
+            project_role=await role_for_contract(session, contract_id),
         )
 
 
@@ -384,21 +403,18 @@ async def confirm_duty(
         duty.status = "confirmed"
         duty.decided_by = user.user_id
         duty.decided_at = func.now()
-        await record_event(
-            session,
-            user,
-            "duty.confirmed",
-            "duty",
-            str(duty.id),
-            data={
-                "register_id": str(register.id),
-                "clause_ref": duty.clause_ref,
-                "period_value": value,
-                "period_unit": unit,
-                "month_calendar": calendar,
-                "corrected": corrected,
-            },
-        )
+        data: dict[str, Any] = {
+            "register_id": str(register.id),
+            "clause_ref": duty.clause_ref,
+            "period_value": value,
+            "period_unit": unit,
+            "month_calendar": calendar,
+            "corrected": corrected,
+        }
+        if body.owed_by is not None:
+            data["owed_by"] = {"from": duty.owed_by or "us", "to": body.owed_by}
+            duty.owed_by = body.owed_by
+        await record_event(session, user, "duty.confirmed", "duty", str(duty.id), data=data)
         await session.flush()
         await session.refresh(duty)
         checklist = checklist_for_form(
@@ -453,6 +469,7 @@ REGISTER_NOT_CONFIRMED_MESSAGE = (
 )
 BLANK_TITLE_MESSAGE = "Give the letter a title, or leave the title out."
 INVALID_DUTY_MESSAGE = "Choose a confirmed duty of this contract's current notice register."
+NOT_THEIR_DUTY_MESSAGE = "Only a notice or claim the other side owes can take their notice."
 _INTAKE_STATUS: dict[IntakeCode, int] = {
     "not_pdf": 422,
     "too_large": 413,
@@ -497,7 +514,7 @@ class EventView(BaseModel):
     contract_id: uuid.UUID
     duty_id: uuid.UUID | None
     duty_clause_ref: str | None
-    kind: Literal["trigger", "received_notice"]
+    kind: Literal["trigger", "received_notice", "other_side_notice"]
     what: str
     event_date: date | None
     event_date_display: DualDate | None  # the event date in both calendars
@@ -531,6 +548,8 @@ class ManualEventIn(BaseModel):
     duty_id: uuid.UUID
     what: str = Field(max_length=2000)
     event_date: date
+    # The event is the other side's own notice or claim under their duty (other_side_notice).
+    as_their_notice: bool = False
 
     @field_validator("what")
     @classmethod
@@ -838,13 +857,24 @@ async def add_event(
     async with tenant_session(user.tenant_id) as session:
         try:
             event = await letters.add_manual_event(
-                session, user, contract_id, body.duty_id, body.what, body.event_date
+                session,
+                user,
+                contract_id,
+                body.duty_id,
+                body.what,
+                body.event_date,
+                as_their_notice=body.as_their_notice,
             )
         except letters.ContractNotFoundError:
             raise HTTPException(status_code=404, detail="Contract not found.") from None
         except letters.InvalidDutyError:
             return JSONResponse(
                 status_code=422, content={"detail": INVALID_DUTY_MESSAGE, "code": "invalid_duty"}
+            )
+        except letters.NotTheirDutyError:
+            return JSONResponse(
+                status_code=422,
+                content={"detail": NOT_THEIR_DUTY_MESSAGE, "code": "not_their_duty"},
             )
         [view] = await _event_views(session, [event])
         return view
@@ -942,6 +972,11 @@ class ConfirmEventIn(BaseModel):
     owner_user_id: str = Field(max_length=200)  # a Keycloak user id
     start_date: date | None = None  # needed when the event has no date
     duty_id: uuid.UUID | None = None  # needed when the event has no duty
+    # The other side's own notice (other_side_notice): the running watching clock it is for,
+    # needed when several run on its duty (ruling F10); the day it arrived, needed when the
+    # event has no date.
+    clock_id: uuid.UUID | None = None
+    received_on: date | None = None
 
     @field_validator("owner_user_id")
     @classmethod
@@ -956,6 +991,11 @@ class StartIn(DismissIn):
 class SentIn(BaseModel):
     sent_on: date
     signed_copy_document_id: uuid.UUID
+
+
+class ReceivedIn(BaseModel):
+    received_on: date
+    letter_id: uuid.UUID | None = None  # the letter it came in, filed against the contract
 
 
 class ConfirmClockIn(BaseModel):
@@ -1001,20 +1041,30 @@ class DeadlineView(BaseModel):
     kind: Literal["notice_to_send", "claim", "reply_to_received"]
     event_id: uuid.UUID | None
     parent_clock_id: uuid.UUID | None
-    status: Literal["proposed", "running", "sent", "withdrawn"]
-    start_date: date
+    status: Literal["proposed", "running", "sent", "withdrawn", "received"]
+    # None only for a clock that received the other side's notice before any start was known;
+    # a received clock has no countdown (days_left and urgency None).
+    start_date: date | None
     start_reason: str
-    due_date: date
+    due_date: date | None
     owner_user_id: str
-    days_left: int
-    urgency: Literal["overdue", "le7", "le14", "later"]
-    due_dual_en: str
-    due_dual_ar: str
-    explanation_en: str
-    explanation_ar: str
-    falls_on_non_working_day: bool
+    days_left: int | None
+    urgency: Literal["overdue", "le7", "le14", "later"] | None
+    due_dual_en: str | None
+    due_dual_ar: str | None
+    explanation_en: str | None
+    explanation_ar: str | None
+    falls_on_non_working_day: bool | None
     # Reminder steps that gave up (status "failed"), so a row can warn: check History.
     failed_reminders: int
+    # Whose the clock is (from its duty); when the other side's notice arrived, and how many
+    # days after the period ended it came (None: not worked out).
+    owed_by: OwedBy = "us"
+    received_on: date | None = None
+    late_by_days: int | None = None
+    # The title of the letter the clock came from: its event's letter, else the letter that
+    # brought the notice its parent received. Set on the Deadlines list (None elsewhere).
+    letter_title: str | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -1039,6 +1089,10 @@ class SentView(BaseModel):
     follow_ons: list[ClockView]
 
 
+class ReceivedView(SentView):
+    """A watching clock that received their notice, and the follow-ons proposed from it."""
+
+
 def _deadline_data(
     clock: Clock, duty: NoticeDuty, on: date, failed_reminders: int
 ) -> dict[str, Any]:
@@ -1060,11 +1114,15 @@ def _deadline_data(
             "withdraw_reason",
             "created_by",
             "created_at",
+            "received_on",
         )
     }
-    data.update(clause_ref=duty.clause_ref, title=duty.title, kind=duty.kind)
+    data.update(
+        clause_ref=duty.clause_ref, title=duty.title, kind=duty.kind, owed_by=duty.owed_by or "us"
+    )
     data.update(asdict(clocks.facts(clock, on)))
     data["failed_reminders"] = failed_reminders
+    data["late_by_days"] = clocks.late_by_days(clock)
     return data
 
 
@@ -1107,6 +1165,8 @@ async def confirm_event(
                 owner_user_id=body.owner_user_id,
                 directory=directory,
                 duty_id=body.duty_id,
+                clock_id=body.clock_id,
+                received_on=body.received_on,
             )
             return await _clock_view(session, clock.id)
     except clocks.ClockError as exc:
@@ -1139,6 +1199,26 @@ async def mark_clock_sent(
                 session, user, clock_id, body.sent_on, body.signed_copy_document_id
             )
             return SentView(
+                clock=await _clock_view(session, clock_id),
+                follow_ons=[await _clock_view(session, f.id) for f in follow_ons],
+            )
+    except clocks.ClockError as exc:
+        return _clock_error(exc)
+
+
+@router.post("/clocks/{clock_id}/received", response_model=ReceivedView)
+async def record_received(
+    clock_id: uuid.UUID,
+    body: ReceivedIn,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+) -> ReceivedView | JSONResponse:
+    """Record the day the other side's notice of a watching clock arrived (audited)."""
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            _, follow_ons = await clocks.record_received(
+                session, user, clock_id, body.received_on, body.letter_id
+            )
+            return ReceivedView(
                 clock=await _clock_view(session, clock_id),
                 follow_ons=[await _clock_view(session, f.id) for f in follow_ons],
             )
@@ -1196,11 +1276,48 @@ async def get_clock(
         return await _clock_view(session, clock_id, history=True)
 
 
+async def _letter_titles(session: AsyncSession, rows: list[Clock]) -> dict[uuid.UUID, str]:
+    """The title of the letter each clock came from (see ``DeadlineView.letter_title``)."""
+    by_event = {c.event_id for c in rows if c.event_id is not None}
+    by_parent = {c.parent_clock_id for c in rows if c.parent_clock_id is not None}
+    titles: dict[uuid.UUID, str] = {}
+    if by_parent:
+        parent = aliased(Clock)
+        for parent_id, title in await session.execute(
+            select(parent.id, Document.title)
+            .join(Letter, Letter.id == parent.received_letter_id)
+            .join(
+                Document,
+                (Document.tenant_id == Letter.tenant_id) & (Document.id == Letter.document_id),
+            )
+            .where(parent.id.in_(by_parent))
+        ):
+            for clock in rows:
+                if clock.parent_clock_id == parent_id:
+                    titles[clock.id] = title
+    if by_event:
+        for event_id, title in await session.execute(
+            select(PossibleEvent.id, Document.title)
+            .join(Letter, Letter.id == PossibleEvent.letter_id)
+            .join(
+                Document,
+                (Document.tenant_id == Letter.tenant_id) & (Document.id == Letter.document_id),
+            )
+            .where(PossibleEvent.id.in_(by_event))
+        ):
+            for clock in rows:
+                if clock.event_id == event_id:
+                    titles[clock.id] = title
+    return titles
+
+
 @router.get("/deadlines")
 async def list_deadlines(
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    side: OwedBy | None = None,
 ) -> list[DeadlineView]:
-    """Running and proposed clocks of the tenant, soonest due first."""
+    """Running and proposed clocks of the tenant, soonest due first, then the other side's
+    notices received in the last 28 days; ``side`` keeps ours (``us``) or theirs only."""
     async with tenant_session(user.tenant_id) as session:
         tz, _ = await get_work_settings(session, user.tenant_id)
         on = clocks.today(tz)
@@ -1212,9 +1329,16 @@ async def list_deadlines(
                 .group_by(ReminderStep.clock_id)
             )
         }
+        listed = await clocks.deadline_clocks(session, on, side)
+        titles = await _letter_titles(session, [clock for clock, _ in listed])
         return [
-            DeadlineView.model_validate(_deadline_data(clock, duty, on, failed.get(clock.id, 0)))
-            for clock, duty in await clocks.open_clocks(session)
+            DeadlineView.model_validate(
+                {
+                    **_deadline_data(clock, duty, on, failed.get(clock.id, 0)),
+                    "letter_title": titles.get(clock.id),
+                }
+            )
+            for clock, duty in listed
         ]
 
 

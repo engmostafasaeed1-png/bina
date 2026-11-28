@@ -1,6 +1,6 @@
 # Notice and claim duties of the Saudi government public works contract (the standard form used
 # under the Government Tenders and Procurement Law and its Implementing Regulations).
-# Written in Bina's own words as a list of what to look for. Article numbers and periods that
+# Written in Manara's own words as a list of what to look for. Article numbers and periods that
 # were not confirmed against the current official form carry "unverified — check" in the note.
 # Unverified until the owner's contracts/QS reviewer signs it off (set verified_by then).
 verified: false
@@ -10,6 +10,7 @@ items:
     clause_ref: "Extension of the contract period"
     title: Contractor's request to extend the time for completion
     kind: claim
+    owed_by_party: contractor
     typical_period: null
     follow_on: []
     note: >-
@@ -20,6 +21,7 @@ items:
     clause_ref: "Contractor's claims"
     title: Claim for compensation or additional cost
     kind: claim
+    owed_by_party: contractor
     typical_period: null
     follow_on: []
     note: >-
@@ -29,6 +31,7 @@ items:
     clause_ref: "Variations (increase or decrease of work)"
     title: Written change order and the contractor's response
     kind: reply_to_received
+    owed_by_party: contractor
     typical_period: null
     follow_on: [sp_extension_request]
     note: >-
@@ -39,6 +42,7 @@ items:
     clause_ref: "Site handover"
     title: Notice of late site handover
     kind: notice_to_send
+    owed_by_party: contractor
     typical_period: null
     follow_on: [sp_extension_request]
     note: >-
@@ -48,15 +52,19 @@ items:
     clause_ref: "Suspension of work"
     title: Suspension of the work by the agency
     kind: notice_to_send
+    owed_by_party: contractor
     typical_period: null
     follow_on: [sp_extension_request, sp_additional_cost_claim]
     note: >-
       Record the suspension and its end in writing to support extra time and cost. Article
-      number and any notice period: unverified — check.
+      number and any notice period: unverified — check. Owner hand-off: the agency's own duties
+      (issuing the suspension and lifting orders, answering extension requests) are not
+      listed yet; the owner's QS should add them.
   - key: sp_force_majeure
     clause_ref: "Force majeure"
     title: Notice of force majeure or emergency circumstances
     kind: notice_to_send
+    owed_by_party: contractor
     typical_period: null
     follow_on: [sp_extension_request]
     note: >-
@@ -66,6 +74,7 @@ items:
     clause_ref: "Price changes"
     title: Request for price adjustment after changes in material prices or fees
     kind: claim
+    owed_by_party: contractor
     typical_period: null
     follow_on: []
     note: >-
@@ -75,13 +84,18 @@ items:
     clause_ref: "Payments"
     title: Claim for late payment of certified amounts
     kind: claim
+    owed_by_party: contractor
     typical_period: null
     follow_on: []
-    note: "Article number and any period after which a claim may be made: unverified — check."
+    note: >-
+      Article number and any period after which a claim may be made: unverified — check. Owner
+      hand-off: the agency's duty to certify and pay within the form's period is not listed yet;
+      the owner's QS should add it.
   - key: sp_delay_penalty_objection
     clause_ref: "Delay penalties"
     title: Objection to delay penalties
     kind: reply_to_received
+    owed_by_party: contractor
     typical_period: null
     follow_on: [sp_grievance]
     note: >-
@@ -91,6 +105,7 @@ items:
     clause_ref: "Withdrawal of work / termination"
     title: Reply to the agency's warning before withdrawal of the work
     kind: reply_to_received
+    owed_by_party: contractor
     typical_period: "15 calendar_days"
     follow_on: []
     note: >-
@@ -101,13 +116,18 @@ items:
     clause_ref: "Provisional handover"
     title: Notice that the work is complete and request for provisional handover
     kind: notice_to_send
+    owed_by_party: contractor
     typical_period: null
     follow_on: []
-    note: "Article number and the agency's period to inspect: unverified — check."
+    note: >-
+      Article number and the agency's period to inspect: unverified — check. Owner hand-off:
+      the agency's duties to inspect and to take over or reject are not listed yet; the owner's
+      QS should add them.
   - key: sp_grievance
     clause_ref: "Grievances"
     title: Grievance against an agency decision
     kind: notice_to_send
+    owed_by_party: contractor
     typical_period: "30 calendar_days"
     follow_on: []
     note: >-

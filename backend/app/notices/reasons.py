@@ -20,6 +20,7 @@ _STEP_PHRASES: dict[str, str] = {
     clocks.WITHDRAWN_REASON: "withdrawn",
     clocks.MAYBE_DELIVERED_NOTE: "maybe_delivered",
     reminders.NOT_RUNNING_REASON: "not_running",
+    reminders.WATCHING_REASON: "watching",
     reminders.RESENT_REASON: "resent",
     reminders.OWNER_MISSING_REASON: "owner_missing",
     reminders.OWNER_NO_EMAIL_REASON: "owner_no_email",
@@ -40,6 +41,11 @@ _GAVE_UP = re.compile(r"gave up after (?P<count>\d+) attempts")
 _FOLLOW_ON = re.compile(
     "^" + re.escape(clocks.FOLLOW_ON_REASON).replace(r"\{clause_ref\}", "(?P<ref>.+)") + "$"
 )
+_RECEIVED_FOLLOW_ON = re.compile(
+    "^"
+    + re.escape(clocks.RECEIVED_FOLLOW_ON_REASON).replace(r"\{clause_ref\}", "(?P<ref>.+)")
+    + "$"
+)
 
 
 @dataclass(frozen=True)
@@ -49,7 +55,7 @@ class ReasonCode:
     code: str
     attempt: int | None = None  # the attempt a retry note is about
     count: int | None = None  # how many attempts were made before giving up
-    clause_ref: str | None = None  # the clause whose notice was marked sent
+    clause_ref: str | None = None  # the clause whose notice was marked sent, or received
 
 
 def _part_code(part: str) -> ReasonCode | None:
@@ -79,6 +85,10 @@ def start_reason_code(reason: str) -> ReasonCode | None:
         return ReasonCode("event_date")
     if reason == clocks.ENTERED_REASON:
         return ReasonCode("entered_when_confirming")
+    if reason == clocks.NO_START_REASON:
+        return ReasonCode("no_start")
     if follow_on := _FOLLOW_ON.fullmatch(reason):
         return ReasonCode("follow_on", clause_ref=follow_on["ref"])
+    if received := _RECEIVED_FOLLOW_ON.fullmatch(reason):
+        return ReasonCode("received_follow_on", clause_ref=received["ref"])
     return None

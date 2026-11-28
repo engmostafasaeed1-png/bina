@@ -16,6 +16,17 @@ description = "notice checklist clause keys"
 targetRules = ["generic-api-key"]
 paths = ['''^backend/app/notices/checklists/[^/]+\.ya?ml$''']
 
+# Test records name checklist items, e.g. checklist_key="f17_delayed_drawings"; the
+# generic-api-key rule mistakes those identifiers for secrets. Only that rule, only notices
+# tests, only lines whose value is a lower-case clause key.
+[[allowlists]]
+description = "checklist item keys in notices tests"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^backend/tests/notices/[^/]+\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*checklist_key\s*=\s*"[a-z0-9_]+",?\s*$''']
+
 # Plan 03 dev licence key pair: a deliberate, public test fixture. The dev public key
 # is trusted only in dev builds; the release image strips it. Only this rule, only this file.
 [[allowlists]]

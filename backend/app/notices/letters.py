@@ -1,8 +1,9 @@
 """Letters: file a project letter, read it for possible events, and decide those events.
 
 A letter is read against the confirmed notice duties of the contract's current register
-version (``current_register``; versions are never mixed). The model proposes triggering
-events and received notices; every proposed event cites the letter, and an uncited one is
+version (``current_register``; versions are never mixed), from the project's side: the model
+proposes triggering events (of our periods or the other side's), notices given to us, and the
+other side's own notices and claims. Every proposed event cites the letter, and an uncited one is
 dropped and counted. The handler follows the worker rule: load in one short transaction, call
 the model with no connection held, store in a new transaction. Re-running it replaces only the
 letter's AI-proposed, undecided events. Model output and letter text never go into exceptions
@@ -17,7 +18,7 @@ import uuid
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import date
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import and_, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,7 +35,8 @@ from app.notices.calendar import ascii_digits, parse_hijri_text
 from app.notices.models import NoticeDuty, PossibleEvent, Register
 from app.notices.prompts import LETTER_KEYS, letter_instructions
 from app.notices.register import natural_key
-from app.projects.models import Contract, Letter, Project
+from app.notices.sides import OwedBy, role_for_contract
+from app.projects.models import Contract, ContractRole, Letter, Project
 from app.worker.ai_jobs import JobStepError, mark_row_failed, run_ai_job, shown_status
 from app.worker.queue import ClaimedJob, enqueue
 
@@ -51,13 +53,23 @@ MODEL_TIMEOUT_SECONDS: float = 14 * 60
 WORKER_ACTOR = "system:read_letter"
 RUNNING = ("queued", "reading")  # letter statuses while its reading job has not finished
 
-EVENT_KINDS = ("trigger", "received_notice")
+EVENT_KINDS = ("trigger", "received_notice", "other_side_notice")
 CONFIDENCES = ("low", "medium", "high")
-# The duty kinds an event of each kind can relate to, in order of preference.
-_DUTY_KINDS_FOR_EVENT = {
-    "trigger": ("notice_to_send", "claim"),
-    "received_notice": ("reply_to_received",),
+# The duty kinds an event of each kind can relate to on each side, in order of preference:
+# - trigger: an event that may start a notice or claim period, ours or the other side's (on
+#   theirs it starts a watching clock);
+# - received_notice: a notice given to us that we may need to reply to;
+# - other_side_notice: the letter is the other side giving a notice or claim of their own.
+_DUTY_KINDS_FOR_EVENT: dict[tuple[str, OwedBy], tuple[str, ...]] = {
+    ("trigger", "us"): ("notice_to_send", "claim"),
+    ("trigger", "other_side"): ("notice_to_send", "claim"),
+    ("received_notice", "us"): ("reply_to_received",),
+    ("other_side_notice", "other_side"): ("notice_to_send", "claim"),
 }
+# The duty kinds the other side's own notice can be given under.
+_THEIR_NOTICE_KINDS = _DUTY_KINDS_FOR_EVENT[("other_side_notice", "other_side")]
+# The ``side`` a letter record gives for a trigger (ruling F3), as ``owed_by``.
+_SIDES: dict[str, OwedBy] = {"ours": "us", "theirs": "other_side"}
 _EMPTY = frozenset({"", "none", "n/a", "na", "-", "null", "nil"})
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _REF_PREFIX_RE = re.compile(r"^(?:sub-?clause|clause|article|cl\.|البند|المادة|بند|مادة)\s*", re.I)
@@ -77,6 +89,11 @@ class RegisterNotConfirmedError(Exception):
 
 class InvalidDutyError(Exception):
     """The duty is not a confirmed duty of the contract's current register."""
+
+
+class NotTheirDutyError(Exception):
+    """An event marked as the other side's notice names a duty that is not a notice or claim
+    the other side owes."""
 
 
 class AlreadyDecidedError(Exception):
@@ -143,6 +160,20 @@ async def current_register(
         )
     ).one_or_none()
     return None if row is None else (row.id, row.version)
+
+
+async def reading_role(session: AsyncSession, contract_id: uuid.UUID) -> ContractRole:
+    """Our side when reading the contract's letters (ruling T4-R2): the role its current register
+    version was read for, since that is the side its duties' ``owed_by`` is relative to. A role
+    change after the register was read does not change it (Review Focus 1). Without a register
+    version, the project's role."""
+    current = await current_register(session, contract_id)
+    if current is None:
+        return await role_for_contract(session, contract_id)
+    role = (
+        await session.execute(select(Register.read_for_role).where(Register.id == current[0]))
+    ).scalar_one()
+    return cast(ContractRole, role)
 
 
 async def confirmed_duties(session: AsyncSession, contract_id: uuid.UUID) -> list[NoticeDuty]:
@@ -263,11 +294,23 @@ class LetterDuty:
     kind: str
     trigger: str | None
     period: str | None
+    owed_by: OwedBy = "us"  # last, with a default: built positionally (ruling F21)
+
+
+def owed_by_of(duty: NoticeDuty) -> OwedBy:
+    """Whose the duty is; a row not yet flushed reads ``None``, which is ours."""
+    return "other_side" if duty.owed_by == "other_side" else "us"
 
 
 def letter_duty(duty: NoticeDuty) -> LetterDuty:
     return LetterDuty(
-        duty.id, duty.clause_ref, duty.title, duty.kind, duty.trigger_text, period_text(duty)
+        duty.id,
+        duty.clause_ref,
+        duty.title,
+        duty.kind,
+        duty.trigger_text,
+        period_text(duty),
+        owed_by_of(duty),
     )
 
 
@@ -280,6 +323,7 @@ class LetterInput:
     title: str
     storage_key: str
     duties: list[LetterDuty]
+    role: ContractRole = "contractor"  # the register's read_for_role (``reading_role``)
 
 
 def duty_order(duties: Iterable[LetterDuty]) -> list[LetterDuty]:
@@ -296,7 +340,8 @@ def build_request(loaded: LetterInput, pdf_bytes: bytes) -> ExtractRequest:
         task=TASK,
         documents=[SourceDocument(loaded.document_id, loaded.title, pdf_bytes)],
         instructions=letter_instructions(
-            [(d.clause_ref, d.title, d.kind, d.trigger, d.period) for d in duties]
+            [(d.clause_ref, d.title, d.kind, d.trigger, d.period, d.owed_by) for d in duties],
+            loaded.role,
         ),
         keys=LETTER_KEYS,
     )
@@ -343,19 +388,46 @@ def normalise_ref(clause_ref: str) -> str:
     return re.sub(r"\s+", "", cleaned).rstrip(".:").lower()
 
 
-def _match_duty(duties: list[LetterDuty], clause_ref: str | None, kind: str) -> uuid.UUID | None:
-    """The confirmed duty an event relates to; ``None`` when unknown or ambiguous."""
+def _match_duty(
+    duties: list[LetterDuty], clause_ref: str | None, kind: str, side: OwedBy | None = None
+) -> uuid.UUID | None:
+    """The confirmed duty an event relates to; ``None`` when unknown or ambiguous.
+
+    The event's kind says which sides' duties it can relate to. A trigger's ``side`` (when the
+    letter record gives one) only breaks a tie (ruling T4-R1): when one duty of the kind fits
+    the clause, it is matched whatever side the record names; when there is one on each side
+    (an F2 pair), the side picks one, and without a side the reviewer chooses.
+    """
     if clause_ref is None:
         return None
     wanted = normalise_ref(clause_ref)
     candidates = [d for d in duties if normalise_ref(d.clause_ref) == wanted]
-    for duty_kind in _DUTY_KINDS_FOR_EVENT[kind]:
-        matches = [d for d in candidates if d.kind == duty_kind]
+    for duty_kind, sides in _duty_steps(kind):
+        matches = [d for d in candidates if d.kind == duty_kind and d.owed_by in sides]
         if len(matches) == 1:
             return matches[0].id
-        if matches:
-            return None  # several duties of one kind under one clause: the reviewer chooses
+        if not matches:
+            continue
+        # Several duties of one kind under one clause: a trigger's side picks one (an F2
+        # pair); otherwise the reviewer chooses.
+        if kind == "trigger" and side is not None:
+            on_side = [d for d in matches if d.owed_by == side]
+            if len(on_side) == 1:
+                return on_side[0].id
+        return None
     return None
+
+
+def _duty_steps(kind: str) -> list[tuple[str, frozenset[OwedBy]]]:
+    """The duty kinds an event can relate to, in order of preference, each with the sides its
+    duty may be on. One step holds both sides, so a duty of that kind on each is a tie."""
+    steps: dict[str, set[OwedBy]] = {}
+    for (event_kind, owed), duty_kinds in _DUTY_KINDS_FOR_EVENT.items():
+        if event_kind != kind:
+            continue
+        for duty_kind in duty_kinds:
+            steps.setdefault(duty_kind, set()).add(owed)
+    return [(duty_kind, frozenset(sides)) for duty_kind, sides in steps.items()]
 
 
 def _event_date(raw: str | None, raw_text: str | None) -> date | None:
@@ -392,7 +464,13 @@ def _event(
         tenant_id=tenant_id,
         letter_id=letter_id,
         contract_id=loaded.contract_id,
-        duty_id=_match_duty(loaded.duties, _blank(f.get("duty_clause_ref")), kind),
+        duty_id=_match_duty(
+            loaded.duties,
+            _blank(f.get("duty_clause_ref")),
+            kind,
+            # Any other value counts as not stated; only a trigger's side is used.
+            _SIDES.get((_blank(f.get("side")) or "").lower()),
+        ),
         kind=kind,
         what=what,
         event_date=_event_date(_blank(f.get("event_date")), date_text),
@@ -426,6 +504,7 @@ async def _load(job: ClaimedJob) -> LetterInput | None:
             title=document.title,
             storage_key=document.storage_key,
             duties=[letter_duty(d) for d in duties],
+            role=await reading_role(session, letter.contract_id),
         )
 
 
@@ -531,8 +610,16 @@ async def add_manual_event(
     duty_id: uuid.UUID,
     what: str,
     event_date: date,
+    *,
+    as_their_notice: bool = False,
 ) -> PossibleEvent:
-    """A person's own event against a confirmed duty of the contract's current register."""
+    """A person's own event against a confirmed duty of the contract's current register.
+
+    On our duty it is a trigger, or a received notice for a duty to reply. On the other side's
+    duty it is their own notice (``other_side_notice``) when the person marks it so, else a
+    trigger (which starts a watching clock). Only a notice or claim duty of the other side can
+    take their notice.
+    """
     contract = (
         await session.execute(select(Contract.id).where(Contract.id == contract_id))
     ).scalar_one_or_none()
@@ -541,13 +628,21 @@ async def add_manual_event(
     duty = next((d for d in await confirmed_duties(session, contract_id) if d.id == duty_id), None)
     if duty is None:
         raise InvalidDutyError
+    theirs = owed_by_of(duty) == "other_side"
+    # Their own notice relates to a notice or claim they owe, as in letter matching.
+    if as_their_notice and not (theirs and duty.kind in _THEIR_NOTICE_KINDS):
+        raise NotTheirDutyError
+    if theirs:
+        kind = "other_side_notice" if as_their_notice else "trigger"
+    else:
+        kind = "received_notice" if duty.kind == "reply_to_received" else "trigger"
     event = PossibleEvent(
         id=uuid.uuid4(),
         tenant_id=user.tenant_id,
         letter_id=None,
         contract_id=contract_id,
         duty_id=duty.id,
-        kind="received_notice" if duty.kind == "reply_to_received" else "trigger",
+        kind=kind,
         what=what,
         event_date=event_date,
         citations=[],
@@ -567,6 +662,7 @@ async def add_manual_event(
             "duty_id": str(duty.id),
             "clause_ref": duty.clause_ref,
             "source": "manual",
+            "kind": kind,
             "event_date": event_date.isoformat(),
         },
     )

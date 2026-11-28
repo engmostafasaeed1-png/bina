@@ -329,6 +329,49 @@ async def test_mark_sent_with_signed_copy_upload_works_read_only_and_when_notice
     assert sent.json()["clock"]["status"] == "sent"
 
 
+async def test_recording_their_notice_works_read_only(
+    client: httpx.AsyncClient,
+    lic_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    today: Today,
+) -> None:
+    """Ruling T5-R4: on a read-only licence a developer can still record that the other
+    side's notice arrived, while other writes stay refused."""
+    tenant = lic_tenants[0]
+    await accept(tenant, **ONE_YEAR, modules=["notices_claims"], seats=2)
+    await seat(owner_engine, tenant, "cm", "pooled")
+    seeded = await seed_contract(owner_engine, store, tenant)
+    (theirs,) = await add_register(
+        owner_engine, seeded, [("20.2.1", "notice_to_send", "confirmed")]
+    )
+    async with owner_engine.begin() as conn:  # one row, by id
+        await conn.execute(
+            text("update notice_duties set owed_by = 'other_side' where id = :id"),
+            {"id": theirs},
+        )
+    event_id = await add_event(owner_engine, seeded, theirs, date(2027, 2, 1))
+    cm = auth(tenant, "cm", "contracts_manager")
+    started = await client.post(
+        f"/events/{event_id}/confirm", headers=cm, json={"owner_user_id": "kc-owner-1"}
+    )
+    assert started.status_code == 201, started.text
+    clock_id = started.json()["id"]
+
+    today.set(AFTER_GRACE)
+
+    r = await client.post(
+        f"/clocks/{clock_id}/received", headers=cm, json={"received_on": "2027-03-04"}
+    )
+    assert r.status_code == 200, r.text
+    assert (r.json()["clock"]["status"], r.json()["clock"]["late_by_days"]) == ("received", 3)
+    denied(
+        await client.post(f"/clocks/{clock_id}/withdraw", headers=cm, json={"reason": "No."}),
+        "licence_expired_read_only",
+        READ_ONLY,
+    )
+
+
 @pytest.mark.parametrize(
     ("how", "code"),
     [

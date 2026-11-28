@@ -39,6 +39,8 @@ class Register(Base):
     model: Mapped[str | None] = mapped_column(Text)
     error_code: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # The project's contract role when this version was read (migration 0029).
+    read_for_role: Mapped[str] = mapped_column(Text, server_default=text("'contractor'"))
 
 
 class NoticeDuty(Base):
@@ -83,6 +85,10 @@ class NoticeDuty(Base):
     decided_by: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reject_reason: Mapped[str | None] = mapped_column(Text)
+    # Whose duty it is for the register's role, and the party that owes it if the contract
+    # says (migration 0029). Rows not yet flushed read None for owed_by: treat it as "us".
+    owed_by: Mapped[str] = mapped_column(Text, server_default=text("'us'"))
+    owing_party: Mapped[str | None] = mapped_column(Text)
 
 
 class PossibleEvent(Base):
@@ -157,6 +163,14 @@ class Clock(Base):
         ForeignKeyConstraint(
             ["tenant_id", "signed_copy_document_id"], ["documents.tenant_id", "documents.id"]
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "contract_id", "received_letter_id"],
+            ["letters.tenant_id", "letters.contract_id", "letters.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "contract_id", "received_event_id"],
+            ["possible_events.tenant_id", "possible_events.contract_id", "possible_events.id"],
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -167,13 +181,15 @@ class Clock(Base):
     duty_id: Mapped[uuid.UUID]
     event_id: Mapped[uuid.UUID | None]
     parent_clock_id: Mapped[uuid.UUID | None]
-    start_date: Mapped[date]
+    # The start, the due date and its calculation are None together: only a clock that
+    # received the other side's notice before any start was known lacks them (migration 0029).
+    start_date: Mapped[date | None]
     start_reason: Mapped[str] = mapped_column(Text)
-    due_date: Mapped[date]
+    due_date: Mapped[date | None]
     # The calculation that produced due_date, kept as shown when it was computed.
-    explanation_en: Mapped[str] = mapped_column(Text)
-    explanation_ar: Mapped[str] = mapped_column(Text)
-    falls_on_non_working_day: Mapped[bool]
+    explanation_en: Mapped[str | None] = mapped_column(Text)
+    explanation_ar: Mapped[str | None] = mapped_column(Text)
+    falls_on_non_working_day: Mapped[bool | None]
     owner_user_id: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text)
     sent_on: Mapped[date | None]
@@ -181,6 +197,11 @@ class Clock(Base):
     withdraw_reason: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # The other side's notice arrived (status "received"): when, and the letter and event it
+    # came through (migration 0029). Whose the clock is comes from its duty.
+    received_on: Mapped[date | None]
+    received_letter_id: Mapped[uuid.UUID | None]
+    received_event_id: Mapped[uuid.UUID | None]
 
 
 class ReminderStep(Base):

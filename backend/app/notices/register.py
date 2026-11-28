@@ -14,7 +14,7 @@ import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any, cast, get_args
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,7 +28,8 @@ from app.notices.calendar import MonthCalendar, PeriodUnit
 from app.notices.checklists import Checklist, DutyKind, checklist_for_form
 from app.notices.models import NoticeDuty, Register
 from app.notices.prompts import REGISTER_KEYS, register_instructions
-from app.projects.models import Contract, ContractDocument
+from app.notices.sides import OwedBy, PartyLabel, owed_by_for, role_for_contract
+from app.projects.models import Contract, ContractDocument, ContractRole
 from app.worker.ai_jobs import (
     INTERRUPTED,
     JobStepError,
@@ -50,7 +51,12 @@ RUNNING = ("reading",)  # register statuses while its extraction job runs
 # reclaimed by another worker while it is still running.
 MODEL_TIMEOUT_SECONDS: float = 14 * 60
 UAE_TIME_BAR_NOTE = "UAE law may soften this time bar; check with counsel."
-TIME_BAR_KINDS = frozenset({"notice_to_send", "claim"})  # duties whose lateness bars us
+# Duties whose lateness can bar a claim: ours, and the other side's (a possible defence).
+TIME_BAR_KINDS = frozenset({"notice_to_send", "claim"})
+# On the employer's side an "either party" notice or claim is two duties: our claims, and the
+# claims the other side may make against us (ruling F2). A contractor keeps one, ours.
+SPLIT_EITHER_KINDS = frozenset({"notice_to_send", "claim"})
+SPLIT_EITHER_ROLES: frozenset[ContractRole] = frozenset({"employer", "employer_agent"})
 
 # Particular Conditions are read first, then the General Conditions, then the rest.
 ROLE_ORDER = ("particular_conditions", "general_conditions", "appendix", "other")
@@ -100,6 +106,8 @@ async def start_extraction(
     ).scalar_one_or_none()
     if contract is None:
         raise ContractNotFoundError
+    # The side the register is read for is fixed now, not when the job runs (ruling F20).
+    read_for_role = await role_for_contract(session, contract_id)
     roles = list(
         (
             await session.execute(
@@ -133,6 +141,7 @@ async def start_extraction(
         version=(latest or 0) + 1,
         status="reading",
         gc_missing="general_conditions" not in roles,
+        read_for_role=read_for_role,
     )
     session.add(register)
     await session.flush()
@@ -161,13 +170,14 @@ class RegisterSource:
 
 @dataclass
 class RegisterInput:
-    """What one extraction reads: the contract's form and law and its documents."""
+    """What one extraction reads: the contract's form and law, its documents, and our side."""
 
     contract_id: uuid.UUID
     form: str
     governing_law: str
     sources: list[RegisterSource]  # in reading order
     gc_missing: bool
+    role: ContractRole = "contractor"  # the register's read_for_role
 
 
 def reading_order(sources: Iterable[RegisterSource]) -> list[RegisterSource]:
@@ -184,6 +194,7 @@ def build_request(loaded: RegisterInput, documents: list[SourceDocument]) -> Ext
             [(s.title, s.role) for s in loaded.sources],
             checklist_for_form(loaded.form),
             loaded.gc_missing,
+            role=loaded.role,
         ),
         keys=REGISTER_KEYS,
     )
@@ -194,6 +205,7 @@ class MappedDuties:
     duties: list[NoticeDuty]
     uncited: int  # records without a citation to a sent document, plus the model's own count
     invalid: int  # cited records with unusable values
+    unstated_party: int = 0  # duties whose owing party was missing or unknown (taken as ours)
 
 
 def map_result(
@@ -210,10 +222,11 @@ def map_result(
             uncited += 1
             continue
         try:
-            duties.append(_duty(tenant_id, register_id, loaded, checklist, record, citations))
+            duties += _duties(tenant_id, register_id, loaded, checklist, record, citations)
         except _Invalid:
             invalid += 1
-    return MappedDuties(duties, result.uncited_count + uncited, invalid)
+    unstated = sum(d.owing_party is None for d in duties)
+    return MappedDuties(duties, result.uncited_count + uncited, invalid, unstated)
 
 
 def _blank(value: str | None) -> str | None:
@@ -236,6 +249,28 @@ def _choice(value: str | None, allowed: tuple[str, ...]) -> str | None:
     return cleaned
 
 
+# Names a model may give a dispute board instead of the label "board" (final review FW-7).
+_BOARD_NAMES = re.compile(
+    r"^(the\s+)?(daab|dab|dispute"
+    r"(\s+(avoidance|adjudication|and)|\s*/\s*(avoidance|adjudication))*"
+    r"\s+board)$"
+)
+
+
+def _party(value: str | None) -> PartyLabel | None:
+    """The owing party; a missing or unknown one is None (the duty is then ours, not invalid).
+    A dispute board named as such (DAAB, DAB, "dispute board") is the board, never ours."""
+    cleaned = _blank(value)
+    if cleaned is None:
+        return None
+    lowered = " ".join(cleaned.lower().split())
+    if _BOARD_NAMES.match(lowered):
+        return "board"
+    if lowered not in get_args(PartyLabel):
+        return None
+    return cast(PartyLabel, lowered)
+
+
 def _refs(value: str | None) -> list[str]:
     cleaned = _blank(value)
     if cleaned is None:
@@ -247,15 +282,19 @@ def _citation_json(c: Citation) -> dict[str, Any]:
     return {**asdict(c), "document_id": str(c.document_id)}
 
 
-def _duty(
+def _duties(
     tenant_id: uuid.UUID,
     register_id: uuid.UUID,
     loaded: RegisterInput,
     checklist: Checklist | None,
     record: ExtractedRecord,
     citations: list[Citation],
-) -> NoticeDuty:
-    """Map one model record to a proposed duty; raises ``_Invalid`` for unusable values."""
+) -> list[NoticeDuty]:
+    """Map one model record to its proposed duties; raises ``_Invalid`` for unusable values.
+
+    One record is one duty, except an "either party" notice or claim on the employer's side,
+    which is ours and the other side's (``SPLIT_EITHER_KINDS``, ``SPLIT_EITHER_ROLES``).
+    """
     f = record.fields
     clause_ref = _blank(f.get("clause_ref"))
     kind = _choice(f.get("kind"), get_args(DutyKind))
@@ -288,30 +327,39 @@ def _duty(
     legal_note = (
         UAE_TIME_BAR_NOTE if loaded.governing_law == "AE" and kind in TIME_BAR_KINDS else None
     )
-    return NoticeDuty(
-        id=uuid.uuid4(),
-        tenant_id=tenant_id,
-        register_id=register_id,
-        contract_id=loaded.contract_id,
-        clause_ref=clause_ref,
-        title=_blank(f.get("title")) or "",
-        kind=kind,
-        trigger_text=_blank(f.get("trigger")),
-        period_value=period_value,
-        period_unit=period_unit,
-        month_calendar=month_calendar,
-        awareness_rule=_blank(f.get("awareness_rule")),
-        from_party=_blank(f.get("from_party")),
-        to_party=_blank(f.get("to_party")),
-        consequence=_blank(f.get("consequence")),
-        source_role=source_role,
-        standard_only=standard_only,
-        citations=[_citation_json(c) for c in citations],
-        legal_note=legal_note,
-        follow_on_refs=_refs(f.get("follow_on")),
-        checklist_key=checklist_key,
-        status="proposed",
-    )
+    owing_party = _party(f.get("owing_party"))
+    sides: list[OwedBy] = [owed_by_for(loaded.role, owing_party)]
+    if owing_party == "either" and kind in SPLIT_EITHER_KINDS and loaded.role in SPLIT_EITHER_ROLES:
+        sides = ["us", "other_side"]
+    return [
+        NoticeDuty(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            register_id=register_id,
+            contract_id=loaded.contract_id,
+            clause_ref=clause_ref,
+            title=_blank(f.get("title")) or "",
+            kind=kind,
+            trigger_text=_blank(f.get("trigger")),
+            period_value=period_value,
+            period_unit=period_unit,
+            month_calendar=month_calendar,
+            awareness_rule=_blank(f.get("awareness_rule")),
+            from_party=_blank(f.get("from_party")),
+            to_party=_blank(f.get("to_party")),
+            consequence=_blank(f.get("consequence")),
+            source_role=source_role,
+            standard_only=standard_only,
+            citations=[_citation_json(c) for c in citations],  # a fresh list per duty
+            legal_note=legal_note,
+            follow_on_refs=_refs(f.get("follow_on")),
+            checklist_key=checklist_key,
+            status="proposed",
+            owed_by=owed_by,
+            owing_party=owing_party,
+        )
+        for owed_by in sides
+    ]
 
 
 def unmatched_keys(checklist: Checklist | None, covered: set[str]) -> list[str]:
@@ -373,7 +421,13 @@ async def _load(job: ClaimedJob) -> RegisterInput | None:
         gc_missing = not any(s.role == "general_conditions" for s in sources)
         register.gc_missing = gc_missing
         return RegisterInput(
-            contract.id, contract.form, contract.governing_law, sources, gc_missing
+            contract.id,
+            contract.form,
+            contract.governing_law,
+            sources,
+            gc_missing,
+            # Snapshotted by start_extraction: a role change since then does not apply here.
+            cast(ContractRole, register.read_for_role),
         )
 
 
@@ -425,12 +479,14 @@ async def _store(job: ClaimedJob, loaded: RegisterInput, result: ExtractResult) 
             checklist_for_form(loaded.form), {key for d in duties if (key := d.checklist_key)}
         )
         logger.info(
-            "Register %s ready: %d duties, %d uncited, %d invalid, %d checklist items unmatched",
+            "Register %s ready: %d duties, %d uncited, %d invalid, %d checklist items unmatched, "
+            "%d with no owing party (taken as ours)",
             register.id,
             len(duties),
             register.uncited_count,
             mapped.invalid,
             len(register.unmatched_checklist),
+            mapped.unstated_party,
         )
 
 

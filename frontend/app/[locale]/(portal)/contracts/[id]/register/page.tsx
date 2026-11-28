@@ -39,6 +39,7 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
   const { id } = use(params);
   const t = useTranslations("register");
   const tp = useTranslations("projects");
+  const tPmo = useTranslations("pmo");
   const tAsk = useTranslations("ask");
   const tCodes = useTranslations("documents.errors.codes");
   const toNotice = useNoticeError();
@@ -108,6 +109,11 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
   }
 
   const summary = view?.register ?? null;
+  // The side the duties were read for; when the project's role has changed since, the duties
+  // are another side's view and the contract should be read again.
+  const readFor = view?.read_for_role ?? null;
+  const projectRole = view?.project_role ?? null;
+  const staleRole = readFor && projectRole && projectRole !== readFor ? projectRole : null;
   // An older version stays in use only while the latest one still has duties to review; once
   // every one is decided (or all were rejected), the note would be untrue.
   const underReview = view?.duties.some((d) => d.status === "proposed") ?? false;
@@ -149,6 +155,14 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
                     <span>{t("version", { version: summary.version })}</span>
                   </>
                 )}
+                {summary && readFor && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span data-testid="read-for">
+                      {t("readFor", { role: tPmo(`roles.${readFor}`) })}
+                    </span>
+                  </>
+                )}
                 {view.checklist_available && !view.checklists_verified && (
                   <span
                     title={t("checklistUnverifiedHint")}
@@ -181,6 +195,31 @@ export default function RegisterPage({ params }: { params: Promise<{ id: string 
           </header>
 
           {actionError && <Alert notice={actionError} />}
+
+          {summary && staleRole && readFor && (
+            <div
+              data-testid="stale-role"
+              role="status"
+              className="space-y-2 rounded-sm border-s-4 border-s-soon bg-surface p-4"
+            >
+              <p className="text-sm">
+                {t("staleRole", {
+                  old: tPmo(`roles.${readFor}`),
+                  new: tPmo(`roles.${staleRole}`),
+                })}
+              </p>
+              {decide && (
+                <button
+                  type="button"
+                  onClick={() => void startReading()}
+                  disabled={starting || reading}
+                  className="rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {t("staleRoleRead")}
+                </button>
+              )}
+            </div>
+          )}
 
           {summary?.gc_missing && (
             <div

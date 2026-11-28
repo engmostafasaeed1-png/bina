@@ -1,8 +1,10 @@
 """Scoring for the notices accuracy evaluation: duties, letter events and due dates.
 
-- Duties match on (normalised clause_ref, kind). A matched duty with a different period
-  (value, unit or month calendar) is a miss: it counts against recall and precision.
-- Events match on (normalised duty_clause_ref, kind) and the exact event date.
+- Duties match on (normalised clause_ref, kind, owed_by). A right duty on the wrong side is a
+  miss. A matched duty with a different period (value, unit or month calendar) is a miss: it
+  counts against recall and precision.
+- Events match on (normalised duty_clause_ref, kind, side of the linked duty) and the exact
+  event date.
 - A due date is correct when the start plus the extracted period gives the expected due date
   (``app.notices.calendar.compute_due``, default Friday-Saturday weekend, no holidays).
 """
@@ -12,6 +14,7 @@ from datetime import date
 
 from app.notices.calendar import Period, WorkCalendar, compute_due
 from app.notices.letters import normalise_ref
+from app.notices.sides import OwedBy
 
 
 def same_ref(a: str, b: str) -> bool:
@@ -26,9 +29,10 @@ class Duty:
     period_value: int | None
     period_unit: str | None
     month_calendar: str | None
+    owed_by: OwedBy = "us"  # last, with a default: built positionally (ruling F21)
 
-    def key(self) -> tuple[str, str]:
-        return normalise_ref(self.clause_ref), self.kind
+    def key(self) -> tuple[str, str, OwedBy]:
+        return normalise_ref(self.clause_ref), self.kind, self.owed_by
 
     def period(self) -> tuple[int | None, str | None, str | None]:
         calendar = self.month_calendar if self.period_unit == "months" else None
@@ -40,6 +44,10 @@ class Duty:
         unit = self.period_unit or "?"
         calendar = f" {self.month_calendar}" if self.period_unit == "months" else ""
         return f"{self.period_value} {unit}{calendar}"
+
+    def label(self) -> str:
+        """The duty as the run's detail lines show it: clause, kind, side."""
+        return f"{self.clause_ref} {self.kind} [{self.owed_by}]"
 
 
 @dataclass
@@ -97,11 +105,12 @@ class Event:
     duty_clause_ref: str | None  # None: the event links to no duty
     kind: str
     event_date: date | None
+    owed_by: OwedBy = "us"  # the side of the duty it links to (ruling F3)
 
-    def key(self) -> tuple[str, str] | None:
+    def key(self) -> tuple[str, str, OwedBy] | None:
         if self.duty_clause_ref is None:
             return None
-        return normalise_ref(self.duty_clause_ref), self.kind
+        return normalise_ref(self.duty_clause_ref), self.kind, self.owed_by
 
 
 @dataclass

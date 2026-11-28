@@ -1,0 +1,80 @@
+# Synthetic project letters for the notices eval, read from the Employer's side against
+# synthetic-fidic2017-employer's expected duties (as if a person had confirmed that register).
+# Written in our own words. Each is the Contractor giving us a Notice of Claim: the reading
+# should find the other side's own notice (20.2.1, theirs) and the notice we may need to reply to
+# (20.2.2, ours: the Engineer's initial response). One is nine days after the 14-day period
+# ended, one is in time; the eval scores the events and dates, the product works out lateness.
+# A third letter reports an event that starts the Employer's own 20.2.1 period: a trigger that
+# fits both halves of the 20.2.1 pair, so the side the reading gives (ours) picks one.
+# "due" is the expected deadline: the event date plus the confirmed duty's period.
+verified_by: synthetic set, written with the cases by the Bina team
+letters:
+  - id: en-contractor-claim-late
+    contract_case: synthetic-fidic2017-employer
+    letter:
+      title: SBC-0231 Notice of Claim - late access to Level 4
+      build: |
+        From: Sandline Building Contracting (the Contractor). To: The Engineer, copied to
+        Northgate Health Holding (the Employer). Ref: SBC-0231. Date: 9 October 2026.
+
+        Subject: Notice of Claim - access to Level 4 slab.
+
+        Under Sub-Clause 20.2.1 we give you notice of a claim for more time and cost. We
+        became aware on 16 September 2026 that the Employer's fit-out contractor would not
+        clear Level 4, so that access for our slab works was delayed. We apologise that this
+        notice is late and ask that it be accepted. We will send the fully detailed Claim
+        in due course.
+    expected_events:
+      - duty_clause_ref: "20.2.1"
+        kind: other_side_notice
+        owed_by: other_side
+        event_date: 2026-10-09
+      - duty_clause_ref: "20.2.2"
+        kind: received_notice
+        owed_by: us
+        event_date: 2026-10-09
+        due: 2026-10-23
+  - id: en-contractor-claim-in-time
+    contract_case: synthetic-fidic2017-employer
+    letter:
+      title: SBC-0244 Notice of Claim - instruction to relocate the hoist
+      build: |
+        From: Sandline Building Contracting (the Contractor). To: The Engineer, copied to
+        Northgate Health Holding (the Employer). Ref: SBC-0244. Date: 12 October 2026.
+
+        Subject: Notice of Claim - relocation of the material hoist.
+
+        Under Sub-Clause 20.2.1 we give you notice of a claim for more time and cost. On
+        5 October 2026 the Engineer instructed us to move the material hoist to the east
+        elevation. We became aware on that day that the move would delay the facade work.
+        We will send the fully detailed Claim within the time the Contract allows.
+    expected_events:
+      - duty_clause_ref: "20.2.1"
+        kind: other_side_notice
+        owed_by: other_side
+        event_date: 2026-10-12
+      - duty_clause_ref: "20.2.2"
+        kind: received_notice
+        owed_by: us
+        event_date: 2026-10-12
+        due: 2026-10-26
+  - id: en-employer-own-trigger
+    contract_case: synthetic-fidic2017-employer
+    letter:
+      title: ENG-0530 Late handover of Level 3
+      build: |
+        From: The Engineer. To: Northgate Health Holding (the Employer). Ref: ENG-0530.
+        Date: 22 October 2026.
+
+        Subject: Late handover of Level 3.
+
+        For your information: on 20 October 2026 the Contractor handed over Level 3 six weeks
+        later than the programme required. Your tenant has told us that it will charge you
+        for the delay to its fit-out. You may wish to consider a claim against the Contractor
+        for this.
+    expected_events:
+      - duty_clause_ref: "20.2.1"
+        kind: trigger
+        owed_by: us
+        event_date: 2026-10-20
+        due: 2026-11-03

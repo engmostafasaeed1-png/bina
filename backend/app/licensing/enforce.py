@@ -38,7 +38,12 @@ MESSAGES: Final[dict[str, str]] = {
 
 # (method, route path) pairs that stay open when the licence is read-only or notices is dropped.
 DEADLINE_EXEMPT: Final = frozenset(
-    {("POST", "/clocks/{clock_id}/signed-copy"), ("POST", "/clocks/{clock_id}/sent")}
+    {
+        ("POST", "/clocks/{clock_id}/signed-copy"),
+        ("POST", "/clocks/{clock_id}/sent"),
+        # Recording when the other side's notice arrived (ruling T5-R4).
+        ("POST", "/clocks/{clock_id}/received"),
+    }
 )
 READ_METHODS: Final = frozenset({"GET", "HEAD"})
 

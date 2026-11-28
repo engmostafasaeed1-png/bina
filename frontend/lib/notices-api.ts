@@ -4,10 +4,26 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { api, ApiError, request, requestBlob, type Citation, type DocumentView } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
+import type { ContractRole } from "@/lib/pmo-api";
 
 // --- Shapes of backend/app/projects/router.py and backend/app/notices/router.py ------------
 
-export type ProjectView = { id: string; name: string; code: string; created_at: string };
+export type ProjectView = {
+  id: string;
+  name: string;
+  code: string;
+  created_at: string;
+  /** Who the tenant is on this project; missing in older responses (then contractor). */
+  contract_role?: ContractRole;
+};
+
+/** Whose a duty is, for the role the register was read for: ours, or the other side's. */
+export type OwedBy = "us" | "other_side";
+
+/** Whether the other side owes it (a missing value is ours, ruling F30). */
+export function isTheirs(x: { owed_by?: OwedBy | null } | null | undefined): boolean {
+  return x?.owed_by === "other_side";
+}
 
 export const CONTRACT_FORMS = [
   "fidic_1999_red",
@@ -104,7 +120,19 @@ export type DutyView = {
   decided_at: string | null;
   reject_reason: string | null;
   label?: string | null;
+  /** Whose the duty is; missing means ours. */
+  owed_by?: OwedBy;
+  /** The party the contract says owes it; null when not stated (then treated as ours). */
+  owing_party?: string | null;
 };
+
+/** Duty kinds the other side's own notice can be recorded on (backend not_their_duty). */
+export const THEIR_NOTICE_KINDS: readonly DutyKind[] = ["notice_to_send", "claim"];
+
+/** A duty the other side owes whose notice or claim can be recorded as theirs. */
+export function takesTheirNotice(duty: DutyView): boolean {
+  return isTheirs(duty) && THEIR_NOTICE_KINDS.includes(duty.kind);
+}
 
 export type ChecklistGap = {
   key: string;
@@ -114,6 +142,8 @@ export type ChecklistGap = {
   typical_period: string | null;
   note: string | null;
   message: string;
+  /** Whose the item's duty would be; missing means ours. */
+  owed_by?: OwedBy;
 };
 
 export type RegisterView = {
@@ -132,12 +162,18 @@ export type RegisterView = {
   checklist_available: boolean;
   checklist_message: string | null;
   checklists_verified: boolean;
+  /** The role the latest version was read for; null before any register. */
+  read_for_role?: ContractRole | null;
+  /** The project's role now; when it differs from read_for_role, the register is stale. */
+  project_role?: ContractRole;
 };
 
 export type ConfirmIn = {
   period_value: number;
   period_unit: PeriodUnit;
   month_calendar: MonthCalendar | null;
+  /** A correction of whose the duty is (audited); left out keeps the extracted value. */
+  owed_by?: OwedBy;
 };
 
 // --- Letters, possible events and clocks (backend/app/notices/router.py) ------------------
@@ -166,7 +202,8 @@ export type LetterSummary = {
   created_at: string;
 };
 
-export type EventKind = "trigger" | "received_notice";
+/** `other_side_notice`: the other side's own notice or claim under their duty. */
+export type EventKind = "trigger" | "received_notice" | "other_side_notice";
 export const CONFIDENCES = ["low", "medium", "high"] as const;
 export type Confidence = (typeof CONFIDENCES)[number];
 export type EventStatus = "proposed" | "confirmed" | "dismissed";
@@ -210,13 +247,23 @@ export type LetterView = {
   events: EventView[];
 };
 
-export type ManualEventIn = { duty_id: string; what: string; event_date: string };
+export type ManualEventIn = {
+  duty_id: string;
+  what: string;
+  event_date: string;
+  /** The letter is the other side's own notice under their duty (sent only when true). */
+  as_their_notice?: boolean;
+};
 
 export type ConfirmEventIn = {
   owner_user_id: string;
   start_date: string | null;
   /** Needed when the event has no matched duty. */
   duty_id: string | null;
+  /** Their notice: the watching clock it is for, when several on its duty wait for one. */
+  clock_id?: string | null;
+  /** Their notice: the date it was received, needed when the event has no date. */
+  received_on?: string | null;
 };
 
 /** The clock a confirmed event started (the fields this UI shows). */
@@ -225,18 +272,30 @@ export type ClockView = {
   duty_id: string;
   clause_ref: string;
   title: string;
-  status: "proposed" | "running" | "sent" | "withdrawn";
-  start_date: string;
-  due_date: string;
+  /** `received`: the other side's notice of a watching clock arrived. */
+  status: "proposed" | "running" | "sent" | "withdrawn" | "received";
+  /** Null only for a watching clock whose notice came before any start was known. */
+  start_date: string | null;
+  due_date: string | null;
   owner_user_id: string;
-  days_left: number;
-  due_dual_en: string;
-  due_dual_ar: string;
+  /** Null with no due date, and for a received clock (it counts down no more). */
+  days_left: number | null;
+  due_dual_en: string | null;
+  due_dual_ar: string | null;
   /** The stored calculation in words, e.g. "event 3 Mar 2027 + 28 calendar days = …". */
-  explanation_en: string;
-  explanation_ar: string;
+  explanation_en: string | null;
+  explanation_ar: string | null;
   /** The due date is a weekend day or holiday: shown as is, with a warning. */
-  falls_on_non_working_day: boolean;
+  falls_on_non_working_day: boolean | null;
+  /** Whose the clock is (from its duty); missing means ours. */
+  owed_by?: OwedBy;
+  /** When the other side's notice arrived. */
+  received_on?: string | null;
+  /**
+   * Calendar days after the end of their period that their notice came (negative: before);
+   * null when not worked out (no start, or not received). A count, never a verdict.
+   */
+  late_by_days?: number | null;
 };
 
 export type DirectoryUser = { user_id: string; name: string; email: string; roles: string[] };
@@ -247,7 +306,10 @@ export const URGENCIES = ["overdue", "le7", "le14", "later"] as const;
 export type Urgency = (typeof URGENCIES)[number];
 export type ClockStatus = ClockView["status"];
 
-/** One row of GET /deadlines: a running or proposed clock with its countdown. */
+/**
+ * One row of GET /deadlines: a running or proposed clock with its countdown, or a watching
+ * clock whose notice the other side gave in the last 28 days (status received).
+ */
 export type DeadlineView = ClockView & {
   contract_id: string;
   kind: DutyKind;
@@ -257,9 +319,12 @@ export type DeadlineView = ClockView & {
   start_reason: string;
   /** Set when the system wrote the start reason, so it can be said in the user's language. */
   start_reason_code?: ReasonCode | null;
-  urgency: Urgency;
+  /** Null with no due date, and for a received clock. */
+  urgency: Urgency | null;
   /** Reminder steps of this clock that gave up ("failed"): the row warns, see History. */
   failed_reminders?: number;
+  /** The title of the letter the clock came from (Deadlines list only; null: none). */
+  letter_title?: string | null;
 };
 
 /** A stable code for one part of a reason Bina wrote itself (backend notices/reasons.py). */
@@ -319,6 +384,8 @@ export type ClockDetail = DeadlineView & {
 };
 
 export type SentView = { clock: ClockDetail; follow_ons: ClockDetail[] };
+/** A watching clock that received their notice, and the follow-ons proposed from it. */
+export type ReceivedView = SentView;
 
 export type DraftLanguage = "ar" | "en";
 export type DraftStatus = "generating" | "ready" | "failed";
@@ -439,8 +506,9 @@ export const noticesApi = {
   listDirectoryUsers(): Promise<DirectoryUser[]> {
     return request("/directory/users");
   },
-  listDeadlines(): Promise<DeadlineView[]> {
-    return request("/deadlines");
+  /** Both sides' deadlines; `side` keeps ours ("us") or the other side's only. */
+  listDeadlines(side?: OwedBy): Promise<DeadlineView[]> {
+    return request(side ? `/deadlines?side=${encodeURIComponent(side)}` : "/deadlines");
   },
   getClock(clockId: string): Promise<ClockDetail> {
     return request(`/clocks/${id(clockId)}`);
@@ -471,6 +539,20 @@ export const noticesApi = {
     return request(
       `/clocks/${id(clockId)}/sent`,
       json("POST", { sent_on: sentOn, signed_copy_document_id: signedCopyDocumentId }),
+    );
+  },
+  /**
+   * Records the day the other side's notice of a watching clock arrived, and the letter it came
+   * in (a letter of the clock's contract) when given. Open while the licence is read-only.
+   */
+  markReceived(
+    clockId: string,
+    receivedOn: string,
+    letterId: string | null,
+  ): Promise<ReceivedView> {
+    return request(
+      `/clocks/${id(clockId)}/received`,
+      json("POST", { received_on: receivedOn, letter_id: letterId }),
     );
   },
   /** Starts a proposed follow-on clock; a null owner keeps the proposed one. */
@@ -657,6 +739,13 @@ export const EVENT_ERROR_CODES = [
   "unknown_owner",
   "directory_unavailable",
   "date_out_of_range",
+  "not_their_duty",
+  "clock_required",
+  "invalid_clock",
+  // Also refused when recording their notice on a clock (clock errors fall back to these).
+  "received_in_future",
+  "received_on_required",
+  "invalid_letter",
 ] as const;
 const LETTER_CODES: readonly string[] = LETTER_ERROR_CODES;
 const EVENT_CODES: readonly string[] = EVENT_ERROR_CODES;
@@ -695,6 +784,8 @@ export const CLOCK_ERROR_CODES = [
   "not_found",
   "clock_not_running",
   "duplicate_elsewhere",
+  "not_our_notice",
+  "not_their_notice",
 ] as const;
 /** Draft action codes with their own sentence under `draft.errors`. */
 export const DRAFT_ERROR_CODES = [
@@ -705,6 +796,7 @@ export const DRAFT_ERROR_CODES = [
   "invalid_subject",
   "invalid_body",
   "not_found",
+  "not_our_notice",
 ] as const;
 /**
  * Every code a failed draft can carry, with its own sentence under `draft.failed` (no_source has

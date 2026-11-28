@@ -3,7 +3,7 @@
 import { useTranslations } from "next-intl";
 
 import { CitationList } from "@/components/documents/CitationList";
-import { DOCUMENT_ROLES, type DutyView } from "@/lib/notices-api";
+import { DOCUMENT_ROLES, isTheirs, type DutyView } from "@/lib/notices-api";
 
 import { DutyReview } from "./DutyReview";
 
@@ -16,7 +16,29 @@ type Props = {
   previous?: boolean;
 };
 
-const COLUMNS = ["clause", "title", "kind", "period", "parties", "status", "source"] as const;
+const COLUMNS = [
+  "clause",
+  "title",
+  "kind",
+  "period",
+  "parties",
+  "owedBy",
+  "status",
+  "source",
+] as const;
+
+/** "Us" or "Other side"; a duty whose owing party was not stated is said to be treated as ours. */
+export function OwedByText({ duty }: { duty: Pick<DutyView, "owed_by" | "owing_party"> }) {
+  const t = useTranslations("register.owedBy");
+  return (
+    <span data-testid="owed-by">
+      {t(isTheirs(duty) ? "other_side" : "us")}
+      {duty.owing_party === null && !isTheirs(duty) && (
+        <span className="block text-xs text-muted">{t("notStated")}</span>
+      )}
+    </span>
+  );
+}
 const KNOWN_ROLES: readonly string[] = DOCUMENT_ROLES;
 
 const STATUS_CLASS: Record<DutyView["status"], string> = {
@@ -121,6 +143,9 @@ export function RegisterTable({ duties, canDecide, onDecided, previous = false }
               <td className="px-3 py-3 whitespace-nowrap">{periodText(d)}</td>
               <td className="px-3 py-3">
                 {t("parties", { from: d.from_party ?? "—", to: d.to_party ?? "—" })}
+              </td>
+              <td className="px-3 py-3">
+                <OwedByText duty={d} />
               </td>
               <td className="px-3 py-3">
                 <span

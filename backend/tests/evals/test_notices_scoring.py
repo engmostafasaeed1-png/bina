@@ -17,7 +17,7 @@ from app.notices.prompts import LETTER_KEYS, REGISTER_KEYS
 from app.notices.register import TASK as REGISTER_TASK
 from evals.notices import draft_key
 from evals.notices.build_pdfs import DEFAULT_FONT, FontMissingError, render_pdf, resolve_font
-from evals.notices.run import main
+from evals.notices.run import load_cases, main
 from evals.notices.scoring import Duty, Event, due_correct, same_ref, score_duties, score_events
 
 CASES = Path(__file__).resolve().parents[2] / "evals" / "notices" / "cases"
@@ -170,7 +170,8 @@ async def test_fake_run_on_synthetic_set_passes(capsys: pytest.CaptureFixture[st
     assert await main(["--backend", "fake", "--min-recall", "1.0"]) == 0
     out = capsys.readouterr().out
     assert "Plumbing check" in out
-    assert "duty recall: 13/13 = 100%" in out
+    total = sum(len(c.duties) for c in load_cases(CASES).contracts)
+    assert f"duty recall: {total}/{total} = 100%" in out
     if not resolve_font(None).is_file():
         assert "skipped: Arabic font not found" in out
 
@@ -182,7 +183,8 @@ async def test_fake_run_with_arabic_letter(
     assert await main(["--backend", "fake", "--min-recall", "1.0", "--font", str(font)]) == 0
     out = capsys.readouterr().out
     assert "ar-suspension-hijri" in out
-    assert "event recall: 5/5 = 100%" in out
+    events = sum(len(c.events) for c in load_cases(CASES).letters)
+    assert f"event recall: {events}/{events} = 100%" in out
     assert "skipped" not in out
 
 

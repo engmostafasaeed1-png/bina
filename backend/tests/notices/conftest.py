@@ -158,6 +158,7 @@ def record(
         "awareness_rule": "became aware or should have become aware",
         "from_party": "Contractor",
         "to_party": "Engineer",
+        "owing_party": "contractor",
         "consequence": "Time bar: no extension and no additional payment.",
         "source_role": role,
         "follow_on": "20.2.4",
