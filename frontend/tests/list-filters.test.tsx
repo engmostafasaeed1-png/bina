@@ -55,6 +55,18 @@ describe("useListFilters", () => {
     expect(result.current.query).toBe("?status=open&from=2026-11-01&flag=1&q=slab");
   });
 
+  it("ignores text with a null or other control character", () => {
+    const { result } = setup("?q=a%00b&status=open");
+    expect(result.current.filters).toEqual({ status: "open" });
+    const tab = setup("?q=a%09b");
+    expect(tab.result.current.filters).toEqual({});
+  });
+
+  it("keeps Arabic and punctuation in text", () => {
+    const { result } = setup("?q=%D8%AE%D8%B1%D8%B3%D8%A7%D9%86%D8%A9%20-%2050%25");
+    expect(result.current.filters).toEqual({ q: "خرسانة - 50%" });
+  });
+
   it("drops a reversed range", () => {
     const { result } = setup("?from=2026-11-30&to=2026-11-01");
     expect(result.current.filters).not.toHaveProperty("from");

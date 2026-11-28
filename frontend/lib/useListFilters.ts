@@ -29,7 +29,9 @@ export function accepts(rule: FilterSpec[string], value: string): boolean {
     case "flag":
       return value === "1";
     case "text":
-      return value.length > 0;
+      // A control character (a null, a tab) never belongs in a search, and the database
+      // refuses a null byte outright.
+      return value.length > 0 && !/[\u0000-\u001f\u007f]/.test(value);
   }
 }
 
