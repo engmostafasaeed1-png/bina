@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Local e2e only: run the backend API and the scripted notices worker in Linux containers, for
+# Local e2e only: run the backend API and the scripted e2e worker in Linux containers, for
 # hosts where the backend's compiled Python wheels cannot run (for example Windows with Smart
 # App Control). CI runs both on the runner instead (.github/workflows/ci.yml, job e2e).
 #
-#   bash frontend/e2e/backend-in-docker.sh up     # migrate, build the e2e PDFs, start API + worker
+#   bash frontend/e2e/backend-in-docker.sh up     # migrate, build the e2e files, start API + worker
 #   bash frontend/e2e/backend-in-docker.sh logs   # API and worker logs
 #   bash frontend/e2e/backend-in-docker.sh down   # stop both
 #
@@ -48,7 +48,7 @@ case "${1:-}" in
     trap 'rm -f "$ENVF"' EXIT # docker reads it when each container is created
     docker rm -f "$API" "$WORKER" >/dev/null 2>&1 || true
     run --rm "$IMAGE" sh -c 'uv sync --locked -q && uv run --no-sync python -m alembic upgrade head \
-      && uv run --no-sync python ../frontend/e2e/notices_harness.py pdfs'
+      && uv run --no-sync python ../frontend/e2e/notices_harness.py pdfs       && uv run --no-sync python ../frontend/e2e/pmo_fixtures.py'
     # The issuer stays the browser's http://localhost:8080 (it must match the tokens' iss), so
     # each container forwards its own localhost:8080 to the keycloak service.
     forward='(uv run --no-sync python ../frontend/e2e/notices_harness.py forward 8080 keycloak:8080 &)'

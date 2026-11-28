@@ -5,16 +5,11 @@ import { useEffect, useId, useState } from "react";
 
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { useCoreAccess } from "@/components/licence/useAccess";
 import { HazardBand } from "@/components/shell/HazardBand";
 import { Link } from "@/i18n/navigation";
 import { formatDualTimestamp } from "@/lib/hijri";
-import {
-  canDecide,
-  noticesApi,
-  useNoticeError,
-  useRoles,
-  type ProjectView,
-} from "@/lib/notices-api";
+import { noticesApi, useNoticeError, type ProjectView } from "@/lib/notices-api";
 
 const field =
   "rounded-sm border border-line bg-surface px-2 py-1.5 text-sm text-text focus-visible:outline-2 focus-visible:outline-steel";
@@ -96,7 +91,7 @@ export default function ProjectsPage() {
   const t = useTranslations("projects");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = useNoticeError();
-  const decide = canDecide(useRoles());
+  const { decide } = useCoreAccess();
   const [projects, setProjects] = useState<ProjectView[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [creating, setCreating] = useState(false);

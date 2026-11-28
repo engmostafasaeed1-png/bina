@@ -5,19 +5,20 @@ import { use, useCallback, useEffect, useRef, useState } from "react";
 
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { SeatNotice } from "@/components/licence/SeatNotice";
+import { useNoticesAccess } from "@/components/licence/useAccess";
 import { EventCard } from "@/components/notices/EventReview";
 import { LetterStatusBadge } from "@/components/notices/LetterUpload";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
+import { isLicenceCode } from "@/lib/entitlements";
 import { formatDualTimestamp } from "@/lib/hijri";
 import {
-  canDecide,
   LETTER_FAILURE_CODES,
   LETTER_RUNNING,
   noticesApi,
   rememberProject,
   useEventError,
-  useRoles,
   type ClockView,
   type EventView,
   type LetterView,
@@ -40,9 +41,10 @@ function Alert({ notice }: { notice: ErrorNotice }) {
 export default function LetterPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const t = useTranslations("letters");
+  const tCodes = useTranslations("documents.errors.codes");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = useEventError();
-  const decide = canDecide(useRoles());
+  const { decide } = useNoticesAccess();
   const [letter, setLetter] = useState<LetterView | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [clocks, setClocks] = useState<Record<string, ClockView>>({});
@@ -98,12 +100,17 @@ export default function LetterPage({ params }: { params: Promise<{ id: string }>
 
   // Why reading failed, from its code only: the server's own text is never shown.
   const failedText = (code: string | null) =>
-    code && KNOWN_FAILURES.includes(code) ? t(`failed.${code}`) : t("failed.generic");
+    isLicenceCode(code)
+      ? tCodes(code as string)
+      : code && KNOWN_FAILURES.includes(code)
+        ? t(`failed.${code}`)
+        : t("failed.generic");
 
   const status = letter?.reading_status;
 
   return (
     <section className="space-y-6">
+      <SeatNotice module="notices_claims" />
       {letter && (
         <Link
           href={`/projects/${letter.project_id}/letters`}

@@ -50,6 +50,9 @@ export const API_ERROR_CODES = [
   "no_company",
   "sign_in_unavailable",
   "forbidden",
+  "module_not_licensed",
+  "no_seat",
+  "licence_expired_read_only",
 ] as const;
 
 /**
@@ -63,6 +66,8 @@ export class ApiError extends Error {
     readonly detail: string | null,
     readonly code?: string,
     readonly existingId?: string,
+    /** The status of the record that already exists (a PMO link: `existing_status`). */
+    readonly existingStatus?: string,
   ) {
     super(detail ?? `Request failed with status ${status}`);
     this.name = "ApiError";
@@ -148,12 +153,23 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   if (res.status === 401) throw sessionError();
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => null);
-    const b = (body ?? {}) as { detail?: unknown; code?: unknown; id?: unknown };
+    const b = (body ?? {}) as {
+      detail?: unknown;
+      code?: unknown;
+      id?: unknown;
+      existing_import_id?: unknown;
+      existing_link_id?: unknown;
+      existing_status?: unknown;
+    };
+    // The record that already exists: `id` (documents), `existing_import_id` (a PMO import),
+    // `existing_link_id` (a PMO link, with its `existing_status`).
+    const existing = typeof b.id === "string" ? b.id : (b.existing_import_id ?? b.existing_link_id);
     throw new ApiError(
       res.status,
       typeof b.detail === "string" ? b.detail : null,
       typeof b.code === "string" ? b.code : STATUS_CODES[res.status],
-      typeof b.id === "string" ? b.id : undefined,
+      typeof existing === "string" ? existing : undefined,
+      typeof b.existing_status === "string" ? b.existing_status : undefined,
     );
   }
   storage()?.removeItem(SIGN_IN_MARKER); // signed in and accepted: no loop

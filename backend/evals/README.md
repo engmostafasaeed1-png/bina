@@ -50,3 +50,47 @@ only). Target before pilots rely on it: at least 95% duty recall on verified rea
 | 2026-11-24 | `claude-opus-5-5` | synthetic set: 1 contract (13 duties), 6 letters (1 AR) | 13/13 (100%) | 13/13 (100%) | 5/5 (100%), 1 extra event | 10/10 (100%) | not recorded |
 
 Real answer keys verified so far: none.
+
+## PMO: imports and links
+
+`evals/pmo/` checks the PMO data foundation on synthetic data (see its README): every import
+against the counts it must report, and the precision and recall of the proposed links per kind
+and basis. It covers a contractor project and a developer (employer) project. CI runs
+`python -m evals.pmo.run --backend fake` (with `BINA_EVAL_DB_OK=1`, which the eval requires
+before it writes into a database) in the `backend` job, where the database and object
+storage are up (the `evals-plumbing` job has neither); it exits 1 only when an import count
+differs from the truth table. Link scores are reported, not gated.
+
+`python -m evals.pmo.check_profile <profile_key> <file>` needs no database. It checks a mapping
+profile against a real export. Real customer samples stay out of git, in
+`D:\dev\bina-private-evals\pmo\`; the PMO README lists what the owner puts there and how a draft
+profile becomes `verified`.
+
+| Date | Backend | Imports matching | Links found / expected | Wall time |
+|------|---------|------------------|------------------------|-----------|
+| 2026-11-25 | `fake` (rules only) | 13/13 | 22 of 23 (the model's one pair is not asked for) | 10 s |
+
+### Full-size file checks (`pytest -m slow`)
+
+Run in Docker (Linux, Postgres 16 and SeaweedFS S3 on the same machine), one after the other;
+neither is part of CI. Both finish far inside the 15-minute job lease.
+
+    bash <runner> python -m pytest -q -s -m slow tests/pmo/test_big_files.py tests/pmo/test_cost_big.py
+
+| Check | Size | Result | Time | Memory (resident, growth) |
+|-------|------|--------|------|---------------------------|
+| `test_100mb_xer_imports_within_lease_and_flat_memory` | 100 MB XER, 332,049 activities, plus 20,000 cost elements (5,000 with an activity's code, 50 with an activity's name) | `done`, 3 import heartbeats, 5,050 link proposals (exactly the planted ones) | upload 1 s; the whole worker drain (import and the link proposal job it queues) 330 s (limit 10 min) | whole drain +170 MB (limit 300 MB, asserted); the upload to storage +114 MB (S3 part buffers) |
+| `test_a_million_keyed_lines_load_and_reload_within_the_lease` (ERP, `generic_lines`, one million lines) | 1,000,000 lines per file, 50 MB CSV | first load `done`, reload 999,999 unchanged and 1 updated, the identical file again refused 409 `already_imported` | first load 66 s, reload 56 s (lease 15 min) | not measured |
+
+The 330 s is almost all the model step of the proposal job: it pairs every unlinked activity
+with every unlinked cost element in blocks of 150 x 300, so this project makes about 109,000
+`match` calls (the test's fake model answers at once; a live model would not). That is a cost
+and time limit of the design for very large projects, not a memory one. Before the fix round the
+link proposal job alone peaked at +513 MB on the same file, because the
+rules read every activity into memory. They now read none when the project has no cost element,
+and otherwise stream activities in batches of 5,000 against small indexes of the elements.
+
+The million-line ERP check is the existing `tests/pmo/test_cost_big.py`; it was extended with the
+refusal of the identical file rather than duplicated in `test_big_files.py`. Whole run: 7 min
+46 s for both tests. A real customer export has fewer, wider rows than these synthetic ones, so
+read the numbers as an upper bound on the lease risk, not as a promise for every file.

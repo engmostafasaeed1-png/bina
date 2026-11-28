@@ -434,7 +434,7 @@ async def _store(job: ClaimedJob, loaded: RegisterInput, result: ExtractResult) 
         )
 
 
-async def _mark_failed(job: ClaimedJob, code: str) -> None:
+async def mark_failed(job: ClaimedJob, code: str) -> None:
     await mark_row_failed(job, Register.status, RUNNING, code)
 
 
@@ -445,7 +445,7 @@ async def extract_register(job: ClaimedJob, ctx: "WorkerContext") -> None:
     register is marked ``failed`` with a short code first. A refused or failed model answer
     marks it ``failed`` at once (a contracts manager can start a new extraction).
     """
-    await run_ai_job(job, lambda: _extract(job, ctx), _mark_failed)
+    await run_ai_job(job, lambda: _extract(job, ctx), mark_failed)
 
 
 async def _extract(job: ClaimedJob, ctx: "WorkerContext") -> None:

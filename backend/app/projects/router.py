@@ -12,10 +12,11 @@ from app.audit import record_event
 from app.auth import CurrentUser
 from app.db import tenant_session
 from app.documents.models import Document
-from app.projects.models import Contract, ContractDocument, Project
+from app.licensing.enforce import module_guard
+from app.projects.models import Contract, ContractDocument, ContractRole, Project
 from app.roles import CAN_DECIDE, CAN_READ, require_roles
 
-router = APIRouter(tags=["projects"])
+router = APIRouter(tags=["projects"], dependencies=[Depends(module_guard("core"))])
 
 ContractForm = Literal[
     "fidic_1999_red",
@@ -33,6 +34,11 @@ DocumentRole = Literal["general_conditions", "particular_conditions", "appendix"
 class ProjectIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     code: str = Field(min_length=1, max_length=50)
+    contract_role: ContractRole = "contractor"
+
+
+class ContractRoleIn(BaseModel):
+    contract_role: ContractRole
 
 
 class ProjectOut(BaseModel):
@@ -41,6 +47,7 @@ class ProjectOut(BaseModel):
     id: uuid.UUID
     name: str
     code: str
+    contract_role: ContractRole
     created_at: datetime
 
 
@@ -129,12 +136,21 @@ async def create_project(
 ) -> ProjectOut:
     async with tenant_session(user.tenant_id) as session:
         project = Project(
-            tenant_id=user.tenant_id, name=body.name, code=body.code, created_by=user.user_id
+            tenant_id=user.tenant_id,
+            name=body.name,
+            code=body.code,
+            contract_role=body.contract_role,
+            created_by=user.user_id,
         )
         session.add(project)
         await session.flush()
         await record_event(
-            session, user, "project.created", "project", str(project.id), data={"code": body.code}
+            session,
+            user,
+            "project.created",
+            "project",
+            str(project.id),
+            data={"code": body.code, "contract_role": body.contract_role},
         )
         await session.refresh(project)
         return ProjectOut.model_validate(project)
@@ -149,6 +165,33 @@ async def list_projects(
             await session.execute(select(Project).order_by(Project.created_at.desc()))
         ).scalars()
         return [ProjectOut.model_validate(row) for row in rows]
+
+
+@router.put("/projects/{project_id}/contract-role")
+async def set_contract_role(
+    project_id: uuid.UUID,
+    body: ContractRoleIn,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))],
+) -> ProjectOut:
+    async with tenant_session(user.tenant_id) as session:
+        project = (
+            await session.execute(select(Project).where(Project.id == project_id).with_for_update())
+        ).scalar_one_or_none()
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        old = project.contract_role
+        if old != body.contract_role:
+            project.contract_role = body.contract_role
+            await record_event(
+                session,
+                user,
+                "project.contract_role_changed",
+                "project",
+                str(project_id),
+                data={"from": old, "to": body.contract_role},
+            )
+            await session.flush()
+        return ProjectOut.model_validate(project)
 
 
 @router.post("/projects/{project_id}/contracts", status_code=201)

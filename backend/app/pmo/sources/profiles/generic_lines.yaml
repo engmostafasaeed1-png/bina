@@ -1,0 +1,26 @@
+# Any cost-line export with the columns below; the record kind comes from the upload option
+# record_kind. A line id makes lines individually replaceable; without one the period is replaced.
+key: generic_lines
+system: any
+record: any_line
+status: draft
+source_report: "Any cost-line export (CSV or XLSX)"
+line_identity: {mode: key_or_period, parts: [line_id]}
+decimal: "."
+date_formats: ["%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%m/%d/%Y"]
+date_order: dmy  # day first or month first when every date of a column fits both
+fields:
+  line_id: {header: ["Line ID", "Line Id", "Line Number", "ID"]}
+  erp_project: {header: ["Project", "Project Number", "Project Code"]}
+  cost_element: {header: ["Cost Element", "WBS Element", "Cost Code", "WBS"], required: true}
+  cost_element_name: {header: ["Cost Element Name", "Cost Code Description", "WBS Description"]}
+  posting_date: {header: ["Posting Date", "Date", "Transaction Date"], required: true}
+  document_ref: {header: ["Document Number", "Document", "Invoice Number"]}
+  description: {header: ["Description", "Text", "Narration"]}
+  party: {header: ["Vendor", "Supplier", "Party", "Customer"]}
+  amount_project: {header: ["Amount", "Amount (Project Currency)", "Project Amount"], type: amount}
+  project_currency: {header: ["Project Currency", "Currency"]}
+  amount_txn: {header: ["Transaction Amount", "Amount (Transaction Currency)"], type: amount}
+  txn_currency: {header: ["Transaction Currency"]}
+  doc_type: {header: ["Document Type", "Doc Type"]}
+value_maps: {}

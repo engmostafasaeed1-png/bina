@@ -9,15 +9,26 @@ from app.config import get_settings
 from app.db import check_runtime_role, get_engine
 from app.directory import KeycloakDirectory
 from app.documents.storage import ObjectStore
+from app.licensing import jobs as licence_jobs
+from app.licensing.keys import require_release_keys
+from app.licensing.warnings import send_licence_warnings
 from app.mail import SmtpMailer
 from app.notices.reminders import send_due_reminders
-from app.worker.handlers import HANDLERS, WorkerContext
-from app.worker.queue import ClaimedJob, claim, complete, fail
+from app.worker.handlers import HANDLERS, ON_SKIP, WorkerContext
+from app.worker.queue import ClaimedJob, claim, complete, fail, skip
 
 logger = logging.getLogger(__name__)
 
 
 async def _run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
+    reason = await licence_jobs.job_skip_reason(job.tenant_id, job.kind)
+    if reason is not None:
+        # The module is not licensed (or the licence is read-only): the model is never called.
+        # The subject row shows the reason; the job ends ``skipped`` and is never retried.
+        await ON_SKIP[job.kind](job, reason)
+        await skip(job, reason)
+        logger.info("Job %s (%s) skipped: %s", job.id, job.kind, reason)
+        return
     try:
         await HANDLERS[job.kind](job, ctx)  # opens its own short tenant_session transactions
     except Exception as exc:
@@ -41,7 +52,8 @@ async def run_worker(
     once: bool = False,
     stop: asyncio.Event | None = None,
 ) -> None:
-    """Claim and run one job per loop, then send due reminders; sleep when the queue is empty.
+    """Claim and run one job per loop, then send due reminders and licence warnings; sleep when
+    the queue is empty.
 
     Claiming and ``complete``/``fail`` are each their own short transaction; none is held open
     while the handler runs.
@@ -78,6 +90,15 @@ async def run_worker(
                 type(exc).__name__,
                 poll_seconds,
             )
+        try:
+            await send_licence_warnings(ctx)
+        except Exception as exc:
+            idle = True
+            logger.warning(
+                "Sending licence warnings failed with %s; retrying in %s s",
+                type(exc).__name__,
+                poll_seconds,
+            )
         if once:
             return
         if idle:
@@ -100,6 +121,7 @@ def _install_stop_signals(stop: asyncio.Event) -> None:
 
 
 async def main() -> None:
+    require_release_keys()  # a release build without a production key could take no licence
     settings = get_settings()
     await check_runtime_role(get_engine())  # tenant isolation depends on RLS applying
     store = ObjectStore.from_settings()

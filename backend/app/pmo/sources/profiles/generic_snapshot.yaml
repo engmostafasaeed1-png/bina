@@ -1,0 +1,24 @@
+# Any budget or commitment snapshot with the columns below; the kind comes from the upload option
+# record_kind.
+key: generic_snapshot
+system: any
+record: any_snapshot
+status: draft
+source_report: "Any budget or commitment snapshot (CSV or XLSX)"
+line_identity: {mode: snapshot, parts: []}
+decimal: "."
+date_formats: ["%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%m/%d/%Y"]
+date_order: dmy  # day first or month first when every date of a column fits both
+fields:
+  erp_project: {header: ["Project", "Project Number", "Project Code"]}
+  cost_element: {header: ["Cost Element", "WBS Element", "Cost Code", "WBS"], required: true}
+  cost_element_name: {header: ["Cost Element Name", "Cost Code Description", "WBS Description"]}
+  erp_ref: {header: ["Reference", "PO Number", "Document Number"]}
+  budget_version: {header: ["Version", "Budget Version"]}
+  description: {header: ["Description", "Text"]}
+  party: {header: ["Vendor", "Supplier", "Party"]}
+  amount_project: {header: ["Amount", "Amount (Project Currency)", "Project Amount"], type: amount}
+  project_currency: {header: ["Project Currency", "Currency"]}
+  amount_txn: {header: ["Transaction Amount", "Amount (Transaction Currency)"], type: amount}
+  txn_currency: {header: ["Transaction Currency"]}
+value_maps: {}

@@ -6,6 +6,8 @@ from app.ai.types import (
     ExtractedRecord,
     ExtractRequest,
     ExtractResult,
+    MatchRequest,
+    MatchResult,
 )
 
 
@@ -16,10 +18,13 @@ class FakeBackend:
         self,
         script: dict[str, AskResult] | None = None,
         extract_script: dict[str, ExtractResult] | None = None,
+        match_script: dict[str, MatchResult] | None = None,
     ) -> None:
         self.script = script or {}
         self.extract_script = extract_script or {}
+        self.match_script = match_script or {}
         self.extract_requests: list[ExtractRequest] = []
+        self.match_requests: list[MatchRequest] = []
         self.requests: list[AskRequest] = []  # every request received, for tests to inspect
 
     async def aclose(self) -> None:
@@ -105,3 +110,11 @@ class FakeBackend:
             input_tokens=0,
             output_tokens=0,
         )
+
+    async def match(self, req: MatchRequest) -> MatchResult:
+        """The scripted result for ``req.task``; by default no pairs."""
+        self.match_requests.append(req)
+        scripted = self.match_script.get(req.task)
+        if scripted is not None:
+            return scripted
+        return MatchResult(status="done", pairs=[], model="fake", input_tokens=0, output_tokens=0)

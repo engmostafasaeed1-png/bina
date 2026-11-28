@@ -24,6 +24,7 @@ env:
   BINA_OIDC_ISSUER: http://localhost:8080/realms/bina
   BINA_OIDC_AUDIENCE: bina-web
   BINA_AI_BACKEND: fake
+  BINA_EDITION: saas
 
 jobs:
   backend:
@@ -41,17 +42,75 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run ruff check .
       - run: uv run mypy
+      - name: Vendor licence tool starts
+        run: uv run python -m tools.licence --help
       - name: Start db and s3
         working-directory: .
         run: |
           cp .env.example .env
           docker compose up -d --wait db s3
       - run: uv run python -m alembic upgrade head
-      - run: uv run pytest -m "not live"
+      - run: uv run pytest -m "not live and not slow"
+      # The PMO evaluation imports its synthetic project into a tenant of its own, so it needs the
+      # database and object storage that only this job has (the evals-plumbing job has neither).
+      # It exits 1 only when an import count differs from the truth table.
+      - name: PMO evaluation (rules only, no model)
+        env:
+          BINA_EVAL_DB_OK: "1"  # the database above is a throwaway one
+        run: uv run python -m evals.pmo.run --backend fake
       - name: Compose logs on failure
         if: failure()
         working-directory: .
         run: docker compose logs --no-color db s3
+
+  # The release image must contain only production keys: no dev public key, no dev_keys module,
+  # and no private key anywhere in the application source.
+  release-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --build-arg BINA_BUILD=release -t bina-backend:release backend
+      - name: Dev key is not trusted and not present
+        run: >
+          docker run --rm bina-backend:release python -c
+          "from app.licensing.keys import trusted_keys; import importlib.util as u;
+          assert 'dev-1' not in trusted_keys();
+          assert u.find_spec('app.licensing.dev_keys') is None"
+      - name: No private key in the image
+        run: |
+          rc=0
+          docker run --rm bina-backend:release grep -rl "PRIVATE KEY" /app || rc=$?
+          test "$rc" -eq 1   # grep: 1 = no match; 2 or 125+ = an error that must not pass
+      - name: No dev key or dev build flag in any layer
+        run: bash backend/scripts/check-release-image.sh bina-backend:release
+      # Proves the layer check can fail: dev key bytes in an innocently named file, followed by
+      # more than 64 KB in the same layer (the case an early-exit grep used to miss).
+      - name: Layer check detects a planted dev key
+        run: |
+          mkdir "$RUNNER_TEMP/negctl"
+          cat > "$RUNNER_TEMP/negctl/Dockerfile" <<'EOF'
+          FROM bina-backend:release
+          USER root
+          RUN printf 'MCowBQYDK2VwAyEADdvAN0HljEgekVEb5lOgs4hRLufg11vWCQTSaoMVAB8=\n' > /app/notes.txt \
+              && head -c 300000 /dev/zero | tr '\0' x > /app/zzz.txt
+          EOF
+          docker build -q -t bina-backend:negctl "$RUNNER_TEMP/negctl"
+          if bash backend/scripts/check-release-image.sh bina-backend:negctl; then
+            echo "layer check missed the planted dev key" >&2; exit 1
+          fi
+      # Proves the dev build-flag check can fail: a dev _build.py where the app really keeps it.
+      - name: Layer check detects a dev build flag
+        run: |
+          mkdir "$RUNNER_TEMP/negctl-build"
+          cat > "$RUNNER_TEMP/negctl-build/Dockerfile" <<'EOF'
+          FROM bina-backend:release
+          USER root
+          RUN echo 'BUILD = "dev"' > /app/app/licensing/_build.py
+          EOF
+          docker build -q -t bina-backend:negctl-build "$RUNNER_TEMP/negctl-build"
+          if bash backend/scripts/check-release-image.sh bina-backend:negctl-build; then
+            echo "layer check missed the dev _build.py" >&2; exit 1
+          fi
 
   # Scripted backend: checks the harness (cases, PDFs, requests, scoring), not model accuracy.
   # The accuracy run is the manual evals-live workflow.
@@ -117,14 +176,16 @@ jobs:
           cp .env.example .env
           cp frontend/.env.example frontend/.env.local
           docker compose up -d --wait db s3 keycloak mail
-      - name: Backend dependencies, migrations and the notices e2e PDFs
+      - name: Backend dependencies, migrations and the e2e files (notices PDFs, PMO set)
         working-directory: backend
         run: |
           uv sync --locked
           uv run python -m alembic upgrade head
           uv run python ../frontend/e2e/notices_harness.py pdfs
-      # The job worker (register and letter reading, drafting, reminder emails), with the fake AI
-      # backend scripted for the synthetic contract and letter (frontend/e2e/notices_harness.py).
+          uv run python ../frontend/e2e/pmo_fixtures.py
+      # The job worker (register and letter reading, drafting, reminder emails, PMO imports and
+      # link proposals), with the fake AI backend scripted for the synthetic contract and letter
+      # and the PMO set's one AI link pair (frontend/e2e/notices_harness.py).
       - name: Start the worker
         working-directory: backend
         run: nohup uv run python ../frontend/e2e/notices_harness.py worker > "$RUNNER_TEMP/worker.log" 2>&1 &

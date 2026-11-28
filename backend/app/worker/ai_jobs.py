@@ -7,7 +7,8 @@ job runs, the row has a "running" status, such as ``reading``. Every AI job uses
   attempt is the row marked ``failed``, with a short error code: the ``JobStepError`` message,
   or ``internal_error`` for anything else. Marking the row is best effort, and the original
   error is always raised again.
-- A row left "running" whose latest job ended ``failed``, or that has no job at all, means the
+- A row left "running" whose latest job ended ``failed`` or ``skipped`` (a licence reason, see
+  ``app.licensing.jobs``), or that has no job at all, means the
   worker died. Users see it as ``failed`` with code ``interrupted``.
 - Error codes are short machine codes. Model output, document text and ``jobs.last_error``
   never reach them.
@@ -15,9 +16,9 @@ job runs, the row has a "running" status, such as ``reading``. Every AI job uses
 Usage in a handler::
 
     async def handler(job, ctx):
-        await run_ai_job(job, lambda: _steps(job, ctx), _mark_failed)
+        await run_ai_job(job, lambda: _steps(job, ctx), mark_failed)
 
-where ``_mark_failed(job, code)`` usually calls ``mark_row_failed``.
+where ``mark_failed(job, code)`` usually calls ``mark_row_failed``.
 """
 
 import logging
@@ -43,7 +44,7 @@ class JobStepError(Exception):
 
 
 async def latest_job_failed(session: AsyncSession, kind: JobKind, ref_id: uuid.UUID) -> bool:
-    """True when the latest ``kind`` job for ``ref_id`` ended ``failed``, or there is none."""
+    """True when the latest ``kind`` job for ``ref_id`` ended ``failed`` or ``skipped``, or none."""
     status = (
         await session.execute(
             text(
@@ -53,7 +54,7 @@ async def latest_job_failed(session: AsyncSession, kind: JobKind, ref_id: uuid.U
             {"k": kind, "r": ref_id},
         )
     ).scalar_one_or_none()
-    return status is None or status == "failed"
+    return status is None or status in ("failed", "skipped")
 
 
 async def shown_status(

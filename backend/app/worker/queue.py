@@ -18,9 +18,12 @@ from app.db import get_engine, tenant_session
 
 logger = logging.getLogger(__name__)
 
-JobKind = Literal["extract_register", "read_letter", "draft_letter"]
+JobKind = Literal[
+    "extract_register", "read_letter", "draft_letter", "pmo_import", "pmo_propose_links"
+]
 
 MAX_ATTEMPTS = 5  # also hard-coded in claim_next_job for expired leases
+LEASE = timedelta(minutes=15)  # also hard-coded in claim_next_job
 BACKOFF_BASE = timedelta(seconds=30)  # attempt n waits 30 s * 2^(n-1) before the next try
 MAX_ERROR_LENGTH = 500
 
@@ -87,6 +90,28 @@ def _log_if_stale(job: ClaimedJob, rowcount: int, what: str) -> None:
         )
 
 
+async def heartbeat(job: ClaimedJob) -> bool:
+    """Extend the lease of the run this worker holds by 15 minutes from now.
+
+    A long job (an import) calls this while it works, so the lease never runs out under it. It
+    runs in its own short transaction, committed at once, so the new lease is visible to every
+    other worker at once even while the caller holds a long transaction open. Returns ``False``
+    when the run is stale (the lease expired and another worker reclaimed the job): the caller
+    must stop and write nothing.
+    """
+    async with tenant_session(job.tenant_id) as session:
+        result = await session.execute(
+            text(
+                "update jobs set lease_until = now() + make_interval(secs => :lease), "
+                f"updated_at = now() where {_CURRENT_RUN}"
+            ),
+            {"id": job.id, "attempts": job.attempts, "lease": LEASE.total_seconds()},
+        )
+    current: bool = result.rowcount > 0  # type: ignore[attr-defined]
+    _log_if_stale(job, result.rowcount, "heartbeat")  # type: ignore[attr-defined]
+    return current
+
+
 async def complete(job: ClaimedJob) -> None:
     async with tenant_session(job.tenant_id) as session:
         result = await session.execute(
@@ -97,6 +122,22 @@ async def complete(job: ClaimedJob) -> None:
             {"id": job.id, "attempts": job.attempts},
         )
     _log_if_stale(job, result.rowcount, "completion")  # type: ignore[attr-defined]
+
+
+async def skip(job: ClaimedJob, reason: str) -> None:
+    """End the job as ``skipped`` (never retried): its module is not licensed or is read-only.
+
+    Same guard as ``complete``: only the run this worker holds is changed.
+    """
+    async with tenant_session(job.tenant_id) as session:
+        result = await session.execute(
+            text(
+                "update jobs set status = 'skipped', skip_reason = :reason, lease_until = null, "
+                f"updated_at = now() where {_CURRENT_RUN}"
+            ),
+            {"id": job.id, "attempts": job.attempts, "reason": reason},
+        )
+    _log_if_stale(job, result.rowcount, "skip")  # type: ignore[attr-defined]
 
 
 async def fail(job: ClaimedJob, error: str) -> None:

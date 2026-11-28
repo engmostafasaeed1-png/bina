@@ -21,6 +21,7 @@ from app.documents.intake import (
 )
 from app.documents.models import Document
 from app.documents.storage import ObjectStore
+from app.licensing.enforce import module_guard
 from app.roles import CAN_READ, CAN_UPLOAD, require_roles
 
 # Allowance for multipart boundaries, the title field and headers on top of the file itself.
@@ -71,7 +72,12 @@ class SizeLimitedRoute(APIRoute):
         return handler
 
 
-router = APIRouter(prefix="/documents", tags=["documents"], route_class=SizeLimitedRoute)
+router = APIRouter(
+    prefix="/documents",
+    tags=["documents"],
+    route_class=SizeLimitedRoute,
+    dependencies=[Depends(module_guard("core"))],
+)
 
 _STATUS: dict[IntakeCode, int] = {
     "not_pdf": 422,

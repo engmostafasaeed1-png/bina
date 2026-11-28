@@ -4,23 +4,18 @@ import { useLocale, useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { SeatNotice } from "@/components/licence/SeatNotice";
+import { useNoticesAccess } from "@/components/licence/useAccess";
 import { DeadlineList } from "@/components/notices/DeadlineList";
 import { Alert } from "@/components/notices/EventReview";
 import { FollowOnProposals } from "@/components/notices/FollowOnProposals";
-import {
-  canDecide,
-  noticesApi,
-  useClockError,
-  useOwnerNames,
-  useRoles,
-  type DeadlineView,
-} from "@/lib/notices-api";
+import { noticesApi, useClockError, useOwnerNames, type DeadlineView } from "@/lib/notices-api";
 
 /** Deadlines (the home screen): running clocks, and proposed follow-ons to confirm. */
 export default function DeadlinesPage() {
   const t = useTranslations("deadlines");
   const toNotice = useClockError();
-  const decide = canDecide(useRoles());
+  const { decide } = useNoticesAccess();
   const ownerNames = useOwnerNames();
   const [deadlines, setDeadlines] = useState<DeadlineView[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
@@ -46,6 +41,7 @@ export default function DeadlinesPage() {
 
   return (
     <section className="space-y-6">
+      <SeatNotice module="notices_claims" />
       <header className="space-y-1">
         <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
         <p className="text-sm text-muted">{t("intro")}</p>

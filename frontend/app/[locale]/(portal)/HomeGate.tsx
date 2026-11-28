@@ -1,0 +1,56 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+
+import { useEntitlements } from "@/components/licence/EntitlementsProvider";
+import { Link } from "@/i18n/navigation";
+import { isReadable } from "@/lib/entitlements";
+
+import DeadlinesPage from "./notices/page";
+
+const link =
+  "rounded-sm border border-line px-3 py-1.5 text-sm hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel";
+
+/**
+ * The home screen: Deadlines while the notices module is readable (licensed, or dropped but
+ * kept readable); otherwise a Core landing page, so no one lands on a 403.
+ */
+export default function HomeGate() {
+  const t = useTranslations("licence.home");
+  const tn = useTranslations("nav");
+  const tp = useTranslations("projects");
+  const { data: ent, error } = useEntitlements();
+  // Before the first answer there is nothing to show; if it failed, the Core landing is safe.
+  if (!ent && !error) return null;
+  if (isReadable(ent, "notices_claims")) return <DeadlinesPage />;
+  return (
+    <section className="space-y-6">
+      <header className="space-y-1">
+        <h1 className="font-display text-2xl font-medium">{t("title")}</h1>
+        <p className="text-sm text-muted">{t("intro")}</p>
+      </header>
+      {ent?.status === "none" && ent.is_admin && (
+        <div
+          data-testid="upload-licence-card"
+          className="max-w-xl space-y-3 rounded-sm bg-surface p-6"
+        >
+          <p className="text-sm">{t("uploadBody")}</p>
+          <Link
+            href="/admin/licence"
+            className="inline-block rounded-sm bg-safety px-4 py-2 text-sm font-medium text-ink hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-steel"
+          >
+            {t("upload")}
+          </Link>
+        </div>
+      )}
+      <p className="flex flex-wrap gap-2">
+        <Link href="/documents" className={link}>
+          {tn("contracts")}
+        </Link>
+        <Link href="/projects" className={link}>
+          {tp("title")}
+        </Link>
+      </p>
+    </section>
+  );
+}

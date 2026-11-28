@@ -1,0 +1,39 @@
+# DRAFT: the Aconex Mail register export (Mail > Search > Export); verify with a real export.
+key: aconex_mail_register
+system: aconex
+record: aconex_mail
+status: draft
+source_report: "Aconex mail register export (CSV or XLSX)"
+decimal: "."
+date_formats: ["%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%d-%b-%Y"]
+date_order: dmy  # day first or month first when every date of a column fits both
+fields:
+  mail_number: {header: ["Mail No", "Mail Number", "Reference Number"], required: true}
+  mail_type: {header: ["Mail Type", "Type"]}
+  subject: {header: ["Subject"]}
+  from_user: {header: ["From", "From User", "Sender"]}
+  from_org: {header: ["From Organization", "From Organisation", "From Org"]}
+  to_users: {header: ["To", "To Users", "Recipients"]}
+  to_orgs: {header: ["To Organization", "To Organisation", "To Org"]}
+  cc: {header: ["CC", "Cc Users"]}
+  sent_at: {header: ["Sent Date", "Date Sent", "Sent"]}
+  response_required_by: {header: ["Response Required By", "Response Due", "Reply By"]}
+  in_reply_to: {header: ["In Reply To", "Reply To Mail No"]}
+  thread_ref: {header: ["Thread", "Thread Reference", "Conversation"]}
+  status: {header: ["Status", "Mail Status"]}
+  attachment_names: {header: ["Attachments", "Attachment Names", "Attachment File Names"]}
+value_maps:
+  mail_type:
+    Letter: letter
+    Instruction: instruction
+    Site Instruction: site_instruction
+    RFI: rfi
+    Request for Information: rfi
+    RFI Response: rfi_response
+    Response to RFI: rfi_response
+    Notice: notice
+    Transmittal: transmittal
+    Submittal: submittal
+    Minutes: minutes
+    Meeting Minutes: minutes
+    Other: other

@@ -15,11 +15,19 @@ export default defineConfig({
   use: { baseURL: process.env.E2E_BASE_URL ?? "http://localhost:3000" },
   projects: [
     { name: "setup", testMatch: /auth\.setup\.ts/ },
+    // Uploads tenant A's licence and seats ali and pat, as ali (licence.setup.ts). The portal's
+    // menus and home page follow the licence, so every spec below needs it on a fresh database.
+    {
+      name: "licence-setup",
+      testMatch: /licence\.setup\.ts/,
+      use: { storageState: STORAGE_STATE },
+      dependencies: ["setup"],
+    },
     {
       name: "chromium",
-      testIgnore: /auth\.setup\.ts/,
+      testIgnore: /(auth|licence)\.setup\.ts/,
       use: { ...devices["Desktop Chrome"], storageState: STORAGE_STATE },
-      dependencies: ["setup"],
+      dependencies: ["licence-setup"],
     },
   ],
   webServer: [

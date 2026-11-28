@@ -72,3 +72,36 @@ class ExtractResult:
     input_tokens: int
     output_tokens: int
     error_code: str | None = None
+
+
+@dataclass
+class MatchItem:
+    key: str  # the caller's id for the item; never sent to the model (it sees an alias)
+    text: str
+
+
+@dataclass
+class MatchRequest:
+    task: str  # names the matching (for scripting and logs); not sent to the model
+    left: list[MatchItem]
+    right: list[MatchItem]
+    instructions: str  # what a match means; the backend adds the item lists and output format
+    max_pairs: int = 200
+
+
+@dataclass
+class MatchedPair:
+    left_key: str
+    right_key: str
+    confidence: Literal["low", "medium", "high"]
+    reason: str
+
+
+@dataclass
+class MatchResult:
+    status: Literal["done", "refused", "error"]
+    pairs: list[MatchedPair]
+    model: str
+    input_tokens: int
+    output_tokens: int
+    error_code: str | None = None

@@ -281,3 +281,53 @@ export async function waitForEmail(
     .toBe(true);
   return found!;
 }
+
+// --- The synthetic PMO set ----------------------------------------------------------------
+
+/** Built by `pmo_fixtures.py` (git ignored); see e2e/pmo_fixtures.py. */
+export const PMO_DIR = path.resolve(__dirname, ".pmo");
+
+/** The files the PMO spec uploads and what the screens must show (pmo_fixtures.py writes it). */
+export type PmoManifest = {
+  files: Record<
+    "update1" | "update2" | "register" | "attachments" | "unifier" | "cji3" | "fusion",
+    string
+  >;
+  main: { own_organisation: string; erp_system: string };
+  developer: { erp_system: string };
+  finish_change_days: number;
+  renamed_header: string;
+  bp_type: string;
+  mail: {
+    number: string;
+    subject: string;
+    in_reply_to: string;
+    in_reply_to_subject: string;
+    attachment: string;
+  };
+  mail_count: number;
+  ai_pair: [string, string];
+};
+
+export function pmoManifest(): PmoManifest {
+  const file = path.join(PMO_DIR, "pmo.json");
+  if (!existsSync(file)) {
+    throw new Error(
+      `${file} is missing: from backend/, run ` +
+        "`uv run python ../frontend/e2e/pmo_fixtures.py` (CI and backend-in-docker.sh do)",
+    );
+  }
+  return JSON.parse(readFileSync(file, "utf8")) as PmoManifest;
+}
+
+/** A file of the PMO set, for `setInputFiles`; `replace` swaps text in it (a CSV's header). */
+export function pmoFile(name: string, replace: Record<string, string> = {}): PdfFile {
+  let buffer = readFileSync(path.join(PMO_DIR, name));
+  const entries = Object.entries(replace);
+  if (entries.length > 0) {
+    let text = buffer.toString("utf8");
+    for (const [from, to] of entries) text = text.split(from).join(to);
+    buffer = Buffer.from(text, "utf8");
+  }
+  return { name, mimeType: "application/octet-stream", buffer };
+}

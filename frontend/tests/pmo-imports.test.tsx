@@ -1,0 +1,930 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NextIntlClientProvider } from "next-intl";
+import { Suspense } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import PmoProjectsPage from "@/app/[locale]/(portal)/pmo/page";
+import PmoImportPage from "@/app/[locale]/(portal)/pmo/[projectId]/imports/[importId]/page";
+import PmoImportsPage from "@/app/[locale]/(portal)/pmo/[projectId]/imports/page";
+import PmoProjectLayout from "@/app/[locale]/(portal)/pmo/[projectId]/layout";
+import PmoSettingsPage from "@/app/[locale]/(portal)/pmo/[projectId]/settings/page";
+import { ImportReport } from "@/components/pmo/ImportReport";
+import { MappingEditor } from "@/components/pmo/MappingEditor";
+import { Money } from "@/components/pmo/Money";
+import { DualDate } from "@/components/pmo/DualDate";
+import { ApiError } from "@/lib/api";
+import { getAccessToken } from "@/lib/auth";
+import type { Entitlements } from "@/lib/entitlements";
+import { noticesApi } from "@/lib/notices-api";
+import {
+  pmoApi,
+  POLL_LIMIT_MS,
+  type ImportReport as Report,
+  type ImportView,
+  type MappingProposal,
+  type PmoProjectView,
+  type PmoSettings,
+  type ProfileView,
+} from "@/lib/pmo-api";
+import ar from "@/messages/ar.json";
+import en from "@/messages/en.json";
+
+import { entitlements, withEntitlements } from "./helpers/entitlements";
+
+vi.mock("@/i18n/navigation", () => ({
+  Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
+    <a href={href as string} {...rest}>
+      {children}
+    </a>
+  ),
+  usePathname: () => "/pmo/p1/imports",
+}));
+vi.mock("@/lib/auth", () => ({
+  getAccessToken: vi.fn(async () => "test-token"),
+  signIn: vi.fn(async () => {}),
+}));
+
+type Locale = "en" | "ar";
+
+function wrap(ui: React.ReactElement, locale: Locale = "en", ent?: Entitlements) {
+  return render(
+    <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
+      {withEntitlements(ui, ent)}
+    </NextIntlClientProvider>,
+  );
+}
+
+/** An unsigned JWT carrying Keycloak realm roles; the UI only reads the payload. */
+function tokenWithRoles(...roles: string[]): string {
+  const part = (value: object) =>
+    btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `${part({ alg: "none" })}.${part({ realm_access: { roles } })}.sig`;
+}
+
+const signedInAs = (...roles: string[]) =>
+  vi.mocked(getAccessToken).mockImplementation(async () => tokenWithRoles(...roles));
+
+/** Waits until the role lookup has settled, so an absent control is absent because of it. */
+async function rolesSettled() {
+  await waitFor(() => expect(getAccessToken).toHaveBeenCalled());
+  await vi.mocked(getAccessToken).mock.results[0]?.value;
+  await act(async () => new Promise((r) => setTimeout(r, 0)));
+}
+
+/** A thenable React reads synchronously, so the page does not suspend. */
+function params<T extends object>(value: T): Promise<T> {
+  return Object.assign(Promise.resolve(value), { status: "fulfilled", value });
+}
+
+const project = (over: Partial<PmoProjectView> = {}): PmoProjectView => ({
+  id: "p1",
+  name: "Riyadh Metro Package 3",
+  code: "RM3",
+  contract_role: "contractor",
+  created_at: "2026-11-01T08:00:00Z",
+  ...over,
+});
+
+const settings = (over: Partial<PmoSettings> = {}): PmoSettings => ({
+  currency: "SAR",
+  own_organisation: "Acme Contracting",
+  erp_system: "sap_s4hana",
+  erp_project_ref: "P-100",
+  p6_project_code: null,
+  ...over,
+});
+
+const PROFILES: ProfileView[] = [
+  {
+    key: "sap_cji3_actuals",
+    system: "sap_s4hana",
+    record: "actual_cost",
+    status: "draft",
+    source_report: "CJI3 Display Actual Cost Line Items (ALV, export to XLSX)",
+    line_identity_mode: "key",
+    fields: [
+      { name: "cost_element", required: true, type: "text" },
+      { name: "posting_date", required: true, type: "date" },
+      { name: "amount_project", required: false, type: "amount" },
+    ],
+  },
+  {
+    key: "sap_budget",
+    system: "sap_s4hana",
+    record: "budget",
+    status: "verified",
+    source_report: "Project budget per WBS element",
+    line_identity_mode: "snapshot",
+    fields: [{ name: "cost_element", required: true, type: "text" }],
+  },
+  {
+    key: "fusion_actuals",
+    system: "oracle_fusion",
+    record: "actual_cost",
+    status: "draft",
+    source_report: "Oracle Fusion Project Costing: expenditure items",
+    line_identity_mode: "key",
+    fields: [],
+  },
+  // Line records read by period, whatever the record: the period follows the mode.
+  {
+    key: "sap_receipts_by_period",
+    system: "sap_s4hana",
+    record: "receipt",
+    status: "verified",
+    source_report: "Goods receipts per period",
+    line_identity_mode: "period",
+    fields: [{ name: "cost_element", required: true, type: "text" }],
+  },
+  {
+    key: "sap_invoices_any_way",
+    system: "sap_s4hana",
+    record: "supplier_invoice",
+    status: "verified",
+    source_report: "Supplier invoices, with or without ids",
+    line_identity_mode: "key_or_period",
+    fields: [{ name: "cost_element", required: true, type: "text" }],
+  },
+];
+
+const report = (over: Partial<Report> = {}): Report => ({
+  counts: { imported: 120, updated: 3, unchanged: 7, skipped: 4, unmapped: 2 },
+  skipped_by_reason: { bad_date: 3, cell_too_long: 1 },
+  skipped_rows: [
+    { row: 14, code: "bad_date", detail: null },
+    { row: 15, code: "bad_date", detail: null },
+    { row: 31, code: "bad_date", detail: null },
+    { row: 40, code: "cell_too_long", detail: null },
+  ],
+  unmapped: [{ field: "mail_type", value: "Memo", count: 2 }],
+  warnings: ["decoded_cp1256", "period_ignored"],
+  flags: { currency_mismatch: 5 },
+  extra: { attachments_linked: 9 },
+  ...over,
+});
+
+const importView = (over: Partial<ImportView> = {}): ImportView => ({
+  id: "imp-1",
+  project_id: "p1",
+  source_kind: "erp",
+  profile_key: "sap_cji3_actuals",
+  status: "queued",
+  error_code: null,
+  counts: null,
+  created_by: "u1",
+  created_at: "2026-11-20T10:00:00Z",
+  finished_at: null,
+  filenames: ["cji3.xlsx"],
+  options: {},
+  report: null,
+  mapping_proposal: null,
+  result_ref: null,
+  files: [],
+  ...over,
+});
+
+const proposal = (over: Partial<MappingProposal> = {}): MappingProposal => ({
+  profile_key: "sap_cji3_actuals",
+  headers: ["WBS Element", "Posting Date", "Val/COArea Crcy"],
+  mapping: { cost_element: null, posting_date: "Posting Date", amount_project: null },
+  missing_required: ["cost_element"],
+  sample_rows: [
+    { "WBS Element": "P-100.01", "Posting Date": "01.10.2026", "Val/COArea Crcy": "1.234,56-" },
+  ],
+  ...over,
+});
+
+function mockImportsScreen(s: PmoSettings = settings()) {
+  vi.spyOn(pmoApi, "listImports").mockResolvedValue([]);
+  vi.spyOn(pmoApi, "getPmoSettings").mockResolvedValue(s);
+  vi.spyOn(pmoApi, "listProfiles").mockResolvedValue(PROFILES);
+  vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+}
+
+function renderImports(locale: Locale = "en", ent?: Entitlements) {
+  return wrap(
+    <Suspense fallback={null}>
+      <PmoImportsPage params={params({ projectId: "p1" })} />
+    </Suspense>,
+    locale,
+    ent,
+  );
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.mocked(getAccessToken).mockImplementation(async () => "test-token");
+});
+
+describe("PMO settings and contract role", () => {
+  it("contract role shown and saved en and ar", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([project()]);
+    vi.spyOn(pmoApi, "getPmoSettings").mockResolvedValue(settings());
+    const save = vi
+      .spyOn(pmoApi, "setContractRole")
+      .mockResolvedValue(project({ contract_role: "employer" }));
+    const user = userEvent.setup();
+    const { unmount } = wrap(
+      <Suspense fallback={null}>
+        <PmoSettingsPage params={params({ projectId: "p1" })} />
+      </Suspense>,
+    );
+    expect(await screen.findByText("Our role on this contract")).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: "Contractor" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "Developer (employer)" }));
+    await user.click(screen.getByRole("button", { name: en.pmo.settings.role.save }));
+    expect(save).toHaveBeenCalledWith("p1", "employer");
+    expect(await screen.findByText(en.pmo.settings.role.saved)).toBeInTheDocument();
+    unmount();
+
+    wrap(
+      <Suspense fallback={null}>
+        <PmoSettingsPage params={params({ projectId: "p1" })} />
+      </Suspense>,
+      "ar",
+    );
+    expect(await screen.findByText("دورنا في هذا العقد")).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: "المقاول" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "المطور (صاحب العمل)" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: "استشاري إدارة المشروع أو المهندس عن المطوّر" }),
+    ).toBeInTheDocument();
+  });
+
+  it("the project header shows the new role after a save", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([project()]);
+    vi.spyOn(pmoApi, "getPmoSettings").mockResolvedValue(settings());
+    vi.spyOn(pmoApi, "setContractRole").mockResolvedValue(
+      project({ contract_role: "employer_agent" }),
+    );
+    const user = userEvent.setup();
+    const p = params({ projectId: "p1" });
+    wrap(
+      <Suspense fallback={null}>
+        <PmoProjectLayout params={p}>
+          <PmoSettingsPage params={p} />
+        </PmoProjectLayout>
+      </Suspense>,
+      "ar",
+    );
+    const header = await screen.findByRole("banner");
+    expect(header).toHaveTextContent("المقاول");
+    await user.click(
+      await screen.findByRole("radio", { name: "استشاري إدارة المشروع أو المهندس عن المطوّر" }),
+    );
+    await user.click(screen.getByRole("button", { name: ar.pmo.settings.role.save }));
+    await waitFor(() =>
+      expect(header).toHaveTextContent("استشاري إدارة المشروع أو المهندس عن المطوّر"),
+    );
+    expect(pmoApi.listProjects).toHaveBeenCalledTimes(1); // the page uses the layout's project
+  });
+
+  it("the project list shows our role on each project", async () => {
+    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([
+      project(),
+      project({ id: "p2", name: "Tower B", code: "TB", contract_role: "employer_agent" }),
+    ]);
+    wrap(<PmoProjectsPage />, "ar");
+    const rows = await screen.findAllByTestId("pmo-project");
+    expect(rows[0]).toHaveTextContent("المقاول");
+    expect(rows[1]).toHaveTextContent("استشاري إدارة المشروع أو المهندس عن المطوّر");
+    expect(within(rows[1]).getByRole("link", { name: "Tower B" })).toHaveAttribute(
+      "href",
+      "/pmo/p2/schedule",
+    );
+    expect(screen.getByRole("link", { name: "إنشاء مشروع" })).toHaveAttribute("href", "/projects");
+  });
+
+  it("a project user sees the settings and role read-only", async () => {
+    signedInAs("project_user");
+    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([project({ contract_role: "employer" })]);
+    vi.spyOn(pmoApi, "getPmoSettings").mockResolvedValue(settings());
+    wrap(
+      <Suspense fallback={null}>
+        <PmoSettingsPage params={params({ projectId: "p1" })} />
+      </Suspense>,
+    );
+    expect(await screen.findByTestId("contract-role")).toHaveTextContent("Developer (employer)");
+    await rolesSettled();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en.pmo.settings.save })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(en.pmo.settings.currency, { exact: false })).toBeDisabled();
+    expect(screen.getByText(en.pmo.settings.readOnly)).toBeInTheDocument();
+  });
+
+  it("settings save sends blank as cleared and says a refused currency in words", async () => {
+    signedInAs("admin");
+    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([project()]);
+    vi.spyOn(pmoApi, "getPmoSettings").mockResolvedValue(settings({ erp_project_ref: null }));
+    const put = vi
+      .spyOn(pmoApi, "putPmoSettings")
+      .mockRejectedValue(new ApiError(422, "The currency must be...", "invalid_currency"));
+    const user = userEvent.setup();
+    wrap(
+      <Suspense fallback={null}>
+        <PmoSettingsPage params={params({ projectId: "p1" })} />
+      </Suspense>,
+      "ar",
+    );
+    const currency = await screen.findByLabelText(ar.pmo.settings.currency, { exact: false });
+    await waitFor(() => expect(currency).toBeEnabled()); // the role lookup has settled
+    await user.clear(currency);
+    await user.type(currency, "sa");
+    await user.click(screen.getByRole("button", { name: ar.pmo.settings.save }));
+    expect(put).toHaveBeenCalledWith("p1", {
+      currency: "SA",
+      own_organisation: "Acme Contracting",
+      erp_system: "sap_s4hana",
+      erp_project_ref: null,
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(ar.pmo.codes.invalid_currency);
+  });
+});
+
+describe("imports screen", () => {
+  it("upload sends source kind and options", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    const send = vi.spyOn(pmoApi, "uploadImport").mockResolvedValue({ import_id: "imp-9" });
+    const user = userEvent.setup();
+    renderImports();
+    const source = await screen.findByLabelText(en.pmo.upload.source);
+    await user.selectOptions(source, "p6_xer");
+    const file = new File(["ERMHDR"], "update-07.xer");
+    await user.upload(screen.getByLabelText(en.pmo.upload.p6File), file);
+    await user.click(screen.getByLabelText(en.pmo.upload.baseline));
+    await user.type(screen.getByLabelText(en.pmo.upload.dataDate), "2026-10-31");
+    await user.type(screen.getByLabelText(en.pmo.upload.p6ProjectCode), "RM3-P6");
+    await user.click(screen.getByRole("button", { name: en.pmo.upload.submit }));
+    expect(send).toHaveBeenCalledWith("p1", "p6_xer", file, null, {
+      is_baseline: true,
+      data_date: "2026-10-31",
+      p6_project_code: "RM3-P6",
+    });
+    expect(await screen.findByRole("link", { name: en.pmo.upload.openImport })).toHaveAttribute(
+      "href",
+      "/pmo/p1/imports/imp-9",
+    );
+  });
+
+  it("unifier upload needs the business process type and sends the category", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    const send = vi.spyOn(pmoApi, "uploadImport").mockResolvedValue({ import_id: "imp-9" });
+    const user = userEvent.setup();
+    renderImports();
+    await user.selectOptions(await screen.findByLabelText(en.pmo.upload.source), "unifier");
+    const file = new File(["a,b"], "co.csv");
+    await user.upload(screen.getByLabelText(en.pmo.upload.unifierFile), file);
+    const submit = screen.getByRole("button", { name: en.pmo.upload.submit });
+    expect(submit).toBeDisabled();
+    await user.type(screen.getByLabelText(en.pmo.upload.bpType, { exact: false }), "Change Order");
+    await user.selectOptions(screen.getByLabelText(en.pmo.upload.bpCategory), "change_order");
+    await user.click(submit);
+    expect(send).toHaveBeenCalledWith("p1", "unifier", file, null, {
+      bp_type: "Change Order",
+      bp_category: "change_order",
+    });
+  });
+
+  it("a table upload can say whether dates are day first or month first", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    const send = vi.spyOn(pmoApi, "uploadImport").mockResolvedValue({ import_id: "imp-9" });
+    const user = userEvent.setup();
+    renderImports();
+    const source = await screen.findByLabelText(en.pmo.upload.source);
+    expect(screen.queryByLabelText(en.pmo.upload.dateOrder)).not.toBeInTheDocument(); // P6
+    await user.selectOptions(source, "aconex");
+    const order = screen.getByLabelText(en.pmo.upload.dateOrder);
+    expect(order).toHaveValue("");
+    expect(screen.getByRole("option", { name: en.pmo.upload.dateOrderUsual })).toBeInTheDocument();
+    await user.selectOptions(order, "dmy");
+    const file = new File(["a,b"], "register.csv");
+    await user.upload(screen.getByLabelText(en.pmo.upload.register), file);
+    await user.click(screen.getByRole("button", { name: en.pmo.upload.submit }));
+    expect(send).toHaveBeenCalledWith("p1", "aconex", file, null, { date_order: "dmy" });
+  });
+
+  it("uploadImport posts the form with the source kind, files and only the given options", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ import_id: "i" }), { status: 202 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const register = new File(["x"], "register.xlsx");
+      const zip = new File(["z"], "pdfs.zip");
+      await pmoApi.uploadImport("p1", "aconex", register, zip, {
+        is_baseline: false,
+        data_date: "",
+        bp_type: undefined,
+        as_of_date: "2026-11-01",
+      });
+      const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe("/api/projects/p1/pmo/imports");
+      expect(init.method).toBe("POST");
+      const form = init.body as FormData;
+      expect(form.get("source_kind")).toBe("aconex");
+      expect((form.get("file") as File).name).toBe("register.xlsx");
+      expect((form.get("attachments") as File).name).toBe("pdfs.zip");
+      expect(form.get("as_of_date")).toBe("2026-11-01");
+      expect(form.has("is_baseline")).toBe(false);
+      expect(form.has("data_date")).toBe(false);
+      expect(form.has("bp_type")).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("draft profile shows verify badge en and ar", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    const user = userEvent.setup();
+    const { unmount } = renderImports();
+    await user.selectOptions(await screen.findByLabelText(en.pmo.upload.source), "erp");
+    const profile = await screen.findByLabelText(en.pmo.upload.profile);
+    // Only the profiles of the project's ERP system (SAP S/4HANA) are offered.
+    expect(within(profile).queryByText(/Oracle Fusion/)).not.toBeInTheDocument();
+    await user.selectOptions(profile, "sap_cji3_actuals");
+    expect(screen.getByTestId("profile-draft")).toHaveTextContent(
+      "Draft — verify with a real file",
+    );
+    await user.selectOptions(profile, "sap_budget");
+    expect(screen.queryByTestId("profile-draft")).not.toBeInTheDocument();
+    expect(screen.getByLabelText(en.pmo.upload.asOfDate)).toBeInTheDocument();
+    unmount();
+
+    renderImports("ar");
+    await user.selectOptions(await screen.findByLabelText(ar.pmo.upload.source), "erp");
+    await user.selectOptions(
+      await screen.findByLabelText(ar.pmo.upload.profile),
+      "sap_cji3_actuals",
+    );
+    expect(screen.getByTestId("profile-draft")).toHaveTextContent("مسودة — تحقق بملف حقيقي");
+  });
+
+  it("period fields follow the line identity mode, not the record", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    const send = vi.spyOn(pmoApi, "uploadImport").mockResolvedValue({ import_id: "imp-9" });
+    const user = userEvent.setup();
+    renderImports();
+    await user.selectOptions(await screen.findByLabelText(en.pmo.upload.source), "erp");
+    const profile = await screen.findByLabelText(en.pmo.upload.profile);
+
+    // mode "key": no period, no as-of date
+    await user.selectOptions(profile, "sap_cji3_actuals");
+    expect(screen.queryByLabelText(en.pmo.upload.periodStart)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(en.pmo.upload.asOfDate)).not.toBeInTheDocument();
+
+    // mode "key_or_period" on a supplier-invoice record: the period is offered, not required
+    await user.selectOptions(profile, "sap_invoices_any_way");
+    expect(screen.getByLabelText(en.pmo.upload.periodStart)).toBeInTheDocument();
+    expect(screen.getByText(en.pmo.upload.periodOptional)).toBeInTheDocument();
+    await user.upload(screen.getByLabelText(en.pmo.upload.erpFile), new File(["a"], "inv.csv"));
+    expect(screen.getByRole("button", { name: en.pmo.upload.submit })).toBeEnabled();
+
+    // mode "period" on a receipt record: the period is required before upload
+    await user.selectOptions(profile, "sap_receipts_by_period");
+    expect(screen.queryByText(en.pmo.upload.periodOptional)).not.toBeInTheDocument();
+    const file = new File(["a"], "gr.csv");
+    await user.upload(screen.getByLabelText(en.pmo.upload.erpFile), file);
+    const submit = screen.getByRole("button", { name: en.pmo.upload.submit });
+    expect(submit).toBeDisabled();
+    await user.type(screen.getByLabelText(en.pmo.upload.periodStart), "2026-10-01");
+    await user.type(screen.getByLabelText(en.pmo.upload.periodEnd), "2026-10-31");
+    await user.click(submit);
+    expect(send).toHaveBeenCalledWith("p1", "erp", file, null, {
+      profile_key: "sap_receipts_by_period",
+      record_kind: undefined,
+      as_of_date: undefined,
+      period_start: "2026-10-01",
+      period_end: "2026-10-31",
+    });
+  });
+
+  it("erp upload blocked until settings complete", async () => {
+    signedInAs("project_user");
+    mockImportsScreen(settings({ currency: null }));
+    const user = userEvent.setup();
+    renderImports();
+    await user.selectOptions(await screen.findByLabelText(en.pmo.upload.source), "erp");
+    const link = await screen.findByRole("link", { name: "Set project currency and ERP first" });
+    expect(link).toHaveAttribute("href", "/pmo/p1/settings");
+    expect(screen.queryByLabelText(en.pmo.upload.profile)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en.pmo.upload.submit })).not.toBeInTheDocument();
+  });
+
+  it("already_imported links to earlier import", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    vi.spyOn(pmoApi, "uploadImport").mockRejectedValue(
+      new ApiError(409, "This file was already imported.", "already_imported", "imp-0"),
+    );
+    const user = userEvent.setup();
+    renderImports("ar");
+    await user.selectOptions(await screen.findByLabelText(ar.pmo.upload.source), "p6_xml");
+    await user.upload(screen.getByLabelText(ar.pmo.upload.p6File), new File(["<x/>"], "u.xml"));
+    await user.click(screen.getByRole("button", { name: ar.pmo.upload.submit }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(ar.pmo.codes.already_imported);
+    expect(screen.getByRole("link", { name: ar.pmo.upload.openEarlier })).toHaveAttribute(
+      "href",
+      "/pmo/p1/imports/imp-0",
+    );
+  });
+
+  it("reads the earlier import's id from a 409 body", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              detail: "This file was already imported into this project.",
+              code: "already_imported",
+              existing_import_id: "imp-0",
+            }),
+            { status: 409 },
+          ),
+      ),
+    );
+    try {
+      const err = await pmoApi
+        .uploadImport("p1", "p6_xer", new File(["x"], "a.xer"), null, {})
+        .catch((e) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).code).toBe("already_imported");
+      expect((err as ApiError).existingId).toBe("imp-0");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("history shows source, file, status in words, counts and who imported", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([
+      { user_id: "u1", name: "Sara Al-Harbi", email: "s@example.com", roles: [] },
+    ]);
+    vi.spyOn(pmoApi, "listImports").mockResolvedValue([
+      importView({
+        status: "done",
+        counts: report().counts,
+      }),
+      importView({
+        id: "imp-2",
+        source_kind: "aconex",
+        status: "failed",
+        error_code: "module_not_licensed",
+      }),
+    ]);
+    renderImports();
+    const rows = await screen.findAllByTestId("import-row");
+    expect(rows[0]).toHaveTextContent("ERP cost");
+    expect(rows[0]).toHaveTextContent("cji3.xlsx");
+    expect(rows[0]).toHaveTextContent("Done");
+    expect(rows[0]).toHaveTextContent(
+      "120 imported, 3 updated, 7 unchanged, 4 skipped, 2 unmapped",
+    );
+    expect(rows[0]).toHaveTextContent("20 Nov 2026");
+    await waitFor(() => expect(rows[0]).toHaveTextContent("Sara Al-Harbi"));
+    expect(rows[1]).toHaveTextContent("Failed");
+    // A licence code from the worker is said with the licence sentence (ruling F17).
+    expect(rows[1]).toHaveTextContent(en.documents.errors.codes.module_not_licensed);
+    expect(within(rows[1]).getByRole("link", { name: en.pmo.history.open })).toHaveAttribute(
+      "href",
+      "/pmo/p1/imports/imp-2",
+    );
+  });
+
+  it.each([
+    ["viewer", ["viewer"], entitlements()],
+    [
+      "unseated project user (per-module seats)",
+      ["project_user"],
+      entitlements({ seat_mode: "per_module" }, { pmo: { seated: false, needs_seat: true } }),
+    ],
+    [
+      "project user on a read-only licence",
+      ["project_user"],
+      entitlements({ read_only: true, status: "read_only" }),
+    ],
+  ])("viewer sees no upload (%s)", async (_name, roles, ent) => {
+    signedInAs(...roles);
+    mockImportsScreen();
+    renderImports("en", ent);
+    await screen.findByText(en.pmo.history.empty);
+    await rolesSettled();
+    expect(screen.queryByText(en.pmo.upload.title)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en.pmo.upload.submit })).not.toBeInTheDocument();
+  });
+
+  it("a seated project user sees the upload panel", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    renderImports();
+    expect(await screen.findByText(en.pmo.upload.title)).toBeInTheDocument();
+  });
+});
+
+describe("import report", () => {
+  it("report shows counts and skipped reasons in words", () => {
+    const { unmount } = wrap(<ImportReport report={report()} errorCode={null} />);
+    const counts = screen.getByTestId("report-counts");
+    expect(within(counts).getByText("Imported").nextSibling).toHaveTextContent("120");
+    expect(within(counts).getByText("Skipped").nextSibling).toHaveTextContent("4");
+    const badDate = screen.getByTestId("skipped-bad_date");
+    expect(badDate).toHaveTextContent("3 — A date could not be read.");
+    expect(badDate).toHaveTextContent("Rows 14, 15, 31");
+    expect(screen.getByTestId("skipped-cell_too_long")).toHaveTextContent(
+      "A cell is longer than the 32,767 characters a spreadsheet cell can hold.",
+    );
+    expect(screen.getByText("Memo")).toBeInTheDocument();
+    expect(screen.getByText("Mail type")).toBeInTheDocument();
+    expect(screen.getByText(en.pmo.codes.decoded_cp1256)).toBeInTheDocument();
+    expect(screen.getByText(en.pmo.codes.period_ignored)).toBeInTheDocument();
+    expect(screen.getByText(/Currency differs from the project currency/)).toHaveTextContent("5");
+    expect(screen.getByText(/Attachments linked/)).toHaveTextContent("9");
+    unmount();
+
+    wrap(<ImportReport report={report()} errorCode={null} />, "ar");
+    expect(screen.getByTestId("skipped-bad_date")).toHaveTextContent(ar.pmo.codes.bad_date);
+    expect(screen.getByTestId("skipped-bad_date")).toHaveTextContent("الصفوف 14، 15، 31");
+  });
+
+  it("a warning names the columns it is about", () => {
+    const { unmount } = wrap(
+      <ImportReport
+        report={report({
+          warnings: ["date_order_assumed"],
+          warning_details: { date_order_assumed: ["Posting Date", "Due Date"] },
+        })}
+        errorCode={null}
+      />,
+    );
+    const warning = screen.getByTestId("warning-date_order_assumed");
+    expect(warning).toHaveTextContent(en.pmo.codes.date_order_assumed);
+    expect(warning).toHaveTextContent("Columns: Posting Date, Due Date");
+    unmount();
+
+    wrap(
+      <ImportReport
+        report={report({
+          warnings: ["date_order_assumed"],
+          warning_details: { date_order_assumed: ["Posting Date"] },
+        })}
+        errorCode={null}
+      />,
+      "ar",
+    );
+    expect(screen.getByTestId("warning-date_order_assumed")).toHaveTextContent(
+      "الأعمدة: Posting Date",
+    );
+  });
+
+  it("a report from before warning details still lists its warnings", () => {
+    wrap(<ImportReport report={report()} errorCode={null} />);
+    expect(screen.getByTestId("warning-decoded_cp1256")).toHaveTextContent(
+      en.pmo.codes.decoded_cp1256,
+    );
+  });
+
+  it("a failed import says why, with the P6 projects to choose from", () => {
+    wrap(
+      <ImportReport
+        report={report({ error_detail: { codes: ["RM3-A", "RM3-B"] } })}
+        errorCode="choose_p6_project"
+      />,
+    );
+    expect(screen.getByTestId("import-error")).toHaveTextContent(en.pmo.codes.choose_p6_project);
+    expect(screen.getByText("P6 projects in the file: RM3-A, RM3-B")).toBeInTheDocument();
+  });
+
+  it("a licence code as the import's error is said with the licence sentence", () => {
+    wrap(<ImportReport report={null} errorCode="licence_expired_read_only" />, "ar");
+    expect(screen.getByTestId("import-error")).toHaveTextContent(
+      ar.documents.errors.codes.licence_expired_read_only,
+    );
+  });
+});
+
+describe("import detail", () => {
+  function renderDetail() {
+    return wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ projectId: "p1", importId: "imp-1" })} />
+      </Suspense>,
+    );
+  }
+
+  it("polling stops on needs_mapping", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    signedInAs("project_user");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue(PROFILES);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    const get = vi
+      .spyOn(pmoApi, "getImport")
+      .mockResolvedValueOnce(importView({ status: "queued" }))
+      .mockResolvedValueOnce(importView({ status: "parsing" }))
+      .mockResolvedValue(importView({ status: "needs_mapping", mapping_proposal: proposal() }));
+    renderDetail();
+    expect(await screen.findByTestId("import-status")).toHaveTextContent("Waiting to start");
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByTestId("import-status")).toHaveTextContent("Reading the file");
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByTestId("import-status")).toHaveTextContent("Waiting for the column mapping");
+    expect(get).toHaveBeenCalledTimes(3);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(await screen.findByTestId("mapping-editor")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["done", importView({ status: "done", report: report() })],
+    ["failed", importView({ status: "failed", error_code: "interrupted" })],
+  ])("polling stops on %s", async (_status, ended) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    signedInAs("viewer");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    const get = vi
+      .spyOn(pmoApi, "getImport")
+      .mockResolvedValueOnce(importView({ status: "parsing" }))
+      .mockResolvedValue(ended);
+    renderDetail();
+    expect(await screen.findByTestId("import-status")).toHaveTextContent("Reading the file");
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(get).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(en.pmo.detail.running)).not.toBeInTheDocument();
+  });
+
+  it("polling stops on a failed request and says the status is not updated", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    signedInAs("viewer");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    const get = vi
+      .spyOn(pmoApi, "getImport")
+      .mockResolvedValueOnce(importView({ status: "parsing" }))
+      .mockRejectedValueOnce(new ApiError(503, null))
+      .mockResolvedValue(importView({ status: "parsing" }));
+    renderDetail();
+    expect(await screen.findByText(en.pmo.detail.running)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("poll-failed")).toHaveTextContent(
+      "Status not updated; reload to try again.",
+    );
+    expect(screen.queryByText(en.pmo.detail.running)).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it("polling stops on unmount and after 15 minutes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    signedInAs("viewer");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    const get = vi.spyOn(pmoApi, "getImport").mockResolvedValue(importView({ status: "parsing" }));
+    const { unmount } = renderDetail();
+    await screen.findByTestId("import-status");
+    await act(() => vi.advanceTimersByTimeAsync(POLL_LIMIT_MS + 10_000));
+    const calls = get.mock.calls.length;
+    expect(calls).toBeGreaterThan(100);
+    expect(screen.getByText(en.pmo.detail.stopped)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(get).toHaveBeenCalledTimes(calls);
+    unmount();
+
+    get.mockClear();
+    const second = renderDetail();
+    await screen.findByTestId("import-status");
+    second.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("a viewer sees the mapping is awaited but no editor", async () => {
+    signedInAs("viewer");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue(PROFILES);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({ status: "needs_mapping", mapping_proposal: proposal() }),
+    );
+    renderDetail();
+    expect(await screen.findByTestId("import-status")).toHaveTextContent(
+      "Waiting for the column mapping",
+    );
+    await rolesSettled();
+    expect(screen.queryByTestId("mapping-editor")).not.toBeInTheDocument();
+  });
+});
+
+describe("mapping editor", () => {
+  it("mapping editor requires every required field", async () => {
+    const confirm = vi
+      .spyOn(pmoApi, "confirmMapping")
+      .mockResolvedValue({ import_id: "imp-1", status: "queued" });
+    const done = vi.fn();
+    const user = userEvent.setup();
+    wrap(
+      <MappingEditor
+        importId="imp-1"
+        proposal={proposal()}
+        profile={PROFILES[0]}
+        report={null}
+        onConfirmed={done}
+      />,
+    );
+    const costElement = screen.getByLabelText(/Cost element/);
+    expect(within(costElement).getByRole("option", { name: "Not in file" })).toBeInTheDocument();
+    expect(within(costElement).getByRole("option", { name: "WBS Element" })).toBeInTheDocument();
+    expect(screen.getAllByText("Required")).toHaveLength(2);
+    expect(screen.getByTestId("sample-rows")).toHaveTextContent("1.234,56-");
+    expect(screen.getByTestId("profile-draft")).toBeInTheDocument();
+    const submit = screen.getByRole("button", { name: en.pmo.mapping.submit });
+    expect(submit).toBeDisabled();
+    await user.selectOptions(costElement, "WBS Element");
+    expect(submit).toBeEnabled();
+    await user.selectOptions(screen.getByLabelText(/Posting date/), "");
+    expect(submit).toBeDisabled();
+    await user.selectOptions(screen.getByLabelText(/Posting date/), "Posting Date");
+    await user.click(submit);
+    expect(confirm).toHaveBeenCalledWith(
+      "imp-1",
+      { cost_element: "WBS Element", posting_date: "Posting Date", amount_project: null },
+      {},
+    );
+    expect(done).toHaveBeenCalled();
+  });
+
+  it("value maps for enum fields offer the file's values", async () => {
+    const confirm = vi
+      .spyOn(pmoApi, "confirmMapping")
+      .mockResolvedValue({ import_id: "imp-1", status: "queued" });
+    const aconex: ProfileView = {
+      key: "aconex_mail_register",
+      system: "aconex",
+      record: "aconex_mail",
+      status: "draft",
+      source_report: "Aconex mail register export (CSV or XLSX)",
+      line_identity_mode: null,
+      fields: [
+        { name: "mail_number", required: true, type: "text" },
+        { name: "mail_type", required: false, type: "enum" },
+      ],
+    };
+    const user = userEvent.setup();
+    wrap(
+      <MappingEditor
+        importId="imp-1"
+        proposal={{
+          profile_key: "aconex_mail_register",
+          headers: ["Mail No", "Type"],
+          mapping: { mail_number: "Mail No", mail_type: "Type" },
+          missing_required: [],
+          sample_rows: [
+            { "Mail No": "ACX-1", Type: "Letter" },
+            { "Mail No": "ACX-2", Type: "Memo" },
+          ],
+        }}
+        profile={aconex}
+        report={report({ unmapped: [{ field: "mail_type", value: "Site Memo", count: 1 }] })}
+        onConfirmed={() => {}}
+      />,
+      "ar",
+    );
+    const maps = screen.getByTestId("value-map-mail_type");
+    expect(within(maps).getByText("Memo")).toBeInTheDocument();
+    expect(within(maps).getByText("Site Memo")).toBeInTheDocument();
+    await user.selectOptions(within(maps).getByLabelText("Memo"), "instruction");
+    expect(
+      within(within(maps).getByLabelText("Memo")).getByRole("option", { name: "تعليمات" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: ar.pmo.mapping.submit }));
+    expect(confirm).toHaveBeenCalledWith(
+      "imp-1",
+      { mail_number: "Mail No", mail_type: "Type" },
+      { mail_type: { Memo: "instruction" } },
+    );
+  });
+});
+
+describe("dates and money", () => {
+  it("DualDate keeps a naive P6 timestamp's own day and Money formats a decimal string", () => {
+    wrap(
+      <p>
+        <DualDate value="2026-10-31T23:30:00" /> | <Money amount="-1234.5" currency="SAR" />
+      </p>,
+      "ar",
+    );
+    expect(screen.getByText(/31 أكتوبر 2026م/)).toBeInTheDocument();
+    expect(screen.getByText(/1,234\.50/)).toBeInTheDocument();
+  });
+});

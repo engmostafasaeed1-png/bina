@@ -1,0 +1,198 @@
+"""The change-record routes: the list with its filters, one record, tenant isolation."""
+
+import uuid
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import httpx
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.db import tenant_session
+from app.worker.handlers import WorkerContext
+from evals.pmo.synth import unifier_export, unifier_records
+from tests.pmo.conftest import bearer, seed_project
+from tests.pmo.test_unifier_import import run_unifier_import
+
+CHANGE_ORDERS = unifier_records(12)
+VARIATIONS = unifier_records(5, prefix="VO", seed=9)
+RFIS = unifier_records(3, prefix="RFI", seed=2)
+
+
+async def seeded(
+    client: httpx.AsyncClient, worker_ctx: WorkerContext, tenant: uuid.UUID, tmp_path: Path
+) -> uuid.UUID:
+    project = await seed_project(tenant)
+    for name, records, bp_type, category in (
+        ("co", CHANGE_ORDERS, "Change Order", "change_order"),
+        ("vo", VARIATIONS, "Variation Order", "variation"),
+        ("rfi", RFIS, "Request for Information", "rfi"),
+    ):
+        done = await run_unifier_import(
+            client,
+            worker_ctx,
+            tenant,
+            project,
+            unifier_export(tmp_path / f"{name}.csv", records),
+            bp_type=bp_type,
+            bp_category=category,
+        )
+        assert done["status"] == "done", done
+    return project
+
+
+async def listing(
+    client: httpx.AsyncClient, tenant: uuid.UUID, project: uuid.UUID, **params: Any
+) -> dict[str, Any]:
+    response = await client.get(
+        f"/projects/{project}/pmo/change-records", headers=bearer(tenant, "viewer"), params=params
+    )
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def numbers(page: dict[str, Any]) -> list[str]:
+    return [item["record_number"] for item in page["items"]]
+
+
+async def test_filters(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seeded(client, worker_ctx, tenant, tmp_path)
+
+    everything = await listing(client, tenant, project)
+    assert everything["total"] == 20
+    first = everything["items"][0]
+    assert set(first) >= {
+        "id",
+        "project_id",
+        "bp_type",
+        "category",
+        "record_number",
+        "title",
+        "status_raw",
+        "created_on",
+        "due_on",
+        "amount",
+        "approved_amount",
+        "currency",
+        "cost_code",
+        "references",
+        "aconex_mail_ref",
+    }
+    by_number = {(i["bp_type"], i["record_number"]): i for i in everything["items"]}
+    one = by_number[("Change Order", "CO-005")]
+    assert Decimal(one["amount"]) == CHANGE_ORDERS[4].amount  # a decimal string, cents intact
+
+    by_type = await listing(client, tenant, project, bp_type="Variation Order")
+    assert by_type["total"] == 5
+    assert {i["bp_type"] for i in by_type["items"]} == {"Variation Order"}
+
+    by_category = await listing(client, tenant, project, category="rfi")
+    assert by_category["total"] == 3
+    assert {i["category"] for i in by_category["items"]} == {"rfi"}
+
+    wanted = [r.record_number for r in CHANGE_ORDERS if r.status == "Approved"]
+    by_status = await listing(client, tenant, project, bp_type="Change Order", status="approved")
+    assert sorted(numbers(by_status)) == sorted(wanted) and wanted  # any case
+    assert (await listing(client, tenant, project, status="Appro"))["total"] == 0  # whole value
+
+    by_number_q = await listing(client, tenant, project, q="vo-003")
+    assert numbers(by_number_q) == ["VO-003"]
+    by_title = await listing(client, tenant, project, q="LEVEL 7")
+    assert numbers(by_title) == ["CO-007"]
+    assert (await listing(client, tenant, project, q="%"))["total"] == 0
+
+    both = await listing(client, tenant, project, bp_type="Change Order", category="variation")
+    assert both["total"] == 0
+
+    page = await listing(client, tenant, project, limit=5, offset=5)
+    assert page["total"] == 20
+    assert numbers(page) == numbers(everything)[5:10]
+
+    bad_limit = await client.get(
+        f"/projects/{project}/pmo/change-records",
+        headers=bearer(tenant, "viewer"),
+        params={"limit": 0},
+    )
+    bad_category = await client.get(
+        f"/projects/{project}/pmo/change-records",
+        headers=bearer(tenant, "viewer"),
+        params={"category": "invoice"},
+    )
+    assert (bad_limit.status_code, bad_category.status_code) == (422, 422)
+
+
+async def test_one_record_with_its_links(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seeded(client, worker_ctx, tenant, tmp_path)
+    listed = await listing(client, tenant, project, q="CO-004")
+    record_id = listed["items"][0]["id"]
+
+    response = await client.get(
+        f"/pmo/change-records/{record_id}", headers=bearer(tenant, "viewer")
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["record_number"] == "CO-004"
+    assert body["references"] == ["CO-REF-4", "DWG-4"]
+    assert body["links"] == []  # confirmed links arrive with Task 9
+
+
+async def test_empty_project_and_unknown_project(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+
+    assert await listing(client, tenant, project) == {"items": [], "total": 0}
+    unknown = await client.get(
+        f"/projects/{uuid.uuid4()}/pmo/change-records", headers=bearer(tenant, "viewer")
+    )
+    assert (unknown.status_code, unknown.json()["code"]) == (404, "project_not_found")
+
+
+async def test_tenant_isolation(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+) -> None:
+    tenant, other = pmo_tenants
+    project = await seeded(client, worker_ctx, tenant, tmp_path)
+    record_id = (await listing(client, tenant, project))["items"][0]["id"]
+
+    foreign_list = await client.get(
+        f"/projects/{project}/pmo/change-records", headers=bearer(other, "viewer")
+    )
+    foreign_one = await client.get(
+        f"/pmo/change-records/{record_id}", headers=bearer(other, "viewer")
+    )
+    anonymous = await client.get(f"/pmo/change-records/{record_id}")
+    unknown = await client.get(
+        f"/pmo/change-records/{uuid.uuid4()}", headers=bearer(tenant, "viewer")
+    )
+
+    assert (foreign_list.status_code, foreign_list.json()["code"]) == (404, "project_not_found")
+    assert (foreign_one.status_code, foreign_one.json()["code"]) == (404, "record_not_found")
+    assert anonymous.status_code == 401
+    assert (unknown.status_code, unknown.json()["code"]) == (404, "record_not_found")
+    async with tenant_session(other) as session:  # row-level security, below the API
+        count = (await session.execute(text("select count(*) from unifier_records"))).scalar_one()
+        assert count == 0
+    async with owner_engine.connect() as conn:
+        total = (await conn.execute(text("select count(*) from unifier_records"))).scalar_one()
+    assert total >= 20

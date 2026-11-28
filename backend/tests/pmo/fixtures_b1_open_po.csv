@@ -1,0 +1,5 @@
+Project,Phase,PO Number,Vendor,Description,Open Amount (LC),Local Currency,Open Amount (FC),Currency
+TWR,Civil,4001,Al Noor Steel,Rebar 16mm,"125,000.50",SAR,"33,333.47",USD
+TWR,Civil,4002,Gulf Cement,Cement,"9,800.00",SAR,"9,800.00",SAR
+TWR,,4003,Delta MEP,Chillers,"310,000.00",SAR,"82,666.67",USD
+,Civil,4004,Nobody,Orphan line without a project,"1.00",SAR,"1.00",SAR

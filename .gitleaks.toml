@@ -15,3 +15,19 @@ keywords = ["sk-ant-"]
 description = "notice checklist clause keys"
 targetRules = ["generic-api-key"]
 paths = ['''^backend/app/notices/checklists/[^/]+\.ya?ml$''']
+
+# Plan 03 dev licence key pair: a deliberate, public test fixture. The dev public key
+# is trusted only in dev builds; the release image strips it. Only this rule, only this file.
+[[allowlists]]
+description = "dev licence signing key fixture (test material)"
+targetRules = ["private-key"]
+paths = ['''^backend/tests/fixtures/licence-dev-keys/dev-private\.pem$''']
+
+# `dev_private_key: Ed25519PrivateKey` parameter annotations in the envelope tests.
+[[allowlists]]
+description = "dev key fixture parameter annotations in envelope tests"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^backend/tests/licensing/test_envelope\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*monkeypatch: pytest\.MonkeyPatch, dev_private_key: Ed25519PrivateKey\s*$''']

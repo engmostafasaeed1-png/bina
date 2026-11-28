@@ -1,0 +1,399 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NextIntlClientProvider } from "next-intl";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import PmoChangeRecordsPage from "@/app/[locale]/(portal)/pmo/[projectId]/change-records/page";
+import PmoCorrespondencePage from "@/app/[locale]/(portal)/pmo/[projectId]/correspondence/page";
+import PmoMailPage from "@/app/[locale]/(portal)/pmo/[projectId]/correspondence/[mailId]/page";
+import { formatDual } from "@/lib/hijri";
+import {
+  pmoApi,
+  replyOverdue,
+  type ChangeRecordView,
+  type MailDetail,
+  type MailView,
+} from "@/lib/pmo-api";
+import ar from "@/messages/ar.json";
+import en from "@/messages/en.json";
+
+import { withEntitlements } from "./helpers/entitlements";
+
+vi.mock("@/i18n/navigation", () => ({
+  Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
+    <a href={href as string} {...rest}>
+      {children}
+    </a>
+  ),
+  usePathname: () => "/pmo/p1/correspondence",
+}));
+vi.mock("@/lib/auth", () => ({
+  getAccessToken: vi.fn(async () => "test-token"),
+  signIn: vi.fn(async () => {}),
+}));
+
+type Locale = "en" | "ar";
+
+function wrap(ui: React.ReactElement, locale: Locale = "en") {
+  return render(
+    <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
+      {withEntitlements(ui)}
+    </NextIntlClientProvider>,
+  );
+}
+
+/** A thenable React reads synchronously, so the page does not suspend. */
+function params<T extends object>(value: T): Promise<T> {
+  return Object.assign(Promise.resolve(value), { status: "fulfilled", value });
+}
+
+const mail = (over: Partial<MailView> = {}): MailView => ({
+  id: "m1",
+  project_id: "p1",
+  mail_number: "PRJ-COR-0001",
+  mail_type_raw: "Letter",
+  category: "letter",
+  direction: "incoming",
+  subject: "Access to level 3",
+  from_user: "Sara Ali",
+  from_org: "Gulf Engineering",
+  to_users: ["Omar Khan"],
+  to_orgs: ["Acme Contracting", "Riyadh PMC"],
+  cc: [],
+  sent_on: "2027-01-04",
+  sent_at: "2027-01-04T09:30:00",
+  response_required_by: null,
+  in_reply_to: null,
+  thread_ref: null,
+  thread_root: "PRJ-COR-0001",
+  status_raw: "Open",
+  attachment_count: 0,
+  has_reply: false,
+  ...over,
+});
+
+/** Stubs fetch with an empty page and returns the URLs asked for. */
+function stubEmptyPages() {
+  const fetchMock = vi.fn(
+    async () => new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  return () => fetchMock.mock.calls.map((c) => new URL((c as unknown as [string])[0], "http://x"));
+}
+
+// Overdue compares with the user's day: it is fixed at 10 March 2027. Only Date is faked, so
+// user events and waitFor keep their real timers.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2027, 2, 10, 12, 0));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("PMO correspondence", () => {
+  it("mail filters build query", async () => {
+    const urls = stubEmptyPages();
+    wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />);
+    expect(await screen.findByText(en.pmo.mail.empty)).toBeInTheDocument();
+    // nothing chosen: no filter is sent
+    expect(urls()[0].pathname).toBe("/api/projects/p1/pmo/mail");
+    expect([...urls()[0].searchParams.keys()]).toEqual(["limit"]);
+
+    const form = screen.getByRole("form", { name: en.pmo.mail.filters.title });
+    const f = en.pmo.mail.filters;
+    await userEvent.selectOptions(within(form).getByLabelText(f.category), "notice");
+    await userEvent.selectOptions(within(form).getByLabelText(f.direction), "incoming");
+    await userEvent.type(within(form).getByLabelText(f.fromOrg), " Gulf ");
+    await userEvent.type(within(form).getByLabelText(f.sentFrom), "2027-01-01");
+    await userEvent.type(within(form).getByLabelText(f.sentTo), "2027-01-31");
+    await userEvent.type(within(form).getByLabelText(f.search), "slab");
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.apply }));
+
+    await waitFor(() => expect(urls()).toHaveLength(2));
+    const query = urls()[1].searchParams;
+    expect(Object.fromEntries(query)).toEqual({
+      category: "notice",
+      direction: "incoming",
+      from_org: "Gulf",
+      sent_from: "2027-01-01",
+      sent_to: "2027-01-31",
+      q: "slab",
+      limit: "50",
+    });
+
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.clear }));
+    await waitFor(() => expect(urls()).toHaveLength(3));
+    expect([...urls()[2].searchParams.keys()]).toEqual(["limit"]);
+  });
+
+  it("lists number, subject, organisations, dates and attachments", async () => {
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({
+      items: [mail({ attachment_count: 2, response_required_by: "2027-04-10" })],
+      total: 1,
+    });
+    wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />);
+    const [row] = await screen.findAllByTestId("mail-row");
+    const cells = within(row).getAllByRole("cell");
+    expect(within(cells[0]).getByRole("link", { name: "PRJ-COR-0001" })).toHaveAttribute(
+      "href",
+      "/pmo/p1/correspondence/m1",
+    );
+    expect(cells[1]).toHaveTextContent("Access to level 3");
+    expect(cells[2]).toHaveTextContent("Gulf Engineering → Acme Contracting, Riyadh PMC");
+    expect(cells[3]).toHaveTextContent(formatDual("2027-01-04", "en"));
+    expect(cells[4]).toHaveTextContent(formatDual("2027-04-10", "en"));
+    expect(cells[5]).toHaveTextContent("2");
+  });
+
+  it("reply overdue shown in words", async () => {
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({
+      items: [
+        mail({ id: "late", mail_number: "N-1", response_required_by: "2020-02-01" }),
+        mail({
+          id: "answered",
+          mail_number: "N-2",
+          response_required_by: "2020-02-01",
+          has_reply: true,
+        }),
+        mail({ id: "future", mail_number: "N-3", response_required_by: "2027-04-01" }),
+        mail({ id: "none", mail_number: "N-4" }),
+      ],
+      total: 4,
+    });
+    wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />);
+    const rows = await screen.findAllByTestId("mail-row");
+    expect(within(rows[0]).getByTestId("reply-overdue")).toHaveTextContent(en.pmo.mail.overdue);
+    for (const row of rows.slice(1)) expect(within(row).queryByTestId("reply-overdue")).toBeNull();
+  });
+
+  it("a reply-by date of today is not overdue yet", async () => {
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({
+      items: [mail({ response_required_by: "2027-03-10" })],
+      total: 1,
+    });
+    wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />);
+    await screen.findAllByTestId("mail-row");
+    expect(screen.queryByTestId("reply-overdue")).toBeNull();
+  });
+
+  it("replyOverdue compares with the given day", () => {
+    const m = mail({ response_required_by: "2027-03-10" });
+    expect(replyOverdue(m, "2027-03-10")).toBe(false);
+    expect(replyOverdue(m, "2027-03-11")).toBe(true);
+    expect(replyOverdue({ ...m, has_reply: true }, "2027-03-11")).toBe(false);
+  });
+
+  it("thread in date order", async () => {
+    const detail: MailDetail = {
+      ...mail({
+        id: "m2",
+        mail_number: "PRJ-COR-0002",
+        subject: "Re: Access to level 3",
+        direction: "outgoing",
+        from_org: "Acme Contracting",
+        to_orgs: ["Gulf Engineering"],
+        sent_on: "2027-01-06",
+        in_reply_to: "PRJ-COR-0001",
+        attachment_count: 1,
+      }),
+      attachments: [{ document_id: "d1", title: "Reply letter", filename: "PRJ-COR-0002.pdf" }],
+      thread: [
+        {
+          id: "m3",
+          mail_number: "PRJ-COR-0003",
+          subject: "Re: Re: Access",
+          sent_on: "2027-01-09",
+          direction: "incoming",
+        },
+        {
+          id: "m1",
+          mail_number: "PRJ-COR-0001",
+          subject: "Access to level 3",
+          sent_on: "2027-01-04",
+          direction: "incoming",
+        },
+        {
+          id: "m2",
+          mail_number: "PRJ-COR-0002",
+          subject: "Re: Access to level 3",
+          sent_on: "2027-01-06",
+          direction: "outgoing",
+        },
+      ],
+    };
+    vi.spyOn(pmoApi, "getMail").mockResolvedValue(detail);
+    wrap(<PmoMailPage params={params({ projectId: "p1", mailId: "m2" })} />);
+    const items = await screen.findAllByTestId("thread-item");
+    expect(items.map((i) => i.textContent?.match(/PRJ-COR-\d+/)?.[0])).toEqual([
+      "PRJ-COR-0001",
+      "PRJ-COR-0002",
+      "PRJ-COR-0003",
+    ]);
+    expect(items[1]).toHaveAttribute("aria-current", "true");
+    expect(within(items[1]).queryByRole("link")).toBeNull();
+    expect(within(items[0]).getByRole("link", { name: "PRJ-COR-0001" })).toHaveAttribute(
+      "href",
+      "/pmo/p1/correspondence/m1",
+    );
+    expect(items[0]).toHaveTextContent(formatDual("2027-01-04", "en"));
+    expect(items[1]).toHaveTextContent(en.pmo.directions.outgoing);
+
+    // the fields and the PDF, which opens in the document viewer
+    expect(screen.getByText(en.pmo.mail.detail.fields.inReplyTo).nextSibling).toHaveTextContent(
+      "PRJ-COR-0001",
+    );
+    expect(screen.getByRole("link", { name: "Reply letter" })).toHaveAttribute(
+      "href",
+      "/documents/d1",
+    );
+  });
+
+  it("the mail page marks an unanswered mail overdue", async () => {
+    vi.spyOn(pmoApi, "getMail").mockResolvedValue({
+      ...mail({ response_required_by: "2027-03-01" }),
+      attachments: [],
+      thread: [],
+    });
+    wrap(<PmoMailPage params={params({ projectId: "p1", mailId: "m1" })} />);
+    expect(await screen.findByTestId("reply-overdue")).toHaveTextContent(en.pmo.mail.overdue);
+    expect(screen.getByText(en.pmo.mail.detail.noAttachments)).toBeInTheDocument();
+  });
+
+  it("a mail of another project is not shown under this one", async () => {
+    vi.spyOn(pmoApi, "getMail").mockResolvedValue({
+      ...mail({ project_id: "p2", subject: "Elsewhere" }),
+      attachments: [],
+      thread: [],
+    });
+    wrap(<PmoMailPage params={params({ projectId: "p1", mailId: "m1" })} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.pmo.mail.detail.notFound);
+    expect(screen.queryByText("Elsewhere")).toBeNull();
+  });
+
+  it("the project id compares without regard to case", async () => {
+    vi.spyOn(pmoApi, "getMail").mockResolvedValue({
+      ...mail({ project_id: "AB12-CD", subject: "Ours" }),
+      attachments: [],
+      thread: [],
+    });
+    wrap(<PmoMailPage params={params({ projectId: "ab12-cd", mailId: "m1" })} />);
+    expect(await screen.findByText("Ours")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("the not-in-this-project notice clears on the next mail", async () => {
+    vi.spyOn(pmoApi, "getMail").mockImplementation(async (id) => ({
+      ...mail({
+        id,
+        project_id: id === "m-other" ? "p2" : "p1",
+        subject: id === "m-other" ? "Elsewhere" : "Ours",
+      }),
+      attachments: [],
+      thread: [],
+    }));
+    const ui = (mailId: string) => (
+      <NextIntlClientProvider locale="en" messages={en}>
+        {withEntitlements(<PmoMailPage params={params({ projectId: "p1", mailId })} />)}
+      </NextIntlClientProvider>
+    );
+    const { rerender } = render(ui("m-other"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(en.pmo.mail.detail.notFound);
+    rerender(ui("m-ours"));
+    expect(await screen.findByText("Ours")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("arabic layout is rtl", async () => {
+    vi.spyOn(pmoApi, "listMail").mockResolvedValue({
+      items: [mail({ response_required_by: "2020-02-01" })],
+      total: 1,
+    });
+    wrap(<PmoCorrespondencePage params={params({ projectId: "p1" })} />, "ar");
+    const [row] = await screen.findAllByTestId("mail-row");
+    expect(screen.getByTestId("mail-list")).toHaveAttribute("dir", "rtl");
+    const cells = within(row).getAllByRole("cell");
+    // the arrow points the way Arabic reads, and the list uses the Arabic comma
+    expect(cells[2]).toHaveTextContent("Gulf Engineering ← Acme Contracting، Riyadh PMC");
+    expect(cells[3]).toHaveTextContent(formatDual("2027-01-04", "ar"));
+    expect(within(row).getByTestId("reply-overdue")).toHaveTextContent(ar.pmo.mail.overdue);
+    expect(
+      screen.getByRole("columnheader", { name: ar.pmo.mail.columns.orgs }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: ar.pmo.directions.incoming })).toBeInTheDocument();
+  });
+});
+
+const record = (over: Partial<ChangeRecordView> = {}): ChangeRecordView => ({
+  id: "r1",
+  project_id: "p1",
+  bp_type: "Change Order",
+  category: "change_order",
+  record_number: "CO-001",
+  title: "Extra rebar at core",
+  status_raw: "Approved",
+  created_on: "2027-02-01",
+  due_on: "2027-02-15",
+  amount: "125000.50",
+  approved_amount: "120000.00",
+  currency: "SAR",
+  cost_code: "03-200",
+  references: ["PRJ-COR-0003"],
+  aconex_mail_ref: null,
+  ...over,
+});
+
+describe("PMO change records", () => {
+  it("filters by type, category and status", async () => {
+    const urls = stubEmptyPages();
+    wrap(<PmoChangeRecordsPage params={params({ projectId: "p1" })} />);
+    expect(await screen.findByText(en.pmo.changes.empty)).toBeInTheDocument();
+    expect(urls()[0].pathname).toBe("/api/projects/p1/pmo/change-records");
+
+    const form = screen.getByRole("form", { name: en.pmo.changes.filters.title });
+    const f = en.pmo.changes.filters;
+    await userEvent.type(within(form).getByLabelText(f.bpType), "Change Order");
+    await userEvent.selectOptions(within(form).getByLabelText(f.category), "variation");
+    await userEvent.type(within(form).getByLabelText(f.status), "Approved");
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.apply }));
+
+    await waitFor(() => expect(urls()).toHaveLength(2));
+    expect(Object.fromEntries(urls()[1].searchParams)).toEqual({
+      bp_type: "Change Order",
+      category: "variation",
+      status: "Approved",
+      limit: "50",
+    });
+  });
+
+  it("shows amounts as money and the category in words", async () => {
+    vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+      items: [record(), record({ id: "r2", record_number: "V-7", category: "variation" })],
+      total: 2,
+    });
+    wrap(<PmoChangeRecordsPage params={params({ projectId: "p1" })} />, "ar");
+    const rows = await screen.findAllByTestId("change-row");
+    const money = (v: number) =>
+      new Intl.NumberFormat("ar-u-nu-latn", { style: "currency", currency: "SAR" }).format(v);
+    const cells = within(rows[0]).getAllByRole("cell");
+    expect(cells[7].textContent).toBe(money(125000.5));
+    expect(cells[8].textContent).toBe(money(120000));
+    expect(rows[0]).toHaveTextContent(ar.pmo.bpCategories.change_order);
+    expect(rows[1]).toHaveTextContent(ar.pmo.bpCategories.variation);
+    expect(rows[0]).toHaveTextContent(formatDual("2027-02-01", "ar"));
+  });
+
+  it("pages through the records", async () => {
+    const list = vi.spyOn(pmoApi, "listChangeRecords").mockResolvedValue({
+      items: [record()],
+      total: 120,
+    });
+    wrap(<PmoChangeRecordsPage params={params({ projectId: "p1" })} />);
+    expect(await screen.findByText("1–50 of 120")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", {}, 50));
+  });
+});

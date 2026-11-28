@@ -1,7 +1,10 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
 
 from app.ai.gateway import get_backend
 from app.config import get_settings
@@ -10,7 +13,14 @@ from app.directory import KeycloakDirectory
 from app.directory import router as directory_router
 from app.documents.router import router as documents_router
 from app.documents.storage import ObjectStore
+from app.licensing.enforce import LicenceDenied, licence_denied_handler
+from app.licensing.keys import require_release_keys
+from app.licensing.router import me_router as me_router
+from app.licensing.router import router as licence_router
 from app.notices.router import router as notices_router
+from app.pmo.api import pmo_error_handler
+from app.pmo.api import router as pmo_router
+from app.pmo.reasons import MESSAGES, PmoError
 from app.projects.router import router as projects_router
 from app.qa.router import router as qa_router
 from app.roles import ForbiddenError, forbidden_handler
@@ -19,6 +29,7 @@ from app.tenants.router import router as settings_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    require_release_keys()  # a release build without a production key could take no licence
     settings = get_settings()  # fails here on missing or inconsistent settings
     await check_runtime_role(get_engine())  # tenant isolation depends on RLS applying
     store = ObjectStore.from_settings()
@@ -38,12 +49,28 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await store.aclose()
 
 
+async def validation_handler(request: Request, exc: Exception) -> Response:
+    """PMO routes answer an unreadable request as ``{"detail", "code"}``, like their other 4xx."""
+    assert isinstance(exc, RequestValidationError)
+    if "/pmo/" in request.url.path or request.url.path.endswith("/pmo"):
+        names = sorted({str(e["loc"][1]) for e in exc.errors() if len(e["loc"]) > 1})
+        detail = MESSAGES["invalid_option"] + (f" ({', '.join(names)})" if names else "")
+        return JSONResponse(status_code=422, content={"detail": detail, "code": "invalid_option"})
+    return await request_validation_exception_handler(request, exc)
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="Bina", lifespan=lifespan)
     app.add_exception_handler(ForbiddenError, forbidden_handler)
+    app.add_exception_handler(LicenceDenied, licence_denied_handler)
+    app.add_exception_handler(PmoError, pmo_error_handler)
+    app.add_exception_handler(RequestValidationError, validation_handler)
     app.include_router(directory_router)
     app.include_router(documents_router)
+    app.include_router(licence_router)
+    app.include_router(me_router)
     app.include_router(notices_router)
+    app.include_router(pmo_router)
     app.include_router(projects_router)
     app.include_router(qa_router)
     app.include_router(settings_router)

@@ -13,8 +13,17 @@ from app.directory import Directory
 from app.documents.storage import ObjectStore
 from app.mail import Mailer
 from app.notices.drafting import draft_letter
+from app.notices.drafting import mark_failed as mark_draft_failed
+from app.notices.letters import mark_failed as mark_letter_failed
 from app.notices.letters import read_letter
 from app.notices.register import extract_register
+from app.notices.register import mark_failed as mark_register_failed
+from app.pmo import cost as _cost  # noqa: F401  (registers the ERP importer)
+from app.pmo import mail as _mail  # noqa: F401  (registers the Aconex importer)
+from app.pmo import schedule as _schedule  # noqa: F401  (registers the P6 importers)
+from app.pmo import unifier as _unifier  # noqa: F401  (registers the Unifier importer)
+from app.pmo.links import propose_links_job, skip_proposals
+from app.pmo.runner import mark_import_failed, run_import
 from app.worker.queue import ClaimedJob, JobKind
 
 
@@ -35,4 +44,17 @@ HANDLERS: dict[JobKind, Handler] = {
     "extract_register": extract_register,
     "read_letter": read_letter,
     "draft_letter": draft_letter,
+    "pmo_import": run_import,
+    "pmo_propose_links": propose_links_job,
+}
+
+# Marks a job's subject row failed (``error_code`` = the licence reason) when the worker skips the
+# job because its module is not licensed. Every kind in HANDLERS needs one (a no-op for a job with
+# no subject row).
+ON_SKIP: dict[JobKind, Callable[[ClaimedJob, str], Awaitable[None]]] = {
+    "extract_register": mark_register_failed,
+    "read_letter": mark_letter_failed,
+    "draft_letter": mark_draft_failed,
+    "pmo_import": mark_import_failed,
+    "pmo_propose_links": skip_proposals,  # no subject row: the job itself ends skipped
 }

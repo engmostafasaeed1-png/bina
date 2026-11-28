@@ -2,7 +2,7 @@ import base64
 import logging
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import anthropic
 
@@ -14,6 +14,10 @@ from app.ai.types import (
     ExtractedRecord,
     ExtractRequest,
     ExtractResult,
+    MatchedPair,
+    MatchItem,
+    MatchRequest,
+    MatchResult,
     SourceDocument,
 )
 
@@ -30,6 +34,12 @@ EXTRACT_USER_TEXT = (
     "Extract the records described in the instructions from the documents above. "
     "Write each record in the @@record … @@end format."
 )
+MATCH_KEYS = frozenset({"left", "right", "confidence", "reason"})
+_CONFIDENCES: dict[str, Literal["low", "medium", "high"]] = {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+}
 # 400 (invalid request, for example an unreadable or over-limit document) and 413 (request too
 # large) will fail again on retry; everything else (429, 5xx, connection) is transient.
 _PERMANENT_STATUSES = frozenset({400, 413})
@@ -118,6 +128,56 @@ def _citations(block: Any, documents: list[SourceDocument]) -> list[Citation]:
             )
         )
     return citations
+
+
+def _match_text(req: MatchRequest) -> str:
+    """The user turn of a match call: both item lists under aliases, then the output format."""
+
+    def listing(prefix: str, items: list[MatchItem]) -> str:
+        # one line per item: a line break inside an item's text would start a new one
+        return "\n".join(
+            f"{prefix}{n}: {' '.join(item.text.split())}" for n, item in enumerate(items, 1)
+        )
+
+    return (
+        f"Left items:\n{listing('L', req.left)}\n\n"
+        f"Right items:\n{listing('R', req.right)}\n\n"
+        "Write each matching pair in the @@record … @@end format, with the fields "
+        "left (an alias such as L1), right (an alias such as R1), confidence (low, medium or "
+        "high) and reason (one short sentence). Write nothing for an item with no match."
+    )
+
+
+def _matched_pairs(text: str, req: MatchRequest) -> list[MatchedPair]:
+    """The pairs of the @@record blocks in ``text``, with aliases mapped back to keys. A record
+    with an unknown alias or confidence, or a pair already written, is dropped."""
+    left = {f"L{n}": item.key for n, item in enumerate(req.left, 1)}
+    right = {f"R{n}": item.key for n, item in enumerate(req.right, 1)}
+    pairs: list[MatchedPair] = []
+    seen: set[tuple[str, str]] = set()
+    dropped = 0
+    for fields, _ in parse_records(text, req.max_pairs, MATCH_KEYS):
+        left_key = left.get(fields.get("left", "").upper())
+        right_key = right.get(fields.get("right", "").upper())
+        confidence = _CONFIDENCES.get(fields.get("confidence", "").lower())
+        if left_key is None or right_key is None or confidence is None:
+            dropped += 1
+            continue
+        if (left_key, right_key) in seen:
+            dropped += 1
+            continue
+        seen.add((left_key, right_key))
+        pairs.append(
+            MatchedPair(
+                left_key=left_key,
+                right_key=right_key,
+                confidence=confidence,
+                reason=fields.get("reason", ""),
+            )
+        )
+    if dropped:
+        logger.warning("Match %s: dropped %d invalid or repeated records", req.task, dropped)
+    return pairs
 
 
 class ClaudeBackend:
@@ -256,3 +316,24 @@ class ClaudeBackend:
             else:
                 uncited += 1
         return ExtractResult("done", records, uncited, message.model, input_tokens, output_tokens)
+
+    async def match(self, req: MatchRequest) -> MatchResult:
+        """Pair items of two lists; text only, so no documents and no citations."""
+        message = await self._call(req.instructions, [], _match_text(req))
+        if isinstance(message, _Failure):
+            return MatchResult(
+                status="error",
+                pairs=[],
+                model=message.model or self._model,
+                input_tokens=message.input_tokens,
+                output_tokens=message.output_tokens,
+                error_code=message.code,
+            )
+        input_tokens = message.usage.input_tokens
+        output_tokens = message.usage.output_tokens
+        if message.stop_reason == "refusal":
+            return MatchResult("refused", [], message.model, input_tokens, output_tokens)
+        text = "".join(block.text for block in message.content if block.type == "text")
+        return MatchResult(
+            "done", _matched_pairs(text, req), message.model, input_tokens, output_tokens
+        )

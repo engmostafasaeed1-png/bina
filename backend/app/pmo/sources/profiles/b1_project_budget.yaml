@@ -1,0 +1,19 @@
+# DRAFT: a SAP Business One query export of project budgets; verify with a real export.
+key: b1_project_budget
+system: sap_b1
+record: budget
+status: draft
+source_report: "SAP Business One query export: project budget per phase"
+line_identity: {mode: snapshot, parts: []}
+decimal: "."
+date_formats: ["%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%d/%m/%y"]
+date_order: dmy  # day first or month first when every date of a column fits both
+fields:
+  project_code: {header: ["Project", "Project Code", "PrjCode"], required: true}
+  phase: {header: ["Phase", "Project Phase", "Stage"]}
+  cost_element: {parts: [project_code, phase], join: "/", required: true}
+  cost_element_name: {header: ["Phase Name", "Description", "Stage Description"]}
+  budget_version: {header: ["Version", "Budget Version"]}
+  amount_project: {header: ["Budget", "Planned Amount", "Total Budget"], type: amount}
+  project_currency: {header: ["Local Currency", "Currency"]}
+value_maps: {}

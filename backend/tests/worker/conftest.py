@@ -12,6 +12,10 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from tests.documents.conftest import store
+
+__all__ = ["job_tenants", "store"]
+
 
 async def _clear_jobs(owner_engine: AsyncEngine) -> None:
     async with owner_engine.begin() as conn:

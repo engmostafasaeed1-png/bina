@@ -18,6 +18,8 @@ from app.ai.types import (
     Citation,
     ExtractRequest,
     ExtractResult,
+    MatchRequest,
+    MatchResult,
     SourceDocument,
 )
 from app.config import Settings
@@ -120,6 +122,9 @@ class OracleBackend:
     async def extract(self, req: ExtractRequest) -> ExtractResult:
         raise NotImplementedError("the Q&A evals never extract")
 
+    async def match(self, req: MatchRequest) -> MatchResult:
+        raise NotImplementedError("the Q&A evals never match")
+
 
 def _build_backend(name: str, cases: list[Case]) -> ModelBackend:
     if name == "claude":
@@ -132,6 +137,7 @@ def _build_backend(name: str, cases: list[Case]) -> ModelBackend:
             s3_access_key="unused",
             s3_secret_key=SecretStr("unused"),
             ai_backend="claude",
+            edition="saas",
             anthropic_api_key=SecretStr(api_key),
         )
         return get_backend(settings)

@@ -9,6 +9,8 @@ import { buildNavItems } from "@/lib/nav";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
+import { FULL_LICENCE } from "./helpers/entitlements";
+
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
     <a href={href} {...rest}>
@@ -24,7 +26,7 @@ function renderSidebar(locale: "en" | "ar", activeKey?: string) {
   return render(
     <NextIntlClientProvider locale={locale} messages={messages}>
       <div lang={locale} dir={localeDirection(locale)} data-testid="frame">
-        <Sidebar items={buildNavItems(t, activeKey)} label={messages.nav.label} />
+        <Sidebar items={buildNavItems(t, activeKey, FULL_LICENCE)} label={messages.nav.label} />
       </div>
     </NextIntlClientProvider>,
   );
@@ -40,7 +42,7 @@ describe("portal shell", () => {
       "العقود",
       "الإشعارات والمطالبات",
       "العروض",
-      "ERP",
+      "مكتب إدارة المشاريع",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
@@ -55,7 +57,7 @@ describe("portal shell", () => {
       "Contracts",
       "Notices and claims",
       "Quotes",
-      "ERP",
+      "PMO",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }

@@ -9,8 +9,9 @@
     "contracts": "Contracts",
     "notices": "Notices and claims",
     "quotes": "Quotes",
-    "erp": "ERP",
-    "soon": "Soon"
+    "pmo": "PMO",
+    "soon": "Soon",
+    "admin": "Licence & seats"
   },
   "topbar": {
     "switcher": "Company and project",
@@ -64,7 +65,10 @@
         "duplicate": "This document is already uploaded.",
         "no_company": "Your account isn't linked to a company. Contact your administrator.",
         "sign_in_unavailable": "The sign-in service is unavailable. Try again in a few minutes.",
-        "forbidden": "You don't have permission to do this."
+        "forbidden": "You don't have permission to do this.",
+        "module_not_licensed": "This module isn't included in your licence.",
+        "no_seat": "You don't have a seat in this module. Ask your admin for a seat.",
+        "licence_expired_read_only": "Your licence has expired and Bina is read-only. New deadlines are no longer tracked."
       }
     },
     "untitled": "Document"
@@ -690,6 +694,786 @@
       "invalid_subject": "Enter a subject.",
       "invalid_body": "Enter the letter text.",
       "not_found": "This draft was not found."
+    }
+  },
+  "licence": {
+    "banner": {
+      "endsSoon": "{n, plural, =0 {Your licence ends today.} one {Your licence ends in 1 day.} other {Your licence ends in {n} days.}}",
+      "grace": "Your licence has ended. Grace period until {date}.",
+      "readOnly": "Licence expired: Bina is read-only. New deadlines are no longer tracked.",
+      "none": "No licence uploaded: only core features work.",
+      "dev": "Development licence — not for production",
+      "noticesDropped": "Notices and claims is no longer in your licence: existing deadlines stay readable. New deadlines are no longer tracked."
+    },
+    "seatNotice": "Ask your admin for a seat. Without one you can read this module but not change it.",
+    "home": {
+      "title": "Welcome to Bina",
+      "intro": "Your deadlines appear here once the Notices and claims module is licensed. Until then the core features work: documents, projects and contracts.",
+      "upload": "Upload your licence",
+      "uploadBody": "No licence is installed. Upload the licence file you received to switch on your modules."
+    },
+    "admin": {
+      "title": "Licence & seats",
+      "loading": "Loading…",
+      "summary": {
+        "title": "Licence",
+        "customer": "Customer",
+        "edition": "Edition",
+        "mode": "Seats",
+        "starts": "Starts",
+        "ends": "Ends",
+        "grace": "Grace period until",
+        "status": "Status",
+        "none": "No licence is installed.",
+        "daysLeft": "{n, plural, =0 {Ends today} one {1 day left} other {{n} days left}}",
+        "dev": "Development licence — not for production"
+      },
+      "status": {
+        "none": "No licence",
+        "active": "Active",
+        "grace": "Grace period",
+        "read_only": "Expired (read-only)"
+      },
+      "editions": {
+        "saas": "Cloud",
+        "on_premise": "On-premise"
+      },
+      "modes": {
+        "pooled": "Pooled seats",
+        "per_module": "Seats per module"
+      },
+      "modules": {
+        "notices_claims": "Notices and claims",
+        "tender_analysis": "Tender analysis",
+        "contract_risk": "Contract risk",
+        "quote_levelling": "Quote levelling",
+        "pmo": "Project management office"
+      },
+      "pooledRow": "All modules (shared seats)",
+      "pending": {
+        "title": "Next licence",
+        "starts": "Starts {date}",
+        "until": "Valid until {date}"
+      },
+      "usage": {
+        "title": "Seats in use",
+        "module": "Module",
+        "used": "Used / allowed",
+        "overLimit": "{n, plural, one {Over limit — free 1 seat} other {Over limit — free {n} seats}}",
+        "overHint": "New seats stay locked until you are back within the limit.",
+        "empty": "No seats to show."
+      },
+      "users": {
+        "title": "People",
+        "name": "Name",
+        "email": "Email",
+        "roles": "Roles",
+        "seats": "Seats",
+        "empty": "No people to show."
+      },
+      "viewerNoSeat": "View only — no seat needed",
+      "notInDirectory": "No longer in the directory",
+      "seatToggle": "Seat for {name}: {module}",
+      "upload": {
+        "title": "Upload a licence",
+        "body": "Choose the .bina-licence file you were sent.",
+        "choose": "Choose file",
+        "uploading": "Uploading…",
+        "done": "Licence accepted.",
+        "warnings": "Notes on this licence"
+      },
+      "warnings": {
+        "unknownModule": "A module this version does not know was ignored: {module}"
+      },
+      "history": {
+        "title": "Licence history",
+        "empty": "No earlier licences.",
+        "licence": "Licence",
+        "period": "Period",
+        "accepted": "Uploaded"
+      },
+      "refusals": {
+        "not_a_licence": "This isn't a Bina licence file. Upload the .bina-licence file you were sent.",
+        "bad_signature": "This licence file was changed or damaged. Ask for a new copy.",
+        "untrusted_key": "This licence was not signed by a key Bina trusts.",
+        "wrong_tenant": "This licence was issued to a different company.",
+        "wrong_edition": "This licence is for a different edition of Bina.",
+        "not_newer": "This licence is not newer than the one already stored.",
+        "invalid_payload": "This licence file is incomplete or invalid. Ask for a new copy.",
+        "duplicate_licence_id": "A licence with this ID is already stored.",
+        "too_large": "This file is over 64 KB. Upload the .bina-licence file you were sent.",
+        "length_required": "The upload could not be checked. Try again."
+      },
+      "errors": {
+        "directory_unavailable": "The user directory is unavailable, so people and seats can't be shown. Try again in a few minutes.",
+        "module_not_licensed": "This module is not in your licence.",
+        "seat_limit_reached": "All seats are taken. Free a seat first, or ask for a larger licence.",
+        "wrong_seat_mode": "This licence does not use that kind of seat.",
+        "unknown_user": "This person is not in your company's user list.",
+        "viewer_needs_no_seat": "Viewers can read everything without a seat."
+      }
+    }
+  },
+  "pmo": {
+    "title": "PMO",
+    "projects": {
+      "title": "PMO projects",
+      "intro": "Pick a project to see its schedule, correspondence, change records and cost.",
+      "loading": "Loading projects…",
+      "empty": "No projects yet. Create one on the projects screen.",
+      "create": "Create a project",
+      "columns": {
+        "name": "Project",
+        "code": "Code",
+        "role": "Our role"
+      }
+    },
+    "roles": {
+      "contractor": "Contractor",
+      "employer": "Developer (employer)",
+      "employer_agent": "PMC or Engineer for the developer"
+    },
+    "tabs": {
+      "label": "Project sections",
+      "schedule": "Schedule",
+      "correspondence": "Correspondence",
+      "changeRecords": "Change records",
+      "cost": "Cost",
+      "imports": "Imports",
+      "links": "Links",
+      "settings": "Settings"
+    },
+    "back": "All PMO projects",
+    "loading": "Loading…",
+    "listSeparator": ", ",
+    "notFound": "This project was not found.",
+    "settings": {
+      "title": "PMO settings",
+      "role": {
+        "title": "Our role on this contract",
+        "hint": "Decides how cost and correspondence are labelled for this project.",
+        "save": "Save role",
+        "saved": "Role saved."
+      },
+      "currency": "Project currency",
+      "currencyHint": "Three capital letters, such as SAR.",
+      "ownOrganisation": "Our organisation name",
+      "ownOrganisationHint": "As it appears in the Aconex register. Mail it sends is outgoing; other mail is incoming.",
+      "erpSystem": "ERP system",
+      "erpProjectRef": "ERP project reference",
+      "erpProjectRefHint": "The project's code in the ERP. Rows of other projects are skipped.",
+      "p6ProjectCode": "P6 project code",
+      "p6ProjectCodeHint": "Set by the first schedule import.",
+      "notSet": "Not set",
+      "save": "Save settings",
+      "saving": "Saving…",
+      "saved": "Settings saved.",
+      "readOnly": "You can view these settings but not change them."
+    },
+    "erpSystems": {
+      "oracle_fusion": "Oracle Fusion PPM",
+      "sap_s4hana": "SAP S/4HANA",
+      "sap_b1": "SAP Business One"
+    },
+    "sources": {
+      "p6_xer": "P6 schedule (XER)",
+      "p6_xml": "P6 schedule (XML)",
+      "aconex": "Aconex mail register",
+      "unifier": "Unifier records",
+      "erp": "ERP cost"
+    },
+    "statuses": {
+      "queued": "Waiting to start",
+      "parsing": "Reading the file",
+      "needs_mapping": "Waiting for the column mapping",
+      "done": "Done",
+      "failed": "Failed"
+    },
+    "profileDraft": "Draft — verify with a real file",
+    "upload": {
+      "title": "Import a file",
+      "source": "What are you importing?",
+      "p6File": "P6 export",
+      "baseline": "This update is the baseline",
+      "dataDate": "Data date (only if the file has none)",
+      "p6ProjectCode": "P6 project code (only if the file holds several projects)",
+      "register": "Mail register (XLSX or CSV)",
+      "attachments": "Attachments (ZIP of PDFs)",
+      "aconexHint": "Upload the register, the attachments, or both.",
+      "unifierFile": "Records export (XLSX or CSV)",
+      "bpType": "Business process type",
+      "bpTypeHint": "For example Change Order.",
+      "bpCategory": "Category",
+      "erpFile": "ERP export (XLSX or CSV)",
+      "profile": "Export type",
+      "choose": "Choose…",
+      "noProfiles": "No export type fits the project's ERP system.",
+      "recordKind": "Kind of rows",
+      "asOfDate": "As-of date (blank: today)",
+      "periodStart": "Period from",
+      "periodEnd": "Period to",
+      "periodOptional": "Enter a period only if the rows have no line ids.",
+      "dateOrder": "Dates such as 03/04/2026",
+      "dateOrderUsual": "As this export usually writes them",
+      "dateOrders": {
+        "dmy": "Day first (3 April)",
+        "mdy": "Month first (4 March)"
+      },
+      "settingsFirst": "Set project currency and ERP first",
+      "submit": "Import",
+      "sending": "Uploading…",
+      "done": "Uploaded. The import is waiting to start.",
+      "openImport": "Open the import",
+      "openEarlier": "Open the earlier import"
+    },
+    "bpCategories": {
+      "change_order": "Change order",
+      "variation": "Variation",
+      "rfi": "Request for information",
+      "other": "Other"
+    },
+    "recordKinds": {
+      "actual_cost": "Actual cost",
+      "supplier_invoice": "Supplier invoices",
+      "customer_invoice": "Customer invoices",
+      "receipt": "Receipts",
+      "budget": "Budget",
+      "commitment": "Commitments"
+    },
+    "history": {
+      "title": "Import history",
+      "loading": "Loading imports…",
+      "empty": "No imports yet.",
+      "columns": {
+        "source": "Source",
+        "file": "File",
+        "status": "Status",
+        "counts": "Rows",
+        "created": "Imported by"
+      },
+      "counts": "{imported} imported, {updated} updated, {unchanged} unchanged, {skipped} skipped, {unmapped} unmapped",
+      "open": "Details"
+    },
+    "detail": {
+      "title": "Import",
+      "back": "All imports",
+      "loading": "Loading the import…",
+      "running": "The page checks for progress every few seconds.",
+      "stopped": "Still running after 15 minutes. Reload the page to check again.",
+      "files": "Files",
+      "pollFailed": "Status not updated; reload to try again.",
+      "created": "Imported by {name} on {date}"
+    },
+    "report": {
+      "title": "Report",
+      "counts": {
+        "imported": "Imported",
+        "updated": "Updated",
+        "unchanged": "Unchanged",
+        "skipped": "Skipped",
+        "unmapped": "Unmapped"
+      },
+      "skipped": "Skipped rows, by reason",
+      "rows": "Rows {rows}",
+      "moreRows": "Only the first rows are listed.",
+      "unmapped": "Values with no mapping",
+      "unmappedColumns": {
+        "field": "Field",
+        "value": "Value in the file",
+        "count": "Rows"
+      },
+      "warnings": "Check these",
+      "flags": "Lines left out of totals",
+      "extra": "Other counts",
+      "error": "Why the import failed",
+      "p6Codes": "P6 projects in the file: {codes}",
+      "warningColumns": "Columns: {columns}"
+    },
+    "flags": {
+      "no_project_amount": "No amount in the project currency",
+      "currency_mismatch": "Currency differs from the project currency"
+    },
+    "extra": {
+      "attachments_linked": "Attachments linked",
+      "attachments_already_linked": "Attachments already linked",
+      "relationships": "Relationships",
+      "wbs": "WBS elements",
+      "assignments": "Resource assignments"
+    },
+    "mapping": {
+      "title": "Map the columns",
+      "intro": "Choose the column of the file for each field. The mapping is remembered for the next file of this kind.",
+      "field": "Field",
+      "column": "Column in the file",
+      "required": "Required",
+      "notInFile": "Not in file",
+      "samples": "First rows of the file",
+      "valueMaps": "What the values mean",
+      "valueMapsIntro": "Say what each value of the file means. A value left unmapped becomes Other.",
+      "leaveUnmapped": "Leave unmapped",
+      "submit": "Confirm the mapping",
+      "saving": "Saving…",
+      "missing": "Map every required field first."
+    },
+    "fields": {
+      "line_id": "Line id",
+      "erp_project": "ERP project",
+      "cost_element": "Cost element",
+      "cost_element_name": "Cost element name",
+      "posting_date": "Posting date",
+      "document_ref": "Document reference",
+      "description": "Description",
+      "party": "Supplier or customer",
+      "amount_project": "Amount in project currency",
+      "project_currency": "Project currency",
+      "amount_txn": "Amount in transaction currency",
+      "txn_currency": "Transaction currency",
+      "doc_type": "Document type",
+      "erp_ref": "ERP reference",
+      "budget_version": "Budget version",
+      "mail_number": "Mail number",
+      "mail_type": "Mail type",
+      "subject": "Subject",
+      "from_user": "From (person)",
+      "from_org": "From (organisation)",
+      "to_users": "To (people)",
+      "to_orgs": "To (organisations)",
+      "cc": "Cc",
+      "sent_at": "Sent on",
+      "response_required_by": "Response required by",
+      "in_reply_to": "In reply to",
+      "thread_ref": "Thread",
+      "status": "Status",
+      "attachment_names": "Attachment names",
+      "record_number": "Record number",
+      "title": "Title",
+      "created_on": "Created on",
+      "due_on": "Due on",
+      "amount": "Amount",
+      "approved_amount": "Approved amount",
+      "currency": "Currency",
+      "cost_code": "Cost code",
+      "references": "References",
+      "aconex_mail_ref": "Aconex mail reference",
+      "document_number": "Document number",
+      "posting_row": "Posting row",
+      "fiscal_year": "Fiscal year",
+      "item_number": "Item number",
+      "phase": "Phase",
+      "project_code": "Project code",
+      "purchasing_document": "Purchasing document"
+    },
+    "enumValues": {
+      "mail_type": {
+        "letter": "Letter",
+        "instruction": "Instruction",
+        "site_instruction": "Site instruction",
+        "rfi": "Request for information",
+        "rfi_response": "Reply to a request for information",
+        "notice": "Notice",
+        "transmittal": "Transmittal",
+        "submittal": "Submittal",
+        "minutes": "Minutes",
+        "other": "Other"
+      },
+      "doc_type": {
+        "actual_cost": "Actual cost",
+        "supplier_invoice": "Supplier invoice",
+        "customer_invoice": "Customer invoice",
+        "receipt": "Receipt",
+        "supplier_credit": "Supplier credit note",
+        "customer_credit": "Customer credit note"
+      }
+    },
+    "profiles": {
+      "aconex_mail_register": "Aconex mail register export (CSV or XLSX)",
+      "unifier_bp": "Primavera Unifier business process records (CSV or XLSX export)",
+      "b1_project_budget": "SAP Business One query export: project budget per phase",
+      "b1_project_commitments": "SAP Business One query export: open purchase order lines by project",
+      "b1_project_lines": "SAP Business One query export: project document lines (purchase, sales, receipts, journals)",
+      "fusion_actuals": "Oracle Fusion Project Costing: expenditure items (OTBI / BI Publisher export)",
+      "fusion_billing": "Oracle Fusion Project Billing: invoice lines (OTBI / BI Publisher export)",
+      "fusion_budgets": "Oracle Fusion Project Control: budget lines (OTBI / BI Publisher export)",
+      "fusion_commitments": "Oracle Fusion Project Costing: commitments (OTBI / BI Publisher export)",
+      "generic_lines": "Any cost-line export (CSV or XLSX)",
+      "generic_snapshot": "Any budget or commitment snapshot (CSV or XLSX)",
+      "sap_budget": "Project budget per WBS element (CJE3 / project plan report, export to XLSX)",
+      "sap_cji3_actuals": "CJI3 Display Actual Cost Line Items (ALV, export to XLSX)",
+      "sap_cji5_commitments": "CJI5 Display Commitment Line Items (ALV, export to XLSX)"
+    },
+    "codes": {
+      "missing_required": "A required value is missing.",
+      "bad_date": "A date could not be read.",
+      "bad_amount": "An amount could not be read.",
+      "duplicate_in_file": "The same record appears more than once in the file.",
+      "other_project": "The record belongs to another project.",
+      "outside_period": "The record falls outside the period of the file.",
+      "no_line_id": "The line has no identifier, so it cannot be told apart from other lines.",
+      "unknown_activity": "The activity is not in this schedule update.",
+      "unknown_wbs": "The WBS element is not in this schedule update.",
+      "not_pdf": "The attachment is not a PDF file.",
+      "attachment_too_large": "The attachment is larger than 32 MB.",
+      "attachment_too_many_pages": "The attachment has more than 600 pages.",
+      "attachment_encrypted": "The attachment is password protected.",
+      "attachment_unmatched": "The attachment matches no row of the register.",
+      "unmapped_doc_type": "The document type is not mapped.",
+      "cell_too_long": "A cell is longer than the 32,767 characters a spreadsheet cell can hold.",
+      "already_imported": "This file was already imported into this project.",
+      "wrong_file_type": "This file type is not accepted for this kind of import.",
+      "too_large": "The file is larger than the 512 MB limit.",
+      "pmo_settings_incomplete": "Complete the project's PMO settings before importing this file.",
+      "profile_wrong_system": "The file does not look like an export from the chosen system.",
+      "choose_p6_project": "The file holds several P6 projects. Choose the one to import.",
+      "p6_project_mismatch": "The file is from a different P6 project than the earlier updates.",
+      "no_data_date": "The file has no data date. Enter the data date to import it.",
+      "data_date_exists": "A schedule update with this data date was already imported.",
+      "unexpected_table_order": "The tables of the file are in an order that cannot be read.",
+      "period_overlaps": "The period of the file overlaps a period that was already imported.",
+      "period_required": "Enter the period that this file covers.",
+      "mode_conflict": "Lines of this kind were imported before in the other way (by line id or by period). Import them the same way as before.",
+      "not_tabular": "The file is not a table that can be read.",
+      "no_header": "No header row was found in the file.",
+      "link_exists": "This link already exists.",
+      "internal_error": "The import failed because of a system error. Try again later.",
+      "interrupted": "The import was interrupted before it finished. Upload the file again.",
+      "decoded_cp1256": "The file was not in UTF-8 and was read as Windows-1256 (Arabic).",
+      "data_date_from_next_data_date": "The data date was taken from the next data date.",
+      "data_date_option_ignored": "The data date you entered was ignored: the file has its own.",
+      "own_organisation_not_set": "Your organisation name is not set in the PMO settings.",
+      "no_erp_project_filter": "No ERP project reference is set, so every project in the file was read.",
+      "empty_snapshot": "No row of the file was imported, so the earlier snapshot stays current.",
+      "period_ignored": "The lines have ids, so the period you entered was ignored.",
+      "date_order_assumed": "Every date in a column could be read day first or month first, so the usual date order of this export type was used. Check the dates, or import again with the date order you need.",
+      "ai_budget_reached": "AI suggestions stopped at the limit for this run. Ask for proposals again to continue.",
+      "no_schedule": "No P6 update imported yet.",
+      "no_links": "No P6 activities are linked to cost elements yet.",
+      "no_baseline": "Flag a baseline update to compute planned value.",
+      "no_budget": "Linked cost elements have no budget or cost-loaded figure.",
+      "no_counted_elements": "No cost element has both a budget and a linked baseline activity, so earned value cannot be worked out.",
+      "no_actuals": "No actual cost up to the data date.",
+      "invalid_currency": "The currency must be three capital letters, such as SAR.",
+      "invalid_erp_system": "Choose Oracle Fusion PPM, SAP S/4HANA or SAP Business One.",
+      "invalid_source_kind": "This kind of import is not supported.",
+      "invalid_option": "An import option has a value that cannot be read.",
+      "missing_file": "Attach the file to import.",
+      "project_not_found": "Project not found.",
+      "import_not_found": "Import not found.",
+      "invalid_mapping": "The column mapping names a field or value that this export type does not have.",
+      "import_not_awaiting_mapping": "This import is not waiting for a column mapping.",
+      "update_not_found": "Schedule update not found.",
+      "no_schedule_update": "This project has no schedule update yet.",
+      "mail_not_found": "Mail not found.",
+      "record_not_found": "Change record not found.",
+      "bp_type_required": "Enter the business process type of the records, such as Change Order.",
+      "cost_element_not_found": "Cost element not found.",
+      "invalid_link": "Give exactly the two records this kind of link joins.",
+      "reject_reason_required": "Enter why the link is rejected, in at most 500 characters."
+    },
+    "filters": {
+      "any": "Any",
+      "apply": "Apply filters",
+      "clear": "Clear filters"
+    },
+    "pager": {
+      "label": "Pages",
+      "shown": "{from}–{to} of {total}",
+      "previous": "Previous",
+      "next": "Next"
+    },
+    "directions": {
+      "incoming": "Incoming (to us)",
+      "outgoing": "Outgoing (from us)",
+      "other": "Neither from nor to us"
+    },
+    "schedule": {
+      "title": "Schedule updates",
+      "loading": "Loading the schedule…",
+      "empty": "No schedule updates yet. Import a P6 file on the Imports tab.",
+      "columns": {
+        "number": "Update",
+        "dataDate": "Data date",
+        "finishDate": "Finish date",
+        "finishChange": "Finish change",
+        "baseline": "Baseline",
+        "activities": "Activities",
+        "critical": "Critical"
+      },
+      "later": "{count, plural, one {# day later} other {# days later}}",
+      "earlier": "{count, plural, one {# day earlier} other {# days earlier}}",
+      "noChange": "No change",
+      "notCompared": "Not compared",
+      "baselineBadge": "Baseline",
+      "makeBaseline": "Make baseline",
+      "clearBaseline": "Clear baseline",
+      "saving": "Saving…",
+      "trend": {
+        "title": "Finish date by update",
+        "chartLabel": "Line of the finish date of each update, with the baseline finish as a dashed line.",
+        "tableCaption": "Finish date by update, as a table",
+        "baselineFinish": "Baseline finish",
+        "noBaseline": "No update is the baseline.",
+        "columns": {
+          "update": "Update",
+          "dataDate": "Data date",
+          "finishDate": "Finish date",
+          "baselineFinish": "Baseline finish"
+        }
+      },
+      "critical": {
+        "title": "Critical path",
+        "statement": "Critical path as scheduled by P6 in update {n} (data date {date}). Bina does not recalculate the schedule.",
+        "empty": "No activity of this update is critical or on the driving path.",
+        "columns": {
+          "code": "Code",
+          "name": "Activity",
+          "earlyStart": "Early start",
+          "earlyFinish": "Early finish",
+          "totalFloat": "Total float",
+          "path": "Path"
+        },
+        "floatDays": "{count, plural, one {{days} day} other {{days} days}}",
+        "driving": "Driving path",
+        "criticalBadge": "Critical"
+      }
+    },
+    "mail": {
+      "title": "Correspondence",
+      "loading": "Loading the correspondence…",
+      "empty": "No mail matches.",
+      "directionHint": "Incoming and outgoing are relative to our organisation name in Settings.",
+      "filters": {
+        "title": "Filter the mail",
+        "category": "Category",
+        "direction": "Direction",
+        "fromOrg": "From organisation",
+        "sentFrom": "Sent from",
+        "sentTo": "Sent to",
+        "search": "Number or subject"
+      },
+      "columns": {
+        "number": "Number",
+        "subject": "Subject",
+        "orgs": "From → to",
+        "sent": "Sent",
+        "replyBy": "Reply required by",
+        "attachments": "Attachments"
+      },
+      "arrow": "→",
+      "overdue": "Overdue: no reply yet",
+      "noSubject": "(no subject)",
+      "detail": {
+        "back": "All correspondence",
+        "loading": "Loading the mail…",
+        "fields": {
+          "category": "Category",
+          "mailType": "Type in Aconex",
+          "direction": "Direction",
+          "from": "From",
+          "to": "To",
+          "cc": "Cc",
+          "sent": "Sent",
+          "replyBy": "Reply required by",
+          "inReplyTo": "In reply to",
+          "status": "Status in Aconex"
+        },
+        "attachments": "Attachments",
+        "noAttachments": "No PDF attachments.",
+        "thread": "Thread",
+        "threadIntro": "The mails of this thread, in the order they were sent.",
+        "thisMail": "This mail",
+        "notFound": "This mail is not in this project."
+      }
+    },
+    "changes": {
+      "title": "Change records",
+      "loading": "Loading the change records…",
+      "empty": "No change records match.",
+      "filters": {
+        "title": "Filter the records",
+        "bpType": "Business process type",
+        "bpTypeHint": "The whole type, as in Unifier.",
+        "category": "Category",
+        "status": "Status",
+        "statusHint": "The whole status, as in Unifier.",
+        "search": "Number or title"
+      },
+      "columns": {
+        "number": "Record",
+        "bpType": "Type",
+        "category": "Category",
+        "title": "Title",
+        "status": "Status",
+        "created": "Created on",
+        "due": "Due on",
+        "amount": "Amount",
+        "approved": "Approved amount"
+      }
+    },
+    "cost": {
+      "title": "Cost",
+      "loading": "Loading the cost…",
+      "empty": "No cost elements yet. Import an ERP export on the Imports tab.",
+      "tableCaption": "Cost by cost element",
+      "currency": "Amounts in {currency}. Totals count current lines in the project currency only.",
+      "noCurrency": "The project currency is not set in Settings, so no line is counted in the totals.",
+      "total": "Total",
+      "asOf": {
+        "budget": "Budget as of",
+        "commitment": "Commitments as of"
+      },
+      "notImported": "Not imported yet",
+      "columns": {
+        "code": "Code",
+        "name": "Cost element",
+        "budget": "Budget",
+        "committed": "Committed",
+        "actual": "Actual cost",
+        "supplier_invoiced": "Supplier invoiced",
+        "billed": "Billed",
+        "received": "Received",
+        "lines": "Lines"
+      },
+      "developerColumns": {
+        "committed": "Committed (contracts awarded)",
+        "supplier_invoiced": "Contractor and consultant invoices",
+        "billed": "Billed to buyers",
+        "received": "Received from buyers"
+      },
+      "showLines": "Lines",
+      "linesOf": "Lines of {code}",
+      "leftOut": {
+        "noAmount": "{count, plural, one {# line has no project-currency amount and is left out of totals.} other {# lines have no project-currency amount and are left out of totals.}}",
+        "currency": "{count, plural, one {# line is in another currency and is left out of totals.} other {# lines are in another currency and are left out of totals.}}"
+      },
+      "lines": {
+        "title": "Lines of {element}",
+        "kind": "Kind of line",
+        "close": "Close the lines",
+        "loading": "Loading the lines…",
+        "empty": "No current lines of this kind.",
+        "asOfBudget": "Budget as of {date}",
+        "asOfCommitment": "Commitments as of {date}",
+        "columns": {
+          "ref": "Reference",
+          "description": "Description",
+          "party": "Party",
+          "date": "Posting date",
+          "amount": "Amount (project currency)",
+          "txn": "Amount (transaction currency)",
+          "flag": "Left out of totals"
+        }
+      }
+    },
+    "ev": {
+      "title": "Earned value",
+      "intro": "Worked out only where P6 activities are linked to cost elements with a budget or cost-loaded figure.",
+      "dataDate": "On the data date {date}",
+      "pv": "Planned value (PV)",
+      "ev": "Earned value (EV)",
+      "ac": "Actual cost (AC)",
+      "spi": "Schedule performance index (SPI)",
+      "cpi": "Cost performance index (CPI)",
+      "bac": "Budget at completion (BAC)",
+      "spiNone": "No planned value yet on the data date.",
+      "bacSources": {
+        "erp_budget": "From the ERP budget",
+        "p6_cost_loading": "From P6 cost loading",
+        "mixed": "Partly from the ERP budget, partly from P6 cost loading"
+      },
+      "leftOut": {
+        "activities": "{count, plural, one {# linked activity is not in the latest update and is left out of PV and EV.} other {# linked activities are not in the latest update and are left out of PV and EV.}}",
+        "budgetLines": "{count, plural, one {# budget line of the linked elements is left out of BAC: it has no project-currency amount or is in another currency.} other {# budget lines of the linked elements are left out of BAC: they have no project-currency amount or are in another currency.}}",
+        "actualLines": "{count, plural, one {# actual cost line of the linked elements is left out of AC: it has no project-currency amount or is in another currency.} other {# actual cost lines of the linked elements are left out of AC: they have no project-currency amount or are in another currency.}}",
+        "elements": "{count, plural, one {# linked cost element has no budget or no activity in the baseline and is left out.} other {# linked cost elements have no budget or no activity in the baseline and are left out.}}",
+        "notInBaseline": "{count, plural, one {# activity of the budgeted elements has no baseline dates and is left out.} other {# activities of the budgeted elements have no baseline dates and are left out.}}"
+      },
+      "noBudgetLeftOut": "The linked cost elements do have budget lines, but none has an amount in the project currency (the amount is missing or in another currency), so no budget counts. Check the project currency in Settings."
+    },
+    "links": {
+      "title": "Links",
+      "intro": "Links join records of different systems. Bina proposes them, and a person confirms or rejects each one.",
+      "loading": "Loading the links…",
+      "empty": "No links here.",
+      "tabs": {
+        "label": "Links by status",
+        "proposed": "Proposed",
+        "confirmed": "Confirmed",
+        "rejected": "Rejected"
+      },
+      "kindFilter": "Kind of link",
+      "kinds": {
+        "activity_cost_element": "Activity ↔ cost element",
+        "mail_unifier": "Mail ↔ change record",
+        "unifier_cost_element": "Change record ↔ cost element"
+      },
+      "statuses": {
+        "proposed": "Proposed",
+        "confirmed": "Confirmed",
+        "rejected": "Rejected"
+      },
+      "basis": {
+        "code_match": "Same code",
+        "name_match": "Similar names",
+        "reference_match": "Named in the record",
+        "ai": "AI match",
+        "manual": "Linked by hand"
+      },
+      "confidence": {
+        "high": "High confidence",
+        "medium": "Medium confidence",
+        "low": "Low confidence"
+      },
+      "columns": {
+        "link": "Link",
+        "basis": "Basis",
+        "confidence": "Confidence",
+        "reason": "Reason"
+      },
+      "aiBadge": "Suggested by Claude",
+      "selectAll": "Select all on this page",
+      "select": "Select {left} ↔ {right}",
+      "propose": "Propose links again",
+      "proposing": "Proposing…",
+      "pollStopped": "Still proposing after 15 minutes. Reload the page to check again.",
+      "aiUnavailable": "AI suggestions are unavailable right now; rule-based proposals are shown.",
+      "pairsNotSent": "Pairs not sent in this run: {count}.",
+      "bulk": {
+        "label": "Selected links",
+        "selected": "{count} selected",
+        "confirm": "Confirm",
+        "relink": "Link again",
+        "reject": "Reject",
+        "reason": "Why are these links rejected?",
+        "reasonHint": "Required, up to 500 characters. A rejected pair is never proposed again, but you can link it again from the Rejected tab.",
+        "rejectSend": "Reject the selected links",
+        "cancel": "Cancel",
+        "saving": "Saving…",
+        "confirmed": "{count, plural, one {# link confirmed.} other {# links confirmed.}}",
+        "rejected": "{count, plural, one {# link rejected.} other {# links rejected.}}",
+        "relinked": "{count, plural, one {# link linked again.} other {# links linked again.}}",
+        "ignored": "{count, plural, one {# link was already decided and is left as it was.} other {# links were already decided and are left as they were.}}"
+      },
+      "manual": {
+        "title": "Link two records by hand",
+        "kind": "Kind of link to make",
+        "chooseKind": "Choose a kind",
+        "ends": {
+          "activity": "Activity",
+          "cost_element": "Cost element",
+          "mail": "Mail",
+          "unifier_record": "Change record"
+        },
+        "searchHint": "Code, number, name or subject",
+        "minChars": "Type at least {count} characters to search.",
+        "refine": "Showing the first {count} matches. Type more to narrow the search.",
+        "noMatch": "Nothing matches.",
+        "noSchedule": "No schedule update yet.",
+        "chosen": "Chosen: {label}",
+        "create": "Create the link",
+        "saving": "Saving…",
+        "created": "Link created and confirmed.",
+        "exists": "These two records are already linked. Status of that link: {status}."
+      }
     }
   }
 }
