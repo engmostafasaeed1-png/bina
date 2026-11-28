@@ -12,7 +12,7 @@ import {
  * it is neither "behind" nor "over budget", and is never counted as zero.
  */
 
-export type TableFilter = "all" | "attention" | "behind" | "over";
+export type TableFilter = "all" | "attention" | "week" | "behind" | "over";
 
 type Figure = string | number | null | { unavailable: string };
 
@@ -124,9 +124,7 @@ export function waitingLines(rows: readonly PortfolioRow[], limit = Infinity): P
 }
 
 export type WaitingSummary =
-  | { kind: "overdue"; count: number }
-  | { kind: "next"; days: number }
-  | { kind: "none" };
+  { kind: "overdue"; count: number } | { kind: "next"; days: number } | { kind: "none" };
 
 /** The hint of the Waiting card: how many projects are overdue, else when the next is due. */
 export function waitingSummary(rows: readonly PortfolioRow[], now: Date): WaitingSummary {
@@ -153,6 +151,8 @@ export function filterRows(rows: readonly PortfolioRow[], filter: TableFilter): 
   switch (filter) {
     case "attention":
       return rows.filter(needsAttention);
+    case "week":
+      return rows.filter((r) => r.waiting.deadlines_week > 0);
     case "behind":
       return rows.filter(isBehind);
     case "over":
@@ -161,6 +161,25 @@ export function filterRows(rows: readonly PortfolioRow[], filter: TableFilter): 
       return [...rows];
   }
 }
+
+/** The rows of the chosen contract role whose name or code holds the search (both optional). */
+export function scopeRows(
+  rows: readonly PortfolioRow[],
+  scope: { role?: string; q?: string },
+): PortfolioRow[] {
+  const needle = scope.q?.trim().toLocaleLowerCase() ?? "";
+  return rows.filter(
+    (r) =>
+      (!scope.role || r.contract_role === scope.role) &&
+      (!needle ||
+        r.name.toLocaleLowerCase().includes(needle) ||
+        (r.code ?? "").toLocaleLowerCase().includes(needle)),
+  );
+}
+
+/** Our deadlines due in the next seven days, across the rows. */
+export const deadlinesThisWeek = (rows: readonly PortfolioRow[]): number =>
+  rows.reduce((sum, r) => sum + r.waiting.deadlines_week, 0);
 
 export type AttentionItem = { kind: "behind" | "over"; row: PortfolioRow };
 

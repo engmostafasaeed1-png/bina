@@ -29,6 +29,8 @@ export type Waiting = {
   deadlines: number;
   mail: number;
   change_records: number;
+  /** Our deadlines due in 0 to 7 days (overdue ones are not counted). */
+  deadlines_week: number;
   next_due: string | null;
 };
 
@@ -105,6 +107,10 @@ export type ProjectOverview = {
 export const overviewApi = {
   getPortfolioTable(): Promise<PortfolioRow[]> {
     return request("/overview/portfolio/table");
+  },
+  /** Ids of the projects running late; `Unavailable` without the schedule module. */
+  getLateProjects(): Promise<{ project_ids: string[] } | Unavailable> {
+    return request("/overview/projects/late");
   },
   getProjectOverview(projectId: string): Promise<ProjectOverview> {
     return request(`/projects/${encodeURIComponent(projectId)}/overview`);

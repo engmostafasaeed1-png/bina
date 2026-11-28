@@ -12,6 +12,9 @@ import { Notice } from "@/components/pmo/ui";
 import { buttonClass } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { Field } from "@/components/ui/Field";
+import { FilterBar } from "@/components/ui/FilterBar";
+import { ListSearch } from "@/components/ui/ListSearch";
 import { Segmented } from "@/components/ui/Segmented";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Link, useRouter } from "@/i18n/navigation";
@@ -20,7 +23,16 @@ import { CACHE_KEYS, useCached } from "@/lib/cache";
 import { isAuthDisabled } from "@/lib/guard";
 import { formatHijriDayMonth } from "@/lib/hijri";
 import { overviewApi } from "@/lib/overview-api";
-import type { TableFilter } from "@/lib/portfolio";
+import { CONTRACT_ROLES } from "@/lib/pmo-api";
+import { scopeRows, type TableFilter } from "@/lib/portfolio";
+import { useListFilters } from "@/lib/useListFilters";
+
+/** The Portfolio's filters, kept in the address (`all` is the default and never shows there). */
+const PORTFOLIO_FILTERS = {
+  role: { kind: "enum", values: CONTRACT_ROLES },
+  attention: { kind: "enum", values: ["all", "attention", "week"] },
+  q: { kind: "text" },
+} as const;
 
 /** The user's first name for the greeting; null when the session gives none. */
 function useFirstName(): string | null {
@@ -78,6 +90,7 @@ function PortfolioSkeleton() {
  */
 export default function PortfolioPage() {
   const t = useTranslations("portfolio");
+  const tf = useTranslations("filters");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const router = useRouter();
   const toNotice = usePmoErrorNotice();
@@ -87,7 +100,15 @@ export default function PortfolioPage() {
     overviewApi.getPortfolioTable(),
   );
   const error = failure ? toNotice(failure) : null;
-  const [filter, setFilter] = useState<TableFilter>("all");
+  const { filters, set, clear, active } = useListFilters(PORTFOLIO_FILTERS);
+  // Behind schedule and Over budget are card filters only; they replace the address's `attention`
+  const [cardFilter, setCardFilter] = useState<"behind" | "over" | null>(null);
+  const filter: TableFilter = cardFilter ?? (filters.attention as TableFilter | undefined) ?? "all";
+  const setFilter = (next: TableFilter) => {
+    setCardFilter(next === "behind" || next === "over" ? next : null);
+    set({ attention: next === "all" || next === "behind" || next === "over" ? null : next });
+  };
+  const scoped = rows ? scopeRows(rows, filters) : [];
 
   const hour = now.getHours();
   const greeting = t(
@@ -149,12 +170,38 @@ export default function PortfolioPage() {
       )}
       {rows && rows.length > 0 && (
         <div className="space-y-4">
-          <PortfolioKpis rows={rows} filter={filter} onFilter={setFilter} now={now} />
+          <FilterBar
+            active={active || cardFilter !== null}
+            onClear={() => {
+              setCardFilter(null);
+              clear();
+            }}
+          >
+            <ListSearch
+              label={t("filters.search")}
+              value={filters.q ?? ""}
+              onChange={(q) => set({ q: q || null })}
+            />
+            <Field
+              as="select"
+              label={t("filters.role")}
+              value={filters.role ?? ""}
+              onChange={(e) => set({ role: e.target.value || null })}
+            >
+              <option value="">{tf("any")}</option>
+              {CONTRACT_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {t(`table.roles.${r}`)}
+                </option>
+              ))}
+            </Field>
+          </FilterBar>
+          <PortfolioKpis rows={scoped} filter={filter} onFilter={setFilter} now={now} />
           <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
             <WaitingList rows={rows} now={now} onShowAll={() => setFilter("attention")} />
             <AttentionList rows={rows} />
           </div>
-          <ProjectsTable rows={rows} filter={filter} onFilter={setFilter} now={now} />
+          <ProjectsTable rows={scoped} filter={filter} onFilter={setFilter} now={now} />
         </div>
       )}
     </section>

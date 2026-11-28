@@ -280,6 +280,12 @@
     "tableCaption": "Projects with their code, our role and the date created",
     "count": "{count, plural, one {# project} other {# projects}}",
     "title": "Projects",
+    "summaryLabel": "Projects at a glance",
+    "noMatch": "No project matches these filters.",
+    "filters": {
+      "search": "Search by name or code",
+      "role": "Our role"
+    },
     "loading": "Loading projects…",
     "columns": {
       "name": "Name",
@@ -2190,11 +2196,17 @@
       "projects": "Projects",
       "behind": "Behind schedule",
       "over": "Over budget",
-      "waiting": "Waiting on you"
+      "waiting": "Waiting on you",
+      "week": "Deadlines this week"
+    },
+    "filters": {
+      "search": "Search projects",
+      "role": "Our role"
     },
     "hint": {
       "asDeveloper": "{count} as developer",
       "asContractor": "{count} as contractor",
+      "weekProjects": "{count, plural, one {in # project} other {in # projects}}",
       "more": "+{count} more",
       "none": "None",
       "overdue": "{count} overdue",
@@ -2232,6 +2244,7 @@
       "filter": "Show projects",
       "all": "All",
       "attention": "Needs attention",
+      "week": "Due this week",
       "caption": "Projects with schedule, cost, the other side's notices and what is waiting on you",
       "empty": "No project matches this filter.",
       "columns": {
@@ -2249,6 +2262,14 @@
       "noCost": "No cost data",
       "overBudget": "{index} · over budget",
       "nothing": "Nothing"
+    }
+  },
+  "summary": {
+    "projects": {
+      "total": "Projects",
+      "contractor": "As contractor",
+      "developer": "As developer",
+      "behind": "Behind schedule"
     }
   },
   "filters": {

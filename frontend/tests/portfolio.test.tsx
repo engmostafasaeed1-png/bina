@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -43,6 +44,7 @@ const waiting = (over: Partial<PortfolioRow["waiting"]> = {}) => ({
   deadlines: 0,
   mail: 0,
   change_records: 0,
+  deadlines_week: 0,
   next_due: null,
   ...over,
 });
@@ -95,7 +97,8 @@ const ROWS: PortfolioRow[] = [
   row({ project_id: "pD", name: "School block C", spi: "1.02", cpi: "1.00" }),
 ];
 
-function renderPage(rows: PortfolioRow[] | Error, locale: "en" | "ar" = "en") {
+function renderPage(rows: PortfolioRow[] | Error, locale: "en" | "ar" = "en", query = "") {
+  window.history.replaceState(null, "", `/portfolio${query}`);
   const get = vi
     .spyOn(overviewApi, "getPortfolioTable")
     .mockImplementation(() =>
@@ -104,7 +107,9 @@ function renderPage(rows: PortfolioRow[] | Error, locale: "en" | "ar" = "en") {
   const list = vi.spyOn(pmoApi, "listProjects").mockResolvedValue([]);
   const view = render(
     <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
-      {withEntitlements(<PortfolioPage />)}
+      <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+        {withEntitlements(<PortfolioPage />)}
+      </SearchParamsContext.Provider>
     </NextIntlClientProvider>,
   );
   return { get, list, ...view };
@@ -122,6 +127,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.history.replaceState(null, "", "/");
   vi.useRealTimers();
   vi.restoreAllMocks();
   nav.push.mockClear();
@@ -175,7 +181,7 @@ describe("Portfolio KPI cards", () => {
     const waitingCard = within(group).getByText("Waiting on you").closest("div")!.parentElement!;
     expect(waitingCard).toHaveTextContent("4");
     expect(waitingCard).toHaveTextContent("1 overdue");
-    expect(within(group).getAllByRole("button")).toHaveLength(3);
+    expect(within(group).getAllByRole("button")).toHaveLength(4);
   });
 
   it("names two projects then +N more", async () => {
@@ -186,7 +192,7 @@ describe("Portfolio KPI cards", () => {
     );
   });
 
-  it("a viewer has three cards and no cost column", async () => {
+  it("a viewer has four cards and no cost column", async () => {
     renderPage(ROWS.map((r) => ({ ...r, cpi: NP })));
     const group = await screen.findByRole("group", { name: en.portfolio.kpi.label });
     expect(within(group).queryByText("Over budget")).toBeNull();
@@ -195,7 +201,7 @@ describe("Portfolio KPI cards", () => {
     expect(within(group).getByText("Waiting on you")).toBeInTheDocument();
     expect(within(table()).queryByRole("columnheader", { name: /Cost/ })).toBeNull();
     expect(within(table()).getByRole("columnheader", { name: /Schedule/ })).toBeInTheDocument();
-    expect(group.children).toHaveLength(3);
+    expect(group.children).toHaveLength(4);
     expect(screen.queryByTestId("attention-over")).toBeNull();
     expect(screen.queryByText(/CPI|over budget/i)).toBeNull();
     expect(screen.queryByText(/0\.94/)).toBeNull();
@@ -270,18 +276,27 @@ describe("Portfolio table", () => {
     expect(within(table()).getByText("1.02")).toBeInTheDocument();
   });
 
-  it.each(SCHEDULE_CASES)("words and tints the schedule as the project overview does: $name", async (c) => {
-    renderPage([
-      row({ project_id: "c", name: "Case", spi: c.spi, days_late: c.daysLate, has_schedule: c.hasSchedule }),
-    ]);
-    await screen.findByRole("table");
-    const text = c.spi === null ? c.words : `${Number(c.spi).toFixed(2)} ${DOT} ${c.words}`;
-    const status = within(table()).getByText(text);
-    if (c.tint) expect(status.className).toContain(c.tint);
-    else expect(status.className).not.toMatch(/bg-tint-/);
-    // a red index is never on time
-    if (c.spi !== null && Number(c.spi) < 0.95) expect(table()).not.toHaveTextContent(/on time/);
-  });
+  it.each(SCHEDULE_CASES)(
+    "words and tints the schedule as the project overview does: $name",
+    async (c) => {
+      renderPage([
+        row({
+          project_id: "c",
+          name: "Case",
+          spi: c.spi,
+          days_late: c.daysLate,
+          has_schedule: c.hasSchedule,
+        }),
+      ]);
+      await screen.findByRole("table");
+      const text = c.spi === null ? c.words : `${Number(c.spi).toFixed(2)} ${DOT} ${c.words}`;
+      const status = within(table()).getByText(text);
+      if (c.tint) expect(status.className).toContain(c.tint);
+      else expect(status.className).not.toMatch(/bg-tint-/);
+      // a red index is never on time
+      if (c.spi !== null && Number(c.spi) < 0.95) expect(table()).not.toHaveTextContent(/on time/);
+    },
+  );
 
   it("counts a late project with no index as behind, and lists it as needing attention", async () => {
     const user = userEvent.setup({ advanceTimers: () => {} });
@@ -549,5 +564,69 @@ describe("Home rule", () => {
       </NextIntlClientProvider>,
     );
     expect(await screen.findByText("deadlines-page")).toBeInTheDocument();
+  });
+});
+
+describe("Portfolio filters in the address", () => {
+  // Tower A has one deadline in the next 7 days, Villas Phase 2 has two
+  const WEEK_ROWS = ROWS.map((r) =>
+    r.project_id === "pA"
+      ? { ...r, waiting: { ...r.waiting, deadlines_week: 1 } }
+      : r.project_id === "pC"
+        ? { ...r, waiting: { ...r.waiting, deadlines_week: 2 } }
+        : r,
+  );
+
+  it("keeps the filter in the URL", async () => {
+    renderPage(WEEK_ROWS);
+    await screen.findByRole("table");
+    const card = screen.getByRole("button", { name: /Deadlines this week/ });
+    expect(card).toHaveTextContent("3");
+    await userEvent.click(card);
+    expect(window.location.search).toBe("?attention=week");
+    expect(card).toHaveAttribute("aria-pressed", "true");
+    expect(names()).toEqual(["Tower A", "Villas Phase 2"]);
+    await userEvent.click(card);
+    expect(window.location.search).toBe("");
+    expect(names()).toHaveLength(4);
+  });
+
+  it("opens a filtered link with the same rows and the card pressed", async () => {
+    renderPage(WEEK_ROWS, "en", "?attention=week");
+    await screen.findByRole("table");
+    expect(names()).toEqual(["Tower A", "Villas Phase 2"]);
+    expect(screen.getByRole("button", { name: /Deadlines this week/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("tab", { name: "Due this week" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
+  it("filters by role from the address, and Clear filters empties it", async () => {
+    renderPage(ROWS, "en", "?role=contractor");
+    await screen.findByRole("table");
+    expect(names()).toEqual(["Villas Phase 2"]);
+    expect(screen.getByRole("button", { name: /^Projects/ })).toHaveTextContent("1");
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(names()).toHaveLength(4);
+    expect(window.location.search).toBe("");
+  });
+
+  it("ignores an unknown value as if absent", async () => {
+    renderPage(ROWS, "en", "?role=nobody&attention=sideways");
+    await screen.findByRole("table");
+    expect(names()).toHaveLength(4);
+  });
+
+  it("makes one Overview request and nothing else", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const { get } = renderPage(WEEK_ROWS);
+    await screen.findByRole("table");
+    await userEvent.click(screen.getByRole("button", { name: /Deadlines this week/ }));
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

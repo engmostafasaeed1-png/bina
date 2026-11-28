@@ -4,13 +4,20 @@ import { useTranslations } from "next-intl";
 
 import { KpiCard } from "@/components/ui/KpiCard";
 import type { PortfolioRow } from "@/lib/overview-api";
-import { kpiFigures, shownColumns, waitingSummary, type TableFilter } from "@/lib/portfolio";
+import {
+  deadlinesThisWeek,
+  filterRows,
+  kpiFigures,
+  shownColumns,
+  waitingSummary,
+  type TableFilter,
+} from "@/lib/portfolio";
 
 const DOT = " · ";
 
 /**
  * The portfolio's four figures (three for a viewer, or without a schedule). Projects, Behind
- * schedule and Over budget are filter buttons for the table; Waiting on you is not.
+ * schedule, Over budget and Deadlines this week are filter buttons for the table; Waiting on you is not.
  */
 export function PortfolioKpis({
   rows,
@@ -51,8 +58,9 @@ export function PortfolioKpis({
   };
 
   const toggle = (next: TableFilter) => onFilter(filter === next ? "all" : next);
-  const count = 2 + (cols.schedule ? 1 : 0) + (cols.cost ? 1 : 0);
-  const wide = count === 4 ? "lg:grid-cols-4" : count === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2";
+  const week = filterRows(rows, "week").length;
+  const count = 3 + (cols.schedule ? 1 : 0) + (cols.cost ? 1 : 0);
+  const wide = count === 5 ? "lg:grid-cols-5" : count === 4 ? "lg:grid-cols-4" : "lg:grid-cols-3";
 
   return (
     <div role="group" aria-label={t("kpi.label")} className={`grid grid-cols-2 gap-3 ${wide}`}>
@@ -85,6 +93,14 @@ export function PortfolioKpis({
         />
       )}
       <KpiCard label={t("kpi.waiting")} value={k.waiting} dot="amber" hint={waitingHint} />
+      <KpiCard
+        label={t("kpi.week")}
+        value={deadlinesThisWeek(rows)}
+        dot="amber"
+        hint={t("hint.weekProjects", { count: week })}
+        onClick={() => toggle("week")}
+        pressed={filter === "week"}
+      />
     </div>
   );
 }
