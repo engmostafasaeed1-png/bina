@@ -7,6 +7,7 @@ import LicencePage from "@/app/[locale]/(portal)/admin/licence/page";
 import { localeDirection } from "@/i18n/routing";
 import { formatDual } from "@/lib/hijri";
 import type { LicenceStatusView, LicenceView, SeatsView } from "@/lib/licence-api";
+import { summariseLicence } from "@/lib/summaries/licence";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
@@ -200,7 +201,6 @@ describe("licence screen", () => {
     expect(summary).toHaveTextContent("Acme Builders");
     expect(summary).toHaveTextContent("Pooled seats");
     expect(summary).toHaveTextContent("Active");
-    expect(summary).toHaveTextContent("37 days left");
     expect(summary).toHaveTextContent(formatDual("2026-01-01", "en"));
     expect(summary).toHaveTextContent(formatDual("2026-12-31", "en"));
     const rows = within(screen.getByTestId("seat-usage")).getAllByRole("row");
@@ -377,5 +377,79 @@ describe("licence screen", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(ar.licence.admin.title);
     expect(screen.getByTestId("seat-user-u-omar")).toHaveTextContent(ar.licence.admin.viewerNoSeat);
     expect(screen.getByTestId("licence-summary")).toHaveTextContent(formatDual("2026-12-31", "ar"));
+  });
+});
+
+describe("licence cards", () => {
+  const sevenOfTen = () =>
+    seatsView({ usage: [{ seat_key: "pooled", used: 7, allowed: 10, over_by: 0 }] });
+  const strip = (messages: typeof en | typeof ar = en) =>
+    screen.getByRole("region", { name: messages.licence.admin.cardsLabel });
+  const card = (name: string) => within(strip()).getByText(name).closest("div")!.parentElement!;
+  const pinned = (day: string) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${day}T12:00:00`));
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it("summarises 7 of 10 seats, 12 days ahead and 2 modules", () => {
+    expect(summariseLicence(statusView(), sevenOfTen(), "2026-12-19")).toEqual({
+      used: 7,
+      free: 3,
+      daysLeft: 12,
+      modulesOn: 2,
+    });
+  });
+
+  it("counts days from the end date, negative once ended, null without a licence", () => {
+    expect(summariseLicence(statusView(), sevenOfTen(), "2026-12-31").daysLeft).toBe(0);
+    expect(summariseLicence(statusView(), sevenOfTen(), "2027-01-03").daysLeft).toBe(-3);
+    expect(summariseLicence(statusView({ current: null }), sevenOfTen(), "2026-12-19")).toEqual({
+      used: 7,
+      free: 3,
+      daysLeft: null,
+      modulesOn: 0,
+    });
+  });
+
+  it("adds the rows of a per-module licence and never reports negative free seats", () => {
+    const seats = seatsView({
+      usage: [
+        { seat_key: NOTICES, used: 6, allowed: 5, over_by: 1 },
+        { seat_key: "tender_analysis", used: 1, allowed: 3, over_by: 0 },
+      ],
+    });
+    expect(summariseLicence(statusView(), seats, "2026-12-19")).toMatchObject({ used: 7, free: 2 });
+  });
+
+  it("the page shows 7, 3, 12 and 2, display-only", async () => {
+    pinned("2026-12-19");
+    mockApi({ seats: { body: sevenOfTen() } });
+    screenFor();
+    await loaded();
+    expect(card(en.summary.licence.used)).toHaveTextContent("7");
+    expect(card(en.summary.licence.free)).toHaveTextContent("3");
+    expect(card(en.summary.licence.daysLeft)).toHaveTextContent("12");
+    expect(card(en.summary.licence.modules)).toHaveTextContent("2");
+    expect(within(strip()).queryAllByRole("button")).toHaveLength(0);
+    expect(within(strip()).queryAllByRole("link")).toHaveLength(0);
+  });
+
+  it("says the licence has ended instead of showing a bare negative figure", async () => {
+    pinned("2027-01-03");
+    mockApi({ seats: { body: sevenOfTen() } });
+    screenFor();
+    await loaded();
+    expect(card(en.summary.licence.daysLeft)).toHaveTextContent(en.summary.licence.ended);
+  });
+
+  it("shows Latin digits in Arabic", async () => {
+    pinned("2026-12-19");
+    mockApi({ seats: { body: sevenOfTen() } });
+    screenFor("ar");
+    await loaded();
+    const text = strip(ar).textContent ?? "";
+    expect(text).toMatch(/12/);
+    expect(text).not.toMatch(/[٠-٩]/);
   });
 });

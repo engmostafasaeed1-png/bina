@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { useEntitlements } from "@/components/licence/EntitlementsProvider";
+import { LicenceCards } from "@/components/licence/LicenceCards";
 import { LicenceHistory } from "@/components/licence/LicenceHistory";
 import { LicenceSummary } from "@/components/licence/LicenceSummary";
 import { LicenceUpload, type UploadOutcome } from "@/components/licence/LicenceUpload";
@@ -15,6 +16,7 @@ import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ApiError } from "@/lib/api";
+import { todayIso } from "@/lib/pmo-api";
 import {
   assignSeat,
   freeSeat,
@@ -113,6 +115,7 @@ export default function LicencePage() {
       {loadErrors.map((e) => (
         <Notice key={e.text} notice={e} />
       ))}
+      {licence && seats && <LicenceCards licence={licence} seats={seats} today={todayIso()} />}
       {licence && <LicenceSummary licence={licence} />}
       {seats && <SeatUsageTable seats={seats} />}
       {seatError && <Notice notice={{ ...seatError, signInAgain: false }} />}

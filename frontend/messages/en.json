@@ -1002,6 +1002,7 @@
     "admin": {
       "title": "Licence & seats",
       "loading": "Loading…",
+      "cardsLabel": "Licence at a glance",
       "summary": {
         "title": "Licence",
         "customer": "Customer",
@@ -1012,7 +1013,6 @@
         "grace": "Grace period until",
         "status": "Status",
         "none": "No licence is installed.",
-        "daysLeft": "{n, plural, =0 {Ends today} one {1 day left} other {{n} days left}}",
         "dev": "Development licence — not for production"
       },
       "status": {
@@ -2309,6 +2309,13 @@
       "confirmed": "Confirmed",
       "toReview": "To review",
       "rejected": "Rejected"
+    },
+    "licence": {
+      "used": "Seats in use",
+      "free": "Seats free",
+      "daysLeft": "Days left",
+      "modules": "Modules on",
+      "ended": "The licence has ended"
     },
     "documents": {
       "total": "Documents",
