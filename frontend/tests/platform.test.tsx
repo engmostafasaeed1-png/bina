@@ -4,7 +4,8 @@ import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import HomeGate from "@/app/[locale]/(portal)/HomeGate";
-import PlatformAiPage from "@/app/[locale]/(portal)/platform/ai/page";
+import AiLayout from "@/app/[locale]/(portal)/platform/ai/layout";
+import PlatformAiProvidersPage from "@/app/[locale]/(portal)/platform/ai/page";
 import PlatformCompaniesPage from "@/app/[locale]/(portal)/platform/companies/page";
 import ImportCheckPage from "@/app/[locale]/(portal)/platform/import-check/page";
 import { activeKeyForPath, buildNavItems } from "@/lib/nav";
@@ -48,14 +49,16 @@ function wrap(ui: React.ReactElement, locale: Locale = "en", ent = OWNER) {
   );
 }
 
-const KEY = "sk-ant-api03-a-new-key-that-is-long-enough-9999";
+// The AI console is its layout (heading, gate, master switch, tabs) around the Providers tab.
+function PlatformAiPage() {
+  return (
+    <AiLayout>
+      <PlatformAiProvidersPage />
+    </AiLayout>
+  );
+}
 
 const settings = (over: Partial<AiSettings> = {}): AiSettings => ({
-  provider: "anthropic",
-  model: "claude-opus-5-5",
-  models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
-  key_set: true,
-  key_masked: "sk-ant-…WXYZ",
   enabled: true,
   monthly_cap_usd: 50,
   month_spend_usd: 12.5,
@@ -104,6 +107,7 @@ describe("platform console", () => {
 
   it("each console page has exactly one h1", async () => {
     vi.spyOn(platformApi, "getAi").mockResolvedValue(settings());
+    vi.spyOn(platformApi, "listProviders").mockResolvedValue([]);
     vi.spyOn(platformApi, "listCompanies").mockResolvedValue([
       {
         name: "Al Noor",
@@ -143,94 +147,9 @@ describe("platform console", () => {
     expect(table.querySelector("caption")).not.toBeNull();
   });
 
-  it("key field never shows saved key", async () => {
-    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings());
-    const put = vi
-      .spyOn(platformApi, "putAi")
-      .mockResolvedValue(settings({ key_masked: "sk-ant-…9999" }));
-    const user = userEvent.setup();
-    wrap(<PlatformAiPage />);
-
-    expect(await screen.findByText(/sk-ant-…WXYZ/)).toBeInTheDocument();
-    expect(screen.getByText(en.platform.ai.statuses.ok)).toBeInTheDocument();
-    expect(screen.getByText(en.platform.ai.demoNote)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: en.platform.ai.replaceKey }));
-    const input = screen.getByLabelText(en.platform.ai.newKey);
-    expect(input).toHaveAttribute("type", "password");
-    expect(input).toHaveValue("");
-
-    await user.type(input, KEY);
-    await user.click(screen.getByRole("button", { name: en.platform.ai.saveKey }));
-
-    await waitFor(() => expect(put).toHaveBeenCalledWith({ api_key: KEY }));
-    expect(await screen.findByText(/sk-ant-…9999/)).toBeInTheDocument();
-    expect(screen.queryByLabelText(en.platform.ai.newKey)).toBeNull(); // the field is gone
-    expect(document.body.innerHTML).not.toContain(KEY);
-  });
-
-  it("removes the key only after a second click", async () => {
-    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings());
-    const put = vi
-      .spyOn(platformApi, "putAi")
-      .mockResolvedValue(settings({ key_set: false, key_masked: null, status: "no_key" }));
-    const user = userEvent.setup();
-    wrap(<PlatformAiPage />);
-
-    await user.click(await screen.findByRole("button", { name: en.platform.ai.removeKey }));
-    expect(put).not.toHaveBeenCalled();
-    expect(screen.getByText(en.platform.ai.removeConfirm)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: en.platform.ai.removeKeyConfirm }));
-
-    await waitFor(() => expect(put).toHaveBeenCalledWith({ api_key: "-" }));
-    expect(await screen.findByText(en.platform.ai.statuses.no_key)).toBeInTheDocument();
-  });
-
-  it("saves model, on/off and cap without touching the key", async () => {
-    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings());
-    const put = vi.spyOn(platformApi, "putAi").mockResolvedValue(settings({ monthly_cap_usd: 80 }));
-    const user = userEvent.setup();
-    wrap(<PlatformAiPage />);
-
-    await user.selectOptions(
-      await screen.findByLabelText(en.platform.ai.model),
-      "claude-haiku-5-5",
-    );
-    const cap = screen.getByLabelText(en.platform.ai.cap);
-    await user.clear(cap);
-    await user.type(cap, "80");
-    await user.click(screen.getByLabelText(en.platform.ai.enabled));
-    await user.click(screen.getByRole("button", { name: en.platform.ai.save }));
-
-    await waitFor(() =>
-      expect(put).toHaveBeenCalledWith({
-        model: "claude-haiku-5-5",
-        enabled: false,
-        monthly_cap_usd: "80",
-      }),
-    );
-  });
-
-  it("test connection shows result", async () => {
-    vi.spyOn(platformApi, "getAi").mockResolvedValue(settings());
-    const test = vi
-      .spyOn(platformApi, "testAi")
-      .mockResolvedValueOnce({ ok: false, code: "authentication_error" })
-      .mockResolvedValueOnce({ ok: true, code: null });
-    const user = userEvent.setup();
-    wrap(<PlatformAiPage />);
-
-    const button = await screen.findByRole("button", { name: en.platform.ai.test });
-    await user.click(button);
-    expect(
-      await screen.findByText(en.platform.ai.codes.authentication_error, { exact: false }),
-    ).toBeInTheDocument();
-    await user.click(button);
-    expect(await screen.findByText(en.platform.ai.testOk)).toBeInTheDocument();
-    expect(test).toHaveBeenCalledTimes(2);
-  });
-
   it("the AI page reads in Arabic, demo note included", async () => {
     vi.spyOn(platformApi, "getAi").mockResolvedValue(settings({ status: "cap_reached" }));
+    vi.spyOn(platformApi, "listProviders").mockResolvedValue([]);
     wrap(<PlatformAiPage />, "ar");
     expect(await screen.findByText(ar.platform.ai.statuses.cap_reached)).toBeInTheDocument();
     expect(screen.getByText(ar.platform.ai.demoNote)).toBeInTheDocument();

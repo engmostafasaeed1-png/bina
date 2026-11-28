@@ -535,6 +535,25 @@ describe("LinkTabs", () => {
     expect(screen.getByRole("link", { name: "Alpha" })).toHaveClass("min-h-11");
   });
 
+  it("links a tab with its own href to that page, the others by ?tab=", () => {
+    render(
+      <LinkTabs
+        label="Settings"
+        basePath="/s"
+        tabs={[
+          { key: "one", label: "One", href: "/s" },
+          { key: "two", label: "Two", href: "/s/two" },
+          { key: "three", label: "Three" },
+        ]}
+        current="two"
+      />,
+    );
+    expect(screen.getByRole("link", { name: "One" })).toHaveAttribute("href", "/s");
+    expect(screen.getByRole("link", { name: "Two" })).toHaveAttribute("href", "/s/two");
+    expect(screen.getByRole("link", { name: "Two" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Three" })).toHaveAttribute("href", "/s?tab=three");
+  });
+
   it("picks the named tab, else the first", () => {
     expect(pickTab(tabs, "b")).toBe("b");
     expect(pickTab(tabs, "zzz")).toBe("a");

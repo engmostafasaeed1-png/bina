@@ -13,7 +13,8 @@ export function LinkTabs<K extends string>({
 }: {
   label: string;
   basePath: string;
-  tabs: readonly { key: K; label: string }[];
+  /** `href` replaces the default `basePath?tab=<key>` (tabs that are pages of their own). */
+  tabs: readonly { key: K; label: string; href?: string }[];
   current: K;
 }) {
   return (
@@ -26,7 +27,7 @@ export function LinkTabs<K extends string>({
         return (
           <Link
             key={tab.key}
-            href={`${basePath}?tab=${tab.key}`}
+            href={tab.href ?? `${basePath}?tab=${tab.key}`}
             aria-current={on ? "page" : undefined}
             className={`inline-flex min-h-11 items-center whitespace-nowrap rounded-lg px-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
               on ? "bg-nav text-white" : "text-muted hover:bg-surface-2"

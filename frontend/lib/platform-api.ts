@@ -5,46 +5,144 @@ import { request } from "@/lib/api";
  * AI settings, the read-only company list and the import check.
  */
 
-export const AI_STATUSES = ["ok", "no_key", "cap_reached", "off"] as const;
+export const AI_STATUSES = ["ok", "cap_reached", "off"] as const;
 export type AiStatus = (typeof AI_STATUSES)[number];
 
-/** `GET /platform/ai`. The key itself is never sent: only `key_masked` (`sk-ant-…` + last 4). */
+/** `GET /platform/ai`: the master switch and the monthly cap. Providers and keys are separate. */
 export type AiSettings = {
-  provider: string;
-  model: string;
-  models: string[];
-  key_set: boolean;
-  key_masked: string | null;
   enabled: boolean;
   monthly_cap_usd: number;
   month_spend_usd: number;
   status: AiStatus;
 };
 
-/** `PUT /platform/ai`: every field optional. `api_key` "-" removes the saved key. */
+/** `PUT /platform/ai`: every field optional. */
 export type AiSettingsChange = {
-  model?: string;
-  api_key?: string;
   enabled?: boolean;
   monthly_cap_usd?: string;
 };
 
+/** In a provider change, this `api_key` removes the saved key ("" or missing keeps it). */
 export const REMOVE_KEY = "-";
 
-/** `POST /platform/ai/test`: ok, or the provider's error type (never its message). */
+/** `POST /platform/ai/providers/test`: ok, or the provider's error type (never its message). */
 export type AiTestResult = { ok: boolean; code: string | null };
 
-/** Codes the AI settings screen says in words; anything else is shown as the code. */
+export const PROVIDER_KINDS = ["claude", "openai_compatible"] as const;
+export type ProviderKind = (typeof PROVIDER_KINDS)[number];
+
+/** The jobs the AI does (backend `app/ai/jobs.py`). */
+export const AI_JOBS = ["questions", "reading", "drafting", "links"] as const;
+export type AiJob = (typeof AI_JOBS)[number];
+
+/** Presets that fill the address of an OpenAI-compatible provider. The owner can type any. */
+export const PROVIDER_PRESETS = [
+  { key: "openai", name: "OpenAI", base_url: "https://api.openai.com/v1" },
+  { key: "openrouter", name: "OpenRouter", base_url: "https://openrouter.ai/api/v1" },
+  { key: "groq", name: "Groq", base_url: "https://api.groq.com/openai/v1" },
+  { key: "mistral", name: "Mistral", base_url: "https://api.mistral.ai/v1" },
+  {
+    key: "gemini",
+    name: "Gemini",
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+  },
+  { key: "ollama", name: "Ollama (local)", base_url: "http://host.docker.internal:11434/v1" },
+] as const;
+
+/** The latest accuracy result of one job on a provider. */
+export type ProviderResult = {
+  job: AiJob | string;
+  passed: boolean;
+  score: number;
+  ran_at: string;
+  prompt_version: string;
+  /** False when it was run on another model or an older quote-and-verify prompt. */
+  current: boolean;
+};
+
+/** One row of `GET /platform/ai/providers`. The key is never sent: only its mask. */
+export type Provider = {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  base_url: string | null;
+  model: string;
+  key_set: boolean;
+  key_masked: string | null;
+  /** USD per million tokens. */
+  price_in_usd: number;
+  price_out_usd: number;
+  context_tokens: number;
+  confirmed_by: string | null;
+  confirmed_at: string | null;
+  enabled: boolean;
+  /** Routing or a company pin uses it: it cannot be deleted. */
+  in_use: boolean;
+  results: ProviderResult[];
+};
+
+/** `POST /platform/ai/providers`. `api_key` is write-only. */
+export type ProviderIn = {
+  name: string;
+  kind: ProviderKind;
+  base_url?: string | null;
+  model: string;
+  api_key?: string | null;
+  price_in_usd: string;
+  price_out_usd: string;
+  context_tokens: number;
+  confirmed: boolean;
+  enabled: boolean;
+};
+
+/** `PUT /platform/ai/providers/{id}`: every field optional; `kind` cannot change. */
+export type ProviderChange = {
+  name?: string;
+  base_url?: string | null;
+  model?: string;
+  /** Missing or "" keeps the saved key, `REMOVE_KEY` removes it. */
+  api_key?: string;
+  price_in_usd?: string;
+  price_out_usd?: string;
+  context_tokens?: number;
+  confirmed?: boolean;
+  enabled?: boolean;
+  /** Needed to switch off a provider that routing or a company pin still uses. */
+  force?: boolean;
+};
+
+/** A saved provider (`id`, nothing else) or a draft with a typed key (used once, not stored). */
+export type ProviderTest =
+  | { id: string }
+  | { kind: ProviderKind; base_url?: string | null; model: string; api_key?: string | null };
+
+/**
+ * Codes the AI console says in words (`platform.ai.codes`): API refusals and the error types
+ * of a connection test. Anything else is shown as the code.
+ */
 export const AI_CODES = [
   "no_ai_key",
   "invalid_api_key",
+  "invalid_provider_address",
+  "provider_in_use",
+  "provider_name_taken",
+  "provider_not_found",
+  "confirmation_required",
+  "kind_locked",
+  "invalid_request",
+  "answer_not_verified",
+  "scanned_needs_claude",
+  "provider_not_passed",
+  "provider_off",
   "authentication_error",
   "permission_error",
   "not_found_error",
   "rate_limit_error",
+  "invalid_request_error",
   "overloaded_error",
   "connection_error",
   "api_error",
+  "unexpected_response",
   "secrets_key_missing",
   "secret_unreadable",
 ] as const;
@@ -122,8 +220,32 @@ export const platformApi = {
       body: JSON.stringify(change),
     });
   },
-  testAi(): Promise<AiTestResult> {
-    return request("/platform/ai/test", { method: "POST" });
+  listProviders(): Promise<Provider[]> {
+    return request("/platform/ai/providers");
+  },
+  createProvider(body: ProviderIn): Promise<Provider> {
+    return request("/platform/ai/providers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  },
+  updateProvider(id: string, change: ProviderChange): Promise<Provider> {
+    return request(`/platform/ai/providers/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(change),
+    });
+  },
+  deleteProvider(id: string): Promise<void> {
+    return request(`/platform/ai/providers/${encodeURIComponent(id)}`, { method: "DELETE" });
+  },
+  testProvider(body: ProviderTest): Promise<AiTestResult> {
+    return request("/platform/ai/providers/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
   },
   listCompanies(): Promise<CompanyRow[]> {
     return request("/platform/companies");
