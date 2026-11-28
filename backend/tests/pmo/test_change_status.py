@@ -19,6 +19,17 @@ STATUSES = [
     "Closed_Approved",
     "  APPROVED  ",
     "Disapproved",
+    "معتمد",
+    "معتمد - Approved",
+    " Approved",
+    "Closed - Approved",
+    "ClosedـApproved",
+    "٣ Approved",
+    "Approvedً",
+    "Approved final",
+    "approved_final",
+    "Approvedé",
+    "éApproved",
 ]
 
 

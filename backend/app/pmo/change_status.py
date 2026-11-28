@@ -15,10 +15,10 @@ from sqlalchemy import ColumnElement, SQLColumnExpression, func
 # "approved" ("Approved with Comments") or is "closed approved" ("Closed - Approved").
 APPROVED_PREFIX: Final = "approved"
 APPROVED_EXACT: Final = frozenset({"closed approved"})
-_NOT_WORD: Final = re.compile(r"[\W_]+")
-# The same class in Postgres: a bracket expression cannot hold ``\W``, so it is "not a letter
-# or digit", which includes the underscore.
-_NOT_WORD_SQL: Final = "[^[:alnum:]]+"
+# Anything but a-z and 0-9 separates words: an explicit ASCII rule, so Python and Postgres agree
+# whatever the database's locale (a Unicode-aware class would not, under a C ctype).
+_NOT_WORD: Final = re.compile(r"[^a-z0-9]+")
+_NOT_WORD_SQL: Final = "[^a-z0-9]+"
 
 
 class CurrencyAmount(BaseModel):

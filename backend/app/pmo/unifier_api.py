@@ -151,7 +151,7 @@ async def list_change_records(
             overdue=overdue,
             created_from=created_from,
             created_to=created_to,
-            on=await _today(session, user.tenant_id),
+            on=await _today(session, user.tenant_id) if overdue else date.min,
         )
         total = (
             await session.execute(select(func.count()).select_from(UnifierRecord).where(*where))
