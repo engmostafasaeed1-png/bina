@@ -354,6 +354,9 @@
   },
   "register": {
     "tableCaption": "Duties read from the contract, with period, parties, who owes them, status and source",
+    "summaryLabel": "Register at a glance",
+    "find": "Find a clause or duty",
+    "noMatches": "No duties match these filters.",
     "title": "Notice register",
     "loading": "Loading the register…",
     "backToProject": "Back to the project",
@@ -2301,6 +2304,11 @@
       "d7": "Due in 7 days",
       "d30": "Due in 30 days",
       "failed": "Reminders failed"
+    },
+    "register": {
+      "confirmed": "Confirmed",
+      "toReview": "To review",
+      "rejected": "Rejected"
     },
     "documents": {
       "total": "Documents",

@@ -1,14 +1,16 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
+import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { Suspense } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import RegisterPage from "@/app/[locale]/(portal)/contracts/[id]/register/page";
 import { ChecklistGaps } from "@/components/notices/ChecklistGaps";
 import { DutyReview } from "@/components/notices/DutyReview";
 import { RegisterTable } from "@/components/notices/RegisterTable";
 import { ApiError } from "@/lib/api";
+import { summariseRegister } from "@/lib/summaries/register";
 import { getAccessToken } from "@/lib/auth";
 import {
   noticesApi,
@@ -656,5 +658,87 @@ describe("navigation", () => {
     expect(activeKeyForPath("/projects/p1")).toBe("projects");
     expect(activeKeyForPath("/contracts/c1/register")).toBe("documents");
     expect(activeKeyForPath("/projectsx")).toBeUndefined();
+  });
+});
+
+describe("register dashboard and filters", () => {
+  const mixed = [
+    duty({ id: "a", clause_ref: "1.1", title: "Alpha notice", status: "confirmed" }),
+    duty({ id: "b", clause_ref: "2.1", title: "Beta notice", status: "proposed" }),
+    duty({ id: "c", clause_ref: "3.1", title: "Gamma notice", status: "proposed" }),
+    duty({ id: "d", clause_ref: "4.1", title: "Delta notice", status: "rejected" }),
+  ];
+  const open = async (query = "", view: RegisterView = register({ duties: mixed })) => {
+    signedInAs("viewer");
+    window.history.replaceState(null, "", `/contracts/c1/register${query}`);
+    onTestFinished(() => window.history.replaceState(null, "", "/"));
+    vi.spyOn(noticesApi, "getContract").mockResolvedValue(contract());
+    vi.spyOn(noticesApi, "getRegister").mockResolvedValue(view);
+    vi.spyOn(noticesApi, "listDocuments").mockResolvedValue([]);
+    wrap(
+      <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+        <Suspense fallback={null}>
+          <RegisterPage params={params} />
+        </Suspense>
+      </SearchParamsContext.Provider>,
+    );
+    await screen.findByRole("region", { name: en.register.summaryLabel });
+  };
+  const strip = () => screen.getByRole("region", { name: en.register.summaryLabel });
+  const card = (name: string) => within(strip()).getByRole("button", { name: new RegExp(name) });
+  const table = () => screen.getByRole("table", { name: en.register.tableCaption });
+  const rows = () => within(table()).getAllByRole("row").slice(1);
+
+  it("counts a mixed register by status", () => {
+    expect(summariseRegister(mixed)).toEqual({ proposed: 2, confirmed: 1, rejected: 1 });
+    expect(summariseRegister([])).toEqual({ proposed: 0, confirmed: 0, rejected: 0 });
+  });
+
+  it("shows the counts, and To review filters to as many rows as its figure", async () => {
+    await open();
+    expect(card("Confirmed")).toHaveTextContent("1");
+    expect(card("To review")).toHaveTextContent("2");
+    expect(card("Rejected")).toHaveTextContent("1");
+    expect(rows()).toHaveLength(4);
+    await userEvent.click(card("To review"));
+    expect(window.location.search).toBe("?status=proposed");
+    expect(card("To review")).toHaveAttribute("aria-pressed", "true");
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]).toHaveTextContent("Beta notice");
+    expect(card("To review")).toHaveTextContent("2");
+    // a card keeps counting the other statuses
+    expect(card("Confirmed")).toHaveTextContent("1");
+  });
+
+  it("a fresh render with ?status=rejected shows the rejected duties, card pressed", async () => {
+    await open("?status=rejected");
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent("Delta notice");
+    expect(card("Rejected")).toHaveAttribute("aria-pressed", "true");
+    expect(card("To review")).not.toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("the search matches the clause or the title, and cards follow it", async () => {
+    await open("?q=2.1");
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent("Beta notice");
+    expect(card("To review")).toHaveTextContent("1");
+    expect(card("Confirmed")).toHaveTextContent("0");
+  });
+
+  it("ignores an unknown status", async () => {
+    await open("?status=bogus");
+    expect(rows()).toHaveLength(4);
+  });
+
+  it("counts only the duties of the main table, not the earlier confirmed ones", async () => {
+    await open("", register({ duties: mixed, previous_confirmed: [duty({ id: "p", version: 1 })] }));
+    expect(card("Confirmed")).toHaveTextContent("1");
+  });
+
+  it("shows no match words when a filter empties the table", async () => {
+    await open("?q=zzz");
+    expect(card("Rejected")).toHaveTextContent("0");
+    expect(screen.getByText(en.register.noMatches)).toBeInTheDocument();
   });
 });
