@@ -30,6 +30,9 @@ STATUSES = [
     "approved_final",
     "Approvedé",
     "éApproved",
+    "İApproved",
+    "K approved",
+    "Approvedİ",
 ]
 
 

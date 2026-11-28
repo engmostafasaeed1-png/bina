@@ -15,10 +15,11 @@ from sqlalchemy import ColumnElement, SQLColumnExpression, func
 # "approved" ("Approved with Comments") or is "closed approved" ("Closed - Approved").
 APPROVED_PREFIX: Final = "approved"
 APPROVED_EXACT: Final = frozenset({"closed approved"})
-# Anything but a-z and 0-9 separates words: an explicit ASCII rule, so Python and Postgres agree
-# whatever the database's locale (a Unicode-aware class would not, under a C ctype).
-_NOT_WORD: Final = re.compile(r"[^a-z0-9]+")
-_NOT_WORD_SQL: Final = "[^a-z0-9]+"
+# Anything but ASCII letters and digits separates words: an explicit ASCII rule, so Python and
+# Postgres agree whatever the database's locale. The rule runs BEFORE lowering: lowering first
+# would turn U+0130 or the Kelvin sign into ASCII in Python only.
+_NOT_WORD: Final = re.compile(r"[^A-Za-z0-9]+")
+_NOT_WORD_SQL: Final = "[^A-Za-z0-9]+"
 
 
 class CurrencyAmount(BaseModel):
@@ -28,7 +29,7 @@ class CurrencyAmount(BaseModel):
 
 def normalised_status(status_raw: str | None) -> str:
     """Lower case, with each run of punctuation and white space made one space, trimmed."""
-    return _NOT_WORD.sub(" ", (status_raw or "").lower()).strip()
+    return _NOT_WORD.sub(" ", status_raw or "").lower().strip()
 
 
 def is_approved(status_raw: str | None) -> bool:
@@ -39,6 +40,6 @@ def is_approved(status_raw: str | None) -> bool:
 def approved_sql(column: SQLColumnExpression[str | None]) -> ColumnElement[bool]:
     """The SQL twin of ``is_approved``: never null (a missing status is not approved)."""
     status = func.btrim(
-        func.regexp_replace(func.lower(func.coalesce(column, "")), _NOT_WORD_SQL, " ", "g")
+        func.lower(func.regexp_replace(func.coalesce(column, ""), _NOT_WORD_SQL, " ", "g"))
     )
     return (status.like(f"{APPROVED_PREFIX}%") | status.in_(sorted(APPROVED_EXACT))).is_(True)
