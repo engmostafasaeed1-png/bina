@@ -425,6 +425,10 @@ describe("PMO links", () => {
     ["no_ai_key", "ar"],
     ["ai_off", "ar"],
     ["spend_cap_reached", "ar"],
+    ["provider_off", "en"],
+    ["provider_not_passed", "en"],
+    ["provider_off", "ar"],
+    ["provider_not_passed", "ar"],
   ] as const)("ai error %s says why (%s)", async (code, locale) => {
     signedInAs("viewer");
     mockApi({ ai_unavailable: true, ai_error: code });

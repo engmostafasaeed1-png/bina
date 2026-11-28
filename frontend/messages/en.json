@@ -1401,6 +1401,8 @@
       "no_ai_key": "AI is not set up for this company. Rule-based proposals are shown.",
       "ai_off": "AI is switched off for this company. Rule-based proposals are shown.",
       "spend_cap_reached": "This month's AI spend limit is reached. Rule-based proposals are shown.",
+      "provider_off": "The AI service for link suggestions is switched off. Rule-based proposals are shown.",
+      "provider_not_passed": "The AI service for link suggestions is not cleared for use yet. Rule-based proposals are shown.",
       "no_schedule": "No P6 update imported yet.",
       "no_links": "No P6 activities are linked to cost elements yet.",
       "no_baseline": "Flag a baseline update to compute planned value.",

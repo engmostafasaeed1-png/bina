@@ -21,10 +21,13 @@ not let a weaker match of the same activity take its place.
 After the rules, the job asks the model (gateway ``match``) to pair the activities and cost
 elements that still have no ``activity_cost_element`` link in any status. Only codes and names
 (and the activity's WBS name) are sent. Its pairs are stored ``basis="ai"``, ``proposed``. A
-transient model failure raises ``JobStepError("ai_unavailable")`` after the rule proposals are
-committed, so the job is retried, and the links API shows ``ai_unavailable`` once it has failed.
-When the company may not use the AI (``no_ai_key``, ``ai_off``, ``spend_cap_reached``), the job
-ends failed at once with no retries, and the links API shows that code (``ai_error``).
+transient model failure (one flagged ``retryable``) raises ``JobStepError("ai_unavailable")``
+after the rule proposals are committed, so the job is retried, and the links API shows
+``ai_unavailable`` once it has failed; an ``ai_unavailable`` not flagged ``retryable`` ends the
+job at once. When the company may not use the AI (``no_ai_key``, ``ai_off``,
+``spend_cap_reached``) or its provider for this job is off or not cleared (``provider_off``,
+``provider_not_passed``), the job ends failed at once with no retries, and the links API shows
+that code (``ai_error``).
 A refused chunk, or one with a permanent error, is skipped and logged. Only candidate pairs
 (a shared name word or code branch) are sent, and a job makes at most
 ``pmo_ai_match_max_calls`` calls (see "the model" below).
@@ -75,10 +78,12 @@ MATCH_LEFT_CHUNK: Final = 150  # activities per model call
 MATCH_RIGHT_CHUNK: Final = 300  # cost elements per model call
 AI_REASON_MAX: Final = 300  # characters of the model's reason kept on a link
 MODEL_TIMEOUT_SECONDS: float = 14 * 60  # under the 15-minute lease, renewed before each call
-# The only model error worth retrying (rate limit, overload, 5xx, connection); every other
-# error code would fail the same way again.
+# The code of a model error worth retrying: one its connector flagged ``retryable`` (rate limit,
+# overload, 5xx, connection), or a timeout. An ``ai_unavailable`` not flagged so (a refused
+# provider address, no key, a connector fault) would fail every chunk alike: the run ends.
 TRANSIENT_MATCH_ERROR: Final = "ai_unavailable"
-# the company may not use the AI (the gateway's unavailable codes): the job ends at once
+# the company may not use the AI (the gateway's unavailable codes), or its provider is off or not
+# cleared for this job (the router's set-up codes): the job ends at once
 LINK_ERROR_CODES: Final = frozenset(get_args(LinkErrorCode))
 
 _DIGITS = str.maketrans(
@@ -701,10 +706,14 @@ async def propose_by_model(job: ClaimedJob, backend: ModelBackend, max_calls: in
     A chunk the model refuses, or that fails with a permanent error (``document_too_large``,
     ``answer_cut_off`` or any code other than ``ai_unavailable``), would fail the same way
     again: it is skipped with a warning naming its code, and the next chunk runs (as
-    ``app.notices.register`` treats a refusal as final). A transient failure (rate limit,
-    overload, connection, timeout) raises ``JobStepError("ai_unavailable")``, so the job is
-    retried. A ``LinkErrorCode`` (the company may not use the AI) is recorded on the job as
-    ``error_code`` and raises ``JobEndedError``: the job fails at once.
+    ``app.notices.register`` treats a refusal as final). A transient failure, one the result
+    flags ``retryable`` (rate limit, overload, connection) or a timeout, raises
+    ``JobStepError("ai_unavailable")``, so the job is retried. A ``LinkErrorCode`` (the company
+    may not use the AI, or its provider is off or not cleared for this job) is recorded on the
+    job as ``error_code`` and raises ``JobEndedError``: the job fails at once. So does an
+    ``ai_unavailable`` (or code-less) error not flagged ``retryable``, such as a refused
+    provider address: every chunk would fail alike, so it raises
+    ``JobEndedError("ai_unavailable")`` with no ``error_code`` recorded.
 
     When the heartbeat finds the run stale, it returns at once. The worker then calls
     ``queue.complete``, which only updates the run it holds (``_CURRENT_RUN``), so the job is
@@ -737,8 +746,11 @@ async def propose_by_model(job: ClaimedJob, backend: ModelBackend, max_calls: in
             result = await asyncio.wait_for(backend.match(request), timeout=MODEL_TIMEOUT_SECONDS)
         except Exception as exc:  # a timeout, a backend bug or a network fault
             raise JobStepError(TRANSIENT_MATCH_ERROR) from exc
-        if result.status == "error" and result.error_code in (TRANSIENT_MATCH_ERROR, None):
+        if result.status == "error" and result.retryable:
             raise JobStepError(TRANSIENT_MATCH_ERROR)
+        if result.status == "error" and result.error_code in (TRANSIENT_MATCH_ERROR, None):
+            # not flagged retryable: the next chunk, or a retry, would fail the same way
+            raise JobEndedError(TRANSIENT_MATCH_ERROR)
         if result.status == "error" and result.error_code in LINK_ERROR_CODES:
             # no retry can help until the owner changes the AI settings: end the job now
             state["error_code"] = result.error_code

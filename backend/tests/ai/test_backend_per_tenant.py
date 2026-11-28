@@ -43,7 +43,7 @@ from app.ai.types import (
     MatchRequest,
     MatchResult,
 )
-from app.ai.unavailable import AI_NOT_AVAILABLE_CODES, UnavailableBackend
+from app.ai.unavailable import AI_NOT_AVAILABLE_CODES, ROUTING_CODES, UnavailableBackend
 from app.ai.usage import UsageRecordingBackend, month_spend_usd
 from app.auth import CurrentUser
 from app.config import Settings, get_settings
@@ -425,7 +425,8 @@ def test_gateway_module_keeps_get_backend_for_evals() -> None:
 
 
 def test_unavailable_codes_are_the_links_job_ending_codes() -> None:
-    assert set(get_args(LinkErrorCode)) == AI_NOT_AVAILABLE_CODES
-    assert links_module.LINK_ERROR_CODES == AI_NOT_AVAILABLE_CODES
+    # the router's set-up codes end a links job at once too: no chunk can pass them
+    assert set(get_args(LinkErrorCode)) == AI_NOT_AVAILABLE_CODES | ROUTING_CODES
+    assert links_module.LINK_ERROR_CODES == AI_NOT_AVAILABLE_CODES | ROUTING_CODES
     with pytest.raises(ValueError):
         UnavailableBackend("ai_unavailable")  # the transient code is not a set-up code
