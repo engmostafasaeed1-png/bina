@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { Suspense } from "react";
@@ -394,9 +394,17 @@ describe("mark sent", () => {
 });
 
 describe("home", () => {
-  /** The home needs the company's project list: an empty one, so the old rule applies. */
-  function renderHome(ent: ReturnType<typeof entitlements>) {
-    vi.spyOn(pmoApi, "listProjects").mockResolvedValue([]);
+  const project = {
+    id: "p-1",
+    name: "Main tower",
+    code: "MT",
+    contract_role: "contractor",
+    created_at: "2026-01-01T00:00:00Z",
+  };
+
+  /** Home with the company's project list (one project unless told otherwise). */
+  function renderHome(ent: ReturnType<typeof entitlements>, projects = [project]) {
+    vi.spyOn(pmoApi, "listProjects").mockResolvedValue(projects as never);
     return wrap(
       withEntitlements(
         <ProjectsProvider>
@@ -407,53 +415,110 @@ describe("home", () => {
     );
   }
 
-  it("home shows upload card for admin without licence", async () => {
-    renderHome(
-      entitlements(
-        { status: "none", is_admin: true },
-        {
-          notices_claims: { licensed: false, readable: false },
-        },
-      ),
-    );
-    expect(await screen.findByRole("link", { name: en.licence.home.upload })).toHaveAttribute(
-      "href",
-      "/admin/licence",
-    );
-    expect(screen.queryByText("deadlines-page")).toBeNull();
-  });
+  afterEach(() => window.localStorage.removeItem("manara.home.role"));
 
-  it("shows a Core landing, without the card, to a non-admin when notices is not readable", async () => {
-    renderHome(
-      entitlements({ status: "none" }, { notices_claims: { licensed: false, readable: false } }),
-    );
-    expect(await screen.findByRole("link", { name: en.nav.contracts })).toHaveAttribute(
-      "href",
-      "/documents",
-    );
-    expect(screen.queryByText("deadlines-page")).toBeNull();
-    expect(screen.queryByRole("link", { name: en.licence.home.upload })).toBeNull();
-  });
+  const tile = (key: string) => screen.getByTestId(`module-${key}`);
+  const panel = () => within(screen.getByTestId("module-functions"));
 
-  it("the Core landing has exactly one h1, the intro, and its links as buttons", async () => {
+  it("home shows upload card for admin without licence, above the launchpad", async () => {
     renderHome(
       entitlements(
         { status: "none", is_admin: true },
         { notices_claims: { licensed: false, readable: false } },
       ),
     );
-    await screen.findByRole("link", { name: en.nav.contracts });
-    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(en.licence.home.title);
-    expect(screen.getByText(en.licence.home.intro)).toBeInTheDocument();
-    for (const name of [en.nav.contracts, en.projects.title, en.licence.home.upload]) {
-      expect(screen.getByRole("link", { name })).toHaveClass("min-h-11");
-    }
+    expect(await screen.findByRole("link", { name: en.licence.home.upload })).toHaveAttribute(
+      "href",
+      "/admin/licence",
+    );
+    expect(screen.getByTestId("launchpad")).toBeInTheDocument();
+    expect(tile("admin")).toBeInTheDocument();
   });
 
-  it("shows Deadlines when notices is readable, even if it was dropped", async () => {
-    renderHome(entitlements({}, { notices_claims: { licensed: false, readable: true } }));
-    expect(await screen.findByText("deadlines-page")).toBeInTheDocument();
+  it("shows the modules with one h1; a module not licensed is locked and has no functions", async () => {
+    renderHome(
+      entitlements({ status: "none" }, { notices_claims: { licensed: false, readable: false } }),
+    );
+    await screen.findByTestId("launchpad");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(en.home.title);
+    expect(screen.queryByRole("link", { name: en.licence.home.upload })).toBeNull();
+    // Admin modules only for admins.
+    expect(screen.queryByTestId("module-admin")).toBeNull();
+
+    fireEvent.click(tile("contract"));
+    expect(tile("contract")).toHaveAttribute("aria-pressed", "true");
+    expect(within(tile("contract")).getByText(en.home.locked)).toBeInTheDocument();
+    expect(panel().getByText(en.home.lockedBody)).toBeInTheDocument();
+    expect(panel().queryByRole("link")).toBeNull();
+  });
+
+  it("lists a module's main functions, those of one project on the project opened last", async () => {
+    window.localStorage.setItem("manara.recentProjects", JSON.stringify(["p-2"]));
+    renderHome(entitlements(), [project, { ...project, id: "p-2", name: "Villas" }]);
+    await screen.findByTestId("launchpad");
+
+    fireEvent.click(tile("contract"));
+    expect(
+      panel().getByRole("link", { name: en.home.functions.contract.deadlines }),
+    ).toHaveAttribute("href", "/notices");
+    expect(panel().getByRole("link", { name: en.home.functions.contract.letters })).toHaveAttribute(
+      "href",
+      "/projects/p-2/contract?tab=letters",
+    );
+
+    fireEvent.change(panel().getByLabelText(en.home.project), { target: { value: "p-1" } });
+    expect(
+      panel().getByRole("link", { name: en.home.functions.contract.register }),
+    ).toHaveAttribute("href", "/projects/p-1/contract?tab=register");
+    window.localStorage.removeItem("manara.recentProjects");
+  });
+
+  it("without a project, a project's functions are shown but not links", async () => {
+    renderHome(entitlements(), []);
+    await screen.findByTestId("launchpad");
+    fireEvent.click(tile("schedule"));
+    expect(panel().queryByRole("link")).toBeNull();
+    expect(panel().getByText(en.home.functions.schedule.updates)).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(panel().getByText(en.home.noProject)).toBeInTheDocument();
+  });
+
+  it("a job role brings its modules first, marked, and is remembered", async () => {
+    renderHome(entitlements());
+    await screen.findByTestId("launchpad");
+    fireEvent.click(screen.getByRole("radio", { name: en.home.roles.costController }));
+
+    const order = screen.getAllByTestId(/^module-/).map((el) => el.dataset.testid);
+    expect(order.slice(0, 3)).toEqual([
+      "module-cost",
+      "module-changeRecords",
+      "module-integrations",
+    ]);
+    expect(within(tile("cost")).getByText(en.home.forRole)).toBeInTheDocument();
+    expect(within(tile("portfolio")).queryByText(en.home.forRole)).toBeNull();
+    // The role's first module is the one whose functions are shown.
+    expect(screen.getByTestId("module-functions")).toHaveTextContent(en.home.modules.cost.name);
+    expect(window.localStorage.getItem("manara.home.role")).toBe("costController");
+
+    fireEvent.click(screen.getByRole("radio", { name: en.home.roles.all }));
+    expect(window.localStorage.getItem("manara.home.role")).toBeNull();
+    expect(screen.getAllByTestId(/^module-/)[0]).toHaveAttribute("data-testid", "module-portfolio");
+  });
+
+  it("opens with the role picked before", async () => {
+    window.localStorage.setItem("manara.home.role", "planner");
+    renderHome(entitlements());
+    await screen.findByTestId("launchpad");
+    await waitFor(() =>
+      expect(screen.getByRole("radio", { name: en.home.roles.planner })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      ),
+    );
+    expect(screen.getAllByTestId(/^module-/)[0]).toHaveAttribute("data-testid", "module-schedule");
   });
 
   it("shows nothing until the entitlements load", () => {
@@ -462,7 +527,7 @@ describe("home", () => {
         <HomeGate />
       </EntitlementsProvider>,
     );
-    expect(screen.queryByText("deadlines-page")).toBeNull();
+    expect(screen.queryByTestId("launchpad")).toBeNull();
   });
 });
 
@@ -505,14 +570,16 @@ describe("core upload button", () => {
 });
 
 describe("home when the entitlements fail", () => {
-  it("shows the Core landing, not a blank page", async () => {
+  it("shows the launchpad, not a blank page", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 500 })));
     wrap(
       <EntitlementsProvider>
         <HomeGate />
       </EntitlementsProvider>,
     );
-    expect(await screen.findByText(en.licence.home.title)).toBeVisible();
-    expect(screen.queryByText("deadlines-page")).toBeNull();
+    expect(await screen.findByTestId("launchpad")).toBeVisible();
+    // Unknown licence: the licensed modules show locked, Core ones open.
+    expect(within(screen.getByTestId("module-schedule")).getByText(en.home.locked)).toBeVisible();
+    expect(within(screen.getByTestId("module-projects")).queryByText(en.home.locked)).toBeNull();
   });
 });

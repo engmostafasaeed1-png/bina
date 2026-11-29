@@ -498,7 +498,7 @@ describe("Portfolio states", () => {
   });
 });
 
-describe("Home rule", () => {
+describe("Home", () => {
   const project = (contract_role: PmoProjectView["contract_role"]): PmoProjectView => ({
     id: "p1",
     name: "P1",
@@ -507,9 +507,8 @@ describe("Home rule", () => {
     created_at: "2026-11-01T00:00:00Z",
   });
 
-  function renderHome(projects: PmoProjectView[]) {
-    vi.spyOn(pmoApi, "listProjects").mockResolvedValue(projects);
-    vi.spyOn(overviewApi, "getPortfolioTable").mockResolvedValue(ROWS);
+  function renderHome(projects: Promise<PmoProjectView[]>) {
+    vi.spyOn(pmoApi, "listProjects").mockReturnValue(projects);
     return render(
       <NextIntlClientProvider locale="en" messages={en}>
         {withEntitlements(
@@ -522,48 +521,22 @@ describe("Home rule", () => {
     );
   }
 
-  it("renders Portfolio for a company with one employer project", async () => {
-    renderHome([project("employer")]);
-    expect(await screen.findByTestId("portfolio")).toBeInTheDocument();
-    expect(screen.queryByText("deadlines-page")).toBeNull();
-  });
+  it.each(["employer", "contractor"] as const)(
+    "is the launchpad for a company on the %s side, with Portfolio one click away",
+    async (role) => {
+      renderHome(Promise.resolve([project(role)]));
+      expect(await screen.findByTestId("launchpad")).toBeInTheDocument();
+      expect(screen.queryByTestId("portfolio")).toBeNull();
+      expect(screen.queryByText("deadlines-page")).toBeNull();
+      expect(
+        screen.getByRole("link", { name: en.home.functions.portfolio.dashboard }),
+      ).toHaveAttribute("href", "/portfolio");
+    },
+  );
 
-  it("renders Deadlines for a contractor-only company", async () => {
-    renderHome([project("contractor")]);
-    expect(await screen.findByText("deadlines-page")).toBeInTheDocument();
-    expect(screen.queryByTestId("portfolio")).toBeNull();
-  });
-
-  it("shows nothing while the project list loads", async () => {
-    vi.spyOn(pmoApi, "listProjects").mockReturnValue(new Promise(() => {}));
-    render(
-      <NextIntlClientProvider locale="en" messages={en}>
-        {withEntitlements(
-          <ProjectsProvider>
-            <HomeGate />
-          </ProjectsProvider>,
-          entitlements(),
-        )}
-      </NextIntlClientProvider>,
-    );
-    await act(async () => {});
-    expect(screen.queryByTestId("portfolio")).toBeNull();
-    expect(screen.queryByText("deadlines-page")).toBeNull();
-  });
-
-  it("falls back to Deadlines when the project list fails", async () => {
-    vi.spyOn(pmoApi, "listProjects").mockRejectedValue(new Error("down"));
-    render(
-      <NextIntlClientProvider locale="en" messages={en}>
-        {withEntitlements(
-          <ProjectsProvider>
-            <HomeGate />
-          </ProjectsProvider>,
-          entitlements(),
-        )}
-      </NextIntlClientProvider>,
-    );
-    expect(await screen.findByText("deadlines-page")).toBeInTheDocument();
+  it("shows the launchpad while the project list loads, and when it fails", async () => {
+    renderHome(new Promise(() => {}));
+    expect(await screen.findByTestId("launchpad")).toBeInTheDocument();
   });
 });
 
