@@ -111,14 +111,11 @@ function Documents({ selectedId }: { selectedId?: string }) {
     <section>
       <PageHeader
         title={t("title")}
+        guide={{ screen: "documents" }}
         actions={upload ? <UploadButton onUploaded={() => void load()} /> : undefined}
       />
       {error && (
-        <p
-          role="alert"
-          dir="auto"
-          className={`mb-4 ${NOTICE.error}`}
-        >
+        <p role="alert" dir="auto" className={`mb-4 ${NOTICE.error}`}>
           {error.text}
           {error.signInAgain && <SignInAgainButton />}
         </p>
@@ -146,7 +143,10 @@ function Documents({ selectedId }: { selectedId?: string }) {
           listLabel={t("title")}
           narrow={selectedId ? "detail" : "list"}
           back={
-            <Link href={`/documents${query}`} className="text-sm underline-offset-2 hover:underline">
+            <Link
+              href={`/documents${query}`}
+              className="text-sm underline-offset-2 hover:underline"
+            >
               {t("back")}
             </Link>
           }

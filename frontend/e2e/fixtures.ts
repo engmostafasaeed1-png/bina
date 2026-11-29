@@ -2,14 +2,37 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { test as base, expect, type Browser, type Page } from "@playwright/test";
+import {
+  test as base,
+  expect,
+  type Browser,
+  type BrowserContext,
+  type Page,
+} from "@playwright/test";
 
 import { rootEnv } from "./env";
 import { SESSION_FILE } from "./paths";
 
+/**
+ * Every screen's guide ("How this screen helps you") starts folded, so the specs see the screens
+ * as a returning user does; a spec that tests the guide sets its own value first.
+ */
+export async function foldGuides(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    try {
+      if (localStorage.getItem("manara.guides.folded") === null) {
+        localStorage.setItem("manara.guides.folded", "all");
+      }
+    } catch {
+      // storage blocked: the guides show, as for a first visit
+    }
+  });
+}
+
 /** `test` whose pages start signed in: restores the OIDC user saved by auth.setup.ts. */
 export const test = base.extend({
   context: async ({ context }, provide) => {
+    await foldGuides(context);
     if (existsSync(SESSION_FILE)) {
       const { origin, session } = JSON.parse(readFileSync(SESSION_FILE, "utf8")) as {
         origin: string;
@@ -59,13 +82,16 @@ export async function signInAs(browser: Browser, who: UserKey, landing = "/en/no
     baseURL: "http://localhost:3000",
     storageState: { cookies: [], origins: [] },
   });
+  await foldGuides(context);
   const page = await context.newPage();
   await page.goto(landing); // the portal guard redirects to Keycloak
   await page.waitForURL(/\/realms\/bina\//);
   await page.locator("#username").fill(USERS[who].email);
   await page.locator("#password").fill(passwordOf(who));
   await page.locator("#kc-login").click();
-  await page.waitForURL((url) => url.origin === "http://localhost:3000" && url.pathname === landing);
+  await page.waitForURL(
+    (url) => url.origin === "http://localhost:3000" && url.pathname === landing,
+  );
   return { context, page };
 }
 

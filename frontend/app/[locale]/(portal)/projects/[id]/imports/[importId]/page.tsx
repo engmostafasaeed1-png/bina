@@ -98,7 +98,7 @@ export default function PmoImportPage({
 
   return (
     <div className="space-y-6">
-      <ToolHeader tool="imports" />
+      <ToolHeader tool="imports" guide={false} />
       <div>
         <Link href={projectHref(projectId, "imports")} className={buttonClass("ghost")}>
           {t("back")}

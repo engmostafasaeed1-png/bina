@@ -2368,5 +2368,183 @@
     "from": "From",
     "to": "To",
     "any": "Any"
+  },
+  "guide": {
+    "heading": "How this screen helps you",
+    "expect": "What you will see",
+    "steps": "Steps to get results",
+    "hide": "Got it",
+    "show": "How it works",
+    "go": "Go there",
+    "portfolio": {
+      "value": "See the health of every project in one place, and know where to act first.",
+      "expect": "Cards for projects behind schedule or over budget, the items waiting on you with their contract deadlines, and the projects that need attention now.",
+      "s1": "Add your projects",
+      "s1Body": "Create each project and say whether you are the contractor or the developer.",
+      "s2": "Bring in schedule and cost",
+      "s2Body": "Upload the latest P6 schedule and ERP cost export on each project's Imports page.",
+      "s3": "Act on what is flagged",
+      "s3Body": "Start with \"Waiting on you\" and \"Needs attention\". Click a card to filter the list."
+    },
+    "projects": {
+      "value": "Every project you run, as contractor or developer, in one list you can search.",
+      "expect": "How many projects you have on each side and how many are behind schedule. Click a card to filter.",
+      "s1": "Create a project",
+      "s1Body": "Use New project and give it a name and a code.",
+      "s2": "Set it up once",
+      "s2Body": "In the project's Settings, choose your role, the currency and the P6 and ERP references.",
+      "s3": "Open its tools",
+      "s3Body": "Open a project to reach its schedule, cost, contract, letters and deadlines."
+    },
+    "deadlines": {
+      "value": "Never miss a contract notice: every clock the contract starts, soonest first.",
+      "expect": "Each notice with its due date in both calendars, who owns it and how many days are left.",
+      "s1": "Upload the contract",
+      "s1Body": "Add the Particular and General Conditions on Contracts.",
+      "s2": "Confirm the notice duties",
+      "s2Body": "Check the clauses and periods Manara reads from the contract in its notice register.",
+      "s3": "Start clocks from events",
+      "s3Body": "When a letter or an event triggers a clause, confirm it and its deadline appears here."
+    },
+    "documents": {
+      "value": "Your contracts and their documents, read by Manara so you can ask questions and track duties.",
+      "expect": "Each contract with its documents, and answers to your questions with the clause they come from.",
+      "s1": "Upload the documents",
+      "s1Body": "Add the conditions, specifications and appendices as PDF files.",
+      "s2": "Group them into a contract",
+      "s2Body": "Attach each document to its contract with its role, such as General Conditions.",
+      "s3": "Ask and track",
+      "s3Body": "Ask a question about the contract, or open its notice register."
+    },
+    "register": {
+      "value": "Every notice the contract requires, in one register: what to notify, by whom and how soon.",
+      "expect": "Each clause with its period, who owes it (us or the other side) and whether it is confirmed.",
+      "s1": "Let Manara read the contract",
+      "s1Body": "The register fills in once the contract's conditions are uploaded.",
+      "s2": "Confirm each duty",
+      "s2Body": "Check the period and calendar, then confirm it or reject it.",
+      "s3": "Watch the clocks",
+      "s3Body": "Confirmed duties start clocks on Deadlines when an event happens."
+    },
+    "overview": {
+      "value": "One page that tells you how this project is doing on time, cost and the contract.",
+      "expect": "Progress, SPI and CPI, how the finish date is moving, and what is waiting on you.",
+      "s1": "Import the schedule",
+      "s1Body": "Upload the project's P6 schedule on Imports.",
+      "s2": "Import the cost",
+      "s2Body": "Upload the ERP cost export on Imports, after setting the currency.",
+      "s3": "Update every period",
+      "s3Body": "Upload each new update; the trend shows whether the finish date is slipping."
+    },
+    "schedule": {
+      "value": "Track progress and the finish date from your P6 updates, without opening P6.",
+      "expect": "Activities, the critical path, and how the finish date moved between updates.",
+      "s1": "Export from P6",
+      "s1Body": "Export the project from Primavera P6 as an XER or XML file.",
+      "s2": "Upload it on Imports",
+      "s2Body": "Choose the P6 source and add the file.",
+      "s3": "Compare updates",
+      "s3Body": "Upload each new update; Manara shows what changed since the last one."
+    },
+    "cost": {
+      "value": "See budget, actual cost and CPI from your ERP, in the project's currency.",
+      "expect": "Budget against actual, earned-value figures, and the trend over each period.",
+      "s1": "Set the currency and ERP",
+      "s1Body": "In Settings, choose the currency, the ERP system and the project's ERP reference.",
+      "s2": "Export from your ERP",
+      "s2Body": "SAP (CJI3, CJI5, budget), Oracle Fusion, SAP Business One or a simple CSV or Excel file.",
+      "s3": "Upload it on Imports",
+      "s3Body": "Choose the ERP source, add the file and check the report."
+    },
+    "changeRecords": {
+      "value": "Every change order, variation and claim with its value and status, so none is forgotten.",
+      "expect": "Open, overdue, claimed and approved totals, and each record's dates and amounts.",
+      "s1": "Import from Unifier",
+      "s1Body": "Upload a Unifier business-process export on Imports.",
+      "s2": "Find what matters",
+      "s2Body": "Use the cards and filters to show open or overdue records.",
+      "s3": "Follow up",
+      "s3Body": "Open a record to see its dates, amounts and the letters linked to it."
+    },
+    "correspondence": {
+      "value": "All the project's letters from Aconex in one place you can search, linked to what they affect.",
+      "expect": "Letters with sender, dates, replies and attachments, and the ones still waiting for an answer.",
+      "s1": "Export from Aconex",
+      "s1Body": "Export the mail register and its attachments as a zip file.",
+      "s2": "Upload it on Imports",
+      "s2Body": "Choose the Aconex source and add both files.",
+      "s3": "Answer on time",
+      "s3Body": "Filter for letters waiting on you and open each thread."
+    },
+    "imports": {
+      "value": "Bring the project's data from P6, Aconex, Unifier and your ERP into Manara in a few clicks.",
+      "expect": "Each upload with its result: rows imported, updated or skipped, and the reason for each skip.",
+      "s1": "Check the project settings",
+      "s1Body": "Cost files need the currency and ERP system; schedules match on the P6 code.",
+      "s2": "Choose the source and add files",
+      "s2Body": "Pick the system the file comes from, add the export and its options.",
+      "s3": "Review the report",
+      "s3Body": "If a column is unclear, confirm the mapping once; Manara remembers it next time."
+    },
+    "contract": {
+      "value": "The project's contract, its letters and its notice register, together.",
+      "expect": "The contract documents, the letters sent and received, and the duties they trigger.",
+      "s1": "Attach the contract",
+      "s1Body": "Upload the main contract's conditions, or link a contract you already added.",
+      "s2": "Add letters as they come",
+      "s2Body": "Upload each letter sent or received; Manara reads what it notifies.",
+      "s3": "Confirm the events",
+      "s3Body": "Confirm the events a letter raises to start the right deadlines."
+    },
+    "projectSettings": {
+      "value": "Set this project up once so every import and every figure is right.",
+      "expect": "Your role on the project, its currency, its ERP system and its references in P6 and the ERP.",
+      "s1": "Choose your role",
+      "s1Body": "Contractor or developer: it decides which side each notice and figure is seen from.",
+      "s2": "Set the currency and ERP",
+      "s2Body": "Cost imports use them to read amounts correctly.",
+      "s3": "Add the P6 and ERP codes",
+      "s3Body": "So each imported file is matched to this project."
+    },
+    "licence": {
+      "value": "Know what your company can use, and who has a seat.",
+      "expect": "Your licence, its end date, its modules and the seats in use.",
+      "s1": "Upload the licence file",
+      "s1Body": "Add the licence file you received from Manara.",
+      "s2": "Give people seats",
+      "s2Body": "Turn on a seat for each person who needs to change things in a module; viewers need none.",
+      "s3": "Renew in time",
+      "s3Body": "The days left are shown here; renew before the licence ends."
+    },
+    "platformAi": {
+      "value": "Choose the AI that reads contracts and letters for every company, and keep its cost under control.",
+      "expect": "The AI providers, which provider does each job, and the tokens used and spent this month.",
+      "s1": "Add a provider",
+      "s1Body": "Add an AI service with its key, model and prices.",
+      "s2": "Choose who does each job",
+      "s2Body": "Pick the provider that reads contracts, letters and questions.",
+      "s3": "Watch the spend",
+      "s3Body": "Set a monthly limit and check the tokens each company used."
+    },
+    "companies": {
+      "value": "See every company on this installation at a glance, and the exact commands to manage them.",
+      "expect": "Each company with its users, projects and licence, and ready-to-copy commands.",
+      "s1": "Create a company",
+      "s1Body": "Copy the create command and run it in PowerShell in the Manara folder.",
+      "s2": "Add its people",
+      "s2Body": "Use the add-user command; each person sets their own password.",
+      "s3": "Check its licence",
+      "s3Body": "Watch each company's licence end date here and renew it in time."
+    },
+    "importCheck": {
+      "value": "Test a customer's cost file before they import it, without saving anything.",
+      "expect": "Whether Manara can read the file, the columns it found, and the rows it would skip and why.",
+      "s1": "Pick the profile",
+      "s1Body": "Choose the ERP export the file comes from.",
+      "s2": "Add the file",
+      "s2Body": "Upload the CSV or Excel file, and the sheet name if it has several.",
+      "s3": "Fix and try again",
+      "s3Body": "Share the findings with the customer so their first real import works."
+    }
   }
 }

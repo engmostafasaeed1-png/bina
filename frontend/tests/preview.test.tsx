@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import PreviewPage from "@/app/[locale]/(portal)/preview/page";
 import { buildNavItems } from "@/lib/nav";
@@ -10,6 +10,15 @@ import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
 import { entitlements, withEntitlements } from "./helpers/entitlements";
+
+// The page header carries the guide, whose step links use the locale-aware Link.
+vi.mock("@/i18n/navigation", () => ({
+  Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 const FILE = join(process.cwd(), "public", "preview", "index.html");
 const html = () => readFileSync(FILE, "utf8");

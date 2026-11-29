@@ -136,6 +136,7 @@ export default function PortfolioPage() {
       <PageHeader
         title={title}
         sub={sub}
+        guide={{ screen: "portfolio" }}
         actions={
           <Segmented<"portfolio" | "all">
             label={t("view.label")}
@@ -181,7 +182,13 @@ export default function PortfolioPage() {
               <option value="developer">{t("table.roles.employer")}</option>
             </Field>
           </FilterBar>
-          <PortfolioKpis rows={scoped} allRows={rows} filter={filter} onFilter={setFilter} now={now} />
+          <PortfolioKpis
+            rows={scoped}
+            allRows={rows}
+            filter={filter}
+            onFilter={setFilter}
+            now={now}
+          />
           <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
             <WaitingList rows={scoped} now={now} onShowAll={() => setFilter("attention")} />
             <AttentionList rows={scoped} />
