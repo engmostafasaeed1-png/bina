@@ -573,6 +573,17 @@
       "toDecide": "Only with events to decide",
       "noMatch": "No letters match these filters.",
       "shown": "{shown} of {total} letters"
+    },
+    "summary": {
+      "label": "Letters at a glance",
+      "read": "Read",
+      "ofTotal": "Of {total} letters",
+      "reading": "Being read",
+      "readingHint": "Ready in a few minutes",
+      "failed": "Reading failed",
+      "failedHint": "Click to list them",
+      "decide": "Events to decide",
+      "decideHint": "{events} events waiting · click to list"
     }
   },
   "events": {
@@ -1549,6 +1560,21 @@
           "noMatch": "No activities match these filters.",
           "shown": "{shown} of {total} activities"
         }
+      },
+      "summary": {
+        "label": "The schedule at a glance",
+        "finish": "Latest finish",
+        "ofUpdate": "Update {n}",
+        "none": "No finish date",
+        "moved": "Since the last update",
+        "sinceLast": "How the finish moved",
+        "baseline": "Against the baseline",
+        "noBaseline": "No baseline",
+        "setBaseline": "Mark an update as the baseline",
+        "critical": "Critical activities",
+        "ofActivities": "Of {n} activities · click to list them",
+        "driving": "Driving path",
+        "drill": "Click to list them"
       }
     },
     "mail": {
@@ -1689,7 +1715,14 @@
         }
       },
       "search": "Search cost elements by code or name",
-      "noMatch": "No cost element matches this search. The totals row still covers the whole project."
+      "noMatch": "No cost element matches this search. The totals row still covers the whole project.",
+      "summary": {
+        "label": "Cost at a glance",
+        "toElements": "Whole project · click for the elements",
+        "ofBudget": "{share}% of the budget · click for the elements",
+        "indexes": "SPI / CPI",
+        "toEarnedValue": "Click for the earned value"
+      }
     },
     "ev": {
       "title": "Earned value",

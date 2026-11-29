@@ -9,6 +9,7 @@ import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { CriticalPath } from "@/components/pmo/CriticalPath";
 import { FinishTrend } from "@/components/pmo/FinishTrend";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
+import { ScheduleSummary } from "@/components/pmo/ScheduleSummary";
 import { ScheduleUpdates } from "@/components/pmo/ScheduleUpdates";
 import { Notice } from "@/components/pmo/ui";
 import { Card } from "@/components/ui/Card";
@@ -78,6 +79,7 @@ export default function PmoSchedulePage({ params }: { params: Promise<{ id: stri
   return (
     <div className="space-y-6">
       <ToolHeader tool="schedule" />
+      {updates && updates.length > 0 && <ScheduleSummary updates={updates} critical={critical} />}
       <Card className="overflow-hidden">
         <div className="space-y-3 p-4">
           <h2 className="font-display text-lg font-semibold">{t("title")}</h2>

@@ -17,6 +17,7 @@ import { DataTable, type Column } from "@/components/ui/DataTable";
 import { Field } from "@/components/ui/Field";
 import { FilterBar } from "@/components/ui/FilterBar";
 import { ListSearch } from "@/components/ui/ListSearch";
+import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -146,6 +147,52 @@ export function ProjectLetters({ id }: { id: string }) {
   }
 
   const shown = useMemo(() => filterLetters(letters ?? [], filters), [letters, filters]);
+  // The cards count over the letters the search and contract keep, ignoring their own filters.
+  const base = useMemo(
+    () => filterLetters(letters ?? [], { q: filters.q, contract: filters.contract }),
+    [letters, filters.q, filters.contract],
+  );
+  const toggleStatus = (status: ReadingStatus) =>
+    set({ status: filters.status === status ? null : status, decide: null });
+  const summary: SummaryCard[] = [
+    {
+      key: "done",
+      label: t("summary.read"),
+      value: base.filter((l) => l.reading_status === "done").length,
+      tone: "green",
+      hint: t("summary.ofTotal", { total: base.length }),
+      pressed: filters.status === "done",
+      onToggle: () => toggleStatus("done"),
+    },
+    {
+      key: "reading",
+      label: t("summary.reading"),
+      value: base.filter((l) => l.reading_status === "queued" || l.reading_status === "reading")
+        .length,
+      tone: "lapis",
+      hint: t("summary.readingHint"),
+    },
+    {
+      key: "failed",
+      label: t("summary.failed"),
+      value: base.filter((l) => l.reading_status === "failed").length,
+      tone: "red",
+      hint: t("summary.failedHint"),
+      pressed: filters.status === "failed",
+      onToggle: () => toggleStatus("failed"),
+    },
+    {
+      key: "decide",
+      label: t("summary.decide"),
+      value: base.filter((l) => l.proposed_count > 0).length,
+      tone: "amber",
+      hint: t("summary.decideHint", {
+        events: base.reduce((n, l) => n + l.proposed_count, 0),
+      }),
+      pressed: filters.decide === "1",
+      onToggle: () => set({ decide: filters.decide === "1" ? null : "1", status: null }),
+    },
+  ];
 
   const contractTitle = (contractId: string) =>
     contracts.find((c) => c.id === contractId)?.title ?? "";
@@ -243,7 +290,8 @@ export function ProjectLetters({ id }: { id: string }) {
               </p>
               {letters.length === 0 && <EmptyState compact title={t("empty")} />}
               {letters.length > 0 && (
-                <div className="mt-4">
+                <div className="mt-4 space-y-4">
+                  <SummaryStrip cards={summary} label={t("summary.label")} />
                   <FilterBar
                     active={active}
                     onClear={clear}

@@ -6,6 +6,7 @@ import { use, useEffect, useState } from "react";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { useEntitlements } from "@/components/licence/EntitlementsProvider";
 import { ToolHeader } from "@/components/pmo/ToolHeader";
+import { CostSummary } from "@/components/pmo/CostSummary";
 import { CostTable, ElementLines } from "@/components/pmo/CostTable";
 import { DualDate } from "@/components/pmo/DualDate";
 import { EarnedValuePanel } from "@/components/pmo/EarnedValuePanel";
@@ -124,7 +125,8 @@ export default function PmoCostPage({ params }: { params: Promise<{ id: string }
       )}
       {view && role && (
         <>
-          <Card className="overflow-hidden">
+          {(view.total > 0 || q) && <CostSummary view={view} ev={ev} role={role} />}
+          <Card id="cost-elements" className="scroll-mt-4 overflow-hidden">
             <div className="space-y-3 p-4">
               <h2 className="font-display text-lg font-semibold">{t("tableCaption")}</h2>
               <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
@@ -173,7 +175,7 @@ export default function PmoCostPage({ params }: { params: Promise<{ id: string }
         </>
       )}
       {ev && (
-        <Card className="p-4">
+        <Card id="earned-value" className="scroll-mt-4 p-4">
           <EarnedValuePanel ev={ev} currency={view?.currency ?? null} headingAs="h2" />
         </Card>
       )}
