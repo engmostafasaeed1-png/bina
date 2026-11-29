@@ -41,7 +41,11 @@
       "screen": "الشاشات"
     },
     "roleAdmin": "مسؤول",
-    "rolePlatformOwner": "مالك المنصة"
+    "rolePlatformOwner": "مالك المنصة",
+    "account": "الحساب",
+    "accountOf": "الحساب: {name}",
+    "signOut": "تسجيل الخروج",
+    "signingOut": "جارٍ تسجيل الخروج…"
   },
   "trail": {
     "label": "مسار التنقل",
@@ -112,7 +116,7 @@
       "sep": " · ",
       "spi": "SPI {value}",
       "cpi": "CPI {value}",
-    "noCpi": "لا مؤشر CPI بعد",
+      "noCpi": "لا مؤشر CPI بعد",
       "noCost": "لا توجد بيانات تكلفة",
       "open": "{count, plural, other {مفتوحة: #}}",
       "approved": "{count, plural, other {معتمدة: #}}",
