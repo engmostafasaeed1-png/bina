@@ -4,10 +4,25 @@ import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
 import { useUsageFormat, type UsageFormat } from "@/components/platform/ai/usageFormat";
-import { DataTable, TD_CLASS, TFOOT_ROW_CLASS, type Column } from "@/components/ui/DataTable";
+import {
+  DataTable,
+  TD_CLASS,
+  TFOOT_ROW_CLASS,
+  type Column,
+  type SortValue,
+} from "@/components/ui/DataTable";
 import type { UsageGroup, UsageRow, UsageTotals } from "@/lib/platform-api";
 
 const NUM = "tabular-nums";
+
+/** What each figure column of the grouped table sorts by. */
+const USAGE_SORT: Record<string, (r: UsageRow) => SortValue> = {
+  calls: (r) => r.calls,
+  in: (r) => r.input_tokens,
+  out: (r) => r.output_tokens,
+  total: (r) => r.total_tokens,
+  usd: (r) => Number(r.usd_estimate),
+};
 
 /** The figure columns shared by the grouped table and the calls table. */
 export function figureColumns<
@@ -124,8 +139,16 @@ export function UsageTable({
     return <span dir="auto">{r.label}</span>;
   };
   const columns: Column<UsageRow>[] = [
-    { key: "label", header: t(`columns.${group}`), cell: label },
-    ...figureColumns<UsageRow>(t, f, { calls: (r) => r.calls, total: (r) => r.total_tokens }),
+    {
+      key: "label",
+      header: t(`columns.${group}`),
+      cell: label,
+      // Days sort by date; the rest by the name shown.
+      sortValue: (r) => (group === "day" ? r.key : group === "job" ? f.job(r.key) : r.label),
+    },
+    ...figureColumns<UsageRow>(t, f, { calls: (r) => r.calls, total: (r) => r.total_tokens }).map(
+      (c) => ({ ...c, sortValue: USAGE_SORT[c.key] }),
+    ),
   ];
   return (
     <DataTable

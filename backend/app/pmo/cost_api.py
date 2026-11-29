@@ -119,9 +119,12 @@ async def list_cost_elements(
     user: Annotated[CurrentUser, Depends(COST_READERS)],
     limit: Annotated[int, Query(ge=1, le=ELEMENTS_LIMIT)] = ELEMENTS_PAGE,
     offset: Annotated[int, Query(ge=0)] = 0,
+    q: Annotated[str, Query(max_length=200)] = "",
 ) -> CostElementsView:
     """A page of the project's cost elements with their totals (current, unflagged project
-    amounts), how many elements there are, and the totals row over all of them."""
+    amounts), how many elements there are, and the totals row over all of them. With ``q``,
+    only the elements whose code or name contains it (``total`` counts those); the totals row
+    stays the project's."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
         settings = (
@@ -134,8 +137,8 @@ async def list_cost_elements(
         currency, erp_system = settings if settings is not None else (None, None)
         return CostElementsView(
             currency=currency,
-            items=await cost.element_totals(session, project_id, limit=limit, offset=offset),
-            total=await cost.element_count(session, project_id),
+            items=await cost.element_totals(session, project_id, limit=limit, offset=offset, q=q),
+            total=await cost.element_count(session, project_id, q),
             totals=CostTotals(**await cost.project_totals(session, project_id)),
             left_out=await cost.left_out_counts(session, project_id),
             as_of=await cost.snapshot_dates(session, project_id, erp_system),

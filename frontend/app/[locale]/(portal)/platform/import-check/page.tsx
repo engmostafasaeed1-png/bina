@@ -138,7 +138,13 @@ function CheckResult({ result }: { result: ImportCheck }) {
     },
   ];
   const skipColumns: Column<ImportCheck["skips"][number] & { n: number }>[] = [
-    { key: "row", header: t("row"), cell: (skip) => skip.row ?? "—", cellClass: "tabular-nums" },
+    {
+      key: "row",
+      header: t("row"),
+      cell: (skip) => skip.row ?? "—",
+      cellClass: "tabular-nums",
+      sortValue: (skip) => skip.row,
+    },
     {
       key: "reason",
       header: t("reason"),
@@ -152,6 +158,7 @@ function CheckResult({ result }: { result: ImportCheck }) {
           )}
         </>
       ),
+      sortValue: (skip) => pmo.code(skip.reason),
     },
   ];
   const missing = result.missing_required;

@@ -17,8 +17,14 @@ export function LicenceHistory({ history }: { history: LicenceView[] }) {
       key: "period",
       header: t("period"),
       cell: (h) => `${licenceDate(h.starts_on, locale)} – ${licenceDate(h.ends_on, locale)}`,
+      sortValue: (h) => h.starts_on,
     },
-    { key: "accepted", header: t("accepted"), cell: (h) => formatUploadDay(h.accepted_at, locale) },
+    {
+      key: "accepted",
+      header: t("accepted"),
+      cell: (h) => formatUploadDay(h.accepted_at, locale),
+      sortValue: (h) => h.accepted_at,
+    },
   ];
   return (
     <Card
@@ -39,6 +45,7 @@ export function LicenceHistory({ history }: { history: LicenceView[] }) {
           columns={columns}
           rows={history}
           rowKey={(h) => h.licence_id}
+          sortParam="historySort"
         />
       )}
     </Card>

@@ -165,7 +165,11 @@ export default function PortfolioPage() {
       )}
       {rows && rows.length > 0 && (
         <div className="space-y-4">
-          <FilterBar active={active} onClear={clear}>
+          <FilterBar
+            active={active}
+            onClear={clear}
+            views={{ screen: "portfolio", keys: [...Object.keys(PORTFOLIO_FILTERS), "sort"] }}
+          >
             <ListSearch
               label={t("filters.search")}
               value={filters.q ?? ""}

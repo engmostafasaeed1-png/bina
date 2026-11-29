@@ -237,7 +237,9 @@ describe("PMO cost", () => {
     page();
     const rows = await screen.findAllByTestId("cost-row");
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 2, name: en.pmo.cost.tableCaption })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 2, name: en.pmo.cost.tableCaption }),
+    ).toBeInTheDocument();
     await userEvent.click(within(rows[0]).getByRole("button", { name: "Lines of C-100" }));
     const panel = await screen.findByTestId("element-lines");
     await within(panel).findAllByTestId("line-row");
@@ -245,7 +247,9 @@ describe("PMO cost", () => {
     for (const table of screen.getAllByRole("table")) {
       expect(table.querySelector("caption")?.textContent).toBeTruthy();
     }
-    expect(within(panel).getByRole("table", { name: en.pmo.cost.lines.tableCaption })).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("table", { name: en.pmo.cost.lines.tableCaption }),
+    ).toBeInTheDocument();
   });
 
   it("cost totals row and money format", async () => {
@@ -307,14 +311,14 @@ describe("PMO cost", () => {
     const ev = vi.spyOn(pmoApi, "getEarnedValue").mockResolvedValue(EV);
     page();
     expect(await screen.findAllByTestId("cost-row")).toHaveLength(PAGE_SIZE);
-    expect(list).toHaveBeenLastCalledWith("p1", 0);
+    expect(list).toHaveBeenLastCalledWith("p1", 0, undefined, "");
     expect(screen.getByText("1–50 of 120")).toBeInTheDocument();
     const totals = () =>
       plain(within(screen.getByTestId("totals-row")).getAllByRole("cell")[1].textContent);
     expect(totals()).toBe(money("1250000.0100"));
 
     await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
-    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", 50));
+    await waitFor(() => expect(list).toHaveBeenLastCalledWith("p1", 50, undefined, ""));
     await userEvent.click(screen.getByRole("button", { name: en.pmo.pager.next }));
     await waitFor(() => expect(screen.getAllByTestId("cost-row")).toHaveLength(20));
     expect(screen.getByText("101–120 of 120")).toBeInTheDocument();
@@ -328,7 +332,10 @@ describe("PMO cost", () => {
     mockApi();
     page();
     await screen.findAllByTestId("cost-row");
-    const sar = spy.mock.calls.filter(([, o]) => o?.currency === "SAR");
+    // The summary's short amounts have their own (compact) format.
+    const sar = spy.mock.calls.filter(
+      ([, o]) => o?.currency === "SAR" && o?.notation !== "compact",
+    );
     expect(sar.length).toBeLessThanOrEqual(1); // 2 rows and the totals: 18 amounts
   });
 
