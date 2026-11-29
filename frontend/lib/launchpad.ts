@@ -1,0 +1,198 @@
+import { isReadable, seesCost, type Entitlements, type ModuleKey } from "@/lib/entitlements";
+import { projectHref, type ProjectTool } from "@/lib/nav";
+
+/**
+ * The Home launchpad: the platform's modules as tiles, each with its main functions, and the
+ * job roles a person picks to bring their modules first. A function either opens a company
+ * screen (`href`) or a screen of one project (`tool`, with an optional query), which needs a
+ * project chosen on Home.
+ */
+
+export type LaunchFunction = {
+  key: string;
+  /** A company screen (locale-less), or… */
+  href?: string;
+  /** …a screen of the chosen project, with what follows its address (`?tab=…`). */
+  tool?: ProjectTool;
+  rest?: string;
+};
+
+export type LaunchModule = {
+  key: string;
+  icon: string;
+  /** The licence module that owns it; none means Core. */
+  module?: ModuleKey;
+  /** Shown only to a reader who sees cost figures. */
+  cost?: boolean;
+  adminOnly?: boolean;
+  functions: readonly LaunchFunction[];
+};
+
+export const LAUNCH_MODULES: readonly LaunchModule[] = [
+  {
+    key: "portfolio",
+    icon: "grid",
+    functions: [
+      { key: "dashboard", href: "/portfolio" },
+      { key: "attention", href: "/portfolio?attention=attention" },
+      { key: "behind", href: "/portfolio?attention=behind" },
+    ],
+  },
+  {
+    key: "projects",
+    icon: "building",
+    functions: [
+      { key: "all", href: "/projects" },
+      { key: "overview", tool: "overview" },
+      { key: "settings", tool: "settings" },
+    ],
+  },
+  {
+    key: "schedule",
+    icon: "calendar",
+    module: "pmo",
+    functions: [
+      { key: "updates", tool: "schedule" },
+      { key: "critical", tool: "schedule", rest: "?path=critical" },
+      { key: "importP6", tool: "imports" },
+    ],
+  },
+  {
+    key: "cost",
+    icon: "coins",
+    module: "pmo",
+    cost: true,
+    functions: [
+      { key: "elements", tool: "cost" },
+      { key: "importErp", tool: "imports" },
+    ],
+  },
+  {
+    key: "contract",
+    icon: "book",
+    module: "notices_claims",
+    functions: [
+      { key: "deadlines", href: "/notices" },
+      { key: "register", tool: "contract", rest: "?tab=register" },
+      { key: "letters", tool: "contract", rest: "?tab=letters" },
+      { key: "contractDocs", tool: "contract", rest: "?tab=documents" },
+    ],
+  },
+  {
+    key: "correspondence",
+    icon: "mail",
+    module: "pmo",
+    functions: [
+      { key: "all", tool: "correspondence" },
+      { key: "awaiting", tool: "correspondence", rest: "?status=awaiting" },
+    ],
+  },
+  {
+    key: "changeRecords",
+    icon: "swap",
+    module: "pmo",
+    functions: [
+      { key: "all", tool: "change-records" },
+      { key: "open", tool: "change-records", rest: "?open=1" },
+      { key: "overdue", tool: "change-records", rest: "?overdue=1" },
+    ],
+  },
+  {
+    key: "documents",
+    icon: "file",
+    functions: [{ key: "all", href: "/documents" }],
+  },
+  {
+    key: "integrations",
+    icon: "upload",
+    module: "pmo",
+    functions: [
+      { key: "imports", tool: "imports" },
+      { key: "links", tool: "imports", rest: "?tab=links" },
+    ],
+  },
+  {
+    key: "admin",
+    icon: "shield",
+    adminOnly: true,
+    functions: [{ key: "licence", href: "/admin/licence" }],
+  },
+];
+
+/** Job roles, each with its modules in the order that role reaches for them. */
+export const JOB_ROLES = {
+  projectManager: ["portfolio", "projects", "schedule", "cost", "changeRecords", "contract"],
+  planner: ["schedule", "projects", "integrations"],
+  costController: ["cost", "changeRecords", "integrations"],
+  contracts: ["contract", "correspondence", "changeRecords", "documents"],
+  documentController: ["documents", "correspondence", "contract"],
+  admin: ["admin", "integrations", "projects"],
+} as const satisfies Record<string, readonly string[]>;
+export type JobRole = keyof typeof JOB_ROLES;
+export const JOB_ROLE_KEYS = Object.keys(JOB_ROLES) as JobRole[];
+
+export function isJobRole(value: unknown): value is JobRole {
+  return typeof value === "string" && (JOB_ROLE_KEYS as string[]).includes(value);
+}
+
+export type ModuleAccess = "open" | "locked";
+
+/**
+ * The modules this person may see on Home, and whether each is open or locked (its licence
+ * module not readable). Admin modules only for admins; Cost only for those who see cost.
+ */
+export function launchModules(
+  ent: Entitlements | null,
+): { module: LaunchModule; access: ModuleAccess }[] {
+  return LAUNCH_MODULES.filter((m) => {
+    if (m.adminOnly) return ent?.is_admin === true;
+    if (m.cost) return seesCost(ent);
+    return true;
+  }).map((module) => ({
+    module,
+    access: !module.module || isReadable(ent, module.module) ? "open" : "locked",
+  }));
+}
+
+/** The modules in the role's order first (marked), then the rest in their usual order. */
+export function orderForRole<T extends { module: LaunchModule }>(
+  modules: readonly T[],
+  role: JobRole | null,
+): (T & { forRole: boolean })[] {
+  const mine: readonly string[] = role ? JOB_ROLES[role] : [];
+  const rank = (m: T) => {
+    const i = mine.indexOf(m.module.key);
+    return i === -1 ? mine.length : i;
+  };
+  return modules
+    .map((m, i) => ({ m, i }))
+    .sort((a, b) => rank(a.m) - rank(b.m) || a.i - b.i)
+    .map(({ m }) => ({ ...m, forRole: mine.includes(m.module.key) }));
+}
+
+/** Where a function goes: its company screen, or its screen of the project (null without one). */
+export function functionHref(f: LaunchFunction, projectId: string | null): string | null {
+  if (f.href) return f.href;
+  if (!f.tool || !projectId) return null;
+  return `${projectHref(projectId, f.tool)}${f.rest ?? ""}`;
+}
+
+const ROLE_KEY = "manara.home.role";
+
+export function loadRole(): JobRole | null {
+  try {
+    const v = window.localStorage.getItem(ROLE_KEY);
+    return isJobRole(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveRole(role: JobRole | null): void {
+  try {
+    if (role) window.localStorage.setItem(ROLE_KEY, role);
+    else window.localStorage.removeItem(ROLE_KEY);
+  } catch {
+    // Blocked storage: the role lasts for this visit.
+  }
+}

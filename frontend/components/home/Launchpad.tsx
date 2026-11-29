@@ -1,0 +1,227 @@
+"use client";
+
+import { ChevronRight, Lock } from "lucide-react";
+import { useTranslations } from "next-intl";
+import { useEffect, useId, useMemo, useState } from "react";
+
+import { NavIcon } from "@/components/shell/icons";
+import { Card } from "@/components/ui/Card";
+import { Field } from "@/components/ui/Field";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Pill } from "@/components/ui/Pill";
+import { Link } from "@/i18n/navigation";
+import type { Entitlements } from "@/lib/entitlements";
+import {
+  JOB_ROLE_KEYS,
+  functionHref,
+  launchModules,
+  loadRole,
+  orderForRole,
+  saveRole,
+  type JobRole,
+} from "@/lib/launchpad";
+import type { PmoProjectView } from "@/lib/pmo-api";
+import { readRecent, recentProjects } from "@/lib/recent-projects";
+
+/**
+ * Home: the modules as tiles, the job role that brings its modules first, and on the side the
+ * chosen module's main functions as direct links (those of one project open the project chosen
+ * there, the one opened last by default).
+ */
+export function Launchpad({
+  ent,
+  projects,
+  children,
+}: {
+  ent: Entitlements | null;
+  projects: readonly PmoProjectView[];
+  /** Notices shown above the tiles (the licence upload card). */
+  children?: React.ReactNode;
+}) {
+  const t = useTranslations("home");
+  const [role, setRole] = useState<JobRole | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const panelId = useId();
+
+  // Read after the first render: the server knows no role or recent project.
+  useEffect(() => setRole(loadRole()), []);
+  useEffect(() => {
+    if (projectId && projects.some((p) => p.id === projectId)) return;
+    setProjectId(recentProjects([...projects], readRecent())[0]?.id ?? null);
+  }, [projects, projectId]);
+
+  const modules = useMemo(() => orderForRole(launchModules(ent), role), [ent, role]);
+  const selected = modules.find((m) => m.module.key === chosen) ?? modules[0];
+
+  const pickRole = (next: JobRole | null) => {
+    setRole(next);
+    saveRole(next);
+    setChosen(null); // the role's first module comes to the side panel
+  };
+
+  return (
+    <section className="space-y-6" data-testid="launchpad">
+      <PageHeader title={t("title")} sub={t("sub")} />
+      {children}
+
+      <div
+        role="radiogroup"
+        aria-label={t("roleLabel")}
+        className="flex flex-wrap items-center gap-2"
+      >
+        <span className="me-1 text-sm text-muted">{t("roleLabel")}</span>
+        {[null, ...JOB_ROLE_KEYS].map((r) => {
+          const on = role === r;
+          return (
+            <button
+              key={r ?? "all"}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              onClick={() => pickRole(r)}
+              className={`min-h-11 rounded-full border px-4 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
+                on
+                  ? "border-lapis bg-lapis text-white"
+                  : "border-line bg-surface text-text hover:bg-surface-2"
+              }`}
+            >
+              {t(`roles.${r ?? "all"}`)}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={t("modulesLabel")}>
+          {modules.map(({ module: m, access, forRole }) => {
+            const on = selected?.module.key === m.key;
+            return (
+              <li key={m.key}>
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  aria-controls={panelId}
+                  data-testid={`module-${m.key}`}
+                  onClick={() => setChosen(m.key)}
+                  className={`flex h-full w-full flex-col gap-2 rounded-[var(--radius-card)] border bg-surface p-4 text-start transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
+                    on ? "border-lapis ring-2 ring-lapis/30" : "border-line"
+                  } ${access === "locked" ? "opacity-70" : ""}`}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span
+                      className={`grid size-10 place-items-center rounded-ctl ${
+                        on ? "bg-lapis text-white" : "bg-tint-lapis text-lapis"
+                      }`}
+                    >
+                      <NavIcon name={m.icon} />
+                    </span>
+                    {access === "locked" ? (
+                      <Pill tone="grey">
+                        <Lock size={12} aria-hidden="true" /> {t("locked")}
+                      </Pill>
+                    ) : forRole ? (
+                      <Pill tone="lapis">{t("forRole")}</Pill>
+                    ) : null}
+                  </span>
+                  <span className="font-display text-base font-semibold text-text">
+                    {t(`modules.${m.key}.name`)}
+                  </span>
+                  <span className="text-sm text-muted">{t(`modules.${m.key}.value`)}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+
+        {selected && (
+          <Card
+            as="section"
+            id={panelId}
+            aria-labelledby={`${panelId}-title`}
+            data-testid="module-functions"
+            className="space-y-4 p-4 lg:sticky lg:top-4"
+          >
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wide text-muted">
+                {t("functionsTitle")}
+              </p>
+              <h2 id={`${panelId}-title`} className="font-display text-lg font-semibold">
+                {t(`modules.${selected.module.key}.name`)}
+              </h2>
+            </div>
+            {selected.access === "locked" ? (
+              <p className="text-sm text-muted">{t("lockedBody")}</p>
+            ) : (
+              <>
+                {selected.module.functions.some((f) => f.tool) && (
+                  <ProjectPicker projects={projects} value={projectId} onChange={setProjectId} />
+                )}
+                <ul className="divide-y divide-line">
+                  {selected.module.functions.map((f) => {
+                    const href = functionHref(f, projectId);
+                    const label = t(`functions.${selected.module.key}.${f.key}`);
+                    return (
+                      <li key={f.key}>
+                        {href ? (
+                          <Link
+                            href={href}
+                            className="group flex min-h-11 items-center justify-between gap-2 py-2 font-medium text-text hover:text-lapis focus-visible:outline-2 focus-visible:outline-lapis"
+                          >
+                            {label}
+                            <ChevronRight
+                              size={16}
+                              aria-hidden="true"
+                              className="flex-none text-muted group-hover:text-lapis rtl:rotate-180"
+                            />
+                          </Link>
+                        ) : (
+                          <span
+                            aria-disabled="true"
+                            className="flex min-h-11 items-center py-2 text-muted"
+                          >
+                            {label}
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {!projectId && selected.module.functions.some((f) => f.tool) && (
+                  <p className="text-sm text-muted">{t("noProject")}</p>
+                )}
+              </>
+            )}
+          </Card>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function ProjectPicker({
+  projects,
+  value,
+  onChange,
+}: {
+  projects: readonly PmoProjectView[];
+  value: string | null;
+  onChange: (id: string) => void;
+}) {
+  const t = useTranslations("home");
+  if (projects.length === 0) return null;
+  return (
+    <Field
+      as="select"
+      label={t("project")}
+      value={value ?? ""}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      {projects.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name}
+        </option>
+      ))}
+    </Field>
+  );
+}
