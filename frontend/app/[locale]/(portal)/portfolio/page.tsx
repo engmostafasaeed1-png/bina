@@ -1,5 +1,6 @@
 "use client";
 
+import { PortfolioCharts } from "@/components/overview/PortfolioCharts";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
@@ -193,6 +194,7 @@ export default function PortfolioPage() {
             onFilter={setFilter}
             now={now}
           />
+          <PortfolioCharts rows={scoped} allRows={rows} filter={filter} onFilter={setFilter} />
           <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
             <WaitingList rows={scoped} now={now} onShowAll={() => setFilter("attention")} />
             <AttentionList rows={scoped} />

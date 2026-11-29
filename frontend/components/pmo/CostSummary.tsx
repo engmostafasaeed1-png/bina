@@ -2,6 +2,7 @@
 
 import { useLocale, useTranslations } from "next-intl";
 
+import { BarChart, ChartCard, ChartPanel, Gauge } from "@/components/ui/Charts";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import type { ContractRole, CostElementsView, EarnedValue } from "@/lib/pmo-api";
 import type { Tone } from "@/lib/status";
@@ -50,6 +51,7 @@ export function CostSummary({
   role: ContractRole;
 }) {
   const t = useTranslations("pmo.cost.summary");
+  const tc = useTranslations("charts.titles");
   const label = useCostLabel(role);
   const locale = useLocale();
   const { budget, committed, actual } = view.totals;
@@ -89,5 +91,56 @@ export function CostSummary({
       onToggle: () => jump("earned-value"),
     });
   }
-  return <SummaryStrip cards={cards} label={t("label")} />;
+  const short = (v: number) => shortMoney(String(v), view.currency, locale);
+  const biggest = [...view.items]
+    .map((e) => ({ e, budget: Number(e.budget) }))
+    .filter((x) => Number.isFinite(x.budget) && x.budget > 0)
+    .sort((a, b) => b.budget - a.budget)
+    .slice(0, 6);
+  return (
+    <div className="space-y-3">
+      <SummaryStrip cards={cards} label={t("label")} />
+      <ChartPanel screen="cost">
+        <BarChart
+          title={tc("costTotals")}
+          format={short}
+          testId="chart-cost-totals"
+          items={(["budget", "committed", "actual"] as const).map((key) => ({
+            key,
+            label: label(key),
+            value: Math.max(0, Number(view.totals[key]) || 0),
+            tone:
+              key === "actual" && share !== null && share > 100
+                ? "red"
+                : key === "actual"
+                  ? "green"
+                  : "lapis",
+            onSelect: () => jump("cost-elements"),
+          }))}
+        />
+        <BarChart
+          title={tc("biggestElements")}
+          format={short}
+          testId="chart-biggest-elements"
+          items={biggest.map(({ e, budget }) => {
+            const spent = Number(e.actual);
+            return {
+              key: e.cost_element_id,
+              label: e.name ? `${e.code} · ${e.name}` : e.code,
+              value: budget,
+              tone: Number.isFinite(spent) && spent > budget ? "red" : "lapis",
+            };
+          })}
+        />
+        {ev?.shown && (
+          <ChartCard title={t("indexes")} testId="chart-indexes">
+            <div className="flex flex-wrap justify-around gap-4">
+              <Gauge label="SPI" value={ev.spi ?? null} />
+              <Gauge label="CPI" value={ev.cpi ?? null} />
+            </div>
+          </ChartCard>
+        )}
+      </ChartPanel>
+    </div>
+  );
 }

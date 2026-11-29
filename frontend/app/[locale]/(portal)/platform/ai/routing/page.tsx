@@ -24,6 +24,7 @@ import { summariseRouting } from "@/lib/summaries/routing";
 export default function PlatformAiRoutingPage() {
   const t = useTranslations("platform.ai.routing");
   const tSummary = useTranslations("summary.routing");
+  const tc = useTranslations("charts.titles");
   const toNotice = useErrorNotice();
   const [routing, setRouting] = useState<Routing | null>(null);
   const [providers, setProviders] = useState<Provider[] | null>(null);
@@ -88,6 +89,7 @@ export default function PlatformAiRoutingPage() {
       {loadError && <Notice notice={loadError} />}
       <SummaryStrip
         label={t("summaryLabel")}
+        charts={{ screen: "ai-routing", title: tc("routing"), kind: "bars" }}
         cards={[
           { key: "jobs", label: tSummary("jobs"), value: figures.routedJobs, tone: "lapis" },
           { key: "pins", label: tSummary("pins"), value: figures.pinnedCompanies, tone: "grey" },

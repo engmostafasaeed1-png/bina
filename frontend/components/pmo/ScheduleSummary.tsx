@@ -3,6 +3,7 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo } from "react";
 
+import { BarChart, ChartPanel, RingChart } from "@/components/ui/Charts";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import type { CriticalPath, ScheduleUpdate } from "@/lib/pmo-api";
 import type { Tone } from "@/lib/status";
@@ -37,6 +38,7 @@ export function ScheduleSummary({
 }) {
   const t = useTranslations("pmo.schedule.summary");
   const change = useFinishChangeText();
+  const tc = useTranslations("charts.titles");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const { values, set } = useQueryState(KEYS);
   const path = values.path;
@@ -95,5 +97,61 @@ export function ScheduleSummary({
       pressed: path === "driving",
     });
   }
-  return <SummaryStrip cards={cards} label={t("label")} />;
+  const critCount = latest.critical_count;
+  const recent = ordered.filter((u) => u.finish_change_days !== null).slice(-8);
+  return (
+    <div className="space-y-3">
+      <SummaryStrip cards={cards} label={t("label")} />
+      <ChartPanel screen="schedule">
+        <RingChart
+          title={tc("activitiesByPath")}
+          centre={tc("activities")}
+          testId="chart-activities"
+          items={[
+            ...(driving !== null
+              ? [
+                  {
+                    key: "driving",
+                    label: t("driving"),
+                    value: driving,
+                    tone: "amber" as const,
+                    pressed: path === "driving",
+                    onSelect: () => drill("driving"),
+                  },
+                ]
+              : []),
+            {
+              key: "critical",
+              label: driving !== null ? tc("criticalOther") : t("critical"),
+              value: Math.max(0, critCount - (driving ?? 0)),
+              tone: "red",
+              ...(critical
+                ? { onSelect: () => drill("critical"), pressed: path === "critical" }
+                : {}),
+            },
+            {
+              key: "other",
+              label: tc("notCritical"),
+              value: Math.max(0, latest.activity_count - critCount),
+              tone: "grey",
+            },
+          ]}
+        />
+        <BarChart
+          title={tc("finishMoves")}
+          testId="chart-finish-moves"
+          items={recent.map((u) => {
+            const days = u.finish_change_days ?? 0;
+            return {
+              key: u.id,
+              label: t("ofUpdate", { n: u.number }),
+              value: Math.abs(days),
+              text: change(days),
+              tone: slipTone(days),
+            };
+          })}
+        />
+      </ChartPanel>
+    </div>
+  );
 }

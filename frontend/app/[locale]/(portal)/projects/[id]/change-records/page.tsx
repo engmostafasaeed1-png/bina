@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { Suspense, use, useEffect, useMemo, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
@@ -14,6 +14,8 @@ import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { MasterDetail } from "@/components/ui/MasterDetail";
 import { SkeletonCards } from "@/components/ui/Skeleton";
+import { BarChart } from "@/components/ui/Charts";
+import { shortMoney } from "@/components/pmo/CostSummary";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
 import { projectHref } from "@/lib/nav";
@@ -82,6 +84,8 @@ export default function PmoChangeRecordsPage({ params }: { params: Promise<{ id:
 function ChangeRecords({ projectId }: { projectId: string }) {
   const t = useTranslations("pmo.changes");
   const tSummary = useTranslations("summary.changes");
+  const tc = useTranslations("charts.titles");
+  const locale = useLocale();
   const toNotice = usePmoErrorNotice();
   const { values, set, query } = useQueryState(KEYS);
   const chosen = values.record ?? null;
@@ -210,7 +214,31 @@ function ChangeRecords({ projectId }: { projectId: string }) {
         />
       </div>
       {!summaryFailed && (
-        <SummaryStrip cards={cards} loading={summary === null} label={t("summaryLabel")} />
+        <SummaryStrip
+          cards={cards}
+          loading={summary === null}
+          label={t("summaryLabel")}
+          charts={{
+            screen: "change-records",
+            title: tc("changesOpen"),
+            kind: "bars",
+            extra: (
+              <BarChart
+                title={tc("changesValue")}
+                testId="chart-change-value"
+                items={(["claimed", "approved"] as const).flatMap((kind) =>
+                  (summary?.[kind] ?? []).map((a) => ({
+                    key: `${kind}-${a.currency ?? ""}`,
+                    label: a.currency ? `${tSummary(kind)} · ${a.currency}` : tSummary(kind),
+                    value: Math.max(0, Number(a.amount) || 0),
+                    text: shortMoney(a.amount, a.currency, locale),
+                    tone: kind === "approved" ? ("green" as const) : ("lapis" as const),
+                  })),
+                )}
+              />
+            ),
+          }}
+        />
       )}
       {error && <Notice notice={error} />}
       {page === null && !error && (

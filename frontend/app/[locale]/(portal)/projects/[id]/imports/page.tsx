@@ -19,6 +19,7 @@ import { FIELD_CLASS } from "@/components/ui/Field";
 import { FilterBar } from "@/components/ui/FilterBar";
 import { LinkTabs, pickTab } from "@/components/ui/LinkTabs";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { ChartPanel, MonthColumns, RingChart, countBy } from "@/components/ui/Charts";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { projectHref } from "@/lib/nav";
 import { useOwnerNames } from "@/lib/notices-api";
@@ -102,6 +103,7 @@ function lastTone(last: ImportSummary | null): Tone {
 function Imports({ projectId }: { projectId: string }) {
   const t = useTranslations("pmo.history");
   const tSummary = useTranslations("summary.imports");
+  const tc = useTranslations("charts.titles");
   const tFilters = useTranslations("filters");
   const say = usePmoText();
   const locale = useLocale() === "ar" ? "ar" : "en";
@@ -248,6 +250,29 @@ function Imports({ projectId }: { projectId: string }) {
       )}
       {!summaryFailed && (
         <SummaryStrip cards={cards} loading={summary === null} label={t("summaryLabel")} />
+      )}
+      {imports && imports.length > 0 && (
+        <ChartPanel screen="imports">
+          <RingChart
+            title={tc("importsByStatus")}
+            testId="chart-import-status"
+            items={[...countBy(imports, (i) => i.status)].map(([status, value]) => ({
+              key: status,
+              label: say.status(status as (typeof imports)[number]["status"]),
+              value,
+              tone:
+                status === "failed"
+                  ? ("red" as const)
+                  : status === "done"
+                    ? ("green" as const)
+                    : ("amber" as const),
+              ...(status === "failed"
+                ? { pressed: failedOn, onSelect: () => set({ status: failedOn ? null : "failed" }) }
+                : {}),
+            }))}
+          />
+          <MonthColumns title={tc("importsPerMonth")} dates={imports.map((i) => i.created_at)} />
+        </ChartPanel>
       )}
       <Card className="overflow-hidden">
         <div className="space-y-3 p-4">

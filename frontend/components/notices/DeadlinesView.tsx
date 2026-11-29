@@ -22,6 +22,7 @@ import { MasterDetail } from "@/components/ui/MasterDetail";
 import { NOTICE } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SkeletonCards } from "@/components/ui/Skeleton";
+import { RingChart } from "@/components/ui/Charts";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
@@ -82,6 +83,7 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
   const { filters, set } = useListFilters(DEADLINE_FILTERS);
   const search = filters.q ?? "";
   const tSummary = useTranslations("summary.deadlines");
+  const tCharts = useTranslations("charts.titles");
   const locale = useLocale();
   // Said here, not on the card: the reload moves a confirmed card out of its group.
   const [note, setNote] = useState<string | null>(null);
@@ -313,7 +315,37 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
 
       {!error && !projectMissing && (
         <div className="mb-4 space-y-3">
-          <SummaryStrip cards={cards} loading={deadlines === null} label={t("summaryLabel")} />
+          <SummaryStrip
+            cards={cards}
+            loading={deadlines === null}
+            label={t("summaryLabel")}
+            charts={{
+              screen: "deadlines",
+              title: tCharts("deadlinesByDue"),
+              kind: "bars",
+              extra: (
+                <RingChart
+                  title={tCharts("deadlinesBySide")}
+                  testId="chart-deadline-sides"
+                  items={[
+                    { key: "ours", label: tCharts("ours"), value: shownOurs.length, tone: "lapis" },
+                    {
+                      key: "watching",
+                      label: tCharts("theirsRunning"),
+                      value: shownWatching.length,
+                      tone: "amber",
+                    },
+                    {
+                      key: "received",
+                      label: tCharts("theirsReceived"),
+                      value: shownReceived.length,
+                      tone: "grey",
+                    },
+                  ]}
+                />
+              ),
+            }}
+          />
           <FilterBar
             active={narrowed}
             onClear={() => set({ due: null, failed: null, from: null, to: null, q: null })}

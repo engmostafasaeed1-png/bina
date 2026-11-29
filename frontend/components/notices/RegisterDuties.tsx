@@ -49,6 +49,7 @@ const TONE = { confirmed: "green", proposed: "amber", rejected: "red" } as const
 function Duties({ duties, canDecide, onDecided }: Props) {
   const t = useTranslations("register");
   const tSummary = useTranslations("summary.register");
+  const tc = useTranslations("charts.titles");
   const { filters, set, clear, active } = useListFilters(REGISTER_FILTERS);
 
   const shown = filterDuties(duties, filters);
@@ -66,7 +67,11 @@ function Duties({ duties, canDecide, onDecided }: Props) {
 
   return (
     <div className="space-y-3">
-      <SummaryStrip cards={cards} label={t("summaryLabel")} />
+      <SummaryStrip
+        cards={cards}
+        label={t("summaryLabel")}
+        charts={{ screen: "register", title: tc("dutiesByStatus") }}
+      />
       <FilterBar
         active={active}
         onClear={clear}

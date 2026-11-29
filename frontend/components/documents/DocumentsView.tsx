@@ -16,6 +16,7 @@ import { MasterDetail } from "@/components/ui/MasterDetail";
 import { NOTICE } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SkeletonCards } from "@/components/ui/Skeleton";
+import { MonthColumns } from "@/components/ui/Charts";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
 import { api, type DocumentKind, type DocumentView } from "@/lib/api";
@@ -52,6 +53,7 @@ function Documents({ selectedId }: { selectedId?: string }) {
   const search = filters.q ?? "";
   const query = withQuery("", filters);
   const tSummary = useTranslations("summary.documents");
+  const tc = useTranslations("charts.titles");
   const kindText = useKindText();
 
   const load = useCallback(async () => {
@@ -122,7 +124,23 @@ function Documents({ selectedId }: { selectedId?: string }) {
       )}
       {!error && (
         <div className="mb-4 space-y-3">
-          <SummaryStrip cards={cards} loading={documents === null} label={t("summaryLabel")} />
+          <SummaryStrip
+            cards={cards}
+            loading={documents === null}
+            label={t("summaryLabel")}
+            charts={{
+              screen: "documents",
+              title: tc("documentsByKind"),
+              centre: tSummary("total"),
+              exclude: ["total", "noText"],
+              extra: (
+                <MonthColumns
+                  title={tc("documentsPerMonth")}
+                  dates={(shown ?? []).map((d) => d.uploaded_at)}
+                />
+              ),
+            }}
+          />
           <FilterBar
             active={narrowed}
             onClear={() => set({ kind: null, text: null, from: null, to: null, q: null })}

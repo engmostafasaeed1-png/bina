@@ -17,6 +17,14 @@ import { DataTable, type Column } from "@/components/ui/DataTable";
 import { Field } from "@/components/ui/Field";
 import { FilterBar } from "@/components/ui/FilterBar";
 import { ListSearch } from "@/components/ui/ListSearch";
+import {
+  BarChart,
+  ChartPanel,
+  MonthColumns,
+  RingChart,
+  cardsAsItems,
+  countBy,
+} from "@/components/ui/Charts";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
@@ -80,6 +88,7 @@ const link =
  */
 export function ProjectLetters({ id }: { id: string }) {
   const t = useTranslations("letters");
+  const tc = useTranslations("charts.titles");
   const tp = useTranslations("projects");
   const te = useTranslations("events");
   const locale = useLocale() === "ar" ? "ar" : "en";
@@ -292,6 +301,36 @@ export function ProjectLetters({ id }: { id: string }) {
               {letters.length > 0 && (
                 <div className="mt-4 space-y-4">
                   <SummaryStrip cards={summary} label={t("summary.label")} />
+                  <ChartPanel screen="letters">
+                    <RingChart
+                      title={tc("lettersByReading")}
+                      centre={tc("letters")}
+                      testId="chart-letter-reading"
+                      items={cardsAsItems(summary.filter((c) => c.key !== "decide"))}
+                    />
+                    <MonthColumns
+                      title={tc("lettersPerMonth")}
+                      dates={base.map((l) => l.created_at)}
+                    />
+                    {contracts.length > 1 && (
+                      <BarChart
+                        title={tc("lettersByContract")}
+                        items={[
+                          ...countBy(
+                            filterLetters(letters, { q: filters.q }),
+                            (l) => l.contract_id,
+                          ),
+                        ].map(([id, value]) => ({
+                          key: id,
+                          label: contracts.find((c) => c.id === id)?.title ?? id,
+                          value,
+                          tone: "lapis",
+                          pressed: filters.contract === id,
+                          onSelect: () => set({ contract: filters.contract === id ? null : id }),
+                        }))}
+                      />
+                    )}
+                  </ChartPanel>
                   <FilterBar
                     active={active}
                     onClear={clear}

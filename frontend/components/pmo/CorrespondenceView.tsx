@@ -7,6 +7,7 @@ import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { MasterDetail } from "@/components/ui/MasterDetail";
 import { SkeletonCards } from "@/components/ui/Skeleton";
+import { BarChart, ChartPanel, RingChart, cardsAsItems } from "@/components/ui/Charts";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
 import { projectHref } from "@/lib/nav";
@@ -73,6 +74,7 @@ export function CorrespondenceView(props: Props) {
 function Correspondence({ projectId, selectedId }: Props) {
   const t = useTranslations("pmo.mail");
   const tSummary = useTranslations("summary.mail");
+  const tc = useTranslations("charts.titles");
   const toNotice = usePmoErrorNotice();
   const { values, set, query } = useQueryState(KEYS);
   const [page, setPage] = useState<Page<MailView> | null>(null);
@@ -183,6 +185,21 @@ function Correspondence({ projectId, selectedId }: Props) {
       </div>
       {!summaryFailed && (
         <SummaryStrip cards={cards} loading={summary === null} label={t("summaryLabel")} />
+      )}
+      {!summaryFailed && summary !== null && (
+        <ChartPanel screen="correspondence">
+          <RingChart
+            title={tc("mailThisMonth")}
+            testId="chart-mail-month"
+            items={cardsAsItems(
+              cards.filter((c) => c.key === "inMonth" || c.key === "outMonth"),
+            ).map((item, i) => ({ ...item, tone: i === 0 ? "lapis" : "green" }))}
+          />
+          <BarChart
+            title={tc("mailReplies")}
+            items={cardsAsItems(cards.filter((c) => c.key === "awaiting" || c.key === "due7d"))}
+          />
+        </ChartPanel>
       )}
       {error && <Notice notice={error} />}
       {emptyList && <EmptyState title={t("empty")} />}

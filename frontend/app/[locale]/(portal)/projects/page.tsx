@@ -8,6 +8,7 @@ import { useCoreAccess } from "@/components/licence/useAccess";
 import { Notice } from "@/components/pmo/ui";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { ChartPanel, MonthColumns, RingChart } from "@/components/ui/Charts";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Field } from "@/components/ui/Field";
@@ -100,6 +101,7 @@ export default function ProjectsPage() {
   const tRoles = useTranslations("projectOverview");
   const tSummary = useTranslations("summary.projects");
   const tFilters = useTranslations("filters");
+  const tCharts = useTranslations("charts.titles");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = useNoticeError();
   const { decide } = useCoreAccess();
@@ -142,10 +144,10 @@ export default function ProjectsPage() {
     filterProjects(all, { q: filters.q, behind: filters.behind }, lateIds),
     lateIds,
   );
-  const behind = summariseProjects(
-    searchProjects(all, filters.q).filter((p) => !filters.role || sideOf(p) === filters.role),
-    lateIds,
-  ).behind;
+  const byRole = searchProjects(all, filters.q).filter(
+    (p) => !filters.role || sideOf(p) === filters.role,
+  );
+  const behind = summariseProjects(byRole, lateIds).behind;
   const cards: SummaryCard[] = [
     { key: "total", label: tSummary("total"), value: bySearch.total, tone: "lapis" },
     {
@@ -243,6 +245,50 @@ export default function ProjectsPage() {
         </Card>
       )}
       {projects !== null && <SummaryStrip cards={cards} label={t("summaryLabel")} />}
+      {projects !== null && projects.length > 0 && (
+        <ChartPanel screen="projects">
+          <RingChart
+            title={tCharts("projectsByRole")}
+            centre={tSummary("total")}
+            items={cards
+              .filter((c) => c.key === "contractor" || c.key === "developer")
+              .map((c, i) => ({
+                key: c.key,
+                label: c.label,
+                value: typeof c.value === "number" ? c.value : 0,
+                tone: i === 0 ? "lapis" : "green",
+                pressed: c.pressed,
+                onSelect: c.onToggle,
+              }))}
+          />
+          {typeof behind === "number" && (
+            <RingChart
+              title={tCharts("projectsOnSchedule")}
+              items={[
+                {
+                  key: "behind",
+                  label: tSummary("behind"),
+                  value: behind,
+                  tone: "red",
+                  pressed: filters.behind === "1",
+                  onSelect: () => set({ behind: filters.behind === "1" ? null : "1" }),
+                },
+                {
+                  key: "rest",
+                  label: tCharts("notBehind"),
+                  value: Math.max(0, byRole.length - behind),
+                  tone: "green",
+                },
+              ]}
+            />
+          )}
+          <MonthColumns
+            title={tCharts("projectsPerMonth")}
+            dates={shown.map((p) => p.created_at)}
+            months={12}
+          />
+        </ChartPanel>
+      )}
       {projects !== null && projects.length > 0 && (
         <FilterBar
           active={active}

@@ -11,6 +11,8 @@ beforeEach(() => {
   // tests (screen-guide.test.tsx) clear this first.
   try {
     window.localStorage.setItem("manara.guides.folded", "all");
+    // The same for the charts under the cards: the charts' own tests (charts.test.tsx) clear it.
+    window.localStorage.setItem("manara.charts.hidden", "all");
   } catch {
     // no DOM storage in this environment
   }
