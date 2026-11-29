@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.ai.gateway import make_backends
 from app.config import get_settings
@@ -71,8 +72,44 @@ async def validation_handler(request: Request, exc: Exception) -> Response:
     return await request_validation_exception_handler(request, exc)
 
 
+NUL_MESSAGE = "Value must not contain a null character"
+
+
+class RefuseNullInQuery:
+    """A NUL in the query string is refused with 422 before any route runs.
+
+    Postgres refuses a NUL in text, so a filter carrying one would otherwise fail as a 500.
+    The answer takes the same shape as any other unreadable request on that path. A plain ASGI
+    wrapper, so every other request and its (possibly streamed) response pass through untouched.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and b"%00" in scope.get("query_string", b""):
+            request = Request(scope)
+            bad = sorted(
+                {k for k, v in request.query_params.multi_items() if "\x00" in k or "\x00" in v}
+            )
+            if bad:
+                errors = [
+                    {
+                        "type": "value_error",
+                        "loc": ("query", k.replace("\x00", "")),
+                        "msg": NUL_MESSAGE,
+                    }
+                    for k in bad
+                ]
+                response = await validation_handler(request, RequestValidationError(errors))
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="Bina", lifespan=lifespan)
+    app.add_middleware(RefuseNullInQuery)
     app.add_exception_handler(ForbiddenError, forbidden_handler)
     app.add_exception_handler(LicenceDenied, licence_denied_handler)
     app.add_exception_handler(PmoError, pmo_error_handler)
