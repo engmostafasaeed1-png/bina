@@ -50,7 +50,12 @@ describe("useListFilters", () => {
 
   it("keeps good values", () => {
     const { result } = setup("?status=open&from=2026-11-01&flag=1&q=slab");
-    expect(result.current.filters).toEqual({ status: "open", from: "2026-11-01", flag: "1", q: "slab" });
+    expect(result.current.filters).toEqual({
+      status: "open",
+      from: "2026-11-01",
+      flag: "1",
+      q: "slab",
+    });
     expect(result.current.active).toBe(true);
     expect(result.current.query).toBe("?status=open&from=2026-11-01&flag=1&q=slab");
   });
@@ -104,7 +109,7 @@ describe("SummaryStrip", () => {
     const { rerender } = renderIntl(
       <SummaryStrip
         label="Summary"
-        cards={[{ key: "a", label: "Open", value: 3, tone: "amber", onToggle }]}
+        cards={[{ key: "a", label: "Open", value: 3, tone: "amber", onToggle, pressed: false }]}
       />,
     );
     const button = screen.getByRole("button", { name: /Open/ });
@@ -122,6 +127,16 @@ describe("SummaryStrip", () => {
     expect(screen.getByRole("button", { name: /Open/ })).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("a card that only jumps (no pressed state) is a plain button", () => {
+    renderIntl(
+      <SummaryStrip
+        label="Summary"
+        cards={[{ key: "a", label: "Budget", value: 3, tone: "lapis", onToggle: vi.fn() }]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /Budget/ })).not.toHaveAttribute("aria-pressed");
+  });
+
   it("is a labelled region and shows skeletons while loading", () => {
     renderIntl(
       <SummaryStrip
@@ -136,7 +151,9 @@ describe("SummaryStrip", () => {
   });
 
   it("groups thousands in English", () => {
-    renderIntl(<SummaryStrip label="S" cards={[{ key: "a", label: "Open", value: 1234, tone: "green" }]} />);
+    renderIntl(
+      <SummaryStrip label="S" cards={[{ key: "a", label: "Open", value: 1234, tone: "green" }]} />,
+    );
     expect(screen.getByText("1,234")).toBeInTheDocument();
   });
 
