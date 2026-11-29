@@ -237,7 +237,9 @@ describe("PMO cost", () => {
     page();
     const rows = await screen.findAllByTestId("cost-row");
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 2, name: en.pmo.cost.tableCaption })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 2, name: en.pmo.cost.tableCaption }),
+    ).toBeInTheDocument();
     await userEvent.click(within(rows[0]).getByRole("button", { name: "Lines of C-100" }));
     const panel = await screen.findByTestId("element-lines");
     await within(panel).findAllByTestId("line-row");
@@ -245,7 +247,9 @@ describe("PMO cost", () => {
     for (const table of screen.getAllByRole("table")) {
       expect(table.querySelector("caption")?.textContent).toBeTruthy();
     }
-    expect(within(panel).getByRole("table", { name: en.pmo.cost.lines.tableCaption })).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("table", { name: en.pmo.cost.lines.tableCaption }),
+    ).toBeInTheDocument();
   });
 
   it("cost totals row and money format", async () => {
@@ -328,7 +332,10 @@ describe("PMO cost", () => {
     mockApi();
     page();
     await screen.findAllByTestId("cost-row");
-    const sar = spy.mock.calls.filter(([, o]) => o?.currency === "SAR");
+    // The summary's short amounts have their own (compact) format.
+    const sar = spy.mock.calls.filter(
+      ([, o]) => o?.currency === "SAR" && o?.notation !== "compact",
+    );
     expect(sar.length).toBeLessThanOrEqual(1); // 2 rows and the totals: 18 amounts
   });
 

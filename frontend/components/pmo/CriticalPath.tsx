@@ -98,7 +98,7 @@ export function CriticalPath({ data }: { data: CriticalPathData }) {
     },
   ];
   return (
-    <Card className="overflow-hidden">
+    <Card id="critical-path" className="scroll-mt-4 overflow-hidden">
       <div className="space-y-3 p-4">
         <h2 className="font-display text-lg font-semibold">{t("title")}</h2>
         <p data-testid="critical-statement" className="text-sm">

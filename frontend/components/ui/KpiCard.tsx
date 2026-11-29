@@ -26,9 +26,14 @@ export function KpiCard({
   const body = (
     <>
       <div className="text-sm text-muted">{label}</div>
-      <div className="font-display mt-2 text-3xl font-semibold leading-tight tabular-nums">{value}</div>
+      <div className="font-display mt-2 text-3xl font-semibold leading-tight tabular-nums">
+        {value}
+      </div>
       <div className="mt-1 flex items-center gap-1.5 text-xs text-muted">
-        <span aria-hidden="true" className={`inline-block size-2 flex-none rounded-full ${TONE_DOT[dot]}`} />
+        <span
+          aria-hidden="true"
+          className={`inline-block size-2 flex-none rounded-full ${TONE_DOT[dot]}`}
+        />
         {hint}
       </div>
     </>
@@ -40,7 +45,7 @@ export function KpiCard({
       <button
         type="button"
         onClick={onClick}
-        aria-pressed={pressed === true}
+        aria-pressed={pressed === undefined ? undefined : pressed}
         className={`block min-h-11 w-full cursor-pointer rounded-[var(--radius-card)] border bg-surface p-4 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
           pressed ? "border-lapis ring-1 ring-lapis" : "border-line"
         } ${hover}`}
