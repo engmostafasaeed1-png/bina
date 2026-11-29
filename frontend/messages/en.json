@@ -2456,6 +2456,115 @@
       "delete": "Delete the view {name}"
     }
   },
+  "home": {
+    "title": "Home",
+    "sub": "Choose your role to bring your modules first, then pick a module to see its main functions.",
+    "roleLabel": "Your role",
+    "modulesLabel": "Modules",
+    "forRole": "For your role",
+    "locked": "Not licensed",
+    "lockedBody": "This module is not in your company licence. Your administrator can add it.",
+    "functionsTitle": "Main functions",
+    "project": "Project",
+    "noProject": "Create or open a project first to use the functions of one project.",
+    "roles": {
+      "all": "All modules",
+      "projectManager": "Project manager",
+      "planner": "Planner",
+      "costController": "Cost controller",
+      "contracts": "Contracts and claims",
+      "documentController": "Document controller",
+      "admin": "Administrator"
+    },
+    "modules": {
+      "portfolio": {
+        "name": "Portfolio",
+        "value": "Every project at a glance: schedule, cost and what needs attention."
+      },
+      "projects": {
+        "name": "Projects",
+        "value": "Your projects, their overview and their settings."
+      },
+      "schedule": {
+        "name": "Schedule",
+        "value": "P6 updates, the finish date trend and the critical path."
+      },
+      "cost": {
+        "name": "Cost",
+        "value": "Budget, commitments and actual cost by element, and earned value."
+      },
+      "contract": {
+        "name": "Contract and notices",
+        "value": "Notice duties from the contract, letters and every deadline."
+      },
+      "correspondence": {
+        "name": "Correspondence",
+        "value": "Aconex mail, what awaits a reply and what is overdue."
+      },
+      "changeRecords": {
+        "name": "Change records",
+        "value": "Unifier change records: open, overdue and their value."
+      },
+      "documents": {
+        "name": "Documents",
+        "value": "Contracts and letters, searchable, with their sources."
+      },
+      "integrations": {
+        "name": "Integrations",
+        "value": "Imports from P6, Aconex, Unifier and the ERP, and the links between them."
+      },
+      "admin": {
+        "name": "Administration",
+        "value": "Licence, modules and seats."
+      }
+    },
+    "functions": {
+      "portfolio": {
+        "dashboard": "Portfolio dashboard",
+        "attention": "Projects needing attention",
+        "behind": "Projects behind schedule"
+      },
+      "projects": {
+        "all": "All projects",
+        "overview": "Project overview",
+        "settings": "Project settings"
+      },
+      "schedule": {
+        "updates": "Schedule updates",
+        "critical": "Critical path",
+        "importP6": "Import a P6 schedule"
+      },
+      "cost": {
+        "elements": "Cost by element",
+        "importErp": "Import an ERP export"
+      },
+      "contract": {
+        "deadlines": "Deadlines",
+        "register": "Notice register",
+        "letters": "Letters",
+        "contractDocs": "Contract documents"
+      },
+      "correspondence": {
+        "all": "All correspondence",
+        "awaiting": "Awaiting a reply"
+      },
+      "changeRecords": {
+        "all": "All change records",
+        "open": "Open records",
+        "overdue": "Overdue records"
+      },
+      "documents": {
+        "all": "All documents"
+      },
+      "integrations": {
+        "imports": "Imports and last sync",
+        "links": "Links between records"
+      },
+      "admin": {
+        "licence": "Licence and seats"
+      }
+    }
+  },
   "guide": {
     "heading": "How this screen helps you",
     "expect": "What you will see",
