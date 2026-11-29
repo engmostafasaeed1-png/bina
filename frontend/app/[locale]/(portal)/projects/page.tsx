@@ -211,6 +211,7 @@ export default function ProjectsPage() {
     <section className="space-y-6">
       <PageHeader
         title={t("title")}
+        guide={{ screen: "projects" }}
         actions={
           decide && !creating ? (
             <Button kind="brass" onClick={() => setCreating(true)}>

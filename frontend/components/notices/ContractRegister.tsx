@@ -212,6 +212,7 @@ export function ContractRegister({ id, embedded = false }: { id: string; embedde
               <PageHeader
                 title={contract.title}
                 titleDir="auto"
+                guide={{ screen: "register" }}
                 sub={
                   <>
                     {meta}

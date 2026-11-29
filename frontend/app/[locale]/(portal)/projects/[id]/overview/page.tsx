@@ -10,6 +10,7 @@ import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
 import { PmoProjectContext } from "@/components/pmo/usePmoProject";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { GuideToggle, ScreenGuide } from "@/components/ui/ScreenGuide";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { CACHE_KEYS, useCached } from "@/lib/cache";
 import { overviewApi } from "@/lib/overview-api";
@@ -67,6 +68,10 @@ export default function ProjectOverviewPage({ params }: { params: Promise<{ id: 
       {shown && (
         <div>
           <ProjectHero view={shown} code={project?.code} />
+          <div className="-mt-3 mb-3 flex justify-end empty:hidden">
+            <GuideToggle screen="overview" />
+          </div>
+          <ScreenGuide screen="overview" projectId={id} />
           <ProjectTools view={shown} />
           <section aria-labelledby="project-details" className="mt-10 space-y-3">
             <h2 id="project-details" className="font-display text-xl font-semibold">
