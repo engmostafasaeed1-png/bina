@@ -10,6 +10,7 @@ import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { ImportHistory } from "@/components/pmo/ImportHistory";
 import { ImportUpload } from "@/components/pmo/ImportUpload";
 import { LinksPanel } from "@/components/pmo/LinksPanel";
+import { SyncStatus } from "@/components/pmo/SyncStatus";
 import { usePmoErrorNotice, usePmoText } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
 import { Card } from "@/components/ui/Card";
@@ -29,6 +30,7 @@ import {
   type ImportSummary,
   type PmoSettings,
   type ProfileView,
+  type SourceKind,
 } from "@/lib/pmo-api";
 import type { Tone } from "@/lib/status";
 import { IMPORT_FILTERS } from "@/lib/summaries/imports";
@@ -112,6 +114,8 @@ function Imports({ projectId }: { projectId: string }) {
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [summary, setSummary] = useState<ImportsSummary | null>(null);
   const [summaryFailed, setSummaryFailed] = useState(false);
+  // A system picked on its "Last sync" card: the wizard starts again on it.
+  const [requested, setRequested] = useState<{ kind: SourceKind; n: number } | null>(null);
   const { filters, set, clear, active } = useListFilters(IMPORT_FILTERS);
   const filterText = JSON.stringify(filters);
   const listFilters = useMemo(() => JSON.parse(filterText) as ImportFilters, [filterText]);
@@ -208,16 +212,39 @@ function Imports({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-6">
-      {upload && (
-        <ImportUpload
+      {!summaryFailed && (
+        <SyncStatus
           projectId={projectId}
-          settings={settings}
-          profiles={profiles}
-          onUploaded={() => {
-            void loadImports();
-            void loadSummary();
-          }}
+          summary={summary}
+          names={names}
+          onImport={
+            upload
+              ? (kind) => {
+                  setRequested((r) => ({ kind, n: (r?.n ?? 0) + 1 }));
+                  requestAnimationFrame(() =>
+                    document
+                      .getElementById("import-wizard")
+                      ?.scrollIntoView?.({ behavior: "smooth", block: "start" }),
+                  );
+                }
+              : undefined
+          }
         />
+      )}
+      {upload && (
+        <div id="import-wizard" className="scroll-mt-4">
+          <ImportUpload
+            key={requested?.n ?? 0}
+            initialSource={requested?.kind}
+            projectId={projectId}
+            settings={settings}
+            profiles={profiles}
+            onUploaded={() => {
+              void loadImports();
+              void loadSummary();
+            }}
+          />
+        </div>
       )}
       {!summaryFailed && (
         <SummaryStrip cards={cards} loading={summary === null} label={t("summaryLabel")} />
@@ -258,7 +285,9 @@ function Imports({ projectId }: { projectId: string }) {
             </>
           )}
         </div>
-        {imports && <ImportHistory projectId={projectId} imports={imports} names={names} filtered={active} />}
+        {imports && (
+          <ImportHistory projectId={projectId} imports={imports} names={names} filtered={active} />
+        )}
       </Card>
     </div>
   );

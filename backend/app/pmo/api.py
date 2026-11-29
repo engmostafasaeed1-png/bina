@@ -197,10 +197,19 @@ class ImportSummary(BaseModel):
     filenames: list[str] = Field(default_factory=list)
 
 
+class SourceSync(BaseModel):
+    """One source's latest import (whatever its outcome) and when one last finished ``done``."""
+
+    last: ImportSummary
+    last_done_at: datetime | None
+
+
 class ImportsSummaryView(BaseModel):
     last: ImportSummary | None
     failed: int
     links_proposed: int
+    # Per source kind that has any import: its latest, and its last successful finish.
+    by_source: dict[str, SourceSync] = Field(default_factory=dict)
 
 
 class ImportView(ImportSummary):
@@ -451,6 +460,22 @@ async def imports_summary(
         ).all()
         shown = await _shown(session, every)
         last = (await _import_summaries(session, every[:1], shown[:1]))[0] if every else None
+        # Newest first, so the first row of a kind is its latest; the first shown "done" of a
+        # kind is its last successful import.
+        newest: dict[str, int] = {}
+        done_at: dict[str, datetime] = {}
+        for i, (r, (status, _)) in enumerate(zip(every, shown, strict=True)):
+            newest.setdefault(r.source_kind, i)
+            if status == "done" and r.source_kind not in done_at:
+                done_at[r.source_kind] = r.finished_at or r.created_at
+        picks = sorted(newest.values())
+        latest = await _import_summaries(
+            session, [every[i] for i in picks], [shown[i] for i in picks]
+        )
+        by_source = {
+            s.source_kind: SourceSync(last=s, last_done_at=done_at.get(s.source_kind))
+            for s in latest
+        }
         proposed = (
             await session.execute(
                 select(func.count())
@@ -468,6 +493,7 @@ async def imports_summary(
                 and (to is None or r.created_at.astimezone(tz).date() <= to)
             ),
             links_proposed=proposed,
+            by_source=by_source,
         )
 
 

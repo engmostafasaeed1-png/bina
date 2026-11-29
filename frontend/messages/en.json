@@ -1789,6 +1789,57 @@
     },
     "importsTabs": {
       "label": "Imports and links"
+    },
+    "sync": {
+      "title": "Last sync",
+      "intro": "The latest data from each system, and how it went.",
+      "systems": {
+        "p6": "Primavera P6",
+        "aconex": "Aconex",
+        "unifier": "Unifier",
+        "erp": "ERP cost"
+      },
+      "states": {
+        "ok": "Up to date",
+        "running": "In progress",
+        "mapping": "Needs mapping",
+        "failed": "Failed",
+        "never": "No data yet"
+      },
+      "by": "By {name}",
+      "counts": "{imported} imported · {updated} updated · {skipped} skipped",
+      "lastGood": "Last successful:",
+      "neverGood": "No successful import yet.",
+      "open": "Open report",
+      "never": "No data imported from this system yet.",
+      "start": "Import from {system}"
+    },
+    "wizard": {
+      "intro": "Three steps: choose the system, add the file and its details, then import.",
+      "step1": "Choose the system",
+      "step2": "Add the file and its details",
+      "step3": "Import",
+      "stepDone": "Step {n}, done",
+      "stepTodo": "Step {n}",
+      "howTo": "How to get the file:",
+      "help": {
+        "p6_xer": "In Primavera P6, open the project, then use File › Export and choose the XER format. One project per file works best.",
+        "p6_xml": "In Primavera P6, use File › Export and choose the P6 XML format, or export XML from P6 on the web.",
+        "aconex": "In Aconex, open Mail, select the mails and export the list to Excel. Download their attachments as one zip file.",
+        "unifier": "In Unifier, open the business process log (for example Change Orders) and export it to Excel or CSV.",
+        "erp": "Export the cost report from your ERP (for example SAP CJI3 or CJI5) to Excel or CSV, without changing its columns."
+      },
+      "check": {
+        "currency": "Project currency: {value}",
+        "noCurrency": "The project currency is not set",
+        "erp": "ERP system: {value}",
+        "noErp": "The ERP system is not set",
+        "p6": "Schedules are matched on P6 code {value}",
+        "p6First": "The P6 project code is read from the first schedule you import"
+      },
+      "openSettings": "Open the project settings",
+      "notReady": "Finish step 2 to import.",
+      "next": "Manara reads the file in the background. The report shows what was imported, and Last sync updates when it finishes."
     }
   },
   "platform": {
