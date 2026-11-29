@@ -135,11 +135,14 @@ export function ProjectsTable({
           <Pill tone="grey">{t(`roles.${r.contract_role}`)}</Pill>
         </span>
       ),
+      sortValue: (r) => r.name,
     },
     ...(cols.schedule
-      ? [{ key: "schedule", header: t("columns.schedule"), cell: scheduleCell }]
+      ? [{ key: "schedule", header: t("columns.schedule"), cell: scheduleCell, sortValue: spiOf }]
       : []),
-    ...(cols.cost ? [{ key: "cost", header: t("columns.cost"), cell: costCell }] : []),
+    ...(cols.cost
+      ? [{ key: "cost", header: t("columns.cost"), cell: costCell, sortValue: cpiOf }]
+      : []),
     ...(cols.notices
       ? [
           {
@@ -151,10 +154,18 @@ export function ProjectsTable({
               ) : (
                 MUTED
               ),
+            sortValue: (r: PortfolioRow) =>
+              typeof r.theirs_received === "number" ? r.theirs_received : null,
           },
         ]
       : []),
-    { key: "waiting", header: t("columns.waiting"), cell: waitingCell },
+    {
+      key: "waiting",
+      header: t("columns.waiting"),
+      cell: waitingCell,
+      // Soonest due first; nothing waiting goes last.
+      sortValue: (r) => (waitingTotal(r.waiting) === 0 ? null : (r.waiting.next_due ?? "9999")),
+    },
   ];
 
   return (

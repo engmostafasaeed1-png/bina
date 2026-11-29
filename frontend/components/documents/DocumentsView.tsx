@@ -126,6 +126,7 @@ function Documents({ selectedId }: { selectedId?: string }) {
           <FilterBar
             active={narrowed}
             onClear={() => set({ kind: null, text: null, from: null, to: null, q: null })}
+            views={{ screen: "documents", keys: Object.keys(DOCUMENT_FILTERS) }}
           >
             <DateRange
               label={t("dateRange")}

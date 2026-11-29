@@ -12,6 +12,8 @@ import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Field } from "@/components/ui/Field";
+import { FilterBar } from "@/components/ui/FilterBar";
+import { ListSearch } from "@/components/ui/ListSearch";
 import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
 import {
@@ -48,6 +50,7 @@ export function CompanyPins({
   onBusy: (busy: boolean) => void;
 }) {
   const t = useTranslations("platform.ai.routing");
+  const tFilters = useTranslations("filters");
   const { failure } = useAiCodes();
   const [company, setCompany] = useState("");
   const [provider, setProvider] = useState("");
@@ -132,6 +135,17 @@ export function CompanyPins({
     setFocus({ to: "result" });
   };
 
+  const [find, setFind] = useState("");
+  const [only, setOnly] = useState<"" | "allowed" | "blocked">("");
+  const needle = find.trim().toLocaleLowerCase();
+  const shownPins = routing.pins.filter(
+    (p) =>
+      (!needle ||
+        companyName(p).toLocaleLowerCase().includes(needle) ||
+        providerName(p.provider_id).toLocaleLowerCase().includes(needle)) &&
+      (only === "" || (only === "allowed") === p.ok),
+  );
+
   const columns: Column<RoutingPin>[] = [
     {
       key: "company",
@@ -141,11 +155,13 @@ export function CompanyPins({
           {companyName(p)}
         </span>
       ),
+      sortValue: (p) => companyName(p),
     },
     {
       key: "provider",
       header: t("pins.cols.provider"),
       cell: (p) => <span dir="auto">{providerName(p.provider_id)}</span>,
+      sortValue: (p) => providerName(p.provider_id),
     },
     {
       key: "status",
@@ -165,6 +181,8 @@ export function CompanyPins({
             fix={t("pins.fixPin")}
           />
         ),
+      // Not allowed first when sorted up: those need a fix.
+      sortValue: (p) => (p.ok ? 1 : 0),
     },
     {
       key: "actions",
@@ -227,12 +245,40 @@ export function CompanyPins({
         {routing.pins.length === 0 ? (
           <EmptyState compact title={t("pins.empty")} />
         ) : (
-          <DataTable
-            caption={t("pins.tableCaption")}
-            columns={columns}
-            rows={routing.pins}
-            rowKey={(p) => p.tenant_id}
-          />
+          <>
+            <FilterBar
+              active={needle !== "" || only !== ""}
+              onClear={() => {
+                setFind("");
+                setOnly("");
+              }}
+            >
+              <ListSearch label={t("pins.find")} value={find} onChange={setFind} />
+              <Field
+                as="select"
+                label={t("pins.cols.status")}
+                value={only}
+                onChange={(e) => setOnly(e.target.value as "" | "allowed" | "blocked")}
+              >
+                <option value="">{tFilters("any")}</option>
+                <option value="allowed">{t("allowed")}</option>
+                <option value="blocked">{t("pins.blocked")}</option>
+              </Field>
+            </FilterBar>
+            {shownPins.length === 0 ? (
+              <p role="status" className="text-sm text-muted">
+                {t("pins.noMatch")}
+              </p>
+            ) : (
+              <DataTable
+                caption={t("pins.tableCaption")}
+                columns={columns}
+                rows={shownPins}
+                rowKey={(p) => p.tenant_id}
+                sortParam="pinSort"
+              />
+            )}
+          </>
         )}
 
         <div data-focus="pin-result" tabIndex={-1} className="space-y-2 focus:outline-none">

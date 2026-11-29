@@ -741,8 +741,16 @@ export const pmoApi = {
       `/projects/${id(projectId)}/pmo/change-records/summary${text ? `?${text}` : ""}`,
     );
   },
-  listCostElements(projectId: string, offset = 0, limit = PAGE_SIZE): Promise<CostElementsView> {
-    return request(`/projects/${id(projectId)}/pmo/cost/elements?limit=${limit}&offset=${offset}`);
+  /** A page of the cost elements; with `q`, those whose code or name contains it. */
+  listCostElements(
+    projectId: string,
+    offset = 0,
+    limit = PAGE_SIZE,
+    q = "",
+  ): Promise<CostElementsView> {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (q.trim()) query.set("q", q.trim());
+    return request(`/projects/${id(projectId)}/pmo/cost/elements?${query}`);
   },
   /** Cost elements whose code or name contains `q` (2+ characters), without amounts. */
   searchCostElements(

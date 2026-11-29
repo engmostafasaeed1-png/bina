@@ -188,22 +188,26 @@ export default function ProjectsPage() {
           {p.name}
         </span>
       ),
+      sortValue: (p) => p.name,
     },
     {
       key: "code",
       header: t("columns.code"),
       cell: (p) => <span dir="auto">{p.code}</span>,
       cellClass: "tabular-nums",
+      sortValue: (p) => p.code,
     },
     {
       key: "role",
       header: tPmo("projects.columns.role"),
       cell: (p) => <Pill tone="grey">{tRoles(`roles.${p.contract_role ?? "contractor"}`)}</Pill>,
+      sortValue: (p) => tRoles(`roles.${p.contract_role ?? "contractor"}`),
     },
     {
       key: "created",
       header: t("columns.created"),
       cell: (p) => formatDualTimestamp(p.created_at, locale),
+      sortValue: (p) => p.created_at,
     },
   ];
 
@@ -240,7 +244,11 @@ export default function ProjectsPage() {
       )}
       {projects !== null && <SummaryStrip cards={cards} label={t("summaryLabel")} />}
       {projects !== null && projects.length > 0 && (
-        <FilterBar active={active} onClear={clear}>
+        <FilterBar
+          active={active}
+          onClear={clear}
+          views={{ screen: "projects", keys: [...Object.keys(PROJECT_FILTERS), "sort"] }}
+        >
           <ListSearch
             label={t("filters.search")}
             value={filters.q ?? ""}

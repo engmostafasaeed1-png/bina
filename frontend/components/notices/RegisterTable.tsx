@@ -64,6 +64,7 @@ export function RegisterTable({ duties, canDecide, onDecided, previous = false }
       header: t("columns.clause"),
       cell: (d) => <span className="font-medium whitespace-nowrap">{d.clause_ref}</span>,
       cellClass: "tabular-nums",
+      sortValue: (d) => d.clause_ref,
     },
     {
       key: "title",
@@ -116,8 +117,14 @@ export function RegisterTable({ duties, canDecide, onDecided, previous = false }
           </p>
         </>
       ),
+      sortValue: (d) => d.title,
     },
-    { key: "kind", header: t("columns.kind"), cell: (d) => t(`kinds.${d.kind}`) },
+    {
+      key: "kind",
+      header: t("columns.kind"),
+      cell: (d) => t(`kinds.${d.kind}`),
+      sortValue: (d) => t(`kinds.${d.kind}`),
+    },
     {
       key: "period",
       header: t("columns.period"),
@@ -147,6 +154,7 @@ export function RegisterTable({ duties, canDecide, onDecided, previous = false }
           )}
         </>
       ),
+      sortValue: (d) => t(`statuses.${d.status}`),
     },
     {
       key: "source",
@@ -176,6 +184,7 @@ export function RegisterTable({ duties, canDecide, onDecided, previous = false }
       columns={columns}
       rows={duties}
       rowKey={(d) => d.id}
+      sortParam={previous ? "previousSort" : "sort"}
     />
   );
 }

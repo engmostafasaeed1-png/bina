@@ -24,6 +24,7 @@ import {
 import { SNAPSHOT_KINDS, type ContractRole, type TrendPoint } from "@/lib/pmo-api";
 
 import { Stat, Tile } from "./Tile";
+import { TileChooser, useHiddenTiles } from "./TileChooser";
 
 /** The cost columns the tile shows, in the Cost screen's order. */
 const COST_FIGURES = ["budget", "committed", "actual", "supplier_invoiced"] as const;
@@ -211,127 +212,145 @@ export function ProjectDashboard({ view }: { view: ProjectOverview }) {
   const deadlines = view.deadlines;
   const watching = view.watching;
   const mail = view.correspondence;
+  const { hidden, update } = useHiddenTiles();
+  const present: { name: string; title: string }[] = [
+    trend !== null && "finish",
+    !isUnavailable(view.earned_value) && "earnedValue",
+    cost && "cost",
+    !isUnavailable(deadlines) && "deadlines",
+    !isUnavailable(watching) && "watching",
+    !isUnavailable(mail) && "correspondence",
+    !isUnavailable(view.change_records) && "changeRecords",
+    !isUnavailable(view.data_health) && !isUnavailable(view.links) && "dataHealth",
+  ]
+    .filter((n): n is string => typeof n === "string")
+    .map((name) => ({ name, title: t(`${name}.title`) }));
+  // A tile hidden in this browser is left out; one that is not there any more is ignored.
+  const show = (name: string) => !hidden.includes(name);
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      {trend !== null && (
-        <Tile
-          name="finish"
-          title={t("finish.title")}
-          screen={t("finish.screen")}
-          href={tool("schedule")}
-          wide
-        >
-          {trend.length > 0 ? (
-            <FinishTrend points={trend} hideTitle />
-          ) : (
-            <p className="text-sm text-muted">{t("finish.empty")}</p>
-          )}
-        </Tile>
-      )}
-      {!isUnavailable(view.earned_value) && (
-        <Tile
-          name="earnedValue"
-          title={t("earnedValue.title")}
-          screen={t("earnedValue.screen")}
-          href={costTool ? tool("cost") : undefined}
-        >
-          <EarnedValuePanel
-            ev={view.earned_value}
-            currency={currency}
-            hideTitle
-            noCost={cost === null}
-          />
-        </Tile>
-      )}
-      {cost && (
-        <Tile name="cost" title={t("cost.title")} screen={t("cost.screen")} href={tool("cost")}>
-          <CostFigures cost={cost} role={view.contract_role} />
-        </Tile>
-      )}
-      {!isUnavailable(deadlines) && (
-        <Tile
-          name="deadlines"
-          title={t("deadlines.title")}
-          screen={t("deadlines.screen")}
-          href={deadlinesHref}
-        >
-          <dl className="grid grid-cols-2 gap-2">
-            <Stat
-              name="overdue"
-              label={t("deadlines.overdue")}
-              value={deadlines.overdue}
-              alert="urgent"
+    <div className="space-y-3">
+      {present.length > 1 && <TileChooser tiles={present} hidden={hidden} onChange={update} />}
+      <div className="grid gap-4 lg:grid-cols-2">
+        {trend !== null && show("finish") && (
+          <Tile
+            name="finish"
+            title={t("finish.title")}
+            screen={t("finish.screen")}
+            href={tool("schedule")}
+            wide
+          >
+            {trend.length > 0 ? (
+              <FinishTrend points={trend} hideTitle />
+            ) : (
+              <p className="text-sm text-muted">{t("finish.empty")}</p>
+            )}
+          </Tile>
+        )}
+        {!isUnavailable(view.earned_value) && show("earnedValue") && (
+          <Tile
+            name="earnedValue"
+            title={t("earnedValue.title")}
+            screen={t("earnedValue.screen")}
+            href={costTool ? tool("cost") : undefined}
+          >
+            <EarnedValuePanel
+              ev={view.earned_value}
+              currency={currency}
+              hideTitle
+              noCost={cost === null}
             />
-            <Stat name="d7" label={t("deadlines.d7")} value={deadlines.d7} alert="soon" />
-            <Stat name="d14" label={t("deadlines.d14")} value={deadlines.d14} />
-            <Stat name="d30" label={t("deadlines.d30")} value={deadlines.d30} />
-          </dl>
-          <p className="text-xs text-muted">{t("deadlines.cumulative")}</p>
-        </Tile>
-      )}
-      {!isUnavailable(watching) && (
-        <Tile
-          name="watching"
-          title={t("watching.title")}
-          screen={t("watching.screen")}
-          href={deadlinesHref}
-        >
-          <dl className="grid grid-cols-3 gap-2">
-            <Stat name="running" label={t("watching.running")} value={watching.running} />
-            <Stat name="received" label={t("watching.received")} value={watching.received} />
-            <Stat name="late" label={t("watching.late")} value={watching.late} alert="soon" />
-          </dl>
-          <p className="text-xs text-muted">{t("watching.allReceived")}</p>
-        </Tile>
-      )}
-      {!isUnavailable(mail) && (
-        <Tile
-          name="correspondence"
-          title={t("correspondence.title")}
-          screen={t("correspondence.screen")}
-          href={tool("correspondence")}
-        >
-          <dl className="grid grid-cols-2 gap-2">
-            <Stat
-              name="awaiting"
-              label={t("correspondence.awaiting")}
-              value={mail.awaiting_reply}
+          </Tile>
+        )}
+        {cost && show("cost") && (
+          <Tile name="cost" title={t("cost.title")} screen={t("cost.screen")} href={tool("cost")}>
+            <CostFigures cost={cost} role={view.contract_role} />
+          </Tile>
+        )}
+        {!isUnavailable(deadlines) && show("deadlines") && (
+          <Tile
+            name="deadlines"
+            title={t("deadlines.title")}
+            screen={t("deadlines.screen")}
+            href={deadlinesHref}
+          >
+            <dl className="grid grid-cols-2 gap-2">
+              <Stat
+                name="overdue"
+                label={t("deadlines.overdue")}
+                value={deadlines.overdue}
+                alert="urgent"
+              />
+              <Stat name="d7" label={t("deadlines.d7")} value={deadlines.d7} alert="soon" />
+              <Stat name="d14" label={t("deadlines.d14")} value={deadlines.d14} />
+              <Stat name="d30" label={t("deadlines.d30")} value={deadlines.d30} />
+            </dl>
+            <p className="text-xs text-muted">{t("deadlines.cumulative")}</p>
+          </Tile>
+        )}
+        {!isUnavailable(watching) && show("watching") && (
+          <Tile
+            name="watching"
+            title={t("watching.title")}
+            screen={t("watching.screen")}
+            href={deadlinesHref}
+          >
+            <dl className="grid grid-cols-3 gap-2">
+              <Stat name="running" label={t("watching.running")} value={watching.running} />
+              <Stat name="received" label={t("watching.received")} value={watching.received} />
+              <Stat name="late" label={t("watching.late")} value={watching.late} alert="soon" />
+            </dl>
+            <p className="text-xs text-muted">{t("watching.allReceived")}</p>
+          </Tile>
+        )}
+        {!isUnavailable(mail) && show("correspondence") && (
+          <Tile
+            name="correspondence"
+            title={t("correspondence.title")}
+            screen={t("correspondence.screen")}
+            href={tool("correspondence")}
+          >
+            <dl className="grid grid-cols-2 gap-2">
+              <Stat
+                name="awaiting"
+                label={t("correspondence.awaiting")}
+                value={mail.awaiting_reply}
+              />
+              <Stat
+                name="mail-overdue"
+                label={t("correspondence.overdue")}
+                value={mail.overdue}
+                alert="urgent"
+              />
+            </dl>
+          </Tile>
+        )}
+        {!isUnavailable(view.change_records) && show("changeRecords") && (
+          <Tile
+            name="changeRecords"
+            title={t("changeRecords.title")}
+            screen={t("changeRecords.screen")}
+            href={tool("change-records")}
+          >
+            <ChangeRecords records={view.change_records} />
+          </Tile>
+        )}
+        {!isUnavailable(view.data_health) && !isUnavailable(view.links) && show("dataHealth") && (
+          <Tile
+            name="dataHealth"
+            title={t("dataHealth.title")}
+            screen={t("dataHealth.screen")}
+            href={tool("imports")}
+            wide
+          >
+            <DataHealth
+              sources={view.data_health}
+              links={view.links}
+              linksHref={`${tool("imports")}?tab=links`}
             />
-            <Stat
-              name="mail-overdue"
-              label={t("correspondence.overdue")}
-              value={mail.overdue}
-              alert="urgent"
-            />
-          </dl>
-        </Tile>
-      )}
-      {!isUnavailable(view.change_records) && (
-        <Tile
-          name="changeRecords"
-          title={t("changeRecords.title")}
-          screen={t("changeRecords.screen")}
-          href={tool("change-records")}
-        >
-          <ChangeRecords records={view.change_records} />
-        </Tile>
-      )}
-      {!isUnavailable(view.data_health) && !isUnavailable(view.links) && (
-        <Tile
-          name="dataHealth"
-          title={t("dataHealth.title")}
-          screen={t("dataHealth.screen")}
-          href={tool("imports")}
-          wide
-        >
-          <DataHealth
-            sources={view.data_health}
-            links={view.links}
-            linksHref={`${tool("imports")}?tab=links`}
-          />
-        </Tile>
-      )}
+          </Tile>
+        )}
+      </div>
     </div>
   );
 }

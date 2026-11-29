@@ -174,8 +174,14 @@ export function ProjectDocuments({ id }: { id: string }) {
           )}
         </>
       ),
+      sortValue: (c) => c.title,
     },
-    { key: "form", header: t("contracts.columns.form"), cell: (c) => t(`forms.${c.form}`) },
+    {
+      key: "form",
+      header: t("contracts.columns.form"),
+      cell: (c) => t(`forms.${c.form}`),
+      sortValue: (c) => t(`forms.${c.form}`),
+    },
     {
       key: "documents",
       header: t("contracts.columns.documents"),
@@ -189,6 +195,7 @@ export function ProjectDocuments({ id }: { id: string }) {
           )}
         </>
       ),
+      sortValue: (c) => c.documents.length,
     },
     {
       key: "register",
@@ -246,6 +253,7 @@ export function ProjectDocuments({ id }: { id: string }) {
                 columns={columns}
                 rows={contracts}
                 rowKey={(c) => c.id}
+                sortParam="contractSort"
               />
             )}
           </Card>

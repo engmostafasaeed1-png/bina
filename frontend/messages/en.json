@@ -197,6 +197,11 @@
         "confirmed": "Confirmed",
         "viewLinks": "View links"
       }
+    },
+    "chooser": {
+      "button": "Tiles ({shown} of {total})",
+      "legend": "Tiles shown on this overview (kept in this browser)",
+      "showAll": "Show all tiles"
     }
   },
   "listDetail": {
@@ -562,7 +567,13 @@
     "dismissedCsv": "Download dismissed events (CSV)",
     "uploaded": "Uploaded {date}",
     "pendingTitle": "Pending events",
-    "pendingEmpty": "No events are waiting for a decision."
+    "pendingEmpty": "No events are waiting for a decision.",
+    "filters": {
+      "search": "Search letters by title",
+      "toDecide": "Only with events to decide",
+      "noMatch": "No letters match these filters.",
+      "shown": "{shown} of {total} letters"
+    }
   },
   "events": {
     "kinds": {
@@ -1276,7 +1287,8 @@
       "extra": "Other counts",
       "error": "Why the import failed",
       "p6Codes": "P6 projects in the file: {codes}",
-      "warningColumns": "Columns: {columns}"
+      "warningColumns": "Columns: {columns}",
+      "unmappedFind": "Search the values"
     },
     "flags": {
       "no_project_amount": "No amount in the project currency",
@@ -1530,7 +1542,13 @@
         },
         "floatDays": "{count, plural, one {{days} day} other {{days} days}}",
         "driving": "Driving path",
-        "criticalBadge": "Critical"
+        "criticalBadge": "Critical",
+        "filters": {
+          "search": "Search by activity code or name",
+          "path": "Show",
+          "noMatch": "No activities match these filters.",
+          "shown": "{shown} of {total} activities"
+        }
       }
     },
     "mail": {
@@ -1669,7 +1687,9 @@
           "txn": "Amount (transaction currency)",
           "flag": "Left out of totals"
         }
-      }
+      },
+      "search": "Search cost elements by code or name",
+      "noMatch": "No cost element matches this search. The totals row still covers the whole project."
     },
     "ev": {
       "title": "Earned value",
@@ -2104,7 +2124,10 @@
           "unpinYes": "Yes, unpin",
           "cancel": "Cancel",
           "unpinned": "{name} is unpinned.",
-          "companyPinned": "{name} (pinned to {provider})"
+          "companyPinned": "{name} (pinned to {provider})",
+          "find": "Search by company or provider",
+          "blocked": "Not allowed",
+          "noMatch": "No pinned company matches these filters."
         }
       },
       "usage": {
@@ -2418,7 +2441,20 @@
     "clear": "Clear filters",
     "from": "From",
     "to": "To",
-    "any": "Any"
+    "any": "Any",
+    "sort": {
+      "by": "Sort by this column",
+      "down": "Sorted ascending — click to reverse",
+      "off": "Sorted descending — click for the usual order"
+    },
+    "views": {
+      "label": "Saved views",
+      "saveCurrent": "Save this view",
+      "name": "Name of the view",
+      "save": "Save",
+      "cancel": "Cancel",
+      "delete": "Delete the view {name}"
+    }
   },
   "guide": {
     "heading": "How this screen helps you",

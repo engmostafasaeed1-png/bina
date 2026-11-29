@@ -29,9 +29,24 @@ export function SeatUserList({ seats, busy, onToggle }: Props) {
   }
 
   const columns: Column<SeatUser>[] = [
-    { key: "name", header: t("users.name"), cell: (user) => <span dir="auto">{user.name}</span> },
-    { key: "email", header: t("users.email"), cell: (user) => <span dir="ltr">{user.email}</span> },
-    { key: "roles", header: t("users.roles"), cell: (user) => user.roles.join(", ") },
+    {
+      key: "name",
+      header: t("users.name"),
+      cell: (user) => <span dir="auto">{user.name}</span>,
+      sortValue: (user) => user.name,
+    },
+    {
+      key: "email",
+      header: t("users.email"),
+      cell: (user) => <span dir="ltr">{user.email}</span>,
+      sortValue: (user) => user.email,
+    },
+    {
+      key: "roles",
+      header: t("users.roles"),
+      cell: (user) => user.roles.join(", "),
+      sortValue: (user) => user.roles.join(", "),
+    },
     {
       key: "seats",
       header: t("users.seats"),

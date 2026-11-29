@@ -27,13 +27,20 @@ export function ImportHistory({
 }) {
   const t = useTranslations("pmo.history");
   const say = usePmoText();
-  if (imports.length === 0) return <EmptyState compact title={t(filtered ? "emptyFiltered" : "empty")} />;
+  if (imports.length === 0)
+    return <EmptyState compact title={t(filtered ? "emptyFiltered" : "empty")} />;
   const columns: Column<ImportSummary>[] = [
-    { key: "source", header: t("columns.source"), cell: (i) => say.source(i.source_kind) },
+    {
+      key: "source",
+      header: t("columns.source"),
+      cell: (i) => say.source(i.source_kind),
+      sortValue: (i) => say.source(i.source_kind),
+    },
     {
       key: "file",
       header: t("columns.file"),
       cell: (i) => <span dir="auto">{say.list(i.filenames)}</span>,
+      sortValue: (i) => say.list(i.filenames),
     },
     {
       key: "status",
@@ -46,6 +53,7 @@ export function ImportHistory({
           )}
         </>
       ),
+      sortValue: (i) => say.status(i.status),
     },
     {
       key: "counts",
@@ -64,6 +72,7 @@ export function ImportHistory({
           </p>
         </>
       ),
+      sortValue: (i) => i.created_at,
     },
     {
       key: "open",

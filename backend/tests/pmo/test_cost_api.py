@@ -88,6 +88,30 @@ async def test_elements_with_totals_left_out_and_as_of(
     )
 
 
+async def test_elements_searched_by_code_or_name_keep_the_project_totals(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, _, _ = await loaded_project(client, worker_ctx, tenant, tmp_path)
+    url = f"/projects/{project}/pmo/cost/elements"
+    every = await get(client, tenant, url)
+    first = every["items"][0]
+
+    by_code = await get(client, tenant, f"{url}?q={first['code'].lower()}")
+    by_name = await get(client, tenant, f"{url}?q=element%20{first['name'][-1]}")
+    nothing = await get(client, tenant, f"{url}?q=%25_")  # LIKE wildcards are taken as text
+
+    assert [i["code"] for i in by_code["items"]] == [first["code"]]
+    assert by_code["total"] == 1
+    assert first["code"] in [i["code"] for i in by_name["items"]]
+    assert nothing["items"] == [] and nothing["total"] == 0
+    # the totals row stays the project's, whatever the search
+    assert by_code["totals"] == every["totals"] == nothing["totals"]
+
+
 async def test_element_lines_by_kind_with_paging(
     client: httpx.AsyncClient,
     pmo_tenants: list[uuid.UUID],

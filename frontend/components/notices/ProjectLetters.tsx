@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
@@ -14,6 +14,9 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { DataTable, type Column } from "@/components/ui/DataTable";
+import { Field } from "@/components/ui/Field";
+import { FilterBar } from "@/components/ui/FilterBar";
+import { ListSearch } from "@/components/ui/ListSearch";
 import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -29,7 +32,34 @@ import {
   type LetterFiledView,
   type LetterSummary,
   type ProjectView,
+  type ReadingStatus,
 } from "@/lib/notices-api";
+import { useListFilters, type FilterSpec } from "@/lib/useListFilters";
+
+const STATUSES: readonly ReadingStatus[] = ["queued", "reading", "done", "failed"];
+
+/** The letters list's filters, kept in the address. */
+export const LETTER_FILTERS = {
+  q: { kind: "text" },
+  contract: { kind: "text" },
+  status: { kind: "enum", values: STATUSES },
+  decide: { kind: "flag" },
+} as const satisfies FilterSpec;
+
+/** The letters a list's filters keep: title search, contract, reading status, events to decide. */
+export function filterLetters(
+  letters: readonly LetterSummary[],
+  f: Partial<Record<keyof typeof LETTER_FILTERS, string>>,
+): LetterSummary[] {
+  const q = f.q?.trim().toLocaleLowerCase();
+  return letters.filter(
+    (l) =>
+      (!q || l.title.toLocaleLowerCase().includes(q)) &&
+      (!f.contract || l.contract_id === f.contract) &&
+      (!f.status || l.reading_status === f.status) &&
+      (!f.decide || l.proposed_count > 0),
+  );
+}
 
 function Alert({ notice }: { notice: ErrorNotice }) {
   return (
@@ -54,6 +84,8 @@ export function ProjectLetters({ id }: { id: string }) {
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = useEventError();
   const { decide, upload, roleDecide } = useNoticesAccess();
+  const tFilters = useTranslations("filters");
+  const { filters, set, clear, active } = useListFilters(LETTER_FILTERS);
   const [project, setProject] = useState<ProjectView | null | undefined>(undefined);
   const [contracts, setContracts] = useState<ContractView[]>([]);
   const [letters, setLetters] = useState<LetterSummary[] | null>(null);
@@ -113,6 +145,8 @@ export function ProjectLetters({ id }: { id: string }) {
     }
   }
 
+  const shown = useMemo(() => filterLetters(letters ?? [], filters), [letters, filters]);
+
   const contractTitle = (contractId: string) =>
     contracts.find((c) => c.id === contractId)?.title ?? "";
   const columns: Column<LetterSummary>[] = [
@@ -124,22 +158,26 @@ export function ProjectLetters({ id }: { id: string }) {
           {l.title}
         </Link>
       ),
+      sortValue: (l) => l.title,
     },
     {
       key: "contract",
       header: t("columns.contract"),
       cell: (l) => <span dir="auto">{contractTitle(l.contract_id)}</span>,
+      sortValue: (l) => contractTitle(l.contract_id),
     },
     {
       key: "uploaded",
       header: t("columns.uploaded"),
       cell: (l) => formatDualTimestamp(l.created_at, locale),
       cellClass: "tabular-nums",
+      sortValue: (l) => l.created_at,
     },
     {
       key: "status",
       header: t("columns.status"),
       cell: (l) => <LetterStatusBadge status={l.reading_status} />,
+      sortValue: (l) => STATUSES.indexOf(l.reading_status),
     },
     {
       key: "events",
@@ -154,6 +192,8 @@ export function ProjectLetters({ id }: { id: string }) {
           )}
         </>
       ),
+      // Most to decide first reads best descending; the count of events breaks ties.
+      sortValue: (l) => l.proposed_count * 10_000 + l.event_count,
     },
   ];
 
@@ -202,12 +242,71 @@ export function ProjectLetters({ id }: { id: string }) {
                 {project.name}
               </p>
               {letters.length === 0 && <EmptyState compact title={t("empty")} />}
+              {letters.length > 0 && (
+                <div className="mt-4">
+                  <FilterBar
+                    active={active}
+                    onClear={clear}
+                    views={{ screen: "letters", keys: [...Object.keys(LETTER_FILTERS), "sort"] }}
+                  >
+                    <ListSearch
+                      label={t("filters.search")}
+                      value={filters.q ?? ""}
+                      onChange={(q) => set({ q: q || null })}
+                    />
+                    {contracts.length > 1 && (
+                      <Field
+                        as="select"
+                        label={t("columns.contract")}
+                        value={filters.contract ?? ""}
+                        onChange={(e) => set({ contract: e.target.value || null })}
+                      >
+                        <option value="">{tFilters("any")}</option>
+                        {contracts.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.title}
+                          </option>
+                        ))}
+                      </Field>
+                    )}
+                    <Field
+                      as="select"
+                      label={t("columns.status")}
+                      value={filters.status ?? ""}
+                      onChange={(e) => set({ status: e.target.value || null })}
+                    >
+                      <option value="">{tFilters("any")}</option>
+                      {STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {t(`statuses.${s}`)}
+                        </option>
+                      ))}
+                    </Field>
+                    <label className="flex min-h-11 items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={filters.decide === "1"}
+                        onChange={(e) => set({ decide: e.target.checked ? "1" : null })}
+                        className="size-4 accent-lapis"
+                      />
+                      {t("filters.toDecide")}
+                    </label>
+                  </FilterBar>
+                  {active && (
+                    <p role="status" className="mt-3 text-sm text-muted tabular-nums">
+                      {shown.length === 0
+                        ? t("filters.noMatch")
+                        : t("filters.shown", { shown: shown.length, total: letters.length })}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
-            {letters.length > 0 && (
+            {shown.length > 0 && (
               <DataTable
                 caption={t("tableCaption")}
                 columns={columns}
-                rows={letters}
+                rows={shown}
                 rowKey={(l) => l.id}
               />
             )}

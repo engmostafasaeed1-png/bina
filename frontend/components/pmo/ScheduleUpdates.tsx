@@ -50,21 +50,25 @@ export function ScheduleUpdates({
       header: t("columns.number"),
       cell: (u) => u.number,
       cellClass: "tabular-nums",
+      sortValue: (u) => u.number,
     },
     {
       key: "dataDate",
       header: t("columns.dataDate"),
       cell: (u) => <DualDate value={u.data_date} />,
+      sortValue: (u) => u.data_date,
     },
     {
       key: "finishDate",
       header: t("columns.finishDate"),
       cell: (u) => <DualDate value={u.finish_date} />,
+      sortValue: (u) => u.finish_date,
     },
     {
       key: "finishChange",
       header: t("columns.finishChange"),
       cell: (u) => <span data-testid="finish-change">{change(u.finish_change_days)}</span>,
+      sortValue: (u) => u.finish_change_days,
     },
     {
       key: "baseline",
@@ -97,12 +101,14 @@ export function ScheduleUpdates({
       header: t("columns.activities"),
       cell: (u) => u.activity_count,
       cellClass: "tabular-nums",
+      sortValue: (u) => u.activity_count,
     },
     {
       key: "critical",
       header: t("columns.critical"),
       cell: (u) => u.critical_count,
       cellClass: "tabular-nums",
+      sortValue: (u) => u.critical_count,
     },
   ];
   return (

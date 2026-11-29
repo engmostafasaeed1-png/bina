@@ -96,6 +96,7 @@ function CompaniesScreen() {
           )}
         </>
       ),
+      sortValue: (row) => row.name,
     },
     {
       key: "tenantId",
@@ -111,12 +112,14 @@ function CompaniesScreen() {
       header: t("users"),
       cell: (row) => row.users ?? t("usersUnknown"),
       cellClass: "tabular-nums",
+      sortValue: (row) => row.users,
     },
     {
       key: "projects",
       header: t("projects"),
       cell: (row) => row.projects,
       cellClass: "tabular-nums",
+      sortValue: (row) => row.projects,
     },
     {
       key: "licence",
@@ -125,6 +128,7 @@ function CompaniesScreen() {
         row.licence_ends_on
           ? t("licenceTo", { date: formatDual(row.licence_ends_on, locale) })
           : t("noLicence"),
+      sortValue: (row) => row.licence_ends_on,
     },
     {
       key: "wipe",
@@ -155,7 +159,11 @@ function CompaniesScreen() {
         <>
           <SummaryStrip cards={cards} label={t("summaryLabel")} />
           {rows.length > 0 && (
-            <FilterBar active={active} onClear={clear}>
+            <FilterBar
+              active={active}
+              onClear={clear}
+              views={{ screen: "companies", keys: [...Object.keys(COMPANY_FILTERS), "sort"] }}
+            >
               <ListSearch
                 label={t("find")}
                 value={filters.q ?? ""}
