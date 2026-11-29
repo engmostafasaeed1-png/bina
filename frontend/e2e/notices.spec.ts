@@ -81,7 +81,7 @@ test("notices: register, letter, clock, reminder email, draft, mark sent, follow
   );
   await pat.page.getByRole("button", { name: "Upload letter" }).click();
   const { letter_id: letterId } = (await (await filed).json()) as { letter_id: string };
-  await expect(pat.page.getByText("Uploaded. Bina is reading the letter.")).toBeVisible();
+  await expect(pat.page.getByText("Uploaded. Project 3D AI is reading the letter.")).toBeVisible();
   await pat.context.close();
 
   // --- ali confirms the 20.2.1 event with owner pat ----------------------------------------
