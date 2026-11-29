@@ -13,6 +13,16 @@ import {
   countBy,
   monthBuckets,
 } from "@/components/ui/Charts";
+import {
+  GroupedBars,
+  Quadrant,
+  StackedBars,
+  TrendChart,
+  ageBuckets,
+  binCounts,
+  quadrantOf,
+  weekBuckets,
+} from "@/components/ui/ChartsMore";
 import { SummaryStrip } from "@/components/ui/SummaryStrip";
 import type { PortfolioRow } from "@/lib/overview-api";
 import en from "@/messages/en.json";
@@ -26,7 +36,10 @@ vi.mock("@/i18n/navigation", () => ({
   ),
 }));
 
-beforeEach(() => window.localStorage.removeItem("manara.charts.hidden"));
+beforeEach(() => {
+  window.localStorage.removeItem("manara.charts.hidden");
+  window.localStorage.removeItem("manara.charts.views");
+});
 
 const inEnglish = (ui: React.ReactNode) =>
   render(
@@ -95,7 +108,7 @@ describe("the charts", () => {
     fireEvent.click(open);
     expect(onSelect).toHaveBeenCalledOnce();
     // A bar without a filter is a figure, not a button; its written figure wins.
-    expect(within(chart).getAllByRole("button")).toHaveLength(1);
+    expect(within(chart).queryByRole("button", { name: /Done/ })).toBeNull();
     expect(chart).toHaveTextContent("two");
   });
 
@@ -253,5 +266,153 @@ describe("the chart words", () => {
         typeof v === "object" ? keys(v).map((x) => `${k}.${x}`) : [k],
       );
     expect(keys(ar.charts).sort()).toEqual(keys(en.charts).sort());
+  });
+});
+
+describe("chart views", () => {
+  const items = [
+    { key: "a", label: "Open", value: 3, tone: "amber" as const },
+    { key: "b", label: "Closed", value: 1, tone: "green" as const },
+  ];
+
+  it("switches a chart to a ring, shares and a table, and remembers the choice", () => {
+    const { unmount } = inEnglish(<BarChart title="Status" testId="status" items={items} />);
+    const chart = () => screen.getByRole("figure", { name: "Status" });
+    expect(within(chart()).getByRole("button", { name: en.charts.views.bars })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    fireEvent.click(within(chart()).getByRole("button", { name: en.charts.views.share }));
+    expect(chart()).toHaveTextContent("75%");
+    fireEvent.click(within(chart()).getByRole("button", { name: en.charts.views.table }));
+    const table = within(chart()).getByTestId("chart-table");
+    expect(within(table).getByRole("rowheader", { name: "Open" })).toBeInTheDocument();
+    expect(table).toHaveTextContent("25%");
+    unmount();
+
+    inEnglish(<BarChart title="Status" testId="status" items={items} />);
+    expect(within(chart()).getByTestId("chart-table")).toBeInTheDocument();
+    fireEvent.click(within(chart()).getByRole("button", { name: en.charts.views.ring }));
+    expect(screen.getAllByTestId("ring-part")).toHaveLength(2);
+  });
+
+  it("offers only bars and a table for figures that are not parts of a whole", () => {
+    inEnglish(<BarChart title="SPI" items={items} additive={false} />);
+    const chart = screen.getByRole("figure", { name: "SPI" });
+    expect(within(chart).queryByRole("button", { name: en.charts.views.ring })).toBeNull();
+    fireEvent.click(within(chart).getByRole("button", { name: en.charts.views.table }));
+    expect(within(chart).queryByText(en.charts.table.share)).toBeNull();
+  });
+});
+
+describe("bucket helpers", () => {
+  const now = new Date("2026-11-30T09:00:00Z");
+
+  it("puts dates in the weeks ahead, leaving out the past and the far future", () => {
+    const counts = weekBuckets(
+      ["2026-11-30", "2026-12-06T23:00:00Z", "2026-12-07", "2026-11-29", "2027-06-01", null],
+      2,
+      now,
+    ).map((b) => b.count);
+    expect(counts).toEqual([2, 1]);
+  });
+
+  it("ages past dates into bands", () => {
+    expect(
+      ageBuckets(["2026-11-30", "2026-11-23", "2026-11-01", "2026-06-01", "2027-01-01"], now),
+    ).toEqual({
+      d7: 2,
+      d30: 1,
+      d90: 0,
+      older: 1,
+    });
+  });
+
+  it("counts values into bins closed above", () => {
+    expect(binCounts([-2, 0, 1, 5, 6, 30, null], [0, 5, 20])).toEqual([2, 2, 1, 1]);
+  });
+
+  it("puts a point in its quarter", () => {
+    expect(quadrantOf({ x: 0.9, y: 0.8 })).toBe("both");
+    expect(quadrantOf({ x: 0.9, y: 1.1 })).toBe("xOnly");
+    expect(quadrantOf({ x: 1.1, y: 0.9 })).toBe("yOnly");
+    expect(quadrantOf({ x: 1, y: 1 })).toBe("neither");
+  });
+});
+
+describe("the new charts", () => {
+  it("draws a trend per series, with the latest figure and a table for screen readers", () => {
+    inEnglish(
+      <TrendChart
+        title="Per update"
+        labels={["#1", "#2", "#3"]}
+        series={[
+          { key: "a", label: "All", tone: "lapis", values: [10, null, 14] },
+          { key: "c", label: "Critical", tone: "red", values: [2, 3, 4] },
+        ]}
+      />,
+    );
+    expect(screen.getAllByTestId("trend-series")).toHaveLength(2);
+    const chart = screen.getByRole("figure", { name: "Per update" });
+    expect(chart).toHaveTextContent("All14");
+    expect(within(chart).getByRole("table", { hidden: true })).toHaveTextContent("—");
+  });
+
+  it("draws grouped bars per row, and stacked bars as counts, shares or a table", () => {
+    inEnglish(
+      <>
+        <GroupedBars
+          title="Budget and actual"
+          series={[
+            { key: "b", label: "Budget", tone: "lapis" },
+            { key: "a", label: "Actual", tone: "green" },
+          ]}
+          rows={[{ key: "r", label: "Concrete", values: [100, 80] }]}
+        />
+        <StackedBars
+          title="Per month"
+          series={[
+            { key: "x", label: "Read", tone: "green" },
+            { key: "y", label: "Failed", tone: "red", onSelect: () => {}, pressed: false },
+          ]}
+          rows={[
+            { key: "m1", label: "Oct", values: [3, 1] },
+            { key: "m2", label: "Nov", values: [1, 0] },
+          ]}
+        />
+      </>,
+    );
+    expect(screen.getByTestId("group-row")).toHaveTextContent("Budget: 100");
+    const stacked = screen.getByRole("figure", { name: "Per month" });
+    expect(within(stacked).getAllByTestId("stack-row")[0]).toHaveTextContent("Oct4");
+    expect(within(stacked).getByRole("button", { name: "Failed" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    fireEvent.click(within(stacked).getByRole("button", { name: en.charts.views.table }));
+    expect(within(stacked).getByTestId("chart-table")).toHaveTextContent("Oct314");
+  });
+
+  it("places projects on the quadrant and counts each quarter", () => {
+    const onSelect = vi.fn();
+    inEnglish(
+      <Quadrant
+        title="SPI and CPI"
+        xLabel="SPI"
+        yLabel="CPI"
+        words={{ both: "Both", xOnly: "Late", yOnly: "Over", neither: "Fine" }}
+        points={[
+          { key: "a", label: "A", x: 0.8, y: 0.9, onSelect },
+          { key: "b", label: "B", x: 1.2, y: 1.1 },
+          { key: "c", label: "C", x: 3, y: 0.2 },
+        ]}
+      />,
+    );
+    const chart = screen.getByRole("figure", { name: "SPI and CPI" });
+    expect(chart).toHaveTextContent("Both1");
+    expect(chart).toHaveTextContent("Over1");
+    expect(chart).toHaveTextContent("Fine1");
+    fireEvent.click(screen.getAllByTestId("quadrant-point")[0]);
+    expect(onSelect).toHaveBeenCalledOnce();
   });
 });

@@ -22,7 +22,8 @@ import { MasterDetail } from "@/components/ui/MasterDetail";
 import { NOTICE } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SkeletonCards } from "@/components/ui/Skeleton";
-import { RingChart } from "@/components/ui/Charts";
+import { BarChart, Columns, RingChart, countBy } from "@/components/ui/Charts";
+import { AGE_BANDS, ageBuckets, useWeekBucketsFn } from "@/components/ui/ChartsMore";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
@@ -34,8 +35,14 @@ import {
   useOwnerNames,
   type ClockDetail,
   type DeadlineView,
+  type DutyKind,
 } from "@/lib/notices-api";
-import { DEADLINE_FILTERS, filterDeadlines, summariseDeadlines } from "@/lib/summaries/deadlines";
+import {
+  DEADLINE_FILTERS,
+  dueBand,
+  filterDeadlines,
+  summariseDeadlines,
+} from "@/lib/summaries/deadlines";
 import { useListFilters } from "@/lib/useListFilters";
 import { withQuery } from "@/lib/useQueryState";
 
@@ -84,6 +91,8 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
   const search = filters.q ?? "";
   const tSummary = useTranslations("summary.deadlines");
   const tCharts = useTranslations("charts.titles");
+  const tRegister = useTranslations("register");
+  const weekBucketsOf = useWeekBucketsFn();
   const locale = useLocale();
   // Said here, not on the card: the reload moves a confirmed card out of its group.
   const [note, setNote] = useState<string | null>(null);
@@ -324,25 +333,63 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
               title: tCharts("deadlinesByDue"),
               kind: "bars",
               extra: (
-                <RingChart
-                  title={tCharts("deadlinesBySide")}
-                  testId="chart-deadline-sides"
-                  items={[
-                    { key: "ours", label: tCharts("ours"), value: shownOurs.length, tone: "lapis" },
-                    {
-                      key: "watching",
-                      label: tCharts("theirsRunning"),
-                      value: shownWatching.length,
-                      tone: "amber",
-                    },
-                    {
-                      key: "received",
-                      label: tCharts("theirsReceived"),
-                      value: shownReceived.length,
-                      tone: "grey",
-                    },
-                  ]}
-                />
+                <>
+                  <RingChart
+                    title={tCharts("deadlinesBySide")}
+                    testId="chart-deadline-sides"
+                    items={[
+                      {
+                        key: "ours",
+                        label: tCharts("ours"),
+                        value: shownOurs.length,
+                        tone: "lapis",
+                      },
+                      {
+                        key: "watching",
+                        label: tCharts("theirsRunning"),
+                        value: shownWatching.length,
+                        tone: "amber",
+                      },
+                      {
+                        key: "received",
+                        label: tCharts("theirsReceived"),
+                        value: shownReceived.length,
+                        tone: "grey",
+                      },
+                    ]}
+                  />
+                  <Columns
+                    title={tCharts("next8Weeks")}
+                    testId="chart-deadline-weeks"
+                    tone="amber"
+                    buckets={weekBucketsOf(shownOurs.map((d) => d.due_date))}
+                  />
+                  <BarChart
+                    title={tCharts("overdueAge")}
+                    testId="chart-overdue-age"
+                    items={(() => {
+                      const age = ageBuckets(
+                        shownOurs.filter((d) => dueBand(d) === "overdue").map((d) => d.due_date),
+                      );
+                      return AGE_BANDS.map((band, i) => ({
+                        key: band,
+                        label: tCharts(`age.${band}`),
+                        value: age[band],
+                        tone: (["amber", "red", "red", "red"] as const)[i],
+                      }));
+                    })()}
+                  />
+                  <RingChart
+                    title={tCharts("deadlinesByKind")}
+                    testId="chart-deadline-kinds"
+                    items={[...countBy(shownOurs, (d) => d.kind)].map(([kind, value], i) => ({
+                      key: kind,
+                      label: tRegister(`kinds.${kind as DutyKind}`),
+                      value,
+                      tone: (["lapis", "green", "amber"] as const)[i % 3],
+                    }))}
+                  />
+                </>
               ),
             }}
           />

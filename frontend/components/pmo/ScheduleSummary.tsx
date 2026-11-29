@@ -3,7 +3,8 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo } from "react";
 
-import { BarChart, ChartPanel, RingChart } from "@/components/ui/Charts";
+import { BarChart, ChartPanel, Columns, RingChart } from "@/components/ui/Charts";
+import { TrendChart, binCounts, useWeekBucketsFn } from "@/components/ui/ChartsMore";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import type { CriticalPath, ScheduleUpdate } from "@/lib/pmo-api";
 import type { Tone } from "@/lib/status";
@@ -39,6 +40,7 @@ export function ScheduleSummary({
   const t = useTranslations("pmo.schedule.summary");
   const change = useFinishChangeText();
   const tc = useTranslations("charts.titles");
+  const weekBucketsOf = useWeekBucketsFn();
   const locale = useLocale() === "ar" ? "ar" : "en";
   const { values, set } = useQueryState(KEYS);
   const path = values.path;
@@ -98,6 +100,7 @@ export function ScheduleSummary({
     });
   }
   const critCount = latest.critical_count;
+  const weeks = critical ? weekBucketsOf(critical.activities.map((a) => a.early_finish)) : [];
   const recent = ordered.filter((u) => u.finish_change_days !== null).slice(-8);
   return (
     <div className="space-y-3">
@@ -140,6 +143,7 @@ export function ScheduleSummary({
         <BarChart
           title={tc("finishMoves")}
           testId="chart-finish-moves"
+          additive={false}
           items={recent.map((u) => {
             const days = u.finish_change_days ?? 0;
             return {
@@ -151,6 +155,50 @@ export function ScheduleSummary({
             };
           })}
         />
+        {ordered.length > 1 && (
+          <TrendChart
+            title={tc("activitiesTrend")}
+            testId="chart-activities-trend"
+            labels={ordered.map((u) => t("ofUpdate", { n: u.number }))}
+            series={[
+              {
+                key: "activities",
+                label: tc("allActivities"),
+                tone: "lapis",
+                values: ordered.map((u) => u.activity_count),
+              },
+              {
+                key: "critical",
+                label: t("critical"),
+                tone: "red",
+                values: ordered.map((u) => u.critical_count),
+              },
+            ]}
+          />
+        )}
+        {critical && critical.activities.length > 0 && (
+          <BarChart
+            title={tc("floatBands")}
+            testId="chart-float"
+            items={binCounts(
+              critical.activities.map((a) => a.total_float_days),
+              [0, 5, 20],
+            ).map((value, i) => ({
+              key: `f${i}`,
+              label: tc(`float.${["none", "low", "some", "much"][i]}`),
+              value,
+              tone: (["red", "amber", "lapis", "green"] as const)[i],
+            }))}
+          />
+        )}
+        {critical && critical.activities.length > 0 && (
+          <Columns
+            title={tc("criticalFinishing")}
+            testId="chart-critical-weeks"
+            tone="red"
+            buckets={weeks}
+          />
+        )}
       </ChartPanel>
     </div>
   );

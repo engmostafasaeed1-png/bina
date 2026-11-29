@@ -17,6 +17,7 @@ import { Notice } from "@/components/pmo/ui";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { BarChart, ChartPanel, RingChart } from "@/components/ui/Charts";
+import { TrendChart } from "@/components/ui/ChartsMore";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { Segmented } from "@/components/ui/Segmented";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -250,6 +251,7 @@ function Result({
   const f = useUsageFormat();
   const tc = useTranslations("charts.titles");
   const totals = usage.totals;
+  const days = [...usage.rows].sort((a, b) => a.key.localeCompare(b.key));
   if (totals.calls === 0) {
     return <EmptyState title={t("emptyTitle", { month: monthText })} body={t("emptyBody")} />;
   }
@@ -275,6 +277,55 @@ function Result({
         />
       </section>
       <ChartPanel screen="ai-usage">
+        {view === "day" && usage.rows.length > 1 && (
+          <TrendChart
+            title={tc("callsPerDay")}
+            testId="chart-calls-day"
+            area
+            labels={days.map((r) => r.label.slice(8, 10))}
+            series={[
+              {
+                key: "calls",
+                label: t("kpi.calls"),
+                tone: "lapis",
+                values: days.map((r) => r.calls),
+              },
+            ]}
+          />
+        )}
+        {view === "day" && usage.rows.length > 1 && (
+          <TrendChart
+            title={tc("costPerDay")}
+            testId="chart-cost-day"
+            area
+            format={(v) => f.usd(v.toFixed(4))}
+            labels={days.map((r) => r.label.slice(8, 10))}
+            series={[
+              {
+                key: "cost",
+                label: t("kpi.cost"),
+                tone: "amber",
+                values: days.map((r) => Number(r.usd_estimate) || 0),
+              },
+            ]}
+          />
+        )}
+        {view !== "day" && usage.rows.length > 0 && (
+          <BarChart
+            title={tc("tokensByGroup")}
+            testId="chart-tokens-group"
+            items={[...usage.rows]
+              .sort((a, b) => b.total_tokens - a.total_tokens)
+              .slice(0, 10)
+              .map((r) => ({
+                key: r.key,
+                label: r.label,
+                value: r.total_tokens,
+                text: f.count(r.total_tokens),
+                tone: "green" as const,
+              }))}
+          />
+        )}
         <RingChart
           title={tc("tokensSplit")}
           testId="chart-tokens"

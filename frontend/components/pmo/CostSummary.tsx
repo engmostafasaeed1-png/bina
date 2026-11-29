@@ -3,6 +3,7 @@
 import { useLocale, useTranslations } from "next-intl";
 
 import { BarChart, ChartCard, ChartPanel, Gauge } from "@/components/ui/Charts";
+import { GroupedBars } from "@/components/ui/ChartsMore";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import type { ContractRole, CostElementsView, EarnedValue } from "@/lib/pmo-api";
 import type { Tone } from "@/lib/status";
@@ -105,6 +106,7 @@ export function CostSummary({
           title={tc("costTotals")}
           format={short}
           testId="chart-cost-totals"
+          additive={false}
           items={(["budget", "committed", "actual"] as const).map((key) => ({
             key,
             label: label(key),
@@ -122,6 +124,7 @@ export function CostSummary({
           title={tc("biggestElements")}
           format={short}
           testId="chart-biggest-elements"
+          additive={false}
           items={biggest.map(({ e, budget }) => {
             const spent = Number(e.actual);
             return {
@@ -132,6 +135,57 @@ export function CostSummary({
             };
           })}
         />
+        <GroupedBars
+          title={tc("budgetVsActual")}
+          testId="chart-budget-actual"
+          format={short}
+          series={[
+            { key: "budget", label: label("budget"), tone: "lapis" },
+            { key: "actual", label: label("actual"), tone: "green" },
+          ]}
+          rows={biggest.map(({ e, budget }) => ({
+            key: e.cost_element_id,
+            label: e.name ? `${e.code} · ${e.name}` : e.code,
+            values: [budget, Math.max(0, Number(e.actual) || 0)],
+          }))}
+        />
+        <BarChart
+          title={tc("spentShare")}
+          testId="chart-spent-share"
+          additive={false}
+          items={biggest.map(({ e, budget }) => {
+            const pct = Math.round(((Number(e.actual) || 0) / budget) * 100);
+            return {
+              key: e.cost_element_id,
+              label: e.name ? `${e.code} · ${e.name}` : e.code,
+              value: Math.max(0, pct),
+              text: `${pct}%`,
+              tone:
+                pct > 100 ? ("red" as const) : pct > 90 ? ("amber" as const) : ("green" as const),
+            };
+          })}
+        />
+        {ev?.shown && (
+          <BarChart
+            title={tc("earnedValue")}
+            testId="chart-earned-value"
+            additive={false}
+            format={short}
+            items={(
+              [
+                ["pv", "lapis"],
+                ["ev", "green"],
+                ["ac", "amber"],
+              ] as const
+            ).map(([key, tone]) => ({
+              key,
+              label: tc(`ev.${key}`),
+              value: Math.max(0, Number(ev[key]) || 0),
+              tone,
+              onSelect: () => jump("earned-value"),
+            }))}
+          />
+        )}
         {ev?.shown && (
           <ChartCard title={t("indexes")} testId="chart-indexes">
             <div className="flex flex-wrap justify-around gap-4">

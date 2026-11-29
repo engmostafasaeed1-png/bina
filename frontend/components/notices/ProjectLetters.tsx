@@ -24,7 +24,10 @@ import {
   RingChart,
   cardsAsItems,
   countBy,
+  monthBuckets,
+  useMonthName,
 } from "@/components/ui/Charts";
+import { StackedBars } from "@/components/ui/ChartsMore";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
@@ -89,6 +92,7 @@ const link =
 export function ProjectLetters({ id }: { id: string }) {
   const t = useTranslations("letters");
   const tc = useTranslations("charts.titles");
+  const monthName = useMonthName();
   const tp = useTranslations("projects");
   const te = useTranslations("events");
   const locale = useLocale() === "ar" ? "ar" : "en";
@@ -311,6 +315,51 @@ export function ProjectLetters({ id }: { id: string }) {
                     <MonthColumns
                       title={tc("lettersPerMonth")}
                       dates={base.map((l) => l.created_at)}
+                    />
+                    <StackedBars
+                      title={tc("lettersMonthByReading")}
+                      testId="chart-letters-months"
+                      series={[
+                        { key: "done", label: t("summary.read"), tone: "green" },
+                        { key: "reading", label: t("summary.reading"), tone: "amber" },
+                        { key: "failed", label: t("summary.failed"), tone: "red" },
+                      ]}
+                      rows={monthBuckets([], 6).map((m) => {
+                        const inMonth = base.filter((l) => l.created_at.slice(0, 7) === m.key);
+                        return {
+                          key: m.key,
+                          label: monthName(m.key),
+                          values: [
+                            inMonth.filter((l) => l.reading_status === "done").length,
+                            inMonth.filter(
+                              (l) =>
+                                l.reading_status === "queued" || l.reading_status === "reading",
+                            ).length,
+                            inMonth.filter((l) => l.reading_status === "failed").length,
+                          ],
+                        };
+                      })}
+                    />
+                    <BarChart
+                      title={tc("toDecideByContract")}
+                      testId="chart-letters-decide"
+                      items={contracts
+                        .map((c) => ({
+                          key: c.id,
+                          label: c.title,
+                          value: base
+                            .filter((l) => l.contract_id === c.id)
+                            .reduce((n, l) => n + l.proposed_count, 0),
+                          tone: "amber" as const,
+                          pressed: filters.contract === c.id && filters.decide === "1",
+                          onSelect: () =>
+                            set(
+                              filters.contract === c.id && filters.decide === "1"
+                                ? { contract: null, decide: null }
+                                : { contract: c.id, decide: "1", status: null },
+                            ),
+                        }))
+                        .filter((x) => x.value > 0)}
                     />
                     {contracts.length > 1 && (
                       <BarChart

@@ -3,9 +3,13 @@
 import { useTranslations } from "next-intl";
 
 import { BarChart, ChartPanel, RingChart, type ChartItem } from "@/components/ui/Charts";
+import { Quadrant, StackedBars } from "@/components/ui/ChartsMore";
+import { useRouter } from "@/i18n/navigation";
+import { projectHref } from "@/lib/nav";
 import type { PortfolioRow } from "@/lib/overview-api";
 import {
   cpiOf,
+  daysLateOf,
   scheduleStatus,
   shownColumns,
   spiOf,
@@ -62,6 +66,7 @@ export function PortfolioCharts({
 }) {
   const t = useTranslations("charts.titles");
   const tk = useTranslations("portfolio.kpi");
+  const router = useRouter();
   const cols = shownColumns(allRows);
   const health = scheduleHealth(rows);
   const waiting = { deadlines: 0, mail: 0, changes: 0 };
@@ -98,11 +103,89 @@ export function PortfolioCharts({
         />
       )}
       {cols.schedule && (
-        <BarChart title={t("spiByProject")} items={asBars(spiOf)} format={(v) => v.toFixed(2)} />
+        <BarChart
+          title={t("spiByProject")}
+          items={asBars(spiOf)}
+          format={(v) => v.toFixed(2)}
+          additive={false}
+        />
       )}
       {cols.cost && (
-        <BarChart title={t("cpiByProject")} items={asBars(cpiOf)} format={(v) => v.toFixed(2)} />
+        <BarChart
+          title={t("cpiByProject")}
+          items={asBars(cpiOf)}
+          format={(v) => v.toFixed(2)}
+          additive={false}
+        />
       )}
+      {cols.schedule && cols.cost && (
+        <Quadrant
+          title={t("quadrant")}
+          testId="chart-quadrant"
+          xLabel="SPI"
+          yLabel="CPI"
+          words={{
+            both: t("quadrantBoth"),
+            xOnly: t("quadrantLate"),
+            yOnly: t("quadrantOver"),
+            neither: t("quadrantFine"),
+          }}
+          points={rows.flatMap((r) => {
+            const x = spiOf(r);
+            const y = cpiOf(r);
+            return x === null || y === null
+              ? []
+              : [
+                  {
+                    key: r.project_id,
+                    label: r.name,
+                    x,
+                    y,
+                    onSelect: () => router.push(projectHref(r.project_id, "overview")),
+                  },
+                ];
+          })}
+        />
+      )}
+      {cols.schedule && (
+        <BarChart
+          title={t("daysLate")}
+          testId="chart-days-late"
+          additive={false}
+          items={rows
+            .flatMap((r) => {
+              const days = daysLateOf(r);
+              return days !== null && days > 0 ? [{ r, days }] : [];
+            })
+            .sort((a, b) => b.days - a.days)
+            .slice(0, MOST)
+            .map(({ r, days }) => ({
+              key: r.project_id,
+              label: r.name,
+              value: days,
+              text: t("days", { days }),
+              tone: "red" as const,
+            }))}
+        />
+      )}
+      <StackedBars
+        title={t("waitingByProject")}
+        testId="chart-waiting-projects"
+        series={[
+          { key: "deadlines", label: t("deadlines"), tone: "amber" },
+          { key: "mail", label: t("mail"), tone: "lapis" },
+          { key: "changes", label: t("changes"), tone: "green" },
+        ]}
+        rows={rows
+          .map((r) => ({
+            key: r.project_id,
+            label: r.name,
+            values: [r.waiting.deadlines, r.waiting.mail, r.waiting.change_records],
+          }))
+          .filter((r) => r.values.some((v) => v > 0))
+          .sort((a, b) => b.values.reduce((x, y) => x + y) - a.values.reduce((x, y) => x + y))
+          .slice(0, MOST)}
+      />
       <BarChart
         title={t("waitingOnYou")}
         items={[

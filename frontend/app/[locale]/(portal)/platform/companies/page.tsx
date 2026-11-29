@@ -168,19 +168,35 @@ function CompaniesScreen() {
               kind: "bars",
               exclude: ["total", "users"],
               extra: (
-                <BarChart
-                  title={tc("projectsPerCompany")}
-                  testId="chart-company-projects"
-                  items={[...shown]
-                    .sort((a, b) => b.projects - a.projects)
-                    .slice(0, 8)
-                    .map((r) => ({
-                      key: r.tenant_id,
-                      label: r.name,
-                      value: r.projects,
-                      tone: "lapis" as const,
-                    }))}
-                />
+                <>
+                  <BarChart
+                    title={tc("projectsPerCompany")}
+                    testId="chart-company-projects"
+                    items={[...shown]
+                      .sort((a, b) => b.projects - a.projects)
+                      .slice(0, 8)
+                      .map((r) => ({
+                        key: r.tenant_id,
+                        label: r.name,
+                        value: r.projects,
+                        tone: "lapis" as const,
+                      }))}
+                  />
+                  <BarChart
+                    title={tc("usersPerCompany")}
+                    testId="chart-company-users"
+                    items={shown
+                      .filter((r) => r.users !== null)
+                      .sort((a, b) => (b.users ?? 0) - (a.users ?? 0))
+                      .slice(0, 8)
+                      .map((r) => ({
+                        key: r.tenant_id,
+                        label: r.name,
+                        value: r.users ?? 0,
+                        tone: "green" as const,
+                      }))}
+                  />
+                </>
               ),
             }}
           />

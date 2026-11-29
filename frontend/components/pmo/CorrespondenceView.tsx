@@ -197,6 +197,7 @@ function Correspondence({ projectId, selectedId }: Props) {
           />
           <BarChart
             title={tc("mailReplies")}
+            additive={false}
             items={cardsAsItems(cards.filter((c) => c.key === "awaiting" || c.key === "due7d"))}
           />
         </ChartPanel>

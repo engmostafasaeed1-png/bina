@@ -16,7 +16,8 @@ import { MasterDetail } from "@/components/ui/MasterDetail";
 import { NOTICE } from "@/components/ui/notice";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SkeletonCards } from "@/components/ui/Skeleton";
-import { MonthColumns } from "@/components/ui/Charts";
+import { BarChart, MonthColumns, monthBuckets, useMonthName } from "@/components/ui/Charts";
+import { StackedBars } from "@/components/ui/ChartsMore";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { Link } from "@/i18n/navigation";
 import { api, type DocumentKind, type DocumentView } from "@/lib/api";
@@ -54,6 +55,7 @@ function Documents({ selectedId }: { selectedId?: string }) {
   const query = withQuery("", filters);
   const tSummary = useTranslations("summary.documents");
   const tc = useTranslations("charts.titles");
+  const monthName = useMonthName();
   const kindText = useKindText();
 
   const load = useCallback(async () => {
@@ -134,10 +136,44 @@ function Documents({ selectedId }: { selectedId?: string }) {
               centre: tSummary("total"),
               exclude: ["total", "noText"],
               extra: (
-                <MonthColumns
-                  title={tc("documentsPerMonth")}
-                  dates={(shown ?? []).map((d) => d.uploaded_at)}
-                />
+                <>
+                  <MonthColumns
+                    title={tc("documentsPerMonth")}
+                    dates={(shown ?? []).map((d) => d.uploaded_at)}
+                  />
+                  <StackedBars
+                    title={tc("documentsMonthByKind")}
+                    testId="chart-documents-months"
+                    series={DOCUMENT_KINDS.map((kind, i) => ({
+                      key: kind,
+                      label: kindText(kind),
+                      tone: (["lapis", "green", "amber", "grey", "red"] as const)[i % 5],
+                    }))}
+                    rows={monthBuckets([], 6).map((m) => ({
+                      key: m.key,
+                      label: monthName(m.key),
+                      values: DOCUMENT_KINDS.map(
+                        (kind) =>
+                          (shown ?? []).filter(
+                            (d) => d.kind === kind && d.uploaded_at.slice(0, 7) === m.key,
+                          ).length,
+                      ),
+                    }))}
+                  />
+                  <BarChart
+                    title={tc("sizeByKind")}
+                    testId="chart-documents-size"
+                    format={(bytes) => `${(bytes / 1_048_576).toFixed(1)} MB`}
+                    items={DOCUMENT_KINDS.map((kind, i) => ({
+                      key: kind,
+                      label: kindText(kind),
+                      value: (shown ?? [])
+                        .filter((d) => d.kind === kind)
+                        .reduce((n, d) => n + d.size_bytes, 0),
+                      tone: (["lapis", "green", "amber", "grey", "red"] as const)[i % 5],
+                    }))}
+                  />
+                </>
               ),
             }}
           />

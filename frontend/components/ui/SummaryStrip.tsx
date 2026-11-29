@@ -42,6 +42,8 @@ export function SummaryStrip({
     exclude?: readonly string[];
     /** The words under the total in a ring's middle. */
     centre?: string;
+    /** The cards overlap (open, and overdue among them): bars and a table only. */
+    additive?: boolean;
     extra?: ReactNode;
   };
 }) {
@@ -76,11 +78,13 @@ export function SummaryStrip({
               <RingChart
                 title={charts.title}
                 centre={charts.centre}
+                additive={charts.additive}
                 items={cardsAsItems(cards.filter((c) => !charts.exclude?.includes(c.key)))}
               />
             ) : (
               <BarChart
                 title={charts.title}
+                additive={charts.additive}
                 items={cardsAsItems(cards.filter((c) => !charts.exclude?.includes(c.key)))}
               />
             )}

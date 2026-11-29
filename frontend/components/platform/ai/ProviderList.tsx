@@ -383,7 +383,12 @@ export function ProviderList() {
             <SummaryStrip
               cards={cards}
               label={t("providers.summaryLabel")}
-              charts={{ screen: "ai-providers", title: tc("providersByStatus"), kind: "bars" }}
+              charts={{
+                screen: "ai-providers",
+                title: tc("providersByStatus"),
+                kind: "bars",
+                additive: false,
+              }}
             />
             {rows.length > 0 && (
               <FilterBar

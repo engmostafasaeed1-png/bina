@@ -221,11 +221,13 @@ function ChangeRecords({ projectId }: { projectId: string }) {
           charts={{
             screen: "change-records",
             title: tc("changesOpen"),
+            additive: false,
             kind: "bars",
             extra: (
               <BarChart
                 title={tc("changesValue")}
                 testId="chart-change-value"
+                additive={false}
                 items={(["claimed", "approved"] as const).flatMap((kind) =>
                   (summary?.[kind] ?? []).map((a) => ({
                     key: `${kind}-${a.currency ?? ""}`,

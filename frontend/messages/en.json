@@ -2830,7 +2830,67 @@
       "costByGroup": "Estimated cost by group",
       "providersByStatus": "Providers by status",
       "routing": "Routing at a glance",
-      "seats": "Seats used and free"
+      "seats": "Seats used and free",
+      "quadrant": "Schedule × cost (SPI across, CPI up)",
+      "quadrantBoth": "Late and over budget",
+      "quadrantLate": "Late only",
+      "quadrantOver": "Over budget only",
+      "quadrantFine": "On track",
+      "daysLate": "Days late, by project",
+      "days": "{days, plural, one {# day} other {# days}}",
+      "waitingByProject": "Waiting on you, by project",
+      "activitiesTrend": "Activities and critical activities, per update",
+      "allActivities": "All activities",
+      "floatBands": "Critical path float",
+      "float": {
+        "none": "No float (0 days or less)",
+        "low": "1–5 days",
+        "some": "6–20 days",
+        "much": "Over 20 days"
+      },
+      "criticalFinishing": "Critical activities finishing, next 8 weeks",
+      "budgetVsActual": "Budget against actual, biggest elements",
+      "spentShare": "Share of budget spent, biggest elements",
+      "earnedValue": "Earned value",
+      "ev": {
+        "pv": "Planned value (PV)",
+        "ev": "Earned value (EV)",
+        "ac": "Actual cost (AC)"
+      },
+      "lettersMonthByReading": "Letters per month, by reading",
+      "toDecideByContract": "Events to decide, by contract",
+      "next8Weeks": "Our deadlines due, next 8 weeks",
+      "overdueAge": "How long overdue",
+      "age": {
+        "d7": "Up to 7 days",
+        "d30": "8–30 days",
+        "d90": "31–90 days",
+        "older": "Over 90 days"
+      },
+      "deadlinesByKind": "Our deadlines by kind",
+      "documentsMonthByKind": "Uploads per month, by kind",
+      "sizeByKind": "Size by kind",
+      "importsMonthBySource": "Imports per month, by source",
+      "importMinutes": "How long each import took",
+      "seconds": "{n} s",
+      "minutes": "{n} min",
+      "callsPerDay": "Calls per day",
+      "costPerDay": "Estimated cost per day",
+      "tokensByGroup": "Tokens by group",
+      "usersPerCompany": "Users per company"
+    },
+    "views": {
+      "label": "Chart view",
+      "bars": "Bars",
+      "ring": "Ring",
+      "share": "Shares (%)",
+      "table": "Table"
+    },
+    "table": {
+      "item": "Item",
+      "value": "Value",
+      "share": "Share",
+      "total": "Total"
     }
   }
 }
