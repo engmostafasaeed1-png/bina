@@ -866,7 +866,10 @@ async def test_summary_names_each_sources_latest_import_and_last_success(
 ) -> None:
     tenant = pmo_tenants[0]
     project = await seed_project(tenant)
-    day = lambda d: datetime(2026, 3, d, 9, tzinfo=UTC)  # noqa: E731
+
+    def day(d: int) -> datetime:
+        return datetime(2026, 3, d, 9, tzinfo=UTC)
+
     done_p6 = await _seed_import(tenant, project, "done", day(1), "p6_xer", day(1))
     # The newer P6 import failed: it is the latest, the earlier one the last success.
     failed_p6 = await _seed_import(tenant, project, "failed", day(3), "p6_xer")
