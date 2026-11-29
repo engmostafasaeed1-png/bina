@@ -1,6 +1,6 @@
 {
   "brand": {
-    "name": "Bina"
+    "name": "Project 3D AI"
   },
   "nav": {
     "label": "Main navigation",
@@ -249,7 +249,7 @@
         "forbidden": "You don't have permission to do this.",
         "module_not_licensed": "This module isn't included in your licence.",
         "no_seat": "You don't have a seat in this module. Ask your admin for a seat.",
-        "licence_expired_read_only": "Your licence has expired and Bina is read-only. New deadlines are no longer tracked."
+        "licence_expired_read_only": "Your licence has expired and Project 3D AI is read-only. New deadlines are no longer tracked."
       }
     },
     "untitled": "Document"
@@ -527,18 +527,18 @@
       "main": "{title} (main contract)",
       "submit": "Upload letter",
       "uploading": "Uploading…",
-      "done": "Uploaded. Bina is reading the letter.",
+      "done": "Uploaded. Project 3D AI is reading the letter.",
       "openLetter": "Open the letter",
       "openRegister": "Open the notice register"
     },
     "errors": {
       "register_not_confirmed": "Confirm this contract's notice register first: letters are read against its confirmed duties.",
-      "duplicate": "This PDF is already stored in Bina.",
+      "duplicate": "This PDF is already stored in Project 3D AI.",
       "too_large": "This file is over 32 MB. Split it into smaller PDFs.",
       "blank_title": "Give the letter a title, or leave the title empty."
     },
     "queued": "The letter is waiting to be read.",
-    "reading": "Bina is reading the letter. This can take a few minutes.",
+    "reading": "Project 3D AI is reading the letter. This can take a few minutes.",
     "stillReading": "The letter is still being read after 15 minutes. Check again later.",
     "checkAgain": "Check again",
     "failed": {
@@ -941,7 +941,7 @@
   "draft": {
     "notSent": "Draft — not sent",
     "markedSent": "Notice marked sent",
-    "neverSends": "Bina never sends the letter. Download it, sign it and send it yourself.",
+    "neverSends": "Project 3D AI never sends the letter. Download it, sign it and send it yourself.",
     "readOnly": "Only contracts managers can draft letters.",
     "unavailable": "A letter can be drafted once the clock is running.",
     "withdrawn": "This clock is withdrawn, so no letter can be drafted.",
@@ -977,7 +977,7 @@
     "saving": "Saving…",
     "download": "Download Word file (.docx)",
     "failed": {
-      "no_source": "No source: Bina couldn't find the clause, or the event in the letter, to cite, so it wrote no letter. Check the register and the letter, then try again.",
+      "no_source": "No source: Project 3D AI couldn't find the clause, or the event in the letter, to cite, so it wrote no letter. Check the register and the letter, then try again.",
       "invalid_output": "The draft came back unusable. Try again.",
       "ai_unavailable": "The AI service is unavailable. Try again in a few minutes.",
       "no_ai_key": "AI is not set up for this company.",
@@ -1013,14 +1013,14 @@
     "banner": {
       "endsSoon": "{n, plural, =0 {Your licence ends today.} one {Your licence ends in 1 day.} other {Your licence ends in {n} days.}}",
       "grace": "Your licence has ended. Grace period until {date}.",
-      "readOnly": "Licence expired: Bina is read-only. New deadlines are no longer tracked.",
+      "readOnly": "Licence expired: Project 3D AI is read-only. New deadlines are no longer tracked.",
       "none": "No licence uploaded: only core features work.",
       "dev": "Development licence — not for production",
       "noticesDropped": "Notices and claims is no longer in your licence: existing deadlines stay readable. New deadlines are no longer tracked."
     },
     "seatNotice": "Ask your admin for a seat. Without one you can read this module but not change it.",
     "home": {
-      "title": "Welcome to Bina",
+      "title": "Welcome to Project 3D AI",
       "intro": "Your deadlines appear here once the Notices and claims module is licensed. Until then the core features work: documents, projects and contracts.",
       "upload": "Upload your licence",
       "uploadBody": "No licence is installed. Upload the licence file you received to switch on your modules."
@@ -1106,11 +1106,11 @@
         "accepted": "Uploaded"
       },
       "refusals": {
-        "not_a_licence": "This isn't a Bina licence file. Upload the .bina-licence file you were sent.",
+        "not_a_licence": "This isn't a Project 3D AI licence file. Upload the .bina-licence file you were sent.",
         "bad_signature": "This licence file was changed or damaged. Ask for a new copy.",
-        "untrusted_key": "This licence was not signed by a key Bina trusts.",
+        "untrusted_key": "This licence was not signed by a key Project 3D AI trusts.",
         "wrong_tenant": "This licence was issued to a different company.",
-        "wrong_edition": "This licence is for a different edition of Bina.",
+        "wrong_edition": "This licence is for a different edition of Project 3D AI.",
         "not_newer": "This licence is not newer than the one already stored.",
         "invalid_payload": "This licence file is incomplete or invalid. Ask for a new copy.",
         "duplicate_licence_id": "A licence with this ID is already stored.",
@@ -1541,7 +1541,7 @@
       "critical": {
         "tableCaption": "Critical and driving-path activities with early dates, total float and path",
         "title": "Critical path",
-        "statement": "Critical path as scheduled by P6 in update {n} (data date {date}). Bina does not recalculate the schedule.",
+        "statement": "Critical path as scheduled by P6 in update {n} (data date {date}). Project 3D AI does not recalculate the schedule.",
         "empty": "No activity of this update is critical or on the driving path.",
         "columns": {
           "code": "Code",
@@ -1752,7 +1752,7 @@
     "links": {
       "tableCaption": "Links between the records of this project",
       "title": "Links",
-      "intro": "Links join records of different systems. Bina proposes them, and a person confirms or rejects each one.",
+      "intro": "Links join records of different systems. Project 3D AI proposes them, and a person confirms or rejects each one.",
       "loading": "Loading the links…",
       "empty": "No links here.",
       "tabs": {
@@ -2596,7 +2596,8 @@
       "admin": {
         "licence": "Licence and seats"
       }
-    }
+    },
+    "logoAlt": "Project 3D AI — See the impact. Make the call."
   },
   "guide": {
     "heading": "How this screen helps you",
