@@ -62,6 +62,16 @@ export function Launchpad({
 
   return (
     <section className="space-y-6" data-testid="launchpad">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-card)] border border-line bg-white px-5 py-4">
+        {/* eslint-disable-next-line @next/next/no-img-element -- a static SVG logo */}
+        <img
+          src="/brand/project3d-logo.svg"
+          alt={t("logoAlt")}
+          width={320}
+          height={85}
+          className="h-auto w-64 max-w-full sm:w-80"
+        />
+      </div>
       <PageHeader title={t("title")} sub={t("sub")} />
       {children}
 

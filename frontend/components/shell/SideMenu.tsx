@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useState } from "react";
 
@@ -109,9 +109,10 @@ export function SideMenu() {
       <div className="mb-3 hidden items-center gap-3 px-1 py-1 md:flex">
         <span
           aria-hidden="true"
-          className="flex size-10 shrink-0 items-center justify-center rounded-ctl bg-[linear-gradient(135deg,#e8c77b,#c79a3b)] text-nav"
+          className="flex size-10 shrink-0 items-center justify-center rounded-ctl bg-white p-1"
         >
-          <Building2 size={20} />
+          {/* eslint-disable-next-line @next/next/no-img-element -- a small static SVG */}
+          <img src="/brand/project3d-mark.svg" alt="" width={32} height={27} />
         </span>
         <span
           className={`font-display text-base font-semibold text-white ${collapsed ? "sr-only" : ""}`}
