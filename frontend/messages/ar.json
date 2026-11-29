@@ -112,7 +112,7 @@
       "sep": " · ",
       "spi": "SPI {value}",
       "cpi": "CPI {value}",
-    "noCpi": "لا مؤشر CPI بعد",
+      "noCpi": "لا مؤشر CPI بعد",
       "noCost": "لا توجد بيانات تكلفة",
       "open": "{count, plural, other {مفتوحة: #}}",
       "approved": "{count, plural, other {معتمدة: #}}",
@@ -193,6 +193,11 @@
         "confirmed": "مؤكَّدة",
         "viewLinks": "عرض الروابط"
       }
+    },
+    "chooser": {
+      "button": "البطاقات ({shown} من {total})",
+      "legend": "البطاقات الظاهرة في هذه النظرة العامة (تُحفظ في هذا المتصفح)",
+      "showAll": "اعرض كل البطاقات"
     }
   },
   "listDetail": {
@@ -558,7 +563,13 @@
     "dismissedCsv": "تنزيل الأحداث المستبعدة (CSV)",
     "uploaded": "رُفع في {date}",
     "pendingTitle": "أحداث بانتظار القرار",
-    "pendingEmpty": "لا توجد أحداث بانتظار القرار."
+    "pendingEmpty": "لا توجد أحداث بانتظار القرار.",
+    "filters": {
+      "search": "ابحث في الخطابات بالعنوان",
+      "toDecide": "التي فيها أحداث تنتظر القرار فقط",
+      "noMatch": "لا توجد خطابات تطابق هذه التصفية.",
+      "shown": "{shown} من {total} خطاب"
+    }
   },
   "events": {
     "kinds": {
@@ -1272,7 +1283,8 @@
       "extra": "أعداد أخرى",
       "error": "سبب فشل الاستيراد",
       "p6Codes": "مشاريع P6 في الملف: {codes}",
-      "warningColumns": "الأعمدة: {columns}"
+      "warningColumns": "الأعمدة: {columns}",
+      "unmappedFind": "ابحث في القيم"
     },
     "flags": {
       "no_project_amount": "لا يوجد مبلغ بعملة المشروع",
@@ -1526,7 +1538,13 @@
         },
         "floatDays": "{count, plural, zero {{days} يوم} one {{days} يوم} two {{days} يوم} few {{days} أيام} many {{days} يومًا} other {{days} يوم}}",
         "driving": "المسار الحاكم (Driving)",
-        "criticalBadge": "نشاط حرج"
+        "criticalBadge": "نشاط حرج",
+        "filters": {
+          "search": "ابحث برمز النشاط أو اسمه",
+          "path": "اعرض",
+          "noMatch": "لا توجد أنشطة تطابق هذه التصفية.",
+          "shown": "{shown} من {total} نشاط"
+        }
       }
     },
     "mail": {
@@ -1665,7 +1683,9 @@
           "txn": "المبلغ (بعملة المعاملة)",
           "flag": "سبب الاستبعاد من الإجماليات"
         }
-      }
+      },
+      "search": "ابحث في عناصر التكلفة بالرمز أو الاسم",
+      "noMatch": "لا يوجد عنصر تكلفة يطابق هذا البحث. صف الإجماليات ما زال يشمل المشروع كله."
     },
     "ev": {
       "title": "القيمة المكتسبة",
@@ -2049,7 +2069,10 @@
           "unpinYes": "نعم، ألغِ التثبيت",
           "cancel": "إلغاء",
           "unpinned": "أُلغي تثبيت {name}.",
-          "companyPinned": "{name} (مثبّتة على {provider})"
+          "companyPinned": "{name} (مثبّتة على {provider})",
+          "find": "ابحث بالشركة أو المزوّد",
+          "blocked": "غير مسموح",
+          "noMatch": "لا توجد شركة مثبّتة تطابق هذه التصفية."
         }
       },
       "usage": {
@@ -2363,6 +2386,19 @@
     "clear": "مسح التصفية",
     "from": "من",
     "to": "إلى",
-    "any": "الكل"
+    "any": "الكل",
+    "sort": {
+      "by": "رتّب حسب هذا العمود",
+      "down": "مرتّب تصاعديًا — انقر للعكس",
+      "off": "مرتّب تنازليًا — انقر للترتيب المعتاد"
+    },
+    "views": {
+      "label": "العروض المحفوظة",
+      "saveCurrent": "احفظ هذا العرض",
+      "name": "اسم العرض",
+      "save": "حفظ",
+      "cancel": "إلغاء",
+      "delete": "احذف العرض {name}"
+    }
   }
 }

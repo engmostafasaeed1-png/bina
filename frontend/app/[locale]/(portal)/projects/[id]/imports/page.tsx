@@ -225,7 +225,11 @@ function Imports({ projectId }: { projectId: string }) {
       <Card className="overflow-hidden">
         <div className="space-y-3 p-4">
           <h2 className="font-display text-lg font-semibold">{t("title")}</h2>
-          <FilterBar active={active} onClear={clear}>
+          <FilterBar
+            active={active}
+            onClear={clear}
+            views={{ screen: "imports", keys: [...Object.keys(IMPORT_FILTERS), "sort"] }}
+          >
             <label className="flex flex-col gap-1 text-sm text-muted">
               {t("filters.status")}
               <select
@@ -258,7 +262,9 @@ function Imports({ projectId }: { projectId: string }) {
             </>
           )}
         </div>
-        {imports && <ImportHistory projectId={projectId} imports={imports} names={names} filtered={active} />}
+        {imports && (
+          <ImportHistory projectId={projectId} imports={imports} names={names} filtered={active} />
+        )}
       </Card>
     </div>
   );

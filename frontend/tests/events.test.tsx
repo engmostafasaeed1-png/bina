@@ -752,7 +752,7 @@ describe("letters page", () => {
     renderLetters();
     const link = await screen.findByRole("link", { name: "Letter 7" });
     expect(link).toHaveAttribute("href", "/letters/l1");
-    expect(screen.getByText(en.letters.statuses.done)).toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText(en.letters.statuses.done)).toBeInTheDocument();
     // A viewer uploads nothing, logs nothing and exports nothing.
     expect(screen.queryByRole("button", { name: en.letters.upload.submit })).toBeNull();
     expect(screen.queryByRole("button", { name: en.events.manual.open })).toBeNull();

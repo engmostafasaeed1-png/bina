@@ -209,8 +209,14 @@ export function ProviderList() {
           {p.name}
         </span>
       ),
+      sortValue: (p) => p.name,
     },
-    { key: "kind", header: t("providers.cols.kind"), cell: (p) => t(`providers.kinds.${p.kind}`) },
+    {
+      key: "kind",
+      header: t("providers.cols.kind"),
+      cell: (p) => t(`providers.kinds.${p.kind}`),
+      sortValue: (p) => t(`providers.kinds.${p.kind}`),
+    },
     {
       key: "model",
       header: t("providers.cols.model"),
@@ -219,6 +225,7 @@ export function ProviderList() {
           {p.model}
         </span>
       ),
+      sortValue: (p) => p.model,
     },
     {
       key: "key",
@@ -247,6 +254,7 @@ export function ProviderList() {
           <span className="block text-xs text-muted">{t("providers.perMillion")}</span>
         </>
       ),
+      sortValue: (p) => Number(p.price_in_usd) + Number(p.price_out_usd),
     },
     {
       key: "accuracy",
@@ -262,6 +270,7 @@ export function ProviderList() {
         ) : (
           <Pill tone="grey">{t("providers.off")}</Pill>
         ),
+      sortValue: (p) => (p.enabled ? 0 : 1),
     },
     {
       key: "actions",
@@ -372,7 +381,11 @@ export function ProviderList() {
           <>
             <SummaryStrip cards={cards} label={t("providers.summaryLabel")} />
             {rows.length > 0 && (
-              <FilterBar active={active} onClear={clear}>
+              <FilterBar
+                active={active}
+                onClear={clear}
+                views={{ screen: "aiProviders", keys: [...Object.keys(PROVIDER_FILTERS), "sort"] }}
+              >
                 <ListSearch
                   label={t("providers.find")}
                   value={filters.q ?? ""}

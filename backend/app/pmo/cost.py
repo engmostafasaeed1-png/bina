@@ -44,7 +44,7 @@ from typing import Any, Final, Literal, get_args
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import ColumnElement, func, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -788,8 +788,29 @@ _CURRENT_LINES: Final = (
 )
 
 
+def _matching(project_id: uuid.UUID, q: str | None) -> list[ColumnElement[bool]]:
+    """The project's elements, or those whose code or name contains ``q`` (ignoring case)."""
+    where: list[ColumnElement[bool]] = [CostElement.project_id == project_id]
+    term = (q or "").strip()
+    if term:
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        where.append(
+            or_(
+                CostElement.code.ilike(pattern, escape="\\"),
+                CostElement.name.ilike(pattern, escape="\\"),
+            )
+        )
+    return where
+
+
 async def element_totals(
-    session: AsyncSession, project_id: uuid.UUID, *, limit: int | None = None, offset: int = 0
+    session: AsyncSession,
+    project_id: uuid.UUID,
+    *,
+    limit: int | None = None,
+    offset: int = 0,
+    q: str | None = None,
 ) -> list[ElementTotals]:
     """The project's cost elements with their totals, by code: all of them, or the page of
     ``limit`` from ``offset``.
@@ -800,7 +821,7 @@ async def element_totals(
     elements = (
         await session.execute(
             select(CostElement.id, CostElement.code, CostElement.name)
-            .where(CostElement.project_id == project_id)
+            .where(*_matching(project_id, q))
             .order_by(CostElement.code, CostElement.erp_system, CostElement.id)
             .limit(limit)
             .offset(offset)
@@ -827,9 +848,9 @@ async def element_totals(
     ]
 
 
-async def element_count(session: AsyncSession, project_id: uuid.UUID) -> int:
+async def element_count(session: AsyncSession, project_id: uuid.UUID, q: str | None = None) -> int:
     found = await session.execute(
-        select(func.count()).select_from(CostElement).where(CostElement.project_id == project_id)
+        select(func.count()).select_from(CostElement).where(*_matching(project_id, q))
     )
     return int(found.scalar_one())
 

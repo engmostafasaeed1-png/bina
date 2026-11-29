@@ -67,7 +67,11 @@ function Duties({ duties, canDecide, onDecided }: Props) {
   return (
     <div className="space-y-3">
       <SummaryStrip cards={cards} label={t("summaryLabel")} />
-      <FilterBar active={active} onClear={clear}>
+      <FilterBar
+        active={active}
+        onClear={clear}
+        views={{ screen: "register", keys: [...Object.keys(REGISTER_FILTERS), "sort"] }}
+      >
         <ListSearch
           label={t("find")}
           value={filters.q ?? ""}

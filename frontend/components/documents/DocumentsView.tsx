@@ -114,11 +114,7 @@ function Documents({ selectedId }: { selectedId?: string }) {
         actions={upload ? <UploadButton onUploaded={() => void load()} /> : undefined}
       />
       {error && (
-        <p
-          role="alert"
-          dir="auto"
-          className={`mb-4 ${NOTICE.error}`}
-        >
+        <p role="alert" dir="auto" className={`mb-4 ${NOTICE.error}`}>
           {error.text}
           {error.signInAgain && <SignInAgainButton />}
         </p>
@@ -129,6 +125,7 @@ function Documents({ selectedId }: { selectedId?: string }) {
           <FilterBar
             active={narrowed}
             onClear={() => set({ kind: null, text: null, from: null, to: null, q: null })}
+            views={{ screen: "documents", keys: Object.keys(DOCUMENT_FILTERS) }}
           >
             <DateRange
               label={t("dateRange")}
@@ -146,7 +143,10 @@ function Documents({ selectedId }: { selectedId?: string }) {
           listLabel={t("title")}
           narrow={selectedId ? "detail" : "list"}
           back={
-            <Link href={`/documents${query}`} className="text-sm underline-offset-2 hover:underline">
+            <Link
+              href={`/documents${query}`}
+              className="text-sm underline-offset-2 hover:underline"
+            >
               {t("back")}
             </Link>
           }

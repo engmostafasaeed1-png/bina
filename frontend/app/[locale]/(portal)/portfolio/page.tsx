@@ -164,7 +164,11 @@ export default function PortfolioPage() {
       )}
       {rows && rows.length > 0 && (
         <div className="space-y-4">
-          <FilterBar active={active} onClear={clear}>
+          <FilterBar
+            active={active}
+            onClear={clear}
+            views={{ screen: "portfolio", keys: [...Object.keys(PORTFOLIO_FILTERS), "sort"] }}
+          >
             <ListSearch
               label={t("filters.search")}
               value={filters.q ?? ""}
@@ -181,7 +185,13 @@ export default function PortfolioPage() {
               <option value="developer">{t("table.roles.employer")}</option>
             </Field>
           </FilterBar>
-          <PortfolioKpis rows={scoped} allRows={rows} filter={filter} onFilter={setFilter} now={now} />
+          <PortfolioKpis
+            rows={scoped}
+            allRows={rows}
+            filter={filter}
+            onFilter={setFilter}
+            now={now}
+          />
           <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
             <WaitingList rows={scoped} now={now} onShowAll={() => setFilter("attention")} />
             <AttentionList rows={scoped} />

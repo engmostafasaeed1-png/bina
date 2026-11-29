@@ -313,6 +313,7 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
           <FilterBar
             active={narrowed}
             onClear={() => set({ due: null, failed: null, from: null, to: null, q: null })}
+            views={{ screen: "deadlines", keys: Object.keys(DEADLINE_FILTERS) }}
           >
             <DateRange
               label={t("dateRange")}

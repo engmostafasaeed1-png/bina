@@ -1,14 +1,21 @@
 "use client";
 
 import { useTranslations } from "next-intl";
+import { useState } from "react";
 
 import type { ImportReport as Report } from "@/lib/pmo-api";
 import { MAX_LISTED_ROWS } from "@/lib/pmo-api";
 import { Card } from "@/components/ui/Card";
 import { NOTICE } from "@/components/ui/notice";
 import { DataTable, type Column } from "@/components/ui/DataTable";
+import { Field } from "@/components/ui/Field";
+import { FilterBar } from "@/components/ui/FilterBar";
+import { ListSearch } from "@/components/ui/ListSearch";
 
 import { usePmoText } from "./reasonText";
+
+/** The unmapped values get a search and a field filter from this many on. */
+const FILTER_FROM = 5;
 
 const COUNTS = ["imported", "updated", "unchanged", "skipped", "unmapped"] as const;
 
@@ -36,18 +43,35 @@ export function ImportReport({
   const t = useTranslations("pmo.report");
   const say = usePmoText();
   const p6Codes = report?.error_detail?.codes;
+  const tFilters = useTranslations("filters");
+  const [field, setField] = useState("");
+  const [find, setFind] = useState("");
+  const unmapped = report?.unmapped ?? [];
+  const fields = [...new Set(unmapped.map((u) => u.field))];
+  const needle = find.trim().toLocaleLowerCase();
+  const shownUnmapped = unmapped.filter(
+    (u) =>
+      (!field || u.field === field) && (!needle || u.value.toLocaleLowerCase().includes(needle)),
+  );
   const unmappedColumns: Column<Report["unmapped"][number]>[] = [
-    { key: "field", header: t("unmappedColumns.field"), cell: (u) => say.field(u.field) },
+    {
+      key: "field",
+      header: t("unmappedColumns.field"),
+      cell: (u) => say.field(u.field),
+      sortValue: (u) => say.field(u.field),
+    },
     {
       key: "value",
       header: t("unmappedColumns.value"),
       cell: (u) => <span dir="auto">{u.value}</span>,
+      sortValue: (u) => u.value,
     },
     {
       key: "count",
       header: t("unmappedColumns.count"),
       cell: (u) => u.count,
       cellClass: "tabular-nums",
+      sortValue: (u) => u.count,
     },
   ];
 
@@ -103,11 +127,37 @@ export function ImportReport({
 
           {report.unmapped.length > 0 && (
             <Section title={t("unmapped")}>
+              {report.unmapped.length > FILTER_FROM && (
+                <FilterBar
+                  active={field !== "" || needle !== ""}
+                  onClear={() => {
+                    setField("");
+                    setFind("");
+                  }}
+                >
+                  <ListSearch label={t("unmappedFind")} value={find} onChange={setFind} />
+                  {fields.length > 1 && (
+                    <Field
+                      as="select"
+                      label={t("unmappedColumns.field")}
+                      value={field}
+                      onChange={(e) => setField(e.target.value)}
+                    >
+                      <option value="">{tFilters("any")}</option>
+                      {fields.map((f) => (
+                        <option key={f} value={f}>
+                          {say.field(f)}
+                        </option>
+                      ))}
+                    </Field>
+                  )}
+                </FilterBar>
+              )}
               <div className="overflow-hidden rounded-[var(--radius-ctl)] border border-line">
                 <DataTable
                   caption={t("unmappedCaption")}
                   columns={unmappedColumns}
-                  rows={report.unmapped}
+                  rows={shownUnmapped}
                   rowKey={(u) => `${u.field}\u0000${u.value}`}
                 />
               </div>
