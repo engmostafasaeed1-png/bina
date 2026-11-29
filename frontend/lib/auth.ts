@@ -143,6 +143,24 @@ export function createAuth(
       const name = p.name || p.preferred_username || null;
       return { name: name ?? null, email: p.email || null };
     },
+    /**
+     * Ends the session here and at Keycloak, then comes back to `/{locale}`, where the guard
+     * starts a fresh sign-in. The local user is removed first, so even if the redirect fails
+     * this tab no longer holds the old account; what it was shown is forgotten too.
+     */
+    async signOut(locale = "en"): Promise<void> {
+      const m = await get();
+      const user = await m.getUser();
+      await m.removeUser();
+      if (seen !== null) onUserChange?.();
+      seen = null;
+      const back = new URL(m.settings.post_logout_redirect_uri ?? `${window.location.origin}/en`);
+      back.pathname = `/${LOCALES.includes(locale) ? locale : "en"}`;
+      await m.signoutRedirect({
+        id_token_hint: user?.id_token,
+        post_logout_redirect_uri: back.toString(),
+      });
+    },
     /** Returns the current access token, or rejects when there is no valid session.
      * It never redirects: the caller decides how to restart sign-in (see lib/api.ts). */
     async getAccessToken(): Promise<string> {
@@ -167,3 +185,4 @@ export const completeSignIn = auth.completeSignIn;
 export const getAccessToken = auth.getAccessToken;
 export const hasSession = auth.hasSession;
 export const getProfile = auth.getProfile;
+export const signOut = auth.signOut;

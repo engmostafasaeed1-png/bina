@@ -154,3 +154,55 @@ describe("getProfile", () => {
     await expect(createAuth(() => fakeManager(null)).getProfile()).resolves.toBeNull();
   });
 });
+
+describe("signOut", () => {
+  function signOutManager(user: Partial<User> | null) {
+    return {
+      getUser: vi.fn().mockResolvedValue(user),
+      removeUser: vi.fn().mockResolvedValue(undefined),
+      signoutRedirect: vi.fn().mockResolvedValue(undefined),
+      settings: { post_logout_redirect_uri: "http://localhost:3000/en" },
+    } as unknown as UserManager & {
+      removeUser: ReturnType<typeof vi.fn>;
+      signoutRedirect: ReturnType<typeof vi.fn>;
+    };
+  }
+
+  it("forgets the user here, then signs out at Keycloak with the ID token", async () => {
+    const manager = signOutManager({ access_token: "t", id_token: "idt", expired: false });
+    const changed = vi.fn();
+    const auth = createAuth(() => manager, changed);
+    await auth.signOut("en");
+    expect(manager.removeUser).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(manager.signoutRedirect).toHaveBeenCalledWith({
+      id_token_hint: "idt",
+      post_logout_redirect_uri: "http://localhost:3000/en",
+    });
+    expect(manager.removeUser.mock.invocationCallOrder[0]).toBeLessThan(
+      manager.signoutRedirect.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("comes back in the user's language, and only to a known one", async () => {
+    const manager = signOutManager({ access_token: "t", id_token: "idt", expired: false });
+    const auth = createAuth(() => manager);
+    await auth.signOut("ar");
+    expect(manager.signoutRedirect.mock.calls[0][0].post_logout_redirect_uri).toBe(
+      "http://localhost:3000/ar",
+    );
+    await auth.signOut("../evil");
+    expect(manager.signoutRedirect.mock.calls[1][0].post_logout_redirect_uri).toBe(
+      "http://localhost:3000/en",
+    );
+  });
+
+  it("signs out even when no user is stored", async () => {
+    const manager = signOutManager(null);
+    await createAuth(() => manager).signOut();
+    expect(manager.signoutRedirect).toHaveBeenCalledWith({
+      id_token_hint: undefined,
+      post_logout_redirect_uri: "http://localhost:3000/en",
+    });
+  });
+});

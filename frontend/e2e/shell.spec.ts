@@ -72,3 +72,24 @@ test("the switcher keeps the tool and the shell stays mounted", async ({ browser
   await expect(page.locator("header[data-mark='1']")).toHaveCount(1);
   await page.screenshot({ path: "e2e/screenshots/shell-project.png", fullPage: true });
 });
+
+// Each screen's guide: open on a first visit, folded with "Got it", kept folded after a reload,
+// and opened again from "How it works".
+test("a screen's guide opens on a first visit and folds away", async ({ page }) => {
+  await page.goto("/en/documents");
+  await page.evaluate(() => localStorage.setItem("manara.guides.folded", "[]"));
+  await page.reload();
+  const guide = page.getByRole("region", { name: "How this screen helps you" });
+  await expect(guide).toBeVisible();
+  await expect(guide.getByRole("listitem")).toHaveCount(3);
+  await page.screenshot({ path: "e2e/screenshots/guide-en.png", fullPage: true });
+
+  await guide.getByRole("button", { name: "Got it" }).click();
+  await expect(guide).toBeHidden();
+  await page.reload();
+  const show = page.getByRole("button", { name: "How it works" });
+  await expect(show).toBeVisible();
+  await expect(guide).toBeHidden();
+  await show.click();
+  await expect(guide).toBeVisible();
+});
