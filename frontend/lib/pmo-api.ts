@@ -107,7 +107,12 @@ export type ImportsSummary = {
   last: ImportSummary | null;
   failed: number;
   links_proposed: number;
+  /** Per source that has any import: its latest import and when one last finished `done`. */
+  by_source?: Partial<Record<SourceKind, SourceSync>>;
 };
+
+/** A source's latest import, whatever its outcome, and its last successful finish. */
+export type SourceSync = { last: ImportSummary; last_done_at: string | null };
 
 /** The history's filters (`status` is the one shown in the list; the dates are inclusive). */
 export type ImportFilters = { status?: ImportStatus; from?: string; to?: string };
@@ -528,12 +533,7 @@ export type LinkPage = Page<LinkItem> & {
   ai_unavailable: boolean;
   /** Why, when the company may not use the AI (the proposal job ended at once). */
   ai_error:
-    | "no_ai_key"
-    | "ai_off"
-    | "spend_cap_reached"
-    | "provider_off"
-    | "provider_not_passed"
-    | null;
+    "no_ai_key" | "ai_off" | "spend_cap_reached" | "provider_off" | "provider_not_passed" | null;
   ai_warning: "ai_budget_reached" | null;
   ai_pairs_not_sent: number | null;
 };
@@ -727,14 +727,19 @@ export const pmoApi = {
   /** The cards' figures: they follow `bp_type`, `category`, `q` and the created dates only. */
   getChangeRecordSummary(
     projectId: string,
-    filters: Pick<ChangeRecordFilters, "bp_type" | "category" | "q" | "created_from" | "created_to">,
+    filters: Pick<
+      ChangeRecordFilters,
+      "bp_type" | "category" | "q" | "created_from" | "created_to"
+    >,
   ): Promise<ChangeRecordSummary> {
     const query = new URLSearchParams();
     for (const [name, value] of Object.entries(filters)) {
       if (value?.trim()) query.set(name, value.trim());
     }
     const text = query.toString();
-    return request(`/projects/${id(projectId)}/pmo/change-records/summary${text ? `?${text}` : ""}`);
+    return request(
+      `/projects/${id(projectId)}/pmo/change-records/summary${text ? `?${text}` : ""}`,
+    );
   },
   listCostElements(projectId: string, offset = 0, limit = PAGE_SIZE): Promise<CostElementsView> {
     return request(`/projects/${id(projectId)}/pmo/cost/elements?limit=${limit}&offset=${offset}`);

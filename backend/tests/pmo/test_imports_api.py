@@ -789,7 +789,12 @@ async def test_live_import_still_blocks_the_same_file(
 
 
 async def _seed_import(
-    tenant: uuid.UUID, project: uuid.UUID, status: str, created_at: datetime
+    tenant: uuid.UUID,
+    project: uuid.UUID,
+    status: str,
+    created_at: datetime,
+    source_kind: str = "p6_xer",
+    finished_at: datetime | None = None,
 ) -> uuid.UUID:
     """An import row with the given stored status and creation time (no job is queued)."""
     import_id = uuid.uuid4()
@@ -797,9 +802,17 @@ async def _seed_import(
         await session.execute(
             text(
                 "insert into pmo_imports (id, tenant_id, project_id, source_kind, created_by, "
-                "status, created_at) values (:i, :t, :p, 'p6_xer', 'u', :s, :c)"
+                "status, created_at, finished_at) values (:i, :t, :p, :k, 'u', :s, :c, :f)"
             ),
-            {"i": import_id, "t": tenant, "p": project, "s": status, "c": created_at},
+            {
+                "i": import_id,
+                "t": tenant,
+                "p": project,
+                "k": source_kind,
+                "s": status,
+                "c": created_at,
+                "f": finished_at,
+            },
         )
     return import_id
 
@@ -845,7 +858,38 @@ async def test_summary_of_an_empty_project_is_null_and_zeros(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json() == {"last": None, "failed": 0, "links_proposed": 0}
+    assert response.json() == {"last": None, "failed": 0, "links_proposed": 0, "by_source": {}}
+
+
+async def test_summary_names_each_sources_latest_import_and_last_success(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    day = lambda d: datetime(2026, 3, d, 9, tzinfo=UTC)  # noqa: E731
+    done_p6 = await _seed_import(tenant, project, "done", day(1), "p6_xer", day(1))
+    # The newer P6 import failed: it is the latest, the earlier one the last success.
+    failed_p6 = await _seed_import(tenant, project, "failed", day(3), "p6_xer")
+    erp_old = await _seed_import(tenant, project, "done", day(2), "erp", day(2))
+    erp_new = await _seed_import(tenant, project, "done", day(4), "erp", None)
+    await _seed_import(tenant, project, "failed", day(5), "unifier")
+
+    response = await client.get(
+        f"/projects/{project}/pmo/imports/summary", headers=bearer(tenant, "viewer")
+    )
+
+    assert response.status_code == 200, response.text
+    by = response.json()["by_source"]
+    assert set(by) == {"p6_xer", "erp", "unifier"}
+    assert by["p6_xer"]["last"]["id"] == str(failed_p6)
+    assert by["p6_xer"]["last"]["status"] == "failed"
+    assert by["p6_xer"]["last_done_at"].startswith("2026-03-01")
+    assert by["erp"]["last"]["id"] == str(erp_new)
+    # A done import without a finish time counts from its creation.
+    assert by["erp"]["last_done_at"].startswith("2026-03-04")
+    assert by["unifier"]["last_done_at"] is None
+    # The older imports of each kind are not shown as the latest.
+    assert {done_p6, erp_old}.isdisjoint({uuid.UUID(b["last"]["id"]) for b in by.values()})
 
 
 async def test_list_status_filter_uses_the_shown_status(
