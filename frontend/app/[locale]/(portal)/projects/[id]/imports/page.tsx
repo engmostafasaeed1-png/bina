@@ -19,6 +19,16 @@ import { FIELD_CLASS } from "@/components/ui/Field";
 import { FilterBar } from "@/components/ui/FilterBar";
 import { LinkTabs, pickTab } from "@/components/ui/LinkTabs";
 import { Skeleton } from "@/components/ui/Skeleton";
+import {
+  BarChart,
+  ChartPanel,
+  MonthColumns,
+  RingChart,
+  countBy,
+  monthBuckets,
+  useMonthName,
+} from "@/components/ui/Charts";
+import { StackedBars } from "@/components/ui/ChartsMore";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { projectHref } from "@/lib/nav";
 import { useOwnerNames } from "@/lib/notices-api";
@@ -102,6 +112,8 @@ function lastTone(last: ImportSummary | null): Tone {
 function Imports({ projectId }: { projectId: string }) {
   const t = useTranslations("pmo.history");
   const tSummary = useTranslations("summary.imports");
+  const tc = useTranslations("charts.titles");
+  const monthName = useMonthName();
   const tFilters = useTranslations("filters");
   const say = usePmoText();
   const locale = useLocale() === "ar" ? "ar" : "en";
@@ -183,6 +195,7 @@ function Imports({ projectId }: { projectId: string }) {
   }, [projectId]);
 
   const failedOn = filters.status === "failed";
+  const sources = [...new Set((imports ?? []).map((i) => i.source_kind))];
   const cards: SummaryCard[] = [
     {
       key: "last",
@@ -248,6 +261,72 @@ function Imports({ projectId }: { projectId: string }) {
       )}
       {!summaryFailed && (
         <SummaryStrip cards={cards} loading={summary === null} label={t("summaryLabel")} />
+      )}
+      {imports && imports.length > 0 && (
+        <ChartPanel screen="imports">
+          <RingChart
+            title={tc("importsByStatus")}
+            testId="chart-import-status"
+            items={[...countBy(imports, (i) => i.status)].map(([status, value]) => ({
+              key: status,
+              label: say.status(status as (typeof imports)[number]["status"]),
+              value,
+              tone:
+                status === "failed"
+                  ? ("red" as const)
+                  : status === "done"
+                    ? ("green" as const)
+                    : ("amber" as const),
+              ...(status === "failed"
+                ? { pressed: failedOn, onSelect: () => set({ status: failedOn ? null : "failed" }) }
+                : {}),
+            }))}
+          />
+          <MonthColumns title={tc("importsPerMonth")} dates={imports.map((i) => i.created_at)} />
+          <StackedBars
+            title={tc("importsMonthBySource")}
+            testId="chart-imports-sources"
+            series={sources.map((kind, i) => ({
+              key: kind,
+              label: say.source(kind),
+              tone: (["lapis", "green", "amber", "grey"] as const)[i % 4],
+            }))}
+            rows={monthBuckets([], 6).map((m) => ({
+              key: m.key,
+              label: monthName(m.key),
+              values: sources.map(
+                (kind) =>
+                  imports.filter(
+                    (i) => i.source_kind === kind && i.created_at.slice(0, 7) === m.key,
+                  ).length,
+              ),
+            }))}
+          />
+          <BarChart
+            title={tc("importMinutes")}
+            testId="chart-import-minutes"
+            additive={false}
+            items={imports
+              .filter((i) => i.finished_at)
+              .slice(0, 8)
+              .map((i) => {
+                const seconds = Math.max(
+                  0,
+                  (Date.parse(i.finished_at as string) - Date.parse(i.created_at)) / 1000,
+                );
+                return {
+                  key: i.id,
+                  label: `${say.source(i.source_kind)} · ${importDay(i.created_at, locale)}`,
+                  value: seconds,
+                  text:
+                    seconds < 120
+                      ? tc("seconds", { n: Math.round(seconds) })
+                      : tc("minutes", { n: Math.round(seconds / 60) }),
+                  tone: i.status === "failed" ? ("red" as const) : ("lapis" as const),
+                };
+              })}
+          />
+        </ChartPanel>
       )}
       <Card className="overflow-hidden">
         <div className="space-y-3 p-4">

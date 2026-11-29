@@ -14,6 +14,7 @@ import { ListSearch } from "@/components/ui/ListSearch";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Pill } from "@/components/ui/Pill";
 import { Skeleton, SkeletonCards } from "@/components/ui/Skeleton";
+import { BarChart } from "@/components/ui/Charts";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
 import { formatDual } from "@/lib/hijri";
 import { COMMANDS, platformApi, wipeCommand, type CompanyRow } from "@/lib/platform-api";
@@ -46,6 +47,7 @@ function CompaniesScreen() {
   const [rows, setRows] = useState<CompanyRow[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const tSummary = useTranslations("summary.companies");
+  const tc = useTranslations("charts.titles");
   const { filters, set, clear, active } = useListFilters(COMPANY_FILTERS);
 
   useEffect(() => {
@@ -157,7 +159,47 @@ function CompaniesScreen() {
       )}
       {rows && (
         <>
-          <SummaryStrip cards={cards} label={t("summaryLabel")} />
+          <SummaryStrip
+            cards={cards}
+            label={t("summaryLabel")}
+            charts={{
+              screen: "companies",
+              title: tc("companiesByLicence"),
+              kind: "bars",
+              exclude: ["total", "users"],
+              extra: (
+                <>
+                  <BarChart
+                    title={tc("projectsPerCompany")}
+                    testId="chart-company-projects"
+                    items={[...shown]
+                      .sort((a, b) => b.projects - a.projects)
+                      .slice(0, 8)
+                      .map((r) => ({
+                        key: r.tenant_id,
+                        label: r.name,
+                        value: r.projects,
+                        tone: "lapis" as const,
+                      }))}
+                  />
+                  <BarChart
+                    title={tc("usersPerCompany")}
+                    testId="chart-company-users"
+                    items={shown
+                      .filter((r) => r.users !== null)
+                      .sort((a, b) => (b.users ?? 0) - (a.users ?? 0))
+                      .slice(0, 8)
+                      .map((r) => ({
+                        key: r.tenant_id,
+                        label: r.name,
+                        value: r.users ?? 0,
+                        tone: "green" as const,
+                      }))}
+                  />
+                </>
+              ),
+            }}
+          />
           {rows.length > 0 && (
             <FilterBar
               active={active}

@@ -68,6 +68,7 @@ export function ProviderList() {
   const report = useProvidersReport();
   const { filters, set, clear, active } = useListFilters(PROVIDER_FILTERS);
   const tSummary = useTranslations("summary.providers");
+  const tc = useTranslations("charts.titles");
   const usageFormat = useUsageFormat();
   // This month's cost, read beside the list; a failed read leaves only that card out.
   const [cost, setCost] = useState<string | null>(null);
@@ -379,7 +380,16 @@ export function ProviderList() {
         )}
         {rows && (
           <>
-            <SummaryStrip cards={cards} label={t("providers.summaryLabel")} />
+            <SummaryStrip
+              cards={cards}
+              label={t("providers.summaryLabel")}
+              charts={{
+                screen: "ai-providers",
+                title: tc("providersByStatus"),
+                kind: "bars",
+                additive: false,
+              }}
+            />
             {rows.length > 0 && (
               <FilterBar
                 active={active}

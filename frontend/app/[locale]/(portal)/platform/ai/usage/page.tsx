@@ -16,6 +16,8 @@ import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Notice } from "@/components/pmo/ui";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { BarChart, ChartPanel, RingChart } from "@/components/ui/Charts";
+import { TrendChart } from "@/components/ui/ChartsMore";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { Segmented } from "@/components/ui/Segmented";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -247,7 +249,9 @@ function Result({
 }) {
   const t = useTranslations("platform.ai.usage");
   const f = useUsageFormat();
+  const tc = useTranslations("charts.titles");
   const totals = usage.totals;
+  const days = [...usage.rows].sort((a, b) => a.key.localeCompare(b.key));
   if (totals.calls === 0) {
     return <EmptyState title={t("emptyTitle", { month: monthText })} body={t("emptyBody")} />;
   }
@@ -272,6 +276,103 @@ function Result({
           hint={t("kpi.costHint")}
         />
       </section>
+      <ChartPanel screen="ai-usage">
+        {view === "day" && usage.rows.length > 1 && (
+          <TrendChart
+            title={tc("callsPerDay")}
+            testId="chart-calls-day"
+            area
+            labels={days.map((r) => r.label.slice(8, 10))}
+            series={[
+              {
+                key: "calls",
+                label: t("kpi.calls"),
+                tone: "lapis",
+                values: days.map((r) => r.calls),
+              },
+            ]}
+          />
+        )}
+        {view === "day" && usage.rows.length > 1 && (
+          <TrendChart
+            title={tc("costPerDay")}
+            testId="chart-cost-day"
+            area
+            format={(v) => f.usd(v.toFixed(4))}
+            labels={days.map((r) => r.label.slice(8, 10))}
+            series={[
+              {
+                key: "cost",
+                label: t("kpi.cost"),
+                tone: "amber",
+                values: days.map((r) => Number(r.usd_estimate) || 0),
+              },
+            ]}
+          />
+        )}
+        {view !== "day" && usage.rows.length > 0 && (
+          <BarChart
+            title={tc("tokensByGroup")}
+            testId="chart-tokens-group"
+            items={[...usage.rows]
+              .sort((a, b) => b.total_tokens - a.total_tokens)
+              .slice(0, 10)
+              .map((r) => ({
+                key: r.key,
+                label: r.label,
+                value: r.total_tokens,
+                text: f.count(r.total_tokens),
+                tone: "green" as const,
+              }))}
+          />
+        )}
+        <RingChart
+          title={tc("tokensSplit")}
+          testId="chart-tokens"
+          items={[
+            {
+              key: "in",
+              label: t("kpi.tokensIn"),
+              value: totals.input_tokens,
+              tone: "lapis",
+              text: f.count(totals.input_tokens),
+            },
+            {
+              key: "out",
+              label: t("kpi.tokensOut"),
+              value: totals.output_tokens,
+              tone: "green",
+              text: f.count(totals.output_tokens),
+            },
+          ]}
+        />
+        {usage.rows.length > 0 && (
+          <BarChart
+            title={tc("callsByGroup")}
+            testId="chart-calls-by-group"
+            items={[...usage.rows]
+              .sort((a, b) => b.calls - a.calls)
+              .slice(0, 10)
+              .map((r) => ({ key: r.key, label: r.label, value: r.calls, tone: "lapis" as const }))}
+          />
+        )}
+        {usage.rows.length > 0 && (
+          <BarChart
+            title={tc("costByGroup")}
+            items={[...usage.rows]
+              .map((r) => ({ r, usd: Number(r.usd_estimate) || 0 }))
+              .sort((a, b) => b.usd - a.usd)
+              .slice(0, 10)
+              .map(({ r, usd }) => ({
+                key: r.key,
+                label: r.label,
+                value: usd,
+                text: f.usd(r.usd_estimate),
+                tone: "amber" as const,
+              }))}
+          />
+        )}
+      </ChartPanel>
       <Card className="p-2">
         {view === "calls" && calls ? (
           <UsageCalls
