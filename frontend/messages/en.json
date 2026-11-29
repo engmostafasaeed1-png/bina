@@ -41,7 +41,11 @@
       "screen": "Screens"
     },
     "roleAdmin": "Admin",
-    "rolePlatformOwner": "Platform owner"
+    "rolePlatformOwner": "Platform owner",
+    "account": "Account",
+    "accountOf": "Account: {name}",
+    "signOut": "Sign out",
+    "signingOut": "Signing out…"
   },
   "trail": {
     "label": "Breadcrumb",
@@ -112,7 +116,7 @@
       "sep": " · ",
       "spi": "SPI {value}",
       "cpi": "CPI {value}",
-    "noCpi": "No CPI yet",
+      "noCpi": "No CPI yet",
       "noCost": "No cost data",
       "open": "{count, plural, other {# open}}",
       "approved": "{count, plural, other {# approved}}",
