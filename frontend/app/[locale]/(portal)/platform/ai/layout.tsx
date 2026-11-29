@@ -67,7 +67,7 @@ function AiFrame({ children }: { children: React.ReactNode }) {
   const report = useCallback((rows: Provider[]) => setAnyOn(rows.some((p) => p.enabled)), []);
   return (
     <section dir={locale === "ar" ? "rtl" : "ltr"} className="space-y-6">
-      <PageHeader title={t("title")} sub={t("intro")} />
+      <PageHeader title={t("title")} sub={t("intro")} guide={{ screen: "platformAi" }} />
       <p className={NOTICE.info}>{t("demoNote")}</p>
       <SwitchCard onMode={setMode} anyOn={anyOn} onProviders={report} />
       {(mode === "claude" || mode === "fake") && (

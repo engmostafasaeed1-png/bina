@@ -139,7 +139,7 @@ function CompaniesScreen() {
   ];
   return (
     <section dir={locale === "ar" ? "rtl" : "ltr"} className="space-y-6">
-      <PageHeader title={t("title")} sub={t("intro")} />
+      <PageHeader title={t("title")} sub={t("intro")} guide={{ screen: "companies" }} />
 
       {error && <Notice notice={error} />}
       {rows === null && !error && (

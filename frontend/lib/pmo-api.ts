@@ -107,7 +107,12 @@ export type ImportsSummary = {
   last: ImportSummary | null;
   failed: number;
   links_proposed: number;
+  /** Per source that has any import: its latest import and when one last finished `done`. */
+  by_source?: Partial<Record<SourceKind, SourceSync>>;
 };
+
+/** A source's latest import, whatever its outcome, and its last successful finish. */
+export type SourceSync = { last: ImportSummary; last_done_at: string | null };
 
 /** The history's filters (`status` is the one shown in the list; the dates are inclusive). */
 export type ImportFilters = { status?: ImportStatus; from?: string; to?: string };

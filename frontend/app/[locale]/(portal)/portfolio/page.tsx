@@ -136,6 +136,7 @@ export default function PortfolioPage() {
       <PageHeader
         title={title}
         sub={sub}
+        guide={{ screen: "portfolio" }}
         actions={
           <Segmented<"portfolio" | "all">
             label={t("view.label")}

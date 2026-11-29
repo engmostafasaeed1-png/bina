@@ -66,7 +66,7 @@ function ImportCheckScreen() {
 
   return (
     <section dir={locale === "ar" ? "rtl" : "ltr"} className="max-w-4xl space-y-6">
-      <PageHeader title={t("title")} sub={t("intro")} />
+      <PageHeader title={t("title")} sub={t("intro")} guide={{ screen: "importCheck" }} />
 
       <Card className="p-4">
         <form

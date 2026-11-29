@@ -245,7 +245,11 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
   return (
     <section>
       <SeatNotice module="notices_claims" />
-      <PageHeader title={t("title")} sub={fixedProjectId ? fixedProjectName : t("intro")} />
+      <PageHeader
+        title={t("title")}
+        sub={fixedProjectId ? fixedProjectName : t("intro")}
+        guide={{ screen: "deadlines", projectId: fixedProjectId }}
+      />
       <div className="mb-4 space-y-3 empty:hidden">
         {fixedProjectId && <p className="text-sm text-muted">{t("intro")}</p>}
         {projectId && projectMissing && (

@@ -111,6 +111,7 @@ function Documents({ selectedId }: { selectedId?: string }) {
     <section>
       <PageHeader
         title={t("title")}
+        guide={{ screen: "documents" }}
         actions={upload ? <UploadButton onUploaded={() => void load()} /> : undefined}
       />
       {error && (

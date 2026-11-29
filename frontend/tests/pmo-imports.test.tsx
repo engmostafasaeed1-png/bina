@@ -14,6 +14,7 @@ import { MappingEditor } from "@/components/pmo/MappingEditor";
 import { Money } from "@/components/pmo/Money";
 import { PmoProjectContext } from "@/components/pmo/usePmoProject";
 import { DualDate } from "@/components/pmo/DualDate";
+import { ago, systemSync } from "@/components/pmo/SyncStatus";
 import { ApiError } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import type { Entitlements } from "@/lib/entitlements";
@@ -770,7 +771,9 @@ describe("imports summary and filters", () => {
     const strip = await screen.findByRole("region", { name: en.pmo.history.summaryLabel });
     await within(strip).findByText("2");
     expect(within(strip).getByText(en.pmo.statuses.done)).toBeInTheDocument();
-    const link = within(strip).getByRole("link", { name: new RegExp(en.summary.imports.linksToReview) });
+    const link = within(strip).getByRole("link", {
+      name: new RegExp(en.summary.imports.linksToReview),
+    });
     expect(link).toHaveAttribute("href", "/projects/p1/imports?tab=links&status=proposed");
     expect(link).toHaveTextContent("3");
   });
@@ -1175,5 +1178,146 @@ describe("dates and money", () => {
     );
     expect(screen.getByText(/31 أكتوبر 2026م/)).toBeInTheDocument();
     expect(screen.getByText(/1,234\.50/)).toBeInTheDocument();
+  });
+});
+
+describe("import wizard and last sync", () => {
+  const summaryWithSync = () => ({
+    last: importView({ status: "failed", source_kind: "p6_xer" }),
+    failed: 1,
+    links_proposed: 0,
+    by_source: {
+      p6_xml: {
+        last: importView({
+          id: "old-xml",
+          source_kind: "p6_xml",
+          status: "done",
+          created_at: "2026-11-01T08:00:00Z",
+          counts: { imported: 40, updated: 0, unchanged: 0, skipped: 0, unmapped: 0 },
+        }),
+        last_done_at: "2026-11-01T08:05:00Z",
+      },
+      p6_xer: {
+        last: importView({
+          id: "new-xer",
+          source_kind: "p6_xer",
+          status: "failed",
+          created_at: "2026-11-20T08:00:00Z",
+          created_by: "u1",
+        }),
+        last_done_at: null,
+      },
+      erp: {
+        last: importView({
+          id: "erp-1",
+          status: "done",
+          counts: { imported: 12, updated: 3, unchanged: 0, skipped: 1, unmapped: 0 },
+        }),
+        last_done_at: "2026-11-20T10:02:00Z",
+      },
+    },
+  });
+
+  it("each system shows its latest import, who ran it, its rows and the way to its report", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([
+      { user_id: "u1", name: "Pat Planner", email: "pat@x.test", roles: [] },
+    ]);
+    vi.spyOn(pmoApi, "getImportsSummary").mockResolvedValue(summaryWithSync());
+    renderImports();
+
+    const p6 = await screen.findByTestId("sync-p6");
+    // XER and XML are one system: the newer (failed) XER import is the latest, and the
+    // earlier XML import is the last one that worked.
+    await within(p6).findByText(en.pmo.sync.states.failed);
+    await within(p6).findByText("By Pat Planner");
+    expect(p6).toHaveTextContent(en.pmo.sync.lastGood);
+    expect(within(p6).getByRole("link", { name: /Open report/ })).toHaveAttribute(
+      "href",
+      "/projects/p1/imports/new-xer",
+    );
+    const erp = screen.getByTestId("sync-erp");
+    expect(within(erp).getByText(en.pmo.sync.states.ok)).toBeInTheDocument();
+    expect(erp).toHaveTextContent("12 imported · 3 updated · 1 skipped");
+    expect(erp).not.toHaveTextContent(en.pmo.sync.lastGood);
+    const aconex = screen.getByTestId("sync-aconex");
+    expect(within(aconex).getByText(en.pmo.sync.states.never)).toBeInTheDocument();
+    expect(aconex).toHaveTextContent(en.pmo.sync.never);
+    // a viewer cannot upload, so there is no way to start an import
+    expect(within(aconex).queryByRole("button")).toBeNull();
+  });
+
+  it("Import from a system that has no data opens the wizard on that system", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    vi.spyOn(pmoApi, "getImportsSummary").mockResolvedValue(summaryWithSync());
+    const user = userEvent.setup();
+    renderImports();
+    const start = await within(await screen.findByTestId("sync-unifier")).findByRole("button", {
+      name: "Import from Unifier",
+    });
+    await user.click(start);
+    expect(await screen.findByLabelText(en.pmo.upload.source)).toHaveValue("unifier");
+    expect(screen.getByLabelText(en.pmo.upload.unifierFile)).toBeInTheDocument();
+  });
+
+  it("the wizard ticks each step as it is done and says how to get the file", async () => {
+    signedInAs("project_user");
+    mockImportsScreen(settings({ p6_project_code: "RM3-P6" }));
+    const user = userEvent.setup();
+    renderImports();
+    const step1 = await screen.findByTestId("wizard-step-1");
+    await waitFor(() => expect(step1).toHaveTextContent("Schedules are matched on P6 code RM3-P6"));
+    expect(step1).toHaveAttribute("data-done", "true");
+    expect(step1).toHaveTextContent(en.pmo.wizard.help.p6_xer);
+    const step2 = screen.getByTestId("wizard-step-2");
+    expect(step2).toHaveAttribute("data-done", "false");
+    expect(screen.getByTestId("wizard-step-3")).toHaveTextContent(en.pmo.wizard.notReady);
+
+    await user.upload(screen.getByLabelText(en.pmo.upload.p6File), new File(["x"], "u.xer"));
+    expect(step2).toHaveAttribute("data-done", "true");
+    expect(screen.getByTestId("wizard-step-3")).not.toHaveTextContent(en.pmo.wizard.notReady);
+  });
+
+  it("an ERP import lists what the project still needs, with the way to its settings", async () => {
+    signedInAs("project_user");
+    mockImportsScreen(settings({ currency: null }));
+    const user = userEvent.setup();
+    renderImports();
+    await user.selectOptions(await screen.findByLabelText(en.pmo.upload.source), "erp");
+    const step1 = screen.getByTestId("wizard-step-1");
+    await waitFor(() => expect(step1).toHaveTextContent(en.pmo.wizard.check.noCurrency));
+    expect(step1).toHaveTextContent("ERP system: sap_s4hana");
+    expect(step1).toHaveAttribute("data-done", "false");
+    expect(within(step1).getByRole("link", { name: en.pmo.wizard.openSettings })).toHaveAttribute(
+      "href",
+      "/projects/p1/settings",
+    );
+  });
+
+  it("speaks Arabic", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    vi.spyOn(pmoApi, "getImportsSummary").mockResolvedValue(summaryWithSync());
+    renderImports("ar");
+    expect(await screen.findByRole("heading", { name: ar.pmo.sync.title })).toBeInTheDocument();
+    expect(screen.getByText(ar.pmo.wizard.step1)).toBeInTheDocument();
+    expect(
+      await within(screen.getByTestId("sync-erp")).findByText(ar.pmo.sync.states.ok),
+    ).toBeInTheDocument();
+  });
+
+  it("systemSync merges a system's file kinds; ago says how long ago in Latin digits", () => {
+    const merged = systemSync(summaryWithSync().by_source, ["p6_xer", "p6_xml"]);
+    expect(merged?.last.id).toBe("new-xer");
+    expect(merged?.last_done_at).toBe("2026-11-01T08:05:00Z");
+    expect(systemSync({}, ["aconex"])).toBeNull();
+    const now = Date.parse("2026-11-29T12:00:00Z");
+    expect(ago("2026-11-29T11:59:30Z", "en", now)).toBe("now");
+    expect(ago("2026-11-29T09:00:00Z", "en", now)).toBe("3 hours ago");
+    expect(ago("2026-11-27T12:00:00Z", "en", now)).toBe("2 days ago");
+    expect(ago("2026-11-26T12:00:00Z", "ar", now)).toMatch(/3/);
+    expect(ago("not a date", "en", now)).toBe("");
   });
 });
