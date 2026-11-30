@@ -221,3 +221,97 @@
 - A market price list with 30 items, plus 2 past awarded tenders as history.
 - The scripted answers for the check (3 findings), the bid analyses and the recommendation.
 - [ ] Write the test `test_demo_tender_flags_add_up`: after the seed and `run_rules`, the planted findings exist with the expected kinds and severities, and the scores rank the clean bidder first. Red, green. Commit: `feat(demo): demo tender with three bidders`.
+
+
+---
+
+## Addendum (2026-11-30, the owner's "proceed with best solution" on the market scan)
+
+Source: `docs/research/2026-11-30-tender-market-scan.md`. These tasks run after Task 9 and keep every Global Constraint.
+
+### Task 10: Plug missing rates, with an audit trail and a normalised total
+**Files:**
+- Backend: `app/tenders/plugs.py`, plus api.py, rules.py (totals) and a column or table edit in 0034 (unmerged, so edit in place).
+- Frontend: Levelling cell action, Findings.
+- Tests: `tests/tenders/test_plugs.py` and a vitest file.
+
+**Produces:**
+- `bid_plugs` rows (bid, boq_item, rate, basis ∈ {median, benchmark, manual}, note, created_by, created_at, `removed_at`). A plug is reversible; it is never deleted, only marked removed.
+- **Normalised total:** corrected total plus the plugged amounts, shown beside the corrected total, with its own commercial score. The ranking keeps the corrected total, unless the tender's `rank_basis` is `normalised`. That setting is a tender field, default `corrected`.
+- A plug never changes `bid_rates`, and the missing-rate finding stays, showing "plugged".
+- A plug of basis `benchmark` refuses `ai_estimate`.
+
+**Tests:**
+- `test_plug_from_median_adds_to_normalised_total_only`
+- `test_plug_is_reversible_and_audited`
+- `test_ai_estimate_cannot_be_a_plug_basis`
+- `test_rank_basis_normalised_reorders`
+
+### Task 11: Sealed bid submission (minimal)
+**Files:**
+- Backend: `app/tenders/submission.py`, the public route `POST /submit/{token}`, plus api.py.
+- Frontend: a public page `app/[locale]/submit/[token]/page.tsx` (no sign-in) and a Bidders panel.
+- Tests: `test_submission.py` and a vitest file.
+
+**Produces:**
+- Each bidder gets a secret submission link: a random 32-byte token. Only its SHA-256 hash is stored, and the link is shown once.
+- The tender gets `submission_deadline` (timestamptz).
+- Before the deadline, a bidder uploads two envelopes: technical (PDFs) and commercial (the priced BoQ plus a letter).
+- Each upload gets a receipt: a time stamp and the file's SHA-256, shown to the bidder.
+- After the deadline, uploads are refused (410).
+- Opening the envelopes is the evaluator's job (CAN_DECIDE):
+  - the technical envelopes can be opened any time after the deadline;
+  - the commercial envelopes open only after every technical score is entered, or by an explicit, audited "open commercial" action.
+  - Before opening, nobody (admins included) sees file names, sizes or contents through the API, only "received at".
+- Opening a commercial envelope runs the existing bid import.
+- **Security:**
+  - the token is checked in constant time;
+  - per-token and per-IP rate limits;
+  - 20 MB per file, and only PDF and xlsx/csv by magic bytes;
+  - the public route has no tenant data beyond the tender title and the deadline;
+  - every action is audited.
+
+**Tests:**
+- `test_token_is_hashed_and_shown_once`
+- `test_upload_after_deadline_is_refused`
+- `test_envelopes_are_sealed_until_opened`
+- `test_commercial_opens_only_after_technical_scores_or_audited_override`
+- `test_wrong_or_reused_token_reveals_nothing`
+- `test_rate_limit`
+
+### Task 12: Priced BoQ from PDF and scans (AI extraction, person-confirmed)
+**Files:**
+- Backend: a new task `bid_pdf_extract` under the job `analysis`, in `app/tenders/ai_jobs.py`, prompts.py and api.py.
+- Frontend: a Bids tab upload option and a review table.
+- Tests: `test_pdf_extract.py` and a vitest file.
+
+**Produces:**
+- A bidder's PDF or scan is read by the model into rows (ref, description, unit, qty, rate, amount), each with a page citation.
+- The rows are held as an **extraction draft**. A person reviews them in a table: they edit cells, and the table flags rows where qty × rate ≠ amount.
+- The person confirms, and only then are the rows imported through the existing bid import path.
+- No extracted number reaches the rules before that confirmation.
+- The data guard (document text is data) is in the prompt.
+
+**Tests:**
+- `test_extraction_is_a_draft_until_confirmed`
+- `test_confirmed_draft_goes_through_the_normal_import`
+- `test_every_row_carries_a_page_citation`
+- `test_prompt_has_the_data_guard`
+
+### Task 13: Unbalanced bids, with the ranking check and the pitch
+**Files:**
+- Backend: rules.py and levelling.py.
+- Frontend: Levelling, the Recommendation tab, and the tenders list empty state and guide copy.
+- Tests: rules and vitest.
+
+**Produces:**
+- For each bid flagged `unbalanced`, its section totals are re-priced at the median section rates. If that makes the ranking change, it is shown as "Ranking would change: <bidder> moves from #2 to #1".
+- This is stored in the finding's figures and shown on the Recommendation tab. It is a rule figure, never model output.
+- The pitch: the tenders list empty state and the screen guide lead with two points:
+  - "Check your tender package before you issue it";
+  - "Arabic and English bills of quantities".
+
+**Tests:**
+- `test_rerank_at_median_reports_changed_order`
+- `test_no_change_reports_nothing`
+- `the recommendation shows when unbalanced pricing would change the ranking`
