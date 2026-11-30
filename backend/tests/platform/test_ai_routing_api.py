@@ -333,6 +333,27 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
             "primary_ok": True,
             "fallback_ok": None,
         },
+        "agent": {
+            "primary_id": str(claude.id),
+            "fallback_id": None,
+            "cited": True,
+            "primary_ok": True,
+            "fallback_ok": None,
+        },
+        "agent_fast": {
+            "primary_id": str(claude.id),
+            "fallback_id": None,
+            "cited": False,
+            "primary_ok": True,
+            "fallback_ok": None,
+        },
+        "agent_review": {
+            "primary_id": str(claude.id),
+            "fallback_id": None,
+            "cited": True,
+            "primary_ok": True,
+            "fallback_ok": None,
+        },
     }
     assert await _routing_rows(owner_engine) == {
         "questions": (other.id, claude.id),
@@ -340,6 +361,9 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
         "drafting": (other.id, None),
         "links": (links.id, other.id),
         "analysis": (other.id, None),
+        "agent": (claude.id, None),
+        "agent_fast": (claude.id, None),
+        "agent_review": (claude.id, None),
     }
     # Ids only: never a key, an address, a price or a model.
     assert KEY not in r.text and URL not in r.text

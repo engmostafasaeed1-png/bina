@@ -6,12 +6,16 @@ what the platform owner routes: each job has a primary provider and an optional 
 
 from typing import Final, Literal, get_args
 
-Job = Literal["questions", "reading", "drafting", "links", "analysis"]
+Job = Literal[
+    "questions", "reading", "drafting", "links", "analysis", "agent", "agent_fast", "agent_review"
+]
 
 JOBS: Final[tuple[Job, ...]] = get_args(Job)
 
 # Jobs whose answers carry citations, so their provider must pass the citation check.
-CITED_JOBS: Final[frozenset[Job]] = frozenset({"questions", "reading", "drafting", "analysis"})
+CITED_JOBS: Final[frozenset[Job]] = frozenset(
+    {"questions", "reading", "drafting", "analysis", "agent", "agent_review"}
+)
 
 # The job whose evaluation gates a job. Drafting is held to the reading gate: a model that
 # cannot read letters faithfully must not draft them. Tender analysis (the deep model reading
@@ -23,6 +27,9 @@ GATE_JOB: Final[dict[Job, Job]] = {
     "drafting": "reading",
     "links": "links",
     "analysis": "reading",
+    "agent": "reading",
+    "agent_fast": "reading",
+    "agent_review": "reading",
 }
 
 _TASK_JOB: Final[dict[str, Job]] = {
@@ -42,7 +49,17 @@ _TASK_JOB: Final[dict[str, Job]] = {
     "outlier_explain": "analysis",
     "finding_verify": "analysis",
     "market_signals": "analysis",
+    "agent_turn": "agent",
+    "agent_summary": "agent_fast",
+    "agent_review": "agent_review",
 }
+
+
+# The eval job that gates tool use (a small scripted tool-calling task) for providers that are
+# not Claude. It is an ``ai_eval_results.job`` value only, not a routed ``Job``: nothing is
+# routed to it, so it is not in ``JOBS`` and has no ``GATE_JOB`` entry. The agent jobs need a
+# passed result on it as well as on their ``GATE_JOB`` (spec 5.8.1); the check is a later task.
+TOOLS_EVAL_JOB: Final = "tools"
 
 
 class UnknownTask(ValueError):

@@ -24,6 +24,7 @@ from app.pmo import schedule as _schedule  # noqa: F401  (registers the P6 impor
 from app.pmo import unifier as _unifier  # noqa: F401  (registers the Unifier importer)
 from app.pmo.links import propose_links_job, skip_proposals
 from app.pmo.runner import mark_import_failed, run_import
+from app.tenders.agent_models import AgentMessage
 from app.tenders.ai_jobs import (
     bid_analysis,
     bid_pdf_extract,
@@ -38,6 +39,7 @@ from app.tenders.deep_jobs import (
     tender_question,
 )
 from app.tenders.market import mark_market_run_failed, market_signals
+from app.worker.ai_jobs import mark_row_failed
 from app.worker.queue import ClaimedJob, JobKind
 
 
@@ -53,6 +55,24 @@ class WorkerContext:
 
 
 Handler = Callable[[ClaimedJob, WorkerContext], Awaitable[None]]
+
+
+NOT_BUILT = "not_built"
+AGENT_STREAMING = ("streaming",)
+
+
+async def mark_agent_message_failed(job: ClaimedJob, code: str) -> None:
+    """Mark the job's agent message ``error`` with ``code`` (``ref_id`` is the message).
+
+    Only a message still ``streaming`` changes, so a finished answer is never overwritten
+    (a review job's subject is an answer that is already ``done``).
+    """
+    await mark_row_failed(job, AgentMessage.status, AGENT_STREAMING, code, failed="error")
+
+
+async def agent_not_built(job: ClaimedJob, ctx: WorkerContext) -> None:
+    """An agent job whose handler is not built yet: its message ends ``error``, ``not_built``."""
+    await mark_agent_message_failed(job, NOT_BUILT)
 
 
 # Later tasks register their handlers here; the worker only claims kinds that have one.
@@ -71,6 +91,9 @@ HANDLERS: dict[JobKind, Handler] = {
     "tender_question": tender_question,
     "bid_clarifications": bid_clarifications,
     "market_signals": market_signals,
+    # Placeholders: each marks its message ``error`` with ``not_built`` until its task replaces it.
+    "agent_turn": agent_not_built,
+    "agent_review": agent_not_built,
 }
 
 # Marks a job's subject row failed (``error_code`` = the licence reason) when the worker skips the
@@ -91,4 +114,6 @@ ON_SKIP: dict[JobKind, Callable[[ClaimedJob, str], Awaitable[None]]] = {
     "bid_risk_check": mark_tender_run_failed,
     "outlier_explain": mark_tender_run_failed,
     "market_signals": mark_market_run_failed,
+    "agent_turn": mark_agent_message_failed,
+    "agent_review": mark_agent_message_failed,
 }
