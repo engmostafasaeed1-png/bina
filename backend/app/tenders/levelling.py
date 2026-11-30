@@ -1,0 +1,371 @@
+"""Levelling: load a tender into the rules' dataclasses, run the checks, store the findings.
+
+``run_rules`` replaces the tender's rule findings with what the checks find now. A finding is
+matched to a stored one by its key ``(kind, bid_id, boq_item_id)``:
+
+- a key found again is updated in place (severity, title, figures), and keeps its ``status``,
+  ``decided_by`` and ``decided_at``;
+- a new key is inserted, open;
+- a stored key the checks no longer find is deleted if it is still open; a decided one
+  (accepted or dismissed) is kept as it is.
+
+AI findings (``source = 'ai'``) are never touched. ``levelling_view`` computes the screen's
+numbers (rates, medians, benchmarks, totals, section indices, scores) with ``app.tenders.rules``
+and reads the flags from the stored findings; it writes nothing.
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.tenders import rules
+from app.tenders.library import benchmark_for
+from app.tenders.models import Bid, Bidder, BidRate, BoqItem, Tender, TenderFinding
+
+
+class Flag(BaseModel):
+    finding_id: uuid.UUID
+    kind: str
+    severity: str
+    source: str
+    status: str
+
+
+class RateCell(BaseModel):
+    rate: Decimal | None
+    amount: Decimal | None
+    corrected_amount: Decimal | None
+    note: str | None
+
+
+class BenchmarkView(BaseModel):
+    rate: Decimal
+    source: str
+    as_of: date | None
+    library_item_id: uuid.UUID
+
+
+class LevellingItem(BaseModel):
+    id: uuid.UUID
+    seq: int
+    ref: str | None
+    section: str | None
+    description: str
+    unit: str | None
+    quantity: Decimal | None
+    rates: dict[uuid.UUID, RateCell]
+    median: Decimal | None
+    benchmark: BenchmarkView | None
+    flags: dict[uuid.UUID, list[Flag]]
+
+
+class BidColumn(BaseModel):
+    bid_id: uuid.UUID
+    bidder_id: uuid.UUID
+    name: str
+    technical_score: Decimal | None
+
+
+class TotalsView(BaseModel):
+    stated: Decimal | None
+    computed: Decimal | None
+    corrected: Decimal
+
+
+class SectionView(BaseModel):
+    section: str | None
+    first_seq: int
+    median: Decimal | None
+    totals: dict[uuid.UUID, Decimal]
+    index: dict[uuid.UUID, Decimal | None]
+
+
+class ScoreView(BaseModel):
+    commercial: Decimal | None
+    technical: Decimal | None
+    overall: Decimal | None
+    rank: int | None
+
+
+class LevellingView(BaseModel):
+    """Bids are keyed by bid id everywhere; ``bids`` names them, in the order bidders were
+    added. ``bid_flags`` holds the findings on a whole bid (unbalanced)."""
+
+    tender_id: uuid.UUID
+    currency: str
+    commercial_weight: Decimal
+    bids: list[BidColumn]
+    items: list[LevellingItem]
+    totals: dict[uuid.UUID, TotalsView]
+    sections: list[SectionView]
+    scores: dict[uuid.UUID, ScoreView]
+    bid_flags: dict[uuid.UUID, list[Flag]]
+    open_findings: int
+
+
+@dataclass
+class _Loaded:
+    tender: Tender
+    rows: list[BoqItem]
+    columns: list[BidColumn]
+    items: list[rules.Item]
+    bids: list[rules.BidData]
+    benchmarks: dict[uuid.UUID, rules.Benchmark | None]
+
+
+def json_safe(value: Any) -> Any:
+    """Figures as JSON: decimals as strings (exact), ids and dates as strings."""
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {str(k): json_safe(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [json_safe(v) for v in value]
+    return value
+
+
+async def _load(session: AsyncSession, tender: Tender) -> _Loaded:
+    rows = list(
+        (
+            await session.execute(
+                select(BoqItem).where(BoqItem.tender_id == tender.id).order_by(BoqItem.seq)
+            )
+        ).scalars()
+    )
+    bid_rows = (
+        await session.execute(
+            select(Bid, Bidder)
+            .join(Bidder, (Bidder.tenant_id == Bid.tenant_id) & (Bidder.id == Bid.bidder_id))
+            .where(Bid.tender_id == tender.id)
+            .order_by(Bidder.created_at, Bidder.name, Bidder.id)
+        )
+    ).all()
+    prices: dict[uuid.UUID, dict[uuid.UUID, rules.Price]] = {bid.id: {} for bid, _ in bid_rows}
+    for rate in (
+        await session.execute(select(BidRate).where(BidRate.tender_id == tender.id))
+    ).scalars():
+        if rate.bid_id in prices:
+            prices[rate.bid_id][rate.boq_item_id] = rules.Price(
+                rate=rate.rate, amount=rate.amount, note=rate.note
+            )
+    return _Loaded(
+        tender=tender,
+        rows=rows,
+        columns=[
+            BidColumn(
+                bid_id=bid.id,
+                bidder_id=bidder.id,
+                name=bidder.name,
+                technical_score=bidder.technical_score,
+            )
+            for bid, bidder in bid_rows
+        ],
+        items=[
+            rules.Item(
+                id=row.id,
+                seq=row.seq,
+                section=row.section,
+                unit=row.unit,
+                quantity=row.quantity,
+                ref=row.ref,
+                description=row.description,
+            )
+            for row in rows
+        ],
+        bids=[
+            rules.BidData(
+                id=bid.id, name=bidder.name, stated_total=bid.stated_total, prices=prices[bid.id]
+            )
+            for bid, bidder in bid_rows
+        ],
+        benchmarks=await benchmark_for(session, rows, currency=tender.currency),
+    )
+
+
+async def _store(session: AsyncSession, loaded: _Loaded, found: list[rules.RuleFinding]) -> None:
+    tender = loaded.tender
+    stored = list(
+        (
+            await session.execute(
+                select(TenderFinding)
+                .where(TenderFinding.tender_id == tender.id, TenderFinding.source == "rule")
+                .order_by(TenderFinding.created_at, TenderFinding.id)
+            )
+        ).scalars()
+    )
+    by_key: dict[tuple[str, uuid.UUID | None, uuid.UUID | None], TenderFinding] = {}
+    for finding in stored:
+        key = (finding.kind, finding.bid_id, finding.boq_item_id)
+        if key in by_key:
+            # Not expected (one finding per key), but keep a decided copy over an open one.
+            kept = by_key[key]
+            if kept.status == "open" and finding.status != "open":
+                by_key[key] = finding
+                await session.delete(kept)
+            elif finding.status == "open":
+                await session.delete(finding)
+            continue
+        by_key[key] = finding
+    fresh = {f.key: f for f in found}
+    for key, rule in fresh.items():
+        figures = json_safe(rule.figures)
+        existing = by_key.get(key)
+        if existing is not None:
+            existing.severity = rule.severity
+            existing.title = rule.title
+            existing.figures = figures
+            continue
+        session.add(
+            TenderFinding(
+                tenant_id=tender.tenant_id,
+                tender_id=tender.id,
+                bid_id=rule.bid_id,
+                boq_item_id=rule.boq_item_id,
+                kind=rule.kind,
+                severity=rule.severity,
+                source="rule",
+                title=rule.title,
+                figures=figures,
+            )
+        )
+    for key, finding in by_key.items():
+        if key not in fresh and finding.status == "open":
+            await session.delete(finding)
+    await session.flush()
+
+
+async def _view(session: AsyncSession, loaded: _Loaded) -> LevellingView:
+    tender, items, bids = loaded.tender, loaded.items, loaded.bids
+    findings = list(
+        (
+            await session.execute(
+                select(TenderFinding)
+                .where(TenderFinding.tender_id == tender.id)
+                .order_by(TenderFinding.created_at, TenderFinding.id)
+            )
+        ).scalars()
+    )
+    item_flags: dict[uuid.UUID, dict[uuid.UUID, list[Flag]]] = {}
+    bid_flags: dict[uuid.UUID, list[Flag]] = {}
+    for f in findings:
+        if f.bid_id is None:
+            continue
+        flag = Flag(
+            finding_id=f.id, kind=f.kind, severity=f.severity, source=f.source, status=f.status
+        )
+        if f.boq_item_id is None:
+            bid_flags.setdefault(f.bid_id, []).append(flag)
+        else:
+            item_flags.setdefault(f.boq_item_id, {}).setdefault(f.bid_id, []).append(flag)
+
+    medians = rules.item_medians(items, bids)
+    totals = rules.totals(items, bids)
+    scores = rules.scores(
+        totals,
+        {c.bid_id: c.technical_score for c in loaded.columns},
+        tender.commercial_weight,
+    )
+    level_items: list[LevellingItem] = []
+    for row, item in zip(loaded.rows, items, strict=True):
+        benchmark = loaded.benchmarks.get(item.id)
+        cells: dict[uuid.UUID, RateCell] = {}
+        for bid in bids:
+            price = bid.prices.get(item.id)
+            if price is None:
+                continue
+            corrected = rules.corrected_amount(item, price)
+            cells[bid.id] = RateCell(
+                rate=price.rate,
+                amount=price.amount,
+                corrected_amount=None if corrected is None else rules.money(corrected),
+                note=price.note,
+            )
+        mid = medians[item.id]
+        level_items.append(
+            LevellingItem(
+                id=row.id,
+                seq=row.seq,
+                ref=row.ref,
+                section=row.section,
+                description=row.description,
+                unit=row.unit,
+                quantity=row.quantity,
+                rates=cells,
+                median=None if mid is None else rules.money(mid),
+                benchmark=None
+                if benchmark is None
+                else BenchmarkView(
+                    rate=benchmark.rate,
+                    source=benchmark.source,
+                    as_of=benchmark.as_of,
+                    library_item_id=benchmark.library_item_id,
+                ),
+                flags=item_flags.get(item.id, {}),
+            )
+        )
+    return LevellingView(
+        tender_id=tender.id,
+        currency=tender.currency,
+        commercial_weight=tender.commercial_weight,
+        bids=loaded.columns,
+        items=level_items,
+        totals={
+            bid_id: TotalsView(stated=t.stated, computed=t.computed, corrected=t.corrected)
+            for bid_id, t in totals.items()
+        },
+        sections=[
+            SectionView(
+                section=s.section,
+                first_seq=s.first_seq,
+                median=s.median,
+                totals=s.totals,
+                index=s.index,
+            )
+            for s in rules.section_index(items, bids)
+        ],
+        scores={
+            bid_id: ScoreView(
+                commercial=s.commercial, technical=s.technical, overall=s.overall, rank=s.rank
+            )
+            for bid_id, s in scores.items()
+        },
+        bid_flags=bid_flags,
+        open_findings=sum(1 for f in findings if f.status == "open"),
+    )
+
+
+async def _tender(session: AsyncSession, tender_id: uuid.UUID, *, lock: bool) -> Tender | None:
+    statement = select(Tender).where(Tender.id == tender_id)
+    if lock:
+        statement = statement.with_for_update()
+    return (await session.execute(statement)).scalar_one_or_none()
+
+
+async def run_rules(session: AsyncSession, tender_id: uuid.UUID) -> LevellingView:
+    """Run every rule on the tender and store the findings (see the module notes). The tender
+    row is locked, so two runs on one tender happen one after the other. Raises ``LookupError``
+    when the tender is not visible."""
+    tender = await _tender(session, tender_id, lock=True)
+    if tender is None:
+        raise LookupError(tender_id)
+    loaded = await _load(session, tender)
+    await _store(session, loaded, rules.check_all(loaded.items, loaded.bids, loaded.benchmarks))
+    return await _view(session, loaded)
+
+
+async def levelling_view(session: AsyncSession, tender_id: uuid.UUID) -> LevellingView:
+    """The levelling table as of the last run's findings; writes nothing."""
+    tender = await _tender(session, tender_id, lock=False)
+    if tender is None:
+        raise LookupError(tender_id)
+    return await _view(session, await _load(session, tender))

@@ -10,13 +10,18 @@ A BOQ can be imported again, replacing every item, only while the tender has no 
 ``bids_exist`` after). A bidder's priced BOQ is matched to the items by ref, then by description
 (``app.tenders.importing``); importing it again replaces that bid's rates. Amounts are decimal
 strings. Nothing here computes a total or a score: that is ``app.tenders.rules``.
+
+Levelling: ``POST /tenders/{id}/levelling/run`` (an editor) runs the rules and stores their
+findings (``app.tenders.levelling``); ``GET /tenders/{id}/levelling`` and ``GET
+/tenders/{id}/findings`` are for every reader; ``PATCH /findings/{id}`` (an editor) accepts,
+dismisses or reopens a finding.
 """
 
 import uuid
 from collections.abc import Callable, Coroutine
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Annotated, ClassVar, Final, Literal
+from typing import Annotated, Any, ClassVar, Final, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
@@ -43,14 +48,18 @@ from app.tenders.importing import (
     read_boq,
     read_priced_bid,
 )
+from app.tenders.levelling import LevellingView, levelling_view, run_rules
 from app.tenders.models import (
     Bid,
     Bidder,
     BidRate,
     BoqItem,
     DocumentRole,
+    FindingKind,
+    FindingStatus,
     Tender,
     TenderDocument,
+    TenderFinding,
 )
 
 MODULE: Final = "tender_analysis"
@@ -750,6 +759,129 @@ async def import_bid(
             skipped=result.skipped,
             warnings=result.warnings,
         )
+
+
+# --- levelling and findings ----------------------------------------------------------------
+
+_SEVERITY_ORDER: Final = {"high": 0, "medium": 1, "low": 2}
+
+
+class FindingView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    tender_id: uuid.UUID
+    bid_id: uuid.UUID | None
+    boq_item_id: uuid.UUID | None
+    kind: str
+    severity: str
+    source: str
+    title: str
+    detail: str | None
+    figures: dict[str, Any] | None
+    citations: list[dict[str, Any]]
+    status: str
+    decided_by: str | None
+    decided_at: datetime | None
+    created_at: datetime
+
+
+class FindingPatch(BaseModel):
+    """Accept or dismiss a finding; ``open`` reopens it and clears the decision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: FindingStatus
+
+
+@router.post("/tenders/{tender_id}/levelling/run")
+async def run_levelling(tender_id: uuid.UUID, user: Editors) -> LevellingView:
+    """Run the rules (``app.tenders.rules``) and replace the rule findings, keeping people's
+    decisions on findings that are found again."""
+    async with tenant_session(user.tenant_id) as session:
+        try:
+            view = await run_rules(session, tender_id)
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Tender not found.") from None
+        await record_event(
+            session,
+            user,
+            "tender.levelling_run",
+            "tender",
+            str(tender_id),
+            data={"bids": len(view.bids), "open_findings": view.open_findings},
+        )
+        return view
+
+
+@router.get("/tenders/{tender_id}/levelling")
+async def get_levelling(tender_id: uuid.UUID, user: Readers) -> LevellingView:
+    async with tenant_session(user.tenant_id) as session:
+        try:
+            return await levelling_view(session, tender_id)
+        except LookupError:
+            raise HTTPException(status_code=404, detail="Tender not found.") from None
+
+
+@router.get("/tenders/{tender_id}/findings")
+async def list_findings(
+    tender_id: uuid.UUID,
+    user: Readers,
+    kind: FindingKind | None = None,
+    bid: uuid.UUID | None = None,
+    status: FindingStatus | None = None,
+) -> list[FindingView]:
+    """The tender's findings, rule and AI, most severe first."""
+    async with tenant_session(user.tenant_id) as session:
+        await _tender_or_404(session, tender_id)
+        statement = select(TenderFinding).where(TenderFinding.tender_id == tender_id)
+        if kind is not None:
+            statement = statement.where(TenderFinding.kind == kind)
+        if bid is not None:
+            statement = statement.where(TenderFinding.bid_id == bid)
+        if status is not None:
+            statement = statement.where(TenderFinding.status == status)
+        found = (
+            await session.execute(statement.order_by(TenderFinding.created_at, TenderFinding.id))
+        ).scalars()
+        ordered = sorted(found, key=lambda f: (_SEVERITY_ORDER.get(f.severity, 3), f.kind))
+        return [FindingView.model_validate(f) for f in ordered]
+
+
+@router.patch("/findings/{finding_id}")
+async def decide_finding(finding_id: uuid.UUID, body: FindingPatch, user: Editors) -> FindingView:
+    async with tenant_session(user.tenant_id) as session:
+        finding = (
+            await session.execute(
+                select(TenderFinding).where(TenderFinding.id == finding_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if finding is None:
+            raise HTTPException(status_code=404, detail="Finding not found.")
+        previous = finding.status
+        finding.status = body.status
+        if body.status == "open":
+            finding.decided_by = None
+            finding.decided_at = None
+        else:
+            finding.decided_by = user.user_id
+            finding.decided_at = datetime.now(UTC)
+        await session.flush()
+        await session.refresh(finding)
+        await record_event(
+            session,
+            user,
+            "tender.finding_decided",
+            "tender_finding",
+            str(finding_id),
+            data={
+                "tender_id": str(finding.tender_id),
+                "kind": finding.kind,
+                "from": previous,
+                "to": body.status,
+            },
+        )
+        return FindingView.model_validate(finding)
 
 
 router.include_router(upload_router)
