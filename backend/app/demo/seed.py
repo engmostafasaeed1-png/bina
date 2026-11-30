@@ -699,8 +699,8 @@ class _Seeder:
                 bidder.id,
                 _upload(bid.priced_boq),
                 self.user,
-                letter_document_id=letter_id,
-                submitted_on=bid.submitted_on,
+                letter_document_id=str(letter_id),
+                submitted_on=bid.submitted_on.isoformat(),
             )
             bid_ids.append(imported.bid_id)
             await tenders_api.update_bidder(
