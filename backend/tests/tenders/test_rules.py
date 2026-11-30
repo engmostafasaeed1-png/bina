@@ -419,13 +419,23 @@ def test_rerank_at_median_on_the_normalised_basis_keeps_the_plugs() -> None:
         "total_now": D("340.0000"),
         "total_at_median": D("302.5000"),
     }
-    # A plug on the re-priced bid stays in its normalised total: Front without a Frame rate is
-    # 240 + plug 90 = 330; Frame's median becomes 50 (of 0, 0, 100, 100), so the sections shift
-    # it by -97.5 + 50 + 60 = 12.5.
+    # A plug on the re-priced bid is not counted twice. Front without a Frame rate: corrected
+    # 200 + 0 + 40 = 240, normalised 240 + plug 90 = 330. Frame's median becomes 50 (of 0, 0,
+    # 100, 100). At median every section is the median total: 102.5 + 50 + 100 = 252.5, and
+    # the plug (on Frame, now at its median) is not added again: normalised at median 252.5,
+    # not 342.5.
     gap = replace(front, prices={**front.prices, frame.id: priced(None)})
     gap_bids = [even, low, high, gap]
     gap_plugs = {**plugs, (gap.id, frame.id): rules.Plug(D("90"), "manual")}
     [check] = rules.rerank_at_median(
         items, gap_bids, [gap.id], technical, D(70), "normalised", gap_plugs
     ).values()
-    assert (check["total_now"], check["total_at_median"]) == (D("330.0000"), D("342.5000"))
+    assert (check["total_now"], check["total_at_median"]) == (D("330.0000"), D("252.5000"))
+    # A bid with no rate of its own has no section total to re-price: its plugs are all kept.
+    blank = BidData(id=uuid.uuid4(), name="Blank", prices={i.id: priced(None) for i in items})
+    blank_plugs = {(blank.id, frame.id): rules.Plug(D("70"), "manual")}
+    [kept] = rules.rerank_at_median(
+        items, [*bids, blank], [blank.id], technical, D(70), "normalised", blank_plugs
+    ).values()
+    assert (kept["total_now"], kept["total_at_median"]) == (D("70.0000"), D("70.0000"))
+    assert kept["changed"] is False

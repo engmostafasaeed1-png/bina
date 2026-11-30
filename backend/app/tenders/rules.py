@@ -654,7 +654,14 @@ def rerank_at_median(
     rank it would then have, scored by ``scores`` with the same technical scores, weight and
     basis and only that bid's total changed. By bid id: ``bidder_id``, ``rank_now``,
     ``rank_at_median``, ``changed`` (the two ranks differ), ``total_now`` and
-    ``total_at_median``. Plugs stay as they are: only the bid's own prices are re-priced."""
+    ``total_at_median``.
+
+    A re-priced section is the median section total and nothing else: the bid's plugs on items
+    in it are not added again. So the normalised total at median is the corrected total at
+    median plus only the bid's plugs on items in sections that kept the bid's own total (a
+    section with no median, or one the bid has no total in). Other bids' plugs stay as they
+    are."""
+    plugs = plugs or {}
     sections = section_index(items, bids)
     now = totals(items, bids, plugs)
     ranked_now = scores(now, technical, weight, basis)
@@ -664,18 +671,20 @@ def rerank_at_median(
         bid = by_id.get(bid_id)
         if bid is None or bid_id in result:
             continue
-        shift = sum(
+        repriced = [s for s in sections if s.median is not None and bid_id in s.totals]
+        shift = sum((s.median - s.totals[bid_id] for s in repriced if s.median is not None), _ZERO)
+        at_median = {s.section for s in repriced}
+        kept_plugs = sum(
             (
-                s.median - s.totals[bid_id]
-                for s in sections
-                if s.median is not None and bid_id in s.totals
+                plugged_amount(i, _price(bid, i), plugs.get((bid_id, i.id))) or _ZERO
+                for i in items
+                if i.section not in at_median
             ),
             _ZERO,
         )
         own = now[bid_id]
-        moved = replace(
-            own, corrected=money(own.corrected + shift), normalised=money(own.normalised + shift)
-        )
+        corrected = money(own.corrected + shift)
+        moved = replace(own, corrected=corrected, normalised=money(corrected + kept_plugs))
         ranked = scores({**now, bid_id: moved}, technical, weight, basis)
         rank_now, rank_at_median = ranked_now[bid_id].rank, ranked[bid_id].rank
         result[bid_id] = {

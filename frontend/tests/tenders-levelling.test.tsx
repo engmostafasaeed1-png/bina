@@ -182,7 +182,7 @@ const unbalancedTable = (changed = true) =>
         rank_at_median: changed ? 1 : 2,
         changed,
         total_now: "1000.0000",
-        total_at_median: "1250.5000",
+        total_at_median: changed ? "900.5000" : "1250.5000",
       },
     },
   });
@@ -352,7 +352,7 @@ describe("levelling", () => {
     expect(flagged.getAttribute("title")).toContain(
       "Ranking would change: Alpha Co moves from #2 to #1 if priced at median section rates",
     );
-    expect(flagged.getAttribute("title")).toContain("1,250.5");
+    expect(flagged.getAttribute("title")).toContain("900.5");
   });
 
   it("run rules replaces the table with the new run", async () => {
@@ -361,7 +361,10 @@ describe("levelling", () => {
       .spyOn(tendersApi, "runLevelling")
       .mockResolvedValue(levelling({ open_findings: 3 }));
     wrap("tab=levelling");
-    fireEvent.click(await screen.findByRole("button", { name: en.tenders.levelling.run }));
+    // The button is there (disabled) before the table loads: click once it can run.
+    const button = await screen.findByRole("button", { name: en.tenders.levelling.run });
+    await vi.waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
     expect(await screen.findByText("Open findings: 3")).toBeVisible();
     expect(runRules).toHaveBeenCalledWith("t1");
   });
@@ -385,14 +388,14 @@ describe("findings", () => {
             rank_at_median: 1,
             changed: true,
             total_now: "1000.0000",
-            total_at_median: "1250.5000",
+            total_at_median: "900.5000",
           },
         },
       }),
     ]);
     wrap("tab=findings");
     expect(await screen.findByTestId("figure-rerank")).toHaveTextContent(
-      "Would move from #2 to #1 at median section rates (total now 1,000, at median 1,250.5)",
+      "Would move from #2 to #1 at median section rates (total now 1,000, at median 900.5)",
     );
   });
 
@@ -480,7 +483,7 @@ describe("recommendation", () => {
       "Ranking would change: Alpha Co moves from #2 to #1 if priced at median section rates",
     );
     expect(check).toHaveTextContent("1,000");
-    expect(check).toHaveTextContent("1,250.5");
+    expect(check).toHaveTextContent("900.5");
     expect(check).not.toHaveTextContent("Ranking holds");
   });
 

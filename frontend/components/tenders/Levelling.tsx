@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { DualDate } from "@/components/pmo/DualDate";
@@ -82,25 +82,40 @@ export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit:
   const [running, setRunning] = useState(false);
   const [target, setTarget] = useState<PlugTarget | null>(null);
   const [plugBusy, setPlugBusy] = useState(false);
+  // Each request for the table takes the next number; only the latest one may set the view or
+  // the error, so a first load that answers after "Run rules" never replaces the newer run.
+  const latest = useRef(0);
 
   useEffect(() => {
-    let cancelled = false;
+    const mine = ++latest.current;
     tendersApi
       .getLevelling(tender.id)
-      .then((v) => !cancelled && setView(v))
-      .catch((err) => !cancelled && setError(toNotice(err)));
+      .then((v) => mine === latest.current && setView(v))
+      .catch((err) => mine === latest.current && setError(toNotice(err)));
     return () => {
-      cancelled = true;
+      if (mine === latest.current) latest.current += 1; // unmounted or a new tender: ignore it
     };
   }, [tender.id, toNotice]);
 
-  const run = async () => {
-    setRunning(true);
+  /** Set the view from `call` unless a newer request was made meanwhile. */
+  const load = async (call: () => Promise<LevellingView>): Promise<boolean> => {
+    const mine = ++latest.current;
     setError(null);
     try {
-      setView(await tendersApi.runLevelling(tender.id));
+      const v = await call();
+      if (mine !== latest.current) return false;
+      setView(v);
+      return true;
     } catch (err) {
-      setError(toNotice(err));
+      if (mine === latest.current) setError(toNotice(err));
+      return false;
+    }
+  };
+
+  const run = async () => {
+    setRunning(true);
+    try {
+      await load(() => tendersApi.runLevelling(tender.id));
     } finally {
       setRunning(false);
     }
@@ -108,12 +123,8 @@ export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit:
 
   const plugWith = async (call: () => Promise<LevellingView>) => {
     setPlugBusy(true);
-    setError(null);
     try {
-      setView(await call());
-      setTarget(null);
-    } catch (err) {
-      setError(toNotice(err));
+      if (await load(call)) setTarget(null);
     } finally {
       setPlugBusy(false);
     }

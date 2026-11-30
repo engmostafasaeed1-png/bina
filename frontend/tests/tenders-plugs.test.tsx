@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { Suspense } from "react";
@@ -169,6 +169,30 @@ afterEach(() => {
 });
 
 describe("plugging a missing rate", () => {
+  it("an older answer never replaces a newer one", async () => {
+    mockApi(tender(), plugged);
+    // "Run rules" answers late, after the plug removal that was asked for later.
+    let answerRun: (view: LevellingView) => void = () => {};
+    vi.spyOn(tendersApi, "runLevelling").mockReturnValue(
+      new Promise<LevellingView>((resolve) => {
+        answerRun = resolve;
+      }),
+    );
+    vi.spyOn(tendersApi, "removePlug").mockResolvedValue(levelling({ open_findings: 5 }));
+    wrap("tab=levelling");
+    const run = await screen.findByRole("button", { name: L.run });
+    await vi.waitFor(() => expect(run).toBeEnabled());
+    fireEvent.click(run);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove the plug on Beta Co's rate for item 1.1" }),
+    );
+    expect(await screen.findByText("Open findings: 5")).toBeVisible();
+
+    await act(async () => answerRun(levelling({ open_findings: 3 })));
+    expect(screen.getByText("Open findings: 5")).toBeVisible();
+    expect(screen.queryByText("Open findings: 3")).toBeNull();
+  });
+
   it("plugs a cell from the median and removes the plug", async () => {
     mockApi();
     const add = vi.spyOn(tendersApi, "addPlug").mockResolvedValue(plugged);
