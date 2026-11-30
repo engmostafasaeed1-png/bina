@@ -273,6 +273,36 @@ function Test-WorkerReady([string]$PsLine) {
 
 # --- Docker and files ---------------------------------------------------------------------------
 
+$script:DefaultNetwork = @{
+    # The stack's network (docker-compose.laptop.yml): Caddy's fixed address sits outside the
+    # range Docker assigns from, so no other container can take it. Overridable in .env.local.
+    MANARA_NET_SUBNET = '172.30.241.0/24'
+    MANARA_NET_RANGE  = '172.30.241.128/25'
+    MANARA_CADDY_IP   = '172.30.241.10'
+}
+
+function Get-NetworkSettings($EnvLocal) {
+    <# The configured subnet and dynamic range: .env.local's values, else the defaults. #>
+    $settings = @{}
+    foreach ($key in $script:DefaultNetwork.Keys) {
+        $value = if ($EnvLocal -and $EnvLocal[$key]) { $EnvLocal[$key] } else { $script:DefaultNetwork[$key] }
+        $settings[$key] = $value
+    }
+    return $settings
+}
+
+function Test-NetworkNeedsRecreate([string]$IpamJson, [string]$Subnet, [string]$Range) {
+    <# True when the stack's existing network (its `docker network inspect` IPAM config, as JSON)
+       was created without the configured subnet and range: Compose then refuses `up` with
+       "network config differs" until `down` removes it. No network (empty input): false. #>
+    if ([string]::IsNullOrWhiteSpace($IpamJson) -or $IpamJson.Trim() -eq 'null') { return $false }
+    $configs = @($IpamJson | ConvertFrom-Json)
+    foreach ($config in $configs) {
+        if ($config.Subnet -eq $Subnet -and $config.IPRange -eq $Range) { return $false }
+    }
+    return $true
+}
+
 function Initialize-DockerPath {
     if (Get-Command docker -ErrorAction SilentlyContinue) { return }
     $candidates = @(
@@ -407,7 +437,26 @@ function Confirm-Action([string]$Question) {
 
 # --- Steps --------------------------------------------------------------------------------------
 
+function Sync-StackNetwork {
+    <# Before any `up`: a stack created before the fixed network (or with other values) has a
+       network Compose will not reuse. `down` removes the containers and that network only; the
+       volumes, and so all data, stay (never -v). #>
+    $net = Get-NetworkSettings (ConvertFrom-EnvText ([System.IO.File]::ReadAllText($script:EnvFile)))
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $ipam = & docker network inspect "$($script:ProjectName)_default" --format '{{json .IPAM.Config}}' 2>$null
+        $found = $LASTEXITCODE -eq 0
+    } finally { $ErrorActionPreference = $previous }
+    if (-not $found) { return }
+    if (Test-NetworkNeedsRecreate (@($ipam) -join '') $net['MANARA_NET_SUBNET'] $net['MANARA_NET_RANGE']) {
+        Write-Host 'The stack network changed: recreating the containers once (your data stays).' -ForegroundColor Yellow
+        Invoke-Compose down
+    }
+}
+
 function Start-Database {
+    Sync-StackNetwork
     Invoke-Compose up -d --wait db
     # Idempotent: creates bina_app and the keycloak role and database when the volume predates them.
     Invoke-Compose exec -T db sh /docker-entrypoint-initdb.d/10-manara.sh
@@ -566,6 +615,7 @@ function Invoke-Address([string]$Address) {
     Write-RuntimeFiles $result.EnvLocal | Out-Null
     # Keycloak is re-created with the new hostname, then bina-web's URIs follow; the api and worker
     # are re-created with the new issuer, and Caddy reloads its new site address.
+    Sync-StackNetwork
     Invoke-Compose up -d --wait keycloak
     Invoke-InContainer 'keycloak' $result.KcadmScript
     Invoke-Compose up -d --wait --wait-timeout 900
@@ -602,6 +652,7 @@ function Invoke-Backup {
     $passphrase = Read-Secret 'Backup passphrase (needed to restore; it is not stored)' 12
     $name = Get-Date -Format 'yyyy-MM-dd_HHmmss'
     Write-Host 'The app pauses while the files are copied.'
+    Sync-StackNetwork
     Invoke-Compose up -d --wait db
     Invoke-Compose stop api worker s3
     try {
@@ -629,6 +680,7 @@ function Invoke-Restore([string]$Folder) {
     Write-Host "This replaces ALL current data (companies, users, files) and laptop\.env.local with the backup $name." -ForegroundColor Yellow
     if ((Read-Host 'Type RESTORE to go on') -cne 'RESTORE') { Write-Host 'Nothing changed.'; return }
     $passphrase = Read-Secret 'Backup passphrase' 1 -Once
+    Sync-StackNetwork
     Invoke-Compose up -d --wait db
     $stopped = $false
     try {

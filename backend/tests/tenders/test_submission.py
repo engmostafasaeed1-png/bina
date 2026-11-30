@@ -809,6 +809,12 @@ def test_trusted_proxies_match_addresses_and_networks(proxies: Any) -> None:
     # An untrusted peer is keyed by its own address, whatever it claims.
     assert submission.client_ip(_request("172.30.241.11", "198.51.100.4")) == "172.30.241.11"
     assert submission.client_ip(_request("192.0.2.1", "198.51.100.4")) == "192.0.2.1"
+    # Two proxies in a row: walk from the right past every trusted hop; what the client wrote
+    # itself (leftmost) is never believed over the hop that saw it.
+    two_hops = "6.6.6.6, 198.51.100.9, 10.1.1.1"
+    assert submission.client_ip(_request("172.30.241.10", two_hops)) == "198.51.100.9"
+    assert submission.client_ip(_request("172.30.241.10", "10.2.2.2")) == "10.2.2.2"
+    assert submission.client_ip(_request("172.30.241.10", "x, 10.2.2.2")) == "10.2.2.2"
     # A trusted peer with no usable header: the peer.
     assert submission.client_ip(_request("10.0.0.1", "not-an-ip")) == "10.0.0.1"
     assert submission.client_ip(_request("10.0.0.1")) == "10.0.0.1"
@@ -1020,3 +1026,39 @@ async def test_opening_the_commercial_envelope_files_its_letter(
     analyse = await client.post(f"/bids/{bid_id}/analyse", headers=bearer(tenant, CM))
     assert analyse.status_code == 202, analyse.text
     assert len(await audit(owner_engine, tenant, "tender.letter_filed")) == 1
+
+
+async def test_a_letter_without_a_bid_says_why_it_was_not_filed(
+    client: httpx.AsyncClient,
+    clean: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    clock: Clock,
+) -> None:
+    tenant = clean[0]
+    tid, [only_letter, bad_sheet] = await tender_with_bidders(
+        client, tenant, "Letter Only Co", "Bad Sheet Co"
+    )
+    for bidder in (only_letter, bad_sheet):
+        token = await new_link(client, tenant, bidder)
+        sent = await submit(client, token, "commercial", pdf_file("l.pdf", blank_pdf(1)))
+        assert sent.status_code == 201
+        score = {"technical_score": "60"}
+        await client.patch(f"/bidders/{bidder}", json=score, headers=bearer(tenant, CM))
+    sheet = b"Item,Colour\n1,blue\n"  # a CSV, but no BOQ columns: the import refuses it
+    r = await submit(client, token, "commercial", {"file": ("bid.csv", sheet, "text/csv")})
+    assert r.status_code == 201
+    clock.value = DEADLINE + timedelta(hours=1)
+    await client.post(f"/tenders/{tid}/envelopes/technical/open", headers=bearer(tenant, CM))
+    r = await client.post(
+        f"/tenders/{tid}/envelopes/commercial/open", json={}, headers=bearer(tenant, CM)
+    )
+    assert r.status_code == 200, r.text
+    imports = {i["bidder_id"]: i for i in r.json()["imports"]}
+    assert (imports[only_letter]["code"], imports[only_letter]["letter_code"]) == (
+        "no_priced_bid",
+        "no_bid",
+    )
+    assert imports[bad_sheet]["code"] is not None
+    assert imports[bad_sheet]["letter_code"] == "no_bid"
+    assert all(i["letter_document_id"] is None for i in imports.values())
+    assert await rows(owner_engine, "select 1 from documents where tenant_id = :t", t=tenant) == []

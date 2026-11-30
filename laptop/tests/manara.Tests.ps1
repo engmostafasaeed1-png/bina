@@ -336,3 +336,61 @@ Describe 'Get-SetupOptions' {
         } finally { Remove-Item $file -ErrorAction SilentlyContinue }
     }
 }
+
+
+Describe 'Test-NetworkNeedsRecreate' {
+    $subnet = '172.30.241.0/24'
+    $range = '172.30.241.128/25'
+
+    It 'leaves a stack with no network yet alone' {
+        Test-NetworkNeedsRecreate '' $subnet $range | Should Be $false
+        Test-NetworkNeedsRecreate 'null' $subnet $range | Should Be $false
+    }
+
+    It 'keeps a network that has the configured subnet and range' {
+        $json = '[{"Subnet":"172.30.241.0/24","IPRange":"172.30.241.128/25","Gateway":"172.30.241.1"}]'
+        Test-NetworkNeedsRecreate $json $subnet $range | Should Be $false
+    }
+
+    It 'recreates a network made before the fixed one (a Docker-chosen subnet)' {
+        Test-NetworkNeedsRecreate '[{"Subnet":"172.19.0.0/16","Gateway":"172.19.0.1"}]' $subnet $range |
+            Should Be $true
+    }
+
+    It 'recreates a network with the subnet but no range (Round 1 of Task 11)' {
+        Test-NetworkNeedsRecreate '[{"Subnet":"172.30.241.0/24"}]' $subnet $range | Should Be $true
+    }
+
+    It 'recreates a network whose subnet was overridden since' {
+        $json = '[{"Subnet":"172.30.241.0/24","IPRange":"172.30.241.128/25"}]'
+        Test-NetworkNeedsRecreate $json '10.213.7.0/24' '10.213.7.128/25' | Should Be $true
+    }
+}
+
+Describe 'Get-NetworkSettings' {
+    It 'uses the defaults, or the values in .env.local' {
+        $defaults = Get-NetworkSettings @{}
+        $defaults['MANARA_NET_SUBNET'] | Should Be '172.30.241.0/24'
+        $defaults['MANARA_NET_RANGE'] | Should Be '172.30.241.128/25'
+        $defaults['MANARA_CADDY_IP'] | Should Be '172.30.241.10'
+        $set = Get-NetworkSettings @{ MANARA_NET_SUBNET = '10.213.7.0/24'; MANARA_NET_RANGE = '10.213.7.128/25' }
+        $set['MANARA_NET_SUBNET'] | Should Be '10.213.7.0/24'
+        $set['MANARA_NET_RANGE'] | Should Be '10.213.7.128/25'
+        $set['MANARA_CADDY_IP'] | Should Be '172.30.241.10'
+    }
+}
+
+Describe 'Compose network' {
+    It 'keeps Caddy out of the dynamic range and trusts exactly Caddy' {
+        $compose = Get-Content -Raw (Join-Path $laptop 'docker-compose.laptop.yml')
+        $compose | Should Match ([regex]::Escape('ip_range: ${MANARA_NET_RANGE:-172.30.241.128/25}'))
+        $compose | Should Match ([regex]::Escape('ipv4_address: ${MANARA_CADDY_IP:-172.30.241.10}'))
+        $compose | Should Match ([regex]::Escape('BINA_TRUSTED_PROXIES: ${MANARA_CADDY_IP:-172.30.241.10}'))
+    }
+
+    It 'never removes volumes when it recreates the network' {
+        $script = Get-Content -Raw (Join-Path $laptop 'manara.ps1')
+        $script | Should Match 'Invoke-Compose down'
+        $script | Should Not Match 'Invoke-Compose down[^\r\n]*-v'
+    }
+}

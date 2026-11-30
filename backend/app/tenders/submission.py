@@ -347,16 +347,28 @@ def _address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None
 
 
 def client_ip(request: Request) -> str:
-    """The caller's address: the peer's, or, when the peer is a trusted proxy, what it says it
-    saw (the last entry of ``X-Forwarded-For``, the one that proxy added). An entry that is not
-    an address is ignored (the peer is used)."""
+    """The caller's address. When the peer is a trusted proxy, ``X-Forwarded-For`` is walked
+    from the right (each proxy appends the address it saw) past every trusted proxy, and the
+    first other address is the caller: two proxies in a row still name the real client. An
+    entry that is not an address stops the walk (the nearest trusted hop is used)."""
     peer = request.client.host if request.client is not None else ""
     peer_address = _address(peer)
-    if peer_address is not None and any(peer_address in net for net in trusted_proxies()):
-        forwarded = _address(request.headers.get("x-forwarded-for", "").split(",")[-1])
-        if forwarded is not None:
-            return str(forwarded)
-    return peer
+    networks = trusted_proxies()
+
+    def trusted(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        return any(address in net for net in networks)
+
+    if peer_address is None or not trusted(peer_address):
+        return peer
+    nearest = peer
+    for entry in reversed(request.headers.get("x-forwarded-for", "").split(",")):
+        address = _address(entry)
+        if address is None:
+            break
+        if not trusted(address):
+            return str(address)
+        nearest = str(address)
+    return nearest
 
 
 def address_bucket(address: str) -> str:

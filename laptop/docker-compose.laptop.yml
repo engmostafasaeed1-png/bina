@@ -37,7 +37,7 @@ x-backend-env: &backend-env
   BINA_SECRETS_KEY: ${BINA_SECRETS_KEY:?run laptop/manara.ps1 setup}
   # The public bid submission route (/submit) counts requests per caller. Caddy is the only
   # peer of the api, at its fixed address below, so its X-Forwarded-For names the caller.
-  BINA_TRUSTED_PROXIES: 172.30.241.10
+  BINA_TRUSTED_PROXIES: ${MANARA_CADDY_IP:-172.30.241.10}
   # HMAC key of those counts. Optional here: the laptop runs one api process, so the random
   # per-process key used when it is empty works (counts restart with the api; the api logs a
   # warning). Set it in laptop/.env.local to keep counts across restarts.
@@ -216,7 +216,7 @@ services:
     networks:
       default:
         # Fixed, so the api can trust exactly this peer's X-Forwarded-For (BINA_TRUSTED_PROXIES).
-        ipv4_address: 172.30.241.10
+        ipv4_address: ${MANARA_CADDY_IP:-172.30.241.10}
     volumes:
       # Written by manara.ps1 from Caddyfile.tmpl and the address.
       - ./.state/caddy:/etc/caddy:ro
@@ -252,13 +252,16 @@ services:
       # demo-users.json is written and read here (python -m app.platform demo-users, app.demo).
       - ./.state:/app/laptop/.state
 
-# A fixed subnet for the stack, so Caddy's address above is known. Changing it needs
-# `docker compose down` once (the network is recreated).
+# A fixed subnet for the stack, so Caddy's address above is known. Docker assigns the other
+# containers' addresses from ip_range only, so Caddy's (outside it) is never taken. Overridable
+# in laptop/.env.local (MANARA_NET_SUBNET, MANARA_NET_RANGE, MANARA_CADDY_IP; see README).
+# manara.ps1 recreates an existing network that differs (`down`, never -v: the data stays).
 networks:
   default:
     ipam:
       config:
-        - subnet: 172.30.241.0/24
+        - subnet: ${MANARA_NET_SUBNET:-172.30.241.0/24}
+          ip_range: ${MANARA_NET_RANGE:-172.30.241.128/25}
 
 volumes:
   db-data:

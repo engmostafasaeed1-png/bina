@@ -86,6 +86,22 @@ reachable on every network, café, hotel and guest Wi-Fi included. So:
 on. The default `0.0.0.0` serves every interface; `MANARA_BIND_IP=127.0.0.1` keeps Manara on
 this laptop only, whatever the network or the firewall rules. Run `up` after changing it.
 
+The stack's Docker network is fixed so the API can trust Caddy's `X-Forwarded-For` (the bid
+submission route counts requests per caller): subnet `172.30.241.0/24`, containers get
+addresses from `172.30.241.128/25`, and Caddy has `172.30.241.10`. If that subnet clashes with
+a network the laptop uses, set all three in `laptop\.env.local` (Caddy's address inside the
+subnet and outside the range) and run `up`:
+
+```
+MANARA_NET_SUBNET=10.213.7.0/24
+MANARA_NET_RANGE=10.213.7.128/25
+MANARA_CADDY_IP=10.213.7.10
+```
+
+`up` (and every command that starts the stack) sees when the existing network differs, says
+so, and recreates the containers once with `docker compose down`; the volumes, and so the
+data, stay.
+
 ## Changing the address
 
 ```powershell

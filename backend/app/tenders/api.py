@@ -1310,7 +1310,12 @@ async def open_commercial(
             if priced_file is None:
                 imports.append(
                     CommercialImportView(
-                        bidder_id=bidder_id, filename=None, result=None, code="no_priced_bid"
+                        bidder_id=bidder_id,
+                        filename=None,
+                        result=None,
+                        code="no_priced_bid",
+                        # A letter needs a bid to belong to: say why it was not filed.
+                        letter_code="no_bid" if bidder_id in letters else None,
                     )
                 )
                 continue
@@ -1324,6 +1329,7 @@ async def open_commercial(
                         filename=priced_file.filename,
                         result=None,
                         code=exc.code,
+                        letter_code="no_bid" if bidder_id in letters else None,
                     )
                 )
                 continue
