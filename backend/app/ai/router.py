@@ -49,8 +49,9 @@ differences:
 
 - The switch and the cap are checked before every attempt, the fallback's too.
 - The agent's jobs (``TOOL_JOBS``) on a provider that is not Claude also need a current pass on
-  the ``tools`` eval (``TOOLS_EVAL_JOB``; the same "current" rules), else the provider is
-  skipped (``provider_not_passed``).
+  the ``tools`` eval (``TOOLS_EVAL_JOB``; the same "current" rules, with the tools check's own
+  ``TOOLS_EVAL_VERSION``), else the provider is skipped (``provider_not_passed``).
+  ``agent_fast`` (summaries, no tools) is not.
 - The fallback is tried only when the primary's turn failed **before its first event**: its
   first event is a ``ConverseError`` flagged ``retryable`` (``tools_not_supported`` is), or the
   connector raised before yielding anything. Once any event was passed on, every later one is
@@ -89,11 +90,11 @@ from app.ai.claude_backend import UNAVAILABLE_MESSAGE, ClaudeBackend
 from app.ai.jobs import (
     CITED_JOBS,
     GATE_JOB,
-    QV_PROMPT_VERSION,
     TOOL_JOBS,
     TOOLS_EVAL_JOB,
     Job,
     UnknownTask,
+    eval_version,
     job_of,
 )
 from app.ai.openai_backend import NOT_SUPPORTED, OpenAICompatibleBackend
@@ -317,11 +318,12 @@ LATEST_FIRST: Final = (AiEvalResult.ran_at.desc(), AiEvalResult.passed.asc(), Ai
 
 def result_is_current(result: AiEvalResult, provider: AiProvider) -> bool:
     """Whether ``result`` was run on what ``provider`` is now: its model, the present prompt
-    version and, for a provider that is not Claude, its address (a result with no address,
-    recorded before migration 0033, never is). The console's accuracy view uses this too."""
+    version of its eval job (``eval_version``: the tools check has its own) and, for a provider
+    that is not Claude, its address (a result with no address, recorded before migration 0033,
+    never is). The console's accuracy view uses this too."""
     return (
         result.model == provider.model
-        and result.prompt_version == QV_PROMPT_VERSION
+        and result.prompt_version == eval_version(result.job)
         and (
             provider.kind == CLAUDE
             or (result.base_url is not None and result.base_url == provider.base_url)

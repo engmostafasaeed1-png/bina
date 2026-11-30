@@ -60,10 +60,20 @@ _TASK_JOB: Final[dict[str, Job]] = {
 # ``Job``: nothing is routed to it, so it is not in ``JOBS`` and has no ``GATE_JOB`` entry.
 TOOLS_EVAL_JOB: Final = "tools"
 
-# The agent's jobs: on a provider that is not Claude they need a current pass on
-# ``TOOLS_EVAL_JOB`` as well as on their ``GATE_JOB`` when cited (spec 5.8.1). ``agent_fast``
-# (history summaries) is held to it too, so one provider is fit for the whole agent or not.
-TOOL_JOBS: Final[frozenset[Job]] = frozenset({"agent", "agent_fast", "agent_review"})
+# The version of the tools check's own cases and prompt (``evals.tools``). A tools result counts
+# as current only when it was run with this version; bump it when that check changes. It is
+# separate from ``QV_PROMPT_VERSION``: quote-and-verify changes say nothing about tool use.
+TOOLS_EVAL_VERSION: Final = "1"
+
+# The agent's jobs that call tools: on a provider that is not Claude they need a current pass
+# on ``TOOLS_EVAL_JOB`` as well as on their ``GATE_JOB`` when cited (spec 5.8.1). ``agent_fast``
+# (history summaries) calls no tools, so it is not held to it.
+TOOL_JOBS: Final[frozenset[Job]] = frozenset({"agent", "agent_review"})
+
+
+def eval_version(eval_job: str) -> str:
+    """The prompt version a result on ``eval_job`` must carry to be current."""
+    return TOOLS_EVAL_VERSION if eval_job == TOOLS_EVAL_JOB else QV_PROMPT_VERSION
 
 
 class UnknownTask(ValueError):

@@ -12,7 +12,8 @@ counts as "no" unless ``--yes`` was given. Never the key or the address.
 
 A completed run stores one ``ai_eval_results`` row: the provider's model and address as read
 at the start (the row must still have both when the result is stored, or nothing is stored),
-the job, the score, whether it passed, ``QV_PROMPT_VERSION`` and ``detail``. ``detail`` holds
+the job, the score, whether it passed, the prompt version (``eval_version``: ``QV_PROMPT_VERSION``,
+or ``TOOLS_EVAL_VERSION`` for the tools check) and ``detail``. ``detail`` holds
 figures only (counts, rates, thresholds, tokens, the estimated cost as a decimal string):
 ``check_figures`` refuses any other text.
 
@@ -42,7 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.addresses import check_address
-from app.ai.jobs import QV_PROMPT_VERSION, Job
+from app.ai.jobs import Job, eval_version
 from app.ai.pricing import estimate_usd
 from app.ai.router import ProviderClients, ProviderUnusable, build_backend
 from app.ai.types import (
@@ -355,7 +356,7 @@ async def record_result(
                 model=provider.model,
                 base_url=provider.base_url,
                 job=job,
-                prompt_version=QV_PROMPT_VERSION,
+                prompt_version=eval_version(job),
                 score=score.quantize(_SCORE_PLACES),
                 passed=passed,
                 detail=detail,
@@ -379,6 +380,6 @@ async def finish_run(
     print(
         f"recorded: provider {provider.name}, model {provider.model}, job {job}, "
         f"score {score.quantize(_SCORE_PLACES)}, {verdict} "
-        f"(prompt version {QV_PROMPT_VERSION})"
+        f"(prompt version {eval_version(job)})"
     )
     return 0 if passed else 1

@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.ai.jobs import QV_PROMPT_VERSION, TOOLS_EVAL_VERSION, eval_version
 from app.ai.openai_backend import TOOLS_NOT_SUPPORTED, OpenAICompatibleBackend
 from app.ai.router import ProviderClients, RoutingBackend, has_tools_pass
 from app.ai.types import (
@@ -322,6 +323,46 @@ async def test_openai_failure_after_text_is_never_retryable() -> None:
     assert isinstance(streamed_error[0], ConverseError) and streamed_error[0].retryable
 
 
+def raw_sse(*pieces: bytes) -> httpx.Response:
+    """A 200 SSE body sent as the given byte pieces, exactly as split."""
+
+    async def body() -> AsyncIterator[bytes]:
+        for piece in pieces:
+            yield piece
+
+    return httpx.Response(200, content=body(), headers={"content-type": "text/event-stream"})
+
+
+async def test_openai_sse_parser_handles_comments_crlf_split_lines_and_done() -> None:
+    chunk = json.dumps(delta("Hello")).encode()
+    stub = StubProvider(
+        raw_sse(
+            b": keep-alive\r\n\r\n",  # an SSE comment
+            b"event: message\r\n",  # a field that is not data
+            b"data: " + chunk[:7],  # one data line split across three reads
+            chunk[7:20],
+            chunk[20:] + b"\r\n\r\n",
+            b"\r\n",  # a blank keep-alive line
+            b"data:" + json.dumps(delta(" world", finish="stop")).encode() + b"\r\n\r\n",
+            b"data: " + json.dumps(usage(3, 2)).encode() + b"\n\ndata: [DONE]\n\n",
+            b"data: " + json.dumps(delta("after done")).encode() + b"\n\n",  # ignored
+        )
+    )
+    got = await events(backend(stub))
+    assert got == [TextDelta("Hello"), TextDelta(" world"), TurnEnd("end_turn", 3, 2, "m-1")]
+
+
+async def test_openai_sse_last_line_without_newline_is_read() -> None:
+    stub = StubProvider(
+        raw_sse(
+            b"data: " + json.dumps(delta("x")).encode() + b"\n\n",
+            b"data: " + json.dumps(delta(finish="stop")).encode(),  # no newline, no [DONE]
+        )
+    )
+    got = await events(backend(stub))
+    assert got == [TextDelta("x"), TurnEnd("end_turn", 0, 0, "m-1")]
+
+
 async def test_openai_too_large_is_refused_before_sending() -> None:
     stub = StubProvider()
     got = await events(backend(stub, context_tokens=10), request(system="x" * 100))
@@ -576,18 +617,44 @@ async def test_router_skips_a_provider_without_a_tools_pass_for_agent_jobs(
 
 
 @db
-async def test_tools_gate_applies_to_agent_fast_and_not_to_other_jobs(
+async def test_tools_gate_applies_to_agent_review_not_to_agent_fast_or_other_jobs(
     owner_engine: AsyncEngine, tenant: uuid.UUID
 ) -> None:
     provider = await _provider(owner_engine)
+    await _result(owner_engine, provider, "reading")  # no tools pass
+    await _route(owner_engine, "agent_review", provider)
     await _route(owner_engine, "agent_fast", provider)
     await _route(owner_engine, "links", provider)
     stubs = {provider.name: ConverseStub()}
 
+    review = await _turn(_router(tenant, stubs), task="agent_review")
+    assert isinstance(review[0], ConverseError) and review[0].code == "provider_not_passed"
     summary = await _turn(_router(tenant, stubs), task="agent_summary")
-    assert isinstance(summary[0], ConverseError) and summary[0].code == "provider_not_passed"
+    assert isinstance(summary[-1], TurnEnd)  # summaries call no tools
     links = await _turn(_router(tenant, stubs), task="pmo_link_match")
     assert isinstance(links[-1], TurnEnd)  # not an agent job: no tools pass needed
+
+
+@db
+async def test_tools_pass_is_judged_by_the_tools_eval_version(
+    owner_engine: AsyncEngine, tenant: uuid.UUID
+) -> None:
+    provider = await _provider(owner_engine)
+    await _result(owner_engine, provider, "reading")
+    await _route(owner_engine, "agent", provider)
+    stubs = {provider.name: ConverseStub()}
+
+    await _result(owner_engine, provider, "tools", version=f"{TOOLS_EVAL_VERSION}-old")
+    stale = await _turn(_router(tenant, stubs))
+    assert isinstance(stale[0], ConverseError) and stale[0].code == "provider_not_passed"
+
+    await _result(owner_engine, provider, "tools", version=TOOLS_EVAL_VERSION)
+    assert isinstance((await _turn(_router(tenant, stubs)))[-1], TurnEnd)
+
+
+def test_eval_version_is_per_eval_job() -> None:
+    assert eval_version("tools") == TOOLS_EVAL_VERSION
+    assert eval_version("reading") == QV_PROMPT_VERSION
 
 
 @db
@@ -746,12 +813,13 @@ async def test_tools_check_provider_run_stores_the_result_the_router_reads(
         row = (
             await conn.execute(
                 text(
-                    "select job, passed, score, detail from ai_eval_results where provider_id = :p"
+                    "select job, passed, score, detail, prompt_version from ai_eval_results "
+                    "where provider_id = :p"
                 ),
                 {"p": provider.id},
             )
         ).one()
-    assert (row.job, row.passed) == ("tools", passes)
+    assert (row.job, row.passed, row.prompt_version) == ("tools", passes, TOOLS_EVAL_VERSION)
     assert row.score == (Decimal(1) if passes else Decimal(0))
     assert row.detail["cases"] == 2
     assert await _tools_gate(provider.name) is passes
