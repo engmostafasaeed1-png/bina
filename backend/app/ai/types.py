@@ -1,5 +1,6 @@
-from dataclasses import dataclass
-from typing import Literal, Protocol
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 
@@ -159,6 +160,107 @@ class ResearchResult:
     searches: int = 0
 
 
+@dataclass
+class ToolSpec:
+    """A tool the model may call in a conversation; ``input_schema`` is a JSON Schema object."""
+
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+
+
+@dataclass
+class ToolCall:
+    """A tool call the model made: the provider's call id, the tool name and its whole input."""
+
+    id: str
+    name: str
+    input: dict[str, Any]
+
+
+@dataclass
+class ToolResult:
+    """The answer to one tool call, sent back to the model on the next turn."""
+
+    call_id: str  # the ``ToolCall.id`` it answers
+    content: str
+    is_error: bool = False
+
+
+@dataclass
+class ConverseMessage:
+    """One provider-neutral message of a conversation. ``user`` messages carry text;
+    ``assistant`` messages text and the tool calls the model made; ``tool`` messages the results
+    of those calls. Thinking is never stored, so it is never replayed."""
+
+    role: Literal["user", "assistant", "tool"]
+    text: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    tool_results: list[ToolResult] = field(default_factory=list)
+
+
+@dataclass
+class ConverseRequest:
+    """One model turn of a conversation. The tool loop lives in the caller: it runs the tool
+    calls the turn returns, appends their results and calls ``converse`` again."""
+
+    task: str  # names the call in usage records and logs; not sent to the model
+    system: str
+    messages: list[ConverseMessage]
+    tools: list[ToolSpec]
+    # PDFs sent with the first user message (Claude only; other providers read page text).
+    documents: list[SourceDocument] = field(default_factory=list)
+    max_tokens: int = 16000
+
+
+# Why a turn ended: an answer (``end_turn``), tool calls to run (``tool_use``) or the output limit
+# (``max_tokens``; no tool calls are reported then, as their input may be cut off).
+StopReason = Literal["end_turn", "tool_use", "max_tokens"]
+
+
+@dataclass
+class TextDelta:
+    """A piece of the answer text, in order, as the model writes it."""
+
+    text: str
+
+
+@dataclass
+class ToolCallEvent:
+    """A complete tool call (its input parsed whole), reported before the turn ends."""
+
+    call: ToolCall
+
+
+@dataclass
+class TurnEnd:
+    """The last event of a turn that finished, with its token use."""
+
+    stop_reason: StopReason
+    input_tokens: int
+    output_tokens: int
+    model: str
+    # The display name of the provider that answered, set by the router or the usage recorder.
+    provider: str | None = None
+
+
+@dataclass
+class ConverseError:
+    """The last event of a turn that failed (codes as on ``AskResult.error_code``, plus
+    ``refused``), with the tokens already spent."""
+
+    code: str
+    retryable: bool = False  # as on AskResult
+    input_tokens: int = 0
+    output_tokens: int = 0
+    # The model that was called, when one answered before the failure; for usage records.
+    model: str | None = None
+    provider: str | None = None  # as on TurnEnd
+
+
+ConverseEvent = TextDelta | ToolCallEvent | TurnEnd | ConverseError
+
+
 class ModelBackend(Protocol):
     async def ask(self, req: AskRequest) -> AskResult: ...
 
@@ -167,3 +269,8 @@ class ModelBackend(Protocol):
     async def match(self, req: MatchRequest) -> MatchResult: ...
 
     async def research(self, req: ResearchRequest) -> ResearchResult: ...
+
+    def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+        """One model turn as a stream of events (an async generator). It ends with exactly one
+        ``TurnEnd`` or ``ConverseError``; ``ToolCallEvent``s come before a ``TurnEnd``."""
+        ...

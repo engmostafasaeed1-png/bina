@@ -36,6 +36,8 @@ from app.ai.types import (
     AnswerPart,
     AskRequest,
     AskResult,
+    ConverseEvent,
+    ConverseRequest,
     ExtractRequest,
     ExtractResult,
     MatchRequest,
@@ -296,6 +298,10 @@ class Stub:
         self.calls.append(req.task)
         return self.research_result or ResearchResult("done", [], self.model, 100, 20)
 
+    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+        raise NotImplementedError
+        yield  # makes this an async generator
+
 
 class Stubs:
     """``ProviderClients``' build function: each provider name gets its stub."""
@@ -554,6 +560,10 @@ class Raising(Stub):
 
     async def research(self, req: ResearchRequest) -> ResearchResult:
         raise RuntimeError(f"bug {KEY}")
+
+    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+        raise NotImplementedError
+        yield  # makes this an async generator
 
 
 async def test_an_exception_from_a_backend_is_a_closed_failure(

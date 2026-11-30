@@ -53,7 +53,7 @@ and is never logged.
 import asyncio
 import hashlib
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Final, TypeVar
@@ -70,6 +70,9 @@ from app.ai.openai_backend import NOT_SUPPORTED, OpenAICompatibleBackend
 from app.ai.types import (
     AskRequest,
     AskResult,
+    ConverseError,
+    ConverseEvent,
+    ConverseRequest,
     ExtractRequest,
     ExtractResult,
     MatchRequest,
@@ -401,6 +404,10 @@ class RoutingBackend:
             return await backend.research(req)
 
         return await self._run(req.task, call, _research_error)
+
+    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+        """Not routed yet (tender agent, task 3): fails without calling any provider."""
+        yield ConverseError("not_built")
 
     async def _read(self, task: str) -> Route | str:
         """Everything one call needs, in one short transaction; or the code it fails with."""

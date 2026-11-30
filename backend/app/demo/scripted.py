@@ -39,6 +39,7 @@ which do not exist when the pack is built (ruling F7):
 
 import json
 import re
+from collections.abc import AsyncIterator
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
@@ -49,6 +50,8 @@ from app.ai.types import (
     AskRequest,
     AskResult,
     Citation,
+    ConverseEvent,
+    ConverseRequest,
     ExtractedRecord,
     ExtractRequest,
     ExtractResult,
@@ -59,6 +62,8 @@ from app.ai.types import (
     ResearchRequest,
     ResearchResult,
     SourceDocument,
+    TextDelta,
+    TurnEnd,
     WebCitation,
 )
 from app.demo.pack import (
@@ -795,6 +800,12 @@ class ScriptedDemoBackend:
             for material, price, title, url in DEMO_SIGNALS
         ]
         return ResearchResult("done", records, MODEL, 0, 0)
+
+    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+        """A placeholder answer until the demo's scripted agent turns exist (tender agent,
+        task 8)."""
+        yield TextDelta("Demo answer.")
+        yield TurnEnd("end_turn", 0, 0, MODEL)
 
 
 @lru_cache(maxsize=8)

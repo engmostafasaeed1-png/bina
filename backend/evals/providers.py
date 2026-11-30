@@ -34,7 +34,7 @@ run on a custom set (not the bundled one) prints its figures and stores nothing
 import math
 import re
 import sys
-from collections.abc import Awaitable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Mapping
 from decimal import Decimal
 from typing import Any, Final, TextIO, TypeVar
 
@@ -48,6 +48,9 @@ from app.ai.router import ProviderClients, ProviderUnusable, build_backend
 from app.ai.types import (
     AskRequest,
     AskResult,
+    ConverseError,
+    ConverseEvent,
+    ConverseRequest,
     ExtractRequest,
     ExtractResult,
     MatchRequest,
@@ -55,6 +58,7 @@ from app.ai.types import (
     ModelBackend,
     ResearchRequest,
     ResearchResult,
+    TurnEnd,
 )
 from app.db import get_engine
 from app.platform.models import AiEvalResult, AiProvider
@@ -198,6 +202,22 @@ class MeteredBackend:
 
     async def research(self, req: ResearchRequest) -> ResearchResult:
         return await self._call(self.inner.research(req))
+
+    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+        """The inner turn's events, passed on; the tokens of its last event are added, and a
+        ``ConverseError`` (or a raise) counts as a failure."""
+        self.calls += 1
+        try:
+            async for event in self.inner.converse(req):
+                if isinstance(event, TurnEnd | ConverseError):
+                    self.input_tokens += event.input_tokens
+                    self.output_tokens += event.output_tokens
+                    if isinstance(event, ConverseError):
+                        self.failures += 1
+                yield event
+        except Exception as exc:  # its message may quote the key, the address or a document
+            self.failures += 1
+            raise ProviderCallFailed(type(exc).__name__) from None
 
     async def aclose(self) -> None:
         await close_backend(self.inner)

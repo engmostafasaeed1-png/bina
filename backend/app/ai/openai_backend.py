@@ -31,6 +31,7 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -52,6 +53,9 @@ from app.ai.types import (
     AskRequest,
     AskResult,
     Citation,
+    ConverseError,
+    ConverseEvent,
+    ConverseRequest,
     ExtractedRecord,
     ExtractRequest,
     ExtractResult,
@@ -651,3 +655,7 @@ class OpenAICompatibleBackend:
         """Web research needs a provider-side search tool, which this API does not have: fails
         with ``not_supported`` without sending anything."""
         return ResearchResult("error", [], self._model, 0, 0, error_code=NOT_SUPPORTED)
+
+    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+        """Not built yet (tender agent, task 3): fails without sending anything."""
+        yield ConverseError("not_built", model=self._model)

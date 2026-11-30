@@ -29,6 +29,8 @@ from app.ai.types import (
     AskRequest,
     AskResult,
     Citation,
+    ConverseEvent,
+    ConverseRequest,
     ExtractedRecord,
     ExtractRequest,
     ExtractResult,
@@ -164,6 +166,10 @@ class Stub:
     async def research(self, req: ResearchRequest) -> ResearchResult:
         self.calls += 1
         return self._tok(await self.inner.research(req))  # type: ignore[no-any-return]
+
+    def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+        self.calls += 1
+        return self.inner.converse(req)  # type: ignore[no-any-return]
 
     async def aclose(self) -> None:
         self.closed = True
@@ -588,6 +594,10 @@ class SetOracle:
     async def research(self, req: ResearchRequest) -> ResearchResult:
         raise NotImplementedError
 
+    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+        raise NotImplementedError
+        yield  # makes this an async generator
+
 
 class RegisterOracle:
     """Answers the register with the case's duties, plus ``extra`` invented ones."""
@@ -626,6 +636,10 @@ class RegisterOracle:
 
     async def research(self, req: ResearchRequest) -> ResearchResult:
         raise NotImplementedError
+
+    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+        raise NotImplementedError
+        yield  # makes this an async generator
 
 
 async def test_a_passing_notices_run_records_reading_which_covers_drafting(

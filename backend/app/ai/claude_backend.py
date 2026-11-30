@@ -1,7 +1,7 @@
 import base64
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -12,6 +12,10 @@ from app.ai.types import (
     AskRequest,
     AskResult,
     Citation,
+    ConverseError,
+    ConverseEvent,
+    ConverseMessage,
+    ConverseRequest,
     ExtractedRecord,
     ExtractRequest,
     ExtractResult,
@@ -23,6 +27,11 @@ from app.ai.types import (
     ResearchRequest,
     ResearchResult,
     SourceDocument,
+    StopReason,
+    TextDelta,
+    ToolCall,
+    ToolCallEvent,
+    TurnEnd,
     WebCitation,
 )
 
@@ -292,6 +301,87 @@ def _error_type(exc: anthropic.APIStatusError) -> str:
     return _ERROR_TYPE_BY_STATUS.get(exc.status_code, "api_error")
 
 
+def _document_blocks(documents: list[SourceDocument]) -> list[dict[str, Any]]:
+    """The PDFs as base64 document blocks with page citations, sent before the text."""
+    return [
+        {
+            "type": "document",
+            "source": {
+                "type": "base64",
+                "media_type": "application/pdf",
+                "data": base64.b64encode(doc.pdf_bytes).decode("ascii"),
+            },
+            "title": doc.title,
+            "citations": {"enabled": True},
+        }
+        for doc in documents
+    ]
+
+
+def converse_messages(
+    messages: list[ConverseMessage], documents: list[SourceDocument]
+) -> list[dict[str, Any]]:
+    """The neutral history as Anthropic messages. A user message is its text; an assistant
+    message its text and ``tool_use`` blocks; a tool message is a user message of
+    ``tool_result`` blocks. The documents go first in the first user message. Messages of the
+    same role in a row are merged (tool results first), and empty messages are left out."""
+    out: list[dict[str, Any]] = []
+    docs_sent = not documents
+    for msg in messages:
+        role = "assistant" if msg.role == "assistant" else "user"
+        content: list[dict[str, Any]] = []
+        if msg.role == "tool":
+            content.extend(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": result.call_id,
+                    "content": result.content,
+                    "is_error": result.is_error,
+                }
+                for result in msg.tool_results
+            )
+        if msg.text:
+            content.append({"type": "text", "text": msg.text})
+        if msg.role == "assistant":
+            content.extend(
+                {"type": "tool_use", "id": call.id, "name": call.name, "input": call.input}
+                for call in msg.tool_calls
+            )
+        if role == "user" and not docs_sent:
+            content = _document_blocks(documents) + content
+            docs_sent = True
+        if not content:
+            continue
+        if out and out[-1]["role"] == role:
+            out[-1]["content"].extend(content)
+        else:
+            out.append({"role": role, "content": content})
+    return out
+
+
+def converse_tool_calls(content: list[Any]) -> list[ToolCall]:
+    """The tool calls of a final message's content, inputs whole. After a server-side fallback,
+    the blocks before the last ``fallback`` block belong to the declined attempt: not run."""
+    start = 0
+    for n, block in enumerate(content):
+        if block.type == "fallback":
+            start = n + 1
+    return [
+        ToolCall(id=block.id, name=block.name, input=dict(block.input))
+        for block in content[start:]
+        if block.type == "tool_use"
+    ]
+
+
+_TURN_STOPS: dict[str, StopReason] = {
+    "end_turn": "end_turn",
+    "stop_sequence": "end_turn",
+    "tool_use": "tool_use",
+    "max_tokens": "max_tokens",
+    "model_context_window_exceeded": "max_tokens",
+}
+
+
 class ClaudeBackend:
     """The only place that talks to the Anthropic API."""
 
@@ -340,19 +430,7 @@ class ClaudeBackend:
         ``pause_turn`` is continued, at most ``MAX_PAUSE_CONTINUATIONS`` times, by sending the
         content so far back as the assistant turn. The result then holds every part's content
         and the tokens of all the calls; a failure keeps the tokens already spent."""
-        content: list[dict[str, Any]] = [
-            {
-                "type": "document",
-                "source": {
-                    "type": "base64",
-                    "media_type": "application/pdf",
-                    "data": base64.b64encode(doc.pdf_bytes).decode("ascii"),
-                },
-                "title": doc.title,
-                "citations": {"enabled": True},
-            }
-            for doc in documents
-        ]
+        content = _document_blocks(documents)
         content.append({"type": "text", "text": user_text})
         user: dict[str, Any] = {"role": "user", "content": content}
         extra: dict[str, Any] = {"tools": tools} if tools else {}
@@ -581,3 +659,78 @@ class ClaudeBackend:
             uncited_count=uncited,
             searches=searches,
         )
+
+    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+        """One model turn, streamed: the text as ``TextDelta``s, then each tool call whole, then
+        ``TurnEnd``; or a ``ConverseError``. Thinking (adaptive) is neither returned nor
+        replayed. A ``pause_turn`` is continued here, at most ``MAX_PAUSE_CONTINUATIONS`` times,
+        by sending the content so far back as the assistant turn."""
+        messages = converse_messages(req.messages, req.documents)
+        tools = [
+            {"name": t.name, "description": t.description, "input_schema": t.input_schema}
+            for t in req.tools
+        ]
+        extra: dict[str, Any] = {"tools": tools} if tools else {}
+        paused: list[Any] = []  # the content of the parts answered so far (thinking included)
+        model: str | None = None
+        input_tokens = output_tokens = continuations = 0
+        while True:
+            sent: list[Any] = list(messages)
+            if paused:
+                sent.append({"role": "assistant", "content": list(paused)})
+            try:
+                async with self._client.beta.messages.stream(
+                    model=self._model,
+                    max_tokens=req.max_tokens,
+                    thinking={"type": "adaptive"},
+                    output_config={"effort": "high"},
+                    betas=[FALLBACK_BETA],
+                    fallbacks="default",
+                    system=req.system,
+                    messages=sent,
+                    **extra,
+                ) as stream:
+                    async for event in stream:
+                        if event.type == "text" and event.text:
+                            yield TextDelta(event.text)
+                    message = await stream.get_final_message()
+            except anthropic.APIStatusError as exc:
+                # The type and status only: the provider's message may quote the request.
+                logger.error(
+                    "Claude converse failed with status %s (%s)",
+                    exc.status_code,
+                    type(exc).__name__,
+                )
+                permanent = exc.status_code in _PERMANENT_STATUSES
+                code = "document_too_large" if permanent else "ai_unavailable"
+                retryable = exc.status_code == 429 or exc.status_code >= 500
+                yield ConverseError(code, retryable, input_tokens, output_tokens, model)
+                return
+            except anthropic.APIConnectionError as exc:  # APITimeoutError included
+                logger.error("Claude converse failed: %s", type(exc).__name__)
+                yield ConverseError("ai_unavailable", True, input_tokens, output_tokens, model)
+                return
+            model = message.model
+            input_tokens += message.usage.input_tokens
+            output_tokens += message.usage.output_tokens
+            if message.stop_reason != "pause_turn":
+                break
+            if continuations >= MAX_PAUSE_CONTINUATIONS:
+                logger.warning("Claude converse still paused after %d continuations", continuations)
+                yield ConverseError("answer_cut_off", False, input_tokens, output_tokens, model)
+                return
+            continuations += 1
+            paused.extend(message.content)
+
+        if message.stop_reason == "refusal":
+            yield ConverseError("refused", False, input_tokens, output_tokens, model)
+            return
+        stop = _TURN_STOPS.get(message.stop_reason or "")
+        if stop is None:
+            logger.warning("Claude converse stopped with %s", message.stop_reason)
+            yield ConverseError("answer_cut_off", False, input_tokens, output_tokens, model)
+            return
+        if stop != "max_tokens":  # a call cut off at the limit may have a partial input
+            for call in converse_tool_calls([*paused, *message.content]):
+                yield ToolCallEvent(call)
+        yield TurnEnd(stop, input_tokens, output_tokens, message.model)
