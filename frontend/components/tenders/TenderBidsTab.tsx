@@ -23,6 +23,7 @@ import {
 
 import { BidAnalysis } from "./BidAnalysis";
 import { useNumber } from "./parts";
+import { SubmissionPanel } from "./SubmissionPanel";
 
 /**
  * The tender's bidders and their priced BOQs. An editor adds a bidder and imports a bidder's
@@ -95,6 +96,7 @@ export function TenderBidsTab({
         )}
         {canEdit && <AddBidderForm tenderId={tender.id} onAdded={onReload} />}
       </Card>
+      <SubmissionPanel tender={tender} canEdit={canEdit} onReload={onReload} />
       <BidAnalysis tender={tender} canEdit={canEdit} />
       {canEdit && (
         <BidUpload

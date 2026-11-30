@@ -2,7 +2,7 @@ import { useTranslations } from "next-intl";
 import { useCallback, useRef } from "react";
 
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
-import { api, ApiError, request, type Citation, type DocumentView } from "@/lib/api";
+import { api, ApiError, request, requestBlob, type Citation, type DocumentView } from "@/lib/api";
 
 // --- Shapes of backend/app/tenders/api.py (amounts and scores are decimal strings) ---------
 
@@ -83,6 +83,8 @@ export type TenderView = {
   /** The total the ranking uses. */
   rank_basis: RankBasis;
   awarded_bidder_id: string | null;
+  /** When the sealed uploads close (an ISO time with its zone), or null. */
+  submission_deadline: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -410,6 +412,63 @@ export type TenderPatch = {
 
 export type BidderPatch = { name?: string; technical_score?: string };
 
+// --- Sealed submission (backend/app/tenders/submission.py) ---------------------------------
+
+export type EnvelopeKind = "technical" | "commercial";
+export const ENVELOPE_KINDS: readonly EnvelopeKind[] = ["technical", "commercial"];
+
+export type EnvelopeFileView = {
+  id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  received_at: string;
+};
+
+/** One bidder's envelope of one kind. `files` is null while the kind is sealed. */
+export type EnvelopeView = {
+  count: number;
+  last_received_at: string | null;
+  opened_at: string | null;
+  files: EnvelopeFileView[] | null;
+};
+
+export type BidderSubmissionView = {
+  bidder_id: string;
+  name: string;
+  technical_score: string | null;
+  link: { active: boolean; created_at: string | null };
+  technical: EnvelopeView;
+  commercial: EnvelopeView;
+};
+
+export type SubmissionsView = {
+  tender_id: string;
+  deadline: string | null;
+  server_time: string;
+  open: boolean;
+  technical_opened_at: string | null;
+  technical_opened_by: string | null;
+  commercial_opened_at: string | null;
+  commercial_opened_by: string | null;
+  commercial_override_reason: string | null;
+  bidders: BidderSubmissionView[];
+};
+
+/** A new link: the token is in this answer only, never shown again. */
+export type LinkIssued = { bidder_id: string; token: string; path: string; created_at: string };
+
+export type CommercialImportView = {
+  bidder_id: string;
+  filename: string | null;
+  result: BidImportView | null;
+  /** Why the import was refused (an import code, or "no_priced_bid"); null when it ran. */
+  code: string | null;
+};
+
+export type CommercialOpenView = { submissions: SubmissionsView; imports: CommercialImportView[] };
+
 const id = encodeURIComponent;
 const json = (method: string, body: unknown): RequestInit => ({
   method,
@@ -552,6 +611,42 @@ export const tendersApi = {
   },
   dismissProposal(proposalId: string): Promise<MatchProposalView> {
     return request(`/match-proposals/${id(proposalId)}/dismiss`, { method: "POST" });
+  },
+  /** Set (or clear, with null) when the sealed uploads close: an ISO time with its zone. */
+  setSubmissionDeadline(tenderId: string, deadline: string | null): Promise<TenderView> {
+    return request(`/tenders/${id(tenderId)}/submission-deadline`, json("PUT", { deadline }));
+  },
+  getSubmissions(tenderId: string): Promise<SubmissionsView> {
+    return request(`/tenders/${id(tenderId)}/submissions`);
+  },
+  /** A new secret link for the bidder (rotating its old one); the token is shown once. */
+  issueSubmissionLink(bidderId: string): Promise<LinkIssued> {
+    return request(`/bidders/${id(bidderId)}/submission-link`, { method: "POST" });
+  },
+  revokeSubmissionLink(bidderId: string): Promise<void> {
+    return request(`/bidders/${id(bidderId)}/submission-link`, { method: "DELETE" });
+  },
+  openTechnical(tenderId: string): Promise<SubmissionsView> {
+    return request(`/tenders/${id(tenderId)}/envelopes/technical/open`, { method: "POST" });
+  },
+  /** Open the commercial envelopes; `overrideReason` when technical scores are missing. */
+  openCommercial(tenderId: string, overrideReason: string | null): Promise<CommercialOpenView> {
+    return request(
+      `/tenders/${id(tenderId)}/envelopes/commercial/open`,
+      json("POST", overrideReason ? { override_reason: overrideReason } : {}),
+    );
+  },
+  /** Downloads an opened envelope's file (the API needs the token, so a plain link can't). */
+  async downloadEnvelopeFile(file: EnvelopeFileView): Promise<void> {
+    const blob = await requestBlob(`/envelope-files/${id(file.id)}`);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = file.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   },
 };
 
@@ -712,6 +807,13 @@ export const TENDER_ERROR_CODES = [
   "plug_rate_not_allowed",
   "plug_needs_rate",
   "plug_needs_note",
+  "no_deadline",
+  "submission_closed",
+  "before_deadline",
+  "already_opened",
+  "technical_not_opened",
+  "scores_missing",
+  "envelopes_opened",
 ] as const;
 const TENDER_CODES: readonly string[] = TENDER_ERROR_CODES;
 

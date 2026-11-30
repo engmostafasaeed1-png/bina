@@ -3145,7 +3145,14 @@
       "plug_rate_not_allowed": "The rate of a median or benchmark plug is worked out, not sent.",
       "plug_needs_rate": "Enter the rate for a manual plug.",
       "plug_needs_note": "Say where a manual rate comes from in the note.",
-      "tender_decided": "This tender is awarded or cancelled: its plugs and ranking basis are final."
+      "tender_decided": "This tender is awarded or cancelled: its plugs and ranking basis are final.",
+      "no_deadline": "Set the submission deadline before sending bidders their links.",
+      "submission_closed": "The submission deadline has passed.",
+      "before_deadline": "The envelopes open only after the submission deadline.",
+      "already_opened": "These envelopes are already open.",
+      "technical_not_opened": "Open the technical envelopes before the commercial ones.",
+      "scores_missing": "Enter every bidder's technical score first, or give a reason to open the commercial envelopes now.",
+      "envelopes_opened": "The envelopes are open: the submission deadline can't change."
     },
     "benchmark": {
       "history": "History",
@@ -3405,6 +3412,103 @@
       "median": "Bidders' median",
       "benchmark": "Benchmark",
       "manual": "Typed rate"
+    },
+    "submission": {
+      "heading": "Sealed submission",
+      "intro": "Each bidder uploads through its own secret link until the deadline. The envelopes stay sealed: until opened, only the number of files and when they came are shown.",
+      "loading": "Loading…",
+      "noBidders": "Add a bidder to send it a submission link.",
+      "biddersLabel": "Bidders' links and envelopes",
+      "deadline": "Submission deadline:",
+      "noDeadline": "Not set",
+      "deadlineInput": "New deadline (your local time)",
+      "deadlineHint": "Uploads close at this moment. It can't change once an envelope is opened.",
+      "saveDeadline": "Save deadline",
+      "saving": "Saving…",
+      "open": "Uploads open",
+      "closed": "Uploads closed",
+      "linkActive": "Link active",
+      "noLink": "No link",
+      "generate": "Make link for {name}",
+      "rotate": "New link for {name}",
+      "revoke": "Revoke link of {name}",
+      "shownOnce": "The submission link for {name}. It is shown this once: copy it now and send it to the bidder. Making a new link stops this one.",
+      "copy": "Copy link",
+      "copied": "Copied",
+      "done": "Done",
+      "kinds": {
+        "technical": "Technical",
+        "commercial": "Commercial"
+      },
+      "sealed": "Sealed",
+      "opened": "Opened",
+      "nothingReceived": "Nothing received",
+      "received": "{count, plural, one {# file} other {# files}}, last received {time}",
+      "openHeading": "Open the envelopes",
+      "openTechnical": "Open technical envelopes",
+      "openCommercial": "Open commercial envelopes",
+      "scoresMissing": "Technical scores are missing for: {names}. Enter them first, or open the commercial envelopes now with a reason.",
+      "override": "Open now, with a reason…",
+      "overrideReason": "Why open the commercial envelopes before every technical score is in?",
+      "overrideHint": "Recorded in the audit trail with your name.",
+      "overrideConfirm": "Open commercial envelopes now",
+      "overrideUsed": "Commercial envelopes were opened before every technical score was in. Reason: {reason}",
+      "importsHeading": "Priced BOQs imported from the commercial envelopes",
+      "imported": "{name}: imported, {matched} rows matched",
+      "notImported": "{name}: not imported ({reason})",
+      "importCodes": {
+        "no_priced_bid": "no .xlsx or .csv in the envelope",
+        "wrong_file_type": "not an Excel workbook or CSV file",
+        "not_tabular": "the file can't be read as a table",
+        "no_header": "no header row found",
+        "no_description": "no Description column",
+        "no_rate": "no Rate or Amount column",
+        "other": "the file could not be imported"
+      }
+    }
+  },
+  "submission": {
+    "product": "Project 3D AI · Sealed bid submission",
+    "kicker": "Sealed bid submission",
+    "loading": "Loading…",
+    "deadline": "Deadline:",
+    "noDeadline": "Not set yet",
+    "open": "Open",
+    "closed": "Closed",
+    "openHint": "Upload your envelopes before the deadline. They stay sealed until the evaluators open them after it.",
+    "closedHint": "Uploads are closed for this tender.",
+    "file": "File",
+    "upload": "Upload",
+    "uploading": "Uploading…",
+    "received": "Received {time}. SHA-256:",
+    "envelopes": {
+      "technical": {
+        "heading": "Technical envelope",
+        "short": "Technical",
+        "hint": "Your technical proposal, as PDF files."
+      },
+      "commercial": {
+        "heading": "Commercial envelope",
+        "short": "Commercial",
+        "hint": "Your priced BOQ as an Excel workbook (.xlsx) or a CSV file, and your covering letter as a PDF."
+      }
+    },
+    "receipts": {
+      "heading": "Your receipts",
+      "none": "Nothing received yet.",
+      "receivedAt": "Received:",
+      "sha256": "SHA-256:",
+      "keep": "Keep these receipts: the time is the server's, and the SHA-256 identifies the exact file received."
+    },
+    "errors": {
+      "not_found": "This submission link is not valid. Ask the tendering company for a new one.",
+      "rate_limited": "Too many requests. Wait a few minutes and try again.",
+      "length_required": "The upload could not be read. Try again.",
+      "too_large": "This file is over 20 MB.",
+      "wrong_file_type": "Upload a PDF to the technical envelope; a PDF, an Excel workbook (.xlsx) or a CSV file to the commercial one.",
+      "too_many_files": "This envelope already holds 20 files.",
+      "submission_closed": "The deadline has passed: uploads are closed.",
+      "generic": "Something went wrong. Try again."
     }
   }
 }
