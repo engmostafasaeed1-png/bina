@@ -200,6 +200,9 @@ async def _store(session: AsyncSession, loaded: _Loaded, found: list[rules.RuleF
                 select(TenderFinding)
                 .where(TenderFinding.tender_id == tender.id, TenderFinding.source == "rule")
                 .order_by(TenderFinding.created_at, TenderFinding.id)
+                # A dismissal (PATCH, which locks the finding) at the same moment waits for
+                # this run, or this run for it: neither decision nor update is lost.
+                .with_for_update()
             )
         ).scalars()
     )

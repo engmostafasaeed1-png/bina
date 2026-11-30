@@ -238,12 +238,52 @@ def test_scores_commercial_from_lowest_corrected_total_and_70_30_weight() -> Non
     # Cheap: 100 x 0.7 + 60 x 0.3 = 88; Dear: 80 x 0.7 + 90 x 0.3 = 83.
     assert scored[cheap.id] == rules.Score(D("100.00"), D("60"), D("88.00"), 1)
     assert scored[dear.id] == rules.Score(D("80.00"), D("90"), D("83.00"), 2)
-    # No technical score: no overall, ranked after the scored bids, by commercial.
+    # No technical score: no overall. Ranked by commercial while a priced bid lacks one.
     assert scored[unscored.id] == rules.Score(D("50.00"), None, None, 3)
     # The weight is the tender's: at 50/50 Dear wins.
-    even = rules.scores(totals, {cheap.id: D("60"), dear.id: D("90")}, D(50))
+    even = rules.scores(totals, {cheap.id: D("60"), dear.id: D("90"), unscored.id: D("0")}, D(50))
     assert (even[dear.id].overall, even[dear.id].rank) == (D("85.00"), 1)
     assert (even[cheap.id].overall, even[cheap.id].rank) == (D("80.00"), 2)
+
+
+def test_rank_by_commercial_until_every_priced_bid_has_a_technical_score() -> None:
+    line = item(1, "1")
+    cheap = bid("Cheap", {line.id: priced("100", "100")})
+    dear = bid("Dear", {line.id: priced("125", "125")})
+    nil = bid("Nil", {line.id: priced("0", "0")})  # no corrected total: never ranked
+    totals = rules.totals([line], [cheap, dear, nil])
+
+    # Phase 1: Cheap has no technical score yet, so commercial ranks (Dear has 83 overall).
+    partial = rules.scores(totals, {dear.id: D("90")}, D(70))
+    assert [(partial[b.id].rank, partial[b.id].overall) for b in (cheap, dear, nil)] == [
+        (1, None),
+        (2, D("83.00")),
+        (None, None),
+    ]
+    # Phase 2: every priced bid is scored (Nil needs none): rank by overall.
+    full = rules.scores(totals, {cheap.id: D("20"), dear.id: D("90")}, D(70))
+    assert [(full[b.id].rank, full[b.id].overall) for b in (cheap, dear, nil)] == [
+        (2, D("76.00")),
+        (1, D("83.00")),
+        (None, None),
+    ]
+    tied = rules.scores(totals, {cheap.id: D("20"), dear.id: D("90"), nil.id: D("99")}, D(70))
+    assert tied[nil.id].rank is None
+
+
+def test_rate_given_as_text_is_a_low_missing_rate() -> None:
+    line = item(1, "10")
+    bids = [
+        bid("Text", {line.id: Price(rate=None, note="مشمول")}),
+        bid("Blank", {line.id: Price(rate=None)}),
+    ]
+
+    found = rules.missing_rates([line], bids)
+
+    assert [(f.severity, f.figures["note"], f.figures["quantity"]) for f in found] == [
+        ("low", "مشمول", D("10")),
+        ("medium", None, D("10")),
+    ]
 
 
 def test_missing_rate_only_for_a_quantity_above_zero() -> None:

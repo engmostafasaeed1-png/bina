@@ -242,6 +242,7 @@ async def test_levelling_table_totals_sections_scores_and_benchmarks(
     assert [f["kind"] for f in second["flags"][a]] == ["arithmetic"]
     assert [f["kind"] for f in first["flags"][c]] == ["outlier_bidders"]
     assert third["rates"][b]["rate"] is None
+    assert third["median"] == "30.0000"  # 2 rates: too few to flag, but the median shows
     assert view["totals"][a] == {
         "stated": None,
         "computed": "1270.0000",
@@ -255,15 +256,17 @@ async def test_levelling_table_totals_sections_scores_and_benchmarks(
     ]
     assert view["sections"][1]["index"][b] == "0.00"
     # Commercial from the lowest corrected total (B, 1100); overall only where scored (A).
+    # Only A has a technical score, so the rank is still by commercial (ruling R6).
     assert view["scores"][b] == {
         "commercial": "100.00",
         "technical": None,
         "overall": None,
-        "rank": 2,
+        "rank": 1,
     }
     assert view["scores"][a]["commercial"] == "90.16"
     assert view["scores"][a]["overall"] == "87.11"  # 90.16 x 0.7 + 80 x 0.3
-    assert view["scores"][a]["rank"] == 1
+    assert view["scores"][a]["rank"] == 2
+    assert view["scores"][c]["rank"] == 3
     assert view["open_findings"] == 3
     assert view["commercial_weight"] == "70.0000"
 

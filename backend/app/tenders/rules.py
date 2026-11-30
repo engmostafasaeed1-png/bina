@@ -10,7 +10,8 @@ the result only; thresholds are compared on the unrounded value.
 
 The thresholds are exactly those of spec §5.2:
 
-- missing_rate: a bid has no rate for an item whose quantity is above 0;
+- missing_rate: a bid has no rate for an item whose quantity is above 0; medium when the rate
+  is blank, low when it was given as text ("Included"), which is kept as ``note``;
 - arithmetic: ``|quantity x rate - amount| > max(1, 0.5% of the amount)``; a negative rate or
   amount is a high arithmetic finding;
 - outlier_bidders: an item with at least 3 rates; a rate more than 30% from the item's median
@@ -185,11 +186,12 @@ def missing_rates(items: Sequence[Item], bids: Sequence[BidData]) -> list[RuleFi
             price = _price(bid, item)
             if price is not None and price.rate is not None:
                 continue
-            note = price.note if price is not None else None
+            note = price.note if price is not None and price.note else None
             found.append(
                 RuleFinding(
                     kind="missing_rate",
-                    severity="medium",
+                    # Ruling R5: a rate given as text ("Included", "مشمول") is low; blank medium.
+                    severity="low" if note is not None else "medium",
                     bid_id=bid.id,
                     boq_item_id=item.id,
                     title=f"{bid.name}: no rate for item {_label(item)}",
@@ -492,8 +494,9 @@ def scores(
     with no positive total). Overall = commercial x w + technical x (1 - w), with ``weight``
     the commercial percent; None until the technical score is entered.
 
-    Rank: bids with an overall score first, by overall; then the rest by commercial; ties
-    share a rank (1, 1, 3)."""
+    Rank (ruling R6): by commercial score until every priced bid (one with a commercial score)
+    has a technical score, then by overall score. A bid with no corrected total has rank None.
+    Ties share a rank (1, 1, 3)."""
     share = weight / _HUNDRED
     positive = [t.corrected for t in totals.values() if t.corrected > 0]
     lowest = min(positive) if positive else None
@@ -512,15 +515,16 @@ def scores(
         )
         raw[bid_id] = (commercial, tech, overall)
 
-    def order(bid_id: uuid.UUID) -> tuple[int, Decimal]:
-        commercial, _, overall = raw[bid_id]
-        if overall is not None:
-            return (0, -ratio(overall))
-        if commercial is not None:
-            return (1, -ratio(commercial))
-        return (2, _ZERO)
+    priced = [b for b, (commercial, _, _) in raw.items() if commercial is not None]
+    by_overall = bool(priced) and all(raw[b][2] is not None for b in priced)
 
-    ranked = sorted((b for b in raw if order(b)[0] < 2), key=order)
+    def order(bid_id: uuid.UUID) -> Decimal:
+        commercial, _, overall = raw[bid_id]
+        value = overall if by_overall else commercial
+        assert value is not None
+        return -ratio(value)
+
+    ranked = sorted(priced, key=order)
     rank: dict[uuid.UUID, int] = {}
     for position, bid_id in enumerate(ranked, start=1):
         previous = ranked[position - 2] if position > 1 else None
