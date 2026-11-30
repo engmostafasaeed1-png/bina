@@ -131,6 +131,18 @@ function mockTender(view: TenderView) {
   vi.spyOn(tendersApi, "listDocuments").mockResolvedValue([]);
   vi.spyOn(tendersApi, "listFindings").mockResolvedValue([]);
   vi.spyOn(tendersApi, "listAiRuns").mockResolvedValue([]);
+  vi.spyOn(tendersApi, "getLevelling").mockResolvedValue({
+    tender_id: view.id,
+    currency: view.currency,
+    commercial_weight: view.commercial_weight,
+    bids: [],
+    items: [],
+    totals: {},
+    sections: [],
+    scores: {},
+    bid_flags: {},
+    open_findings: 0,
+  });
 }
 
 afterEach(() => {
@@ -209,7 +221,7 @@ describe("the tenders list", () => {
 });
 
 describe("the tender page", () => {
-  it("has the six tabs, the last three for the next step", async () => {
+  it("has the six tabs", async () => {
     mockTender(tender());
     wrap(<TenderPage params={params({ id: "p1", tenderId: "t1" })} />, "tab=levelling");
     const nav = await screen.findByRole("navigation", { name: en.tenders.page.tabsLabel });
@@ -222,7 +234,9 @@ describe("the tender page", () => {
         (k) => `/projects/p1/tenders/t1?tab=${k}`,
       ),
     );
-    expect(await screen.findByText(en.tenders.next.title)).toBeVisible();
+    expect(
+      await screen.findByRole("heading", { name: en.tenders.levelling.heading }),
+    ).toBeVisible();
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([
       "Main works tender",
     ]);

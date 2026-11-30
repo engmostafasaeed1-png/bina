@@ -7,7 +7,10 @@ import { Suspense, use, useCallback, useContext, useEffect, useState } from "rea
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Notice } from "@/components/pmo/ui";
 import { PmoProjectContext } from "@/components/pmo/usePmoProject";
-import { NextStepTab, StatusPill, useCanEditTenders, useNumber } from "@/components/tenders/parts";
+import { FindingsTab } from "@/components/tenders/Findings";
+import { LevellingTab } from "@/components/tenders/Levelling";
+import { StatusPill, useCanEditTenders, useNumber } from "@/components/tenders/parts";
+import { RecommendationTab } from "@/components/tenders/Recommendation";
 import { TenderBidsTab } from "@/components/tenders/TenderBidsTab";
 import { TenderBoqTab } from "@/components/tenders/TenderBoqTab";
 import { TenderDocumentsTab } from "@/components/tenders/TenderDocumentsTab";
@@ -122,8 +125,10 @@ function Tender({ projectId, tenderId }: { projectId: string; tenderId: string }
       )}
       {current === "boq" && <TenderBoqTab tender={tender} canEdit={canEdit} onReload={reload} />}
       {current === "bids" && <TenderBidsTab tender={tender} canEdit={canEdit} onReload={reload} />}
-      {(current === "levelling" || current === "findings" || current === "recommendation") && (
-        <NextStepTab />
+      {current === "levelling" && <LevellingTab tender={tender} canEdit={canEdit} />}
+      {current === "findings" && <FindingsTab tender={tender} canEdit={canEdit} />}
+      {current === "recommendation" && (
+        <RecommendationTab tender={tender} canEdit={canEdit} onTender={setTender} />
       )}
     </div>
   );

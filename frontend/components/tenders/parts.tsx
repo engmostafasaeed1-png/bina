@@ -3,11 +3,11 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo } from "react";
 
-import { Card } from "@/components/ui/Card";
+import { DualDate } from "@/components/pmo/DualDate";
 import { Pill } from "@/components/ui/Pill";
 import { canDecide, useRoles } from "@/lib/notices-api";
 import type { Tone } from "@/lib/status";
-import type { Severity, TenderStatus } from "@/lib/tenders-api";
+import type { LibrarySource, Severity, TenderStatus } from "@/lib/tenders-api";
 
 export const STATUS_TONE: Record<TenderStatus, Tone> = {
   draft: "grey",
@@ -50,13 +50,27 @@ export function useCanEditTenders(): boolean {
   return canDecide(useRoles());
 }
 
-/** A tab of the tender page that the next step builds (Levelling, Findings, Recommendation). */
-export function NextStepTab() {
-  const t = useTranslations("tenders.next");
+/**
+ * Where a benchmark rate comes from: "History", "Market", or for an AI estimate always the
+ * fixed words "AI estimate — not a market price" (never the entry's own reference).
+ */
+export function BenchmarkSource({
+  source,
+  asOf = null,
+}: {
+  source: LibrarySource;
+  asOf?: string | null;
+}) {
+  const t = useTranslations("tenders.benchmark");
   return (
-    <Card className="space-y-1 p-5" data-testid="tender-next-step">
-      <h2 className="font-display text-lg font-semibold">{t("title")}</h2>
-      <p className="text-muted">{t("body")}</p>
-    </Card>
+    <span className="text-xs text-muted" data-testid="benchmark-source">
+      {t(source)}
+      {asOf && source !== "ai_estimate" ? (
+        <>
+          {" · "}
+          <DualDate value={asOf} />
+        </>
+      ) : null}
+    </span>
   );
 }

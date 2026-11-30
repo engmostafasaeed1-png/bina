@@ -175,6 +175,120 @@ export type RunView = {
 
 export type FindingFilters = { kind?: FindingKind; bid?: string; status?: FindingStatus };
 
+/** Where a benchmark rate comes from (backend `models.LibrarySource`). */
+export const LIBRARY_SOURCES = ["history", "market", "ai_estimate"] as const;
+export type LibrarySource = (typeof LIBRARY_SOURCES)[number];
+
+// --- Levelling (backend/app/tenders/levelling.py), keyed by bid id ------------------------
+
+/** A finding on a cell (or, under `bid_flags`, on a whole bid). */
+export type Flag = {
+  finding_id: string;
+  kind: FindingKind;
+  severity: Severity;
+  source: "rule" | "ai";
+  status: FindingStatus;
+};
+
+export type RateCell = {
+  rate: string | null;
+  amount: string | null;
+  corrected_amount: string | null;
+  /** A rate given as text ("Included"). */
+  note: string | null;
+};
+
+export type BenchmarkView = {
+  rate: string;
+  source: LibrarySource;
+  as_of: string | null;
+  library_item_id: string;
+};
+
+export type LevellingItem = {
+  id: string;
+  seq: number;
+  ref: string | null;
+  section: string | null;
+  description: string;
+  unit: string | null;
+  quantity: string | null;
+  /** By bid id; a bid that did not price the item has no entry. */
+  rates: Record<string, RateCell>;
+  median: string | null;
+  benchmark: BenchmarkView | null;
+  /** By bid id. */
+  flags: Record<string, Flag[]>;
+};
+
+export type BidColumn = {
+  bid_id: string;
+  bidder_id: string;
+  name: string;
+  technical_score: string | null;
+};
+
+export type TotalsView = { stated: string | null; computed: string | null; corrected: string };
+
+export type SectionView = {
+  section: string | null;
+  first_seq: number;
+  median: string | null;
+  totals: Record<string, string>;
+  index: Record<string, string | null>;
+};
+
+export type ScoreView = {
+  commercial: string | null;
+  technical: string | null;
+  overall: string | null;
+  rank: number | null;
+};
+
+export type LevellingView = {
+  tender_id: string;
+  currency: string;
+  commercial_weight: string;
+  /** In the order the bidders were added. */
+  bids: BidColumn[];
+  items: LevellingItem[];
+  totals: Record<string, TotalsView>;
+  sections: SectionView[];
+  scores: Record<string, ScoreView>;
+  bid_flags: Record<string, Flag[]>;
+  open_findings: number;
+};
+
+// --- Recommendation and award (backend/app/tenders/api.py) ---------------------------------
+
+export type RecommendationDraft = {
+  run_id: string;
+  en: string;
+  ar: string;
+  model: string | null;
+  provider: string | null;
+  drafted_at: string | null;
+  /** The stored figures the drafts were written from. */
+  figures: Record<string, unknown>;
+};
+
+export type RecommendationView = {
+  /** The latest run, whatever its status. */
+  run: RunView | null;
+  /** The latest finished drafts. */
+  draft: RecommendationDraft | null;
+};
+
+export type TenderPatch = {
+  title?: string;
+  status?: TenderStatus;
+  awarded_bidder_id?: string;
+  currency?: string;
+  commercial_weight?: string;
+};
+
+export type BidderPatch = { name?: string; technical_score?: string };
+
 const id = encodeURIComponent;
 const json = (method: string, body: unknown): RequestInit => ({
   method,
@@ -245,6 +359,36 @@ export const tendersApi = {
   listAiRuns(tenderId: string): Promise<RunView[]> {
     return request(`/tenders/${id(tenderId)}/ai-runs`);
   },
+  /** Change the tender; `status: "awarded"` with `awarded_bidder_id` awards it (final). */
+  updateTender(tenderId: string, body: TenderPatch): Promise<TenderView> {
+    return request(`/tenders/${id(tenderId)}`, json("PATCH", body));
+  },
+  updateBidder(bidderId: string, body: BidderPatch): Promise<BidderView> {
+    return request(`/bidders/${id(bidderId)}`, json("PATCH", body));
+  },
+  /** The levelling table as of the last rules run (writes nothing). */
+  getLevelling(tenderId: string): Promise<LevellingView> {
+    return request(`/tenders/${id(tenderId)}/levelling`);
+  },
+  /** Run the rules again and store their findings; answers with the new table. */
+  runLevelling(tenderId: string): Promise<LevellingView> {
+    return request(`/tenders/${id(tenderId)}/levelling/run`, { method: "POST" });
+  },
+  /** Accept or dismiss a finding; `open` reopens it. */
+  decideFinding(findingId: string, status: FindingStatus): Promise<FindingView> {
+    return request(`/findings/${id(findingId)}`, json("PATCH", { status }));
+  },
+  /** Queue the deep-model reading of a bid's covering letter (202 with the run). */
+  analyseBid(bidId: string): Promise<RunView> {
+    return request(`/bids/${id(bidId)}/analyse`, { method: "POST" });
+  },
+  /** Queue the award recommendation drafts, EN and AR (202 with the run). */
+  runRecommendation(tenderId: string): Promise<RunView> {
+    return request(`/tenders/${id(tenderId)}/recommendation`, { method: "POST" });
+  },
+  getRecommendation(tenderId: string): Promise<RecommendationView> {
+    return request(`/tenders/${id(tenderId)}/recommendation`);
+  },
 };
 
 // --- The list's filters and cards ---------------------------------------------------------
@@ -289,6 +433,48 @@ export function latestRun(
   return runs.find((r) => r.kind === kind && r.bid_id === bidId) ?? null;
 }
 
+/**
+ * `next` read over `known`: the same run (by id) is replaced; for one kind and bid the later
+ * run wins, so a run just started is not lost to an older read of the list.
+ */
+export function mergeRuns(known: readonly RunView[], next: readonly RunView[]): RunView[] {
+  const out = [...known];
+  for (const run of next) {
+    const at = out.findIndex((r) => r.kind === run.kind && r.bid_id === run.bid_id);
+    if (at < 0) out.push(run);
+    else if (out[at].id === run.id || run.created_at >= out[at].created_at) out[at] = run;
+  }
+  return out;
+}
+
+/** After this many failed reads in a row, polling stops and says so. */
+export const POLL_FAILURE_LIMIT = 5;
+
+const SEVERITY_RANK: Record<Severity, number> = { high: 3, medium: 2, low: 1 };
+
+/**
+ * The worst severity among a cell's flags that still count: a dismissed finding does not, and
+ * neither does a benchmark outlier against an AI estimate (an estimate never drives a flag).
+ */
+export function worstFlag(
+  flags: readonly Flag[] | undefined,
+  benchmarkSource: LibrarySource | null = null,
+): Severity | null {
+  let worst: Severity | null = null;
+  for (const f of flags ?? []) {
+    if (f.status === "dismissed") continue;
+    if (f.kind === "outlier_benchmark" && benchmarkSource === "ai_estimate") continue;
+    if (worst === null || SEVERITY_RANK[f.severity] > SEVERITY_RANK[worst]) worst = f.severity;
+  }
+  return worst;
+}
+
+/** Bids by rank (1 first); bids without a rank last, in their own order. */
+export function rankedBids(view: LevellingView): BidColumn[] {
+  const rank = (b: BidColumn) => view.scores[b.bid_id]?.rank ?? Number.POSITIVE_INFINITY;
+  return [...view.bids].sort((a, b) => rank(a) - rank(b));
+}
+
 // --- Errors -------------------------------------------------------------------------------
 
 /** Tender API codes with their own sentence under `tenders.errors`. */
@@ -305,6 +491,13 @@ export const TENDER_ERROR_CODES = [
   "bidder_exists",
   "run_in_progress",
   "no_documents",
+  "no_letter",
+  "no_bids",
+  "no_bid",
+  "award_needs_bidder",
+  "already_awarded",
+  "award_final",
+  "tender_cancelled",
 ] as const;
 const TENDER_CODES: readonly string[] = TENDER_ERROR_CODES;
 

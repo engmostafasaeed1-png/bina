@@ -2957,10 +2957,6 @@
       "findings": "Findings",
       "recommendation": "Recommendation"
     },
-    "next": {
-      "title": "Coming in the next step",
-      "body": "This section is being built. Documents, the BOQ and the bids are ready to use now."
-    },
     "roles": {
       "contract": "Contract",
       "specification": "Specification",
@@ -3124,8 +3120,172 @@
       "bids_exist": "The BOQ can't be replaced once bids have been imported.",
       "no_boq": "Import the tender's BOQ before a priced bid.",
       "bidder_exists": "This tender already has a bidder with that name.",
-      "run_in_progress": "This check is already running. Wait for it to finish.",
-      "no_documents": "Attach the tender documents before running the check."
+      "run_in_progress": "This analysis is already running. Wait for it to finish.",
+      "no_documents": "Attach the tender documents before running the check.",
+      "no_letter": "Upload the bidder's covering letter before analysing the bid.",
+      "no_bids": "Import at least one priced bid before drafting a recommendation.",
+      "no_bid": "The winning bidder has no imported bid.",
+      "award_needs_bidder": "Choose the winning bidder to award the tender.",
+      "already_awarded": "This tender is already awarded to another bidder.",
+      "award_final": "An awarded tender can only be cancelled.",
+      "tender_cancelled": "A cancelled tender can't be awarded."
+    },
+    "benchmark": {
+      "history": "History",
+      "market": "Market",
+      "ai_estimate": "AI estimate — not a market price"
+    },
+    "levelling": {
+      "heading": "Levelling",
+      "intro": "Each bidder's rate for every BOQ item beside the bidders' median and the benchmark. A cell takes the colour of its worst finding; hover it for the figures.",
+      "run": "Run rules",
+      "running": "Running rules…",
+      "loading": "Loading the levelling…",
+      "noBids": "Import at least one priced bid to level the bids.",
+      "open": "Open findings: {n}",
+      "caption": "Rates by item and bidder",
+      "columns": {
+        "item": "Item",
+        "description": "Description",
+        "quantity": "Quantity",
+        "median": "Median",
+        "benchmark": "Benchmark",
+        "section": "Section"
+      },
+      "stated": "Stated total",
+      "corrected": "Corrected total",
+      "bidFlags": "Findings on the whole bid",
+      "noBenchmark": "None",
+      "noSection": "No section",
+      "sectionIndex": "Section index (1 = the bidders' median)",
+      "tip": {
+        "rate": "Rate",
+        "amount": "Amount",
+        "corrected": "Corrected amount",
+        "median": "Median",
+        "benchmark": "Benchmark",
+        "none": "No rate"
+      },
+      "charts": {
+        "totals": "Totals by bidder",
+        "stated": "Stated",
+        "corrected": "Corrected",
+        "sections": "Section totals by bidder",
+        "findings": "Findings by bidder"
+      }
+    },
+    "findings": {
+      "heading": "Findings",
+      "intro": "What the rules and the AI found. Rule findings show the figures they were found from; AI findings show the text they cite.",
+      "loading": "Loading the findings…",
+      "none": "No findings yet. Run the rules on the Levelling tab.",
+      "noMatches": "No findings match these filters.",
+      "caption": "Findings",
+      "wholeTender": "Whole tender",
+      "item": "Item",
+      "aiLabel": "AI finding — check the cited text",
+      "accept": "Accept",
+      "dismiss": "Dismiss",
+      "reopen": "Reopen",
+      "columns": {
+        "severity": "Severity",
+        "kind": "Kind",
+        "bidder": "Bidder",
+        "finding": "Finding",
+        "status": "Status",
+        "actions": "Actions"
+      },
+      "filters": {
+        "kind": "Kind",
+        "bidder": "Bidder",
+        "status": "Status",
+        "source": "Source",
+        "all": "All"
+      },
+      "sources": {
+        "rule": "Rule",
+        "ai": "AI"
+      }
+    },
+    "figures": {
+      "noSection": "No section",
+      "labels": {
+        "quantity": "Quantity",
+        "unit": "Unit",
+        "note": "Note",
+        "rate": "Rate",
+        "amount": "Amount",
+        "expected_amount": "Quantity × rate",
+        "difference": "Difference",
+        "tolerance": "Tolerance",
+        "median": "Bidders' median",
+        "deviation_pct": "Deviation",
+        "n_rates": "Rates compared",
+        "benchmark": "Benchmark",
+        "source": "Benchmark source",
+        "as_of": "Benchmark date",
+        "pattern": "Pattern",
+        "high_above": "High above",
+        "low_below": "Low below",
+        "n_bids": "Bids compared",
+        "sections": "Section index"
+      },
+      "patterns": {
+        "front_loaded": "Front loaded",
+        "back_loaded": "Back loaded"
+      }
+    },
+    "recommendation": {
+      "heading": "Ranking",
+      "intro": "The commercial score comes from the corrected totals, the technical score from the evaluation. The overall score weighs them by the commercial weight.",
+      "noBids": "Import at least one priced bid to rank the bids.",
+      "weight": "Commercial weight (%)",
+      "weightHint": "From 0 to 100. The technical weight is the rest.",
+      "weightShown": "Commercial weight: {weight}%",
+      "caption": "Bidders by rank",
+      "columns": {
+        "rank": "Rank",
+        "bidder": "Bidder",
+        "total": "Corrected total",
+        "commercial": "Commercial",
+        "technical": "Technical score",
+        "overall": "Overall"
+      },
+      "scoreFor": "Technical score for {name}",
+      "save": "Save and rank again",
+      "saving": "Saving…",
+      "range": "Enter numbers from 0 to 100.",
+      "draftHeading": "Recommendation draft",
+      "draftIntro": "The AI drafts the award recommendation in English and Arabic from the stored figures. Check it before you use it.",
+      "draft": "Draft recommendation",
+      "queued": "Waiting to start…",
+      "running": "Drafting the recommendation…",
+      "stalled": "The draft's progress can't be read right now.",
+      "checkAgain": "Check again",
+      "noDraft": "No draft yet.",
+      "aiDraft": "AI draft",
+      "showArabic": "Show in Arabic",
+      "showEnglish": "Show in English",
+      "awardHeading": "Award",
+      "winner": "Winning bidder",
+      "award": "Award tender…",
+      "confirm": "Award this tender to {name}? This can't be undone.",
+      "confirmAward": "Award to {name}",
+      "cancel": "Cancel",
+      "awarded": "Awarded",
+      "awardedTo": "Awarded to {name}"
+    },
+    "analysis": {
+      "heading": "Bid analysis",
+      "intro": "The AI reads each bidder's covering letter for deviations and qualifications. What it finds is on the Findings tab.",
+      "analyse": "Analyse bid",
+      "needsLetter": "Upload the covering letter with the bid to analyse it.",
+      "never": "Not analysed yet.",
+      "queued": "Waiting to start…",
+      "running": "Analysing the letter…",
+      "done": "Analysed. See the Findings tab.",
+      "stalled": "The analysis's progress can't be read right now.",
+      "checkAgain": "Check again"
     }
   }
 }
