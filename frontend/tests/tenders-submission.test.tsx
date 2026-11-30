@@ -212,6 +212,7 @@ const submissions = (over: Partial<SubmissionsView> = {}): SubmissionsView => ({
   commercial_opened_by: null,
   commercial_override_reason: null,
   bidders: [bidderRow()],
+  timezone: "Asia/Riyadh",
   ...over,
 });
 
@@ -294,8 +295,16 @@ describe("the sealed submission panel", () => {
             unmatched_rows: [],
             stated_total: "102000",
             skipped: 1,
-            warnings: [],
+            warnings: [{ code: "quantity_not_number", row: 7, text: "(English fallback)" }],
           },
+        },
+        {
+          bidder_id: "b2",
+          filename: null,
+          code: "no_priced_bid",
+          letter_document_id: null,
+          letter_code: "no_bid",
+          result: null,
         },
       ],
     });
@@ -318,11 +327,30 @@ describe("the sealed submission panel", () => {
       fireEvent.click(confirm);
     });
     expect(openCommercial).toHaveBeenCalledWith("t1", "Panel next week");
-    expect(await screen.findByTestId("commercial-imports")).toHaveTextContent(
-      "Al Bina Co: imported, 2 rows matched",
+    const imports = await screen.findByTestId("commercial-imports");
+    expect(imports).toHaveTextContent("Al Bina Co: imported, 2 rows matched");
+    expect(within(imports).getByTestId("letter-filed")).toHaveTextContent(P.letterFiled);
+    expect(within(imports).getByTestId("import-warnings")).toHaveTextContent(
+      "Row 7: the quantity is not a number.",
+    );
+    expect(within(imports).getByTestId("letter-not-filed")).toHaveTextContent(
+      "Covering letter not filed (the priced BOQ was not imported, so there is no bid to link it to).",
     );
     expect(screen.getByText(/Reason: Panel next week/)).toBeInTheDocument();
     expect(reload).toHaveBeenCalled();
+  });
+
+  it("takes and shows the deadline in the company's time zone, named", async () => {
+    vi.spyOn(tendersApi, "getSubmissions").mockResolvedValue(submissions());
+    const save = vi.spyOn(tendersApi, "setSubmissionDeadline").mockResolvedValue(tender());
+    wrap(<SubmissionPanel tender={tender()} canEdit onReload={() => {}} />);
+    const input = await screen.findByLabelText("New deadline (Asia/Riyadh time)");
+    // 12:00 UTC is 15:00 in Riyadh, whatever zone the browser is in.
+    await waitFor(() => expect(input).toHaveValue("2027-03-10T15:00"));
+    expect(screen.getByTestId("submission-deadline").textContent).toMatch(/15:00 \(Asia\/Riyadh\)/);
+    fireEvent.change(input, { target: { value: "2027-03-12T09:30" } });
+    fireEvent.click(screen.getByRole("button", { name: P.saveDeadline }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("t1", "2027-03-12T06:30:00.000Z"));
   });
 
   it("gives a reader the status and no actions", async () => {
@@ -334,7 +362,7 @@ describe("the sealed submission panel", () => {
     wrap(<SubmissionPanel tender={tender()} canEdit={false} onReload={() => {}} />);
     expect(await screen.findByText(P.linkActive)).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.queryByLabelText(P.deadlineInput)).toBeNull();
+    expect(screen.queryByLabelText(/New deadline/)).toBeNull();
   });
 
   it("is in Arabic in the Arabic locale", async () => {

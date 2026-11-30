@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/Card";
 import { Field } from "@/components/ui/Field";
 import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
+import { formatDualDateTimeInZone } from "@/lib/hijri";
 import {
   ENVELOPE_KINDS,
   tendersApi,
@@ -23,18 +24,56 @@ import {
   type TenderView,
 } from "@/lib/tenders-api";
 
+import { ImportWarnings } from "./parts";
 import { fileSize, useDateTime } from "./SubmissionScreen";
 
-/** "2027-03-10T15:00" for a datetime-local input, in the user's zone. */
-function localInput(iso: string | null): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return (
-    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-    `T${pad(d.getHours())}:${pad(d.getMinutes())}`
+/** The browser's zone, when the company's is not known yet. */
+function browserZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+/** An instant's wall time in `zone`, as numbers (24-hour). */
+function wallParts(ms: number, zone: string): number[] {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(new Date(ms))
+      .map((p) => [p.type, p.value]),
   );
+  return [parts.year, parts.month, parts.day, parts.hour, parts.minute].map(Number);
+}
+
+/** "2027-03-10T15:00" for a datetime-local input: the instant's wall time in `zone`. */
+export function wallTimeIn(iso: string | null, zone: string): string {
+  if (!iso) return "";
+  const ms = new Date(iso).getTime();
+  if (Number.isNaN(ms)) return "";
+  const [y, mo, d, h, mi] = wallParts(ms, zone);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${y}-${pad(mo)}-${pad(d)}T${pad(h)}:${pad(mi)}`;
+}
+
+/** The instant (ISO, UTC) of a datetime-local wall time read in `zone`. */
+export function instantOf(wall: string, zone: string): string {
+  const [date, time = "00:00"] = wall.split("T");
+  const [y, mo, d] = date.split("-").map(Number);
+  const [h, mi] = time.split(":").map(Number);
+  const asUtc = Date.UTC(y, mo - 1, d, h, mi);
+  const offset = (ms: number) => {
+    const [wy, wmo, wd, wh, wmi] = wallParts(ms, zone);
+    return Date.UTC(wy, wmo - 1, wd, wh, wmi) - ms;
+  };
+  // Twice: the offset at the first guess may differ across a daylight-saving change.
+  let ms = asUtc - offset(asUtc);
+  ms = asUtc - offset(ms);
+  return new Date(ms).toISOString();
 }
 
 /**
@@ -199,6 +238,25 @@ export function SubmissionPanel({
                         `importCodes.${KNOWN_IMPORT_CODES.includes(i.code ?? "") ? i.code : "other"}`,
                       ),
                     })}
+                {i.letter_document_id ? (
+                  <span className="block text-muted" data-testid="letter-filed">
+                    {t("letterFiled")}
+                  </span>
+                ) : i.letter_code ? (
+                  <span className="block text-on-amber" data-testid="letter-not-filed">
+                    {t("letterNotFiled", {
+                      reason: t(
+                        `letterCodes.${KNOWN_LETTER_CODES.includes(i.letter_code) ? i.letter_code : "other"}`,
+                      ),
+                    })}
+                  </span>
+                ) : null}
+                {i.result && i.result.warnings.length > 0 && (
+                  <ImportWarnings
+                    warnings={i.result.warnings}
+                    heading={t("importWarnings", { name: names.get(i.bidder_id) ?? "" })}
+                  />
+                )}
               </li>
             ))}
           </ul>
@@ -207,6 +265,9 @@ export function SubmissionPanel({
     </Card>
   );
 }
+
+/** Why an envelope's PDF was not filed as the bid's covering letter (`letter_code`). */
+const KNOWN_LETTER_CODES: readonly string[] = ["no_bid", "not_pdf", "too_many_pages", "too_large"];
 
 const KNOWN_IMPORT_CODES: readonly string[] = [
   "no_priced_bid",
@@ -230,14 +291,26 @@ function DeadlineRow({
 }) {
   const t = useTranslations("tenders.submission");
   const toNotice = useTenderError();
-  const dateTime = useDateTime();
-  const [value, setValue] = useState(localInput(tender.submission_deadline));
+  const locale = useLocale() === "ar" ? "ar" : "en";
+  // The company's work zone once the submissions view is in; the browser's until then.
+  const zone = view?.timezone ?? browserZone();
+  const [value, setValue] = useState(wallTimeIn(tender.submission_deadline, zone));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const deadline = view?.deadline ?? tender.submission_deadline;
   const final = Boolean(view?.technical_opened_at);
 
-  useEffect(() => setValue(localInput(tender.submission_deadline)), [tender.submission_deadline]);
+  useEffect(
+    () => setValue(wallTimeIn(tender.submission_deadline, zone)),
+    [tender.submission_deadline, zone],
+  );
+  const shown = (iso: string) => {
+    try {
+      return `${formatDualDateTimeInZone(iso, locale, zone)} (${zone})`;
+    } catch {
+      return iso;
+    }
+  };
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -245,8 +318,8 @@ function DeadlineRow({
     setBusy(true);
     setError(null);
     try {
-      // The input is the user's local time; the API gets the instant, with its zone (UTC).
-      await tendersApi.setSubmissionDeadline(tender.id, new Date(value).toISOString());
+      // The input is the wall time in the company's zone; the API gets the instant (UTC).
+      await tendersApi.setSubmissionDeadline(tender.id, instantOf(value, zone));
       onSaved();
     } catch (err) {
       setError(toNotice(err));
@@ -261,7 +334,7 @@ function DeadlineRow({
         <span className="text-muted">{t("deadline")}</span>
         {deadline ? (
           <time dateTime={deadline} data-testid="submission-deadline">
-            {dateTime(deadline)}
+            {shown(deadline)}
           </time>
         ) : (
           <span>{t("noDeadline")}</span>
@@ -273,7 +346,7 @@ function DeadlineRow({
       {canEdit && !final && (
         <form onSubmit={save} className="flex flex-wrap items-end gap-3">
           <Field
-            label={t("deadlineInput")}
+            label={t("deadlineInput", { zone })}
             type="datetime-local"
             value={value}
             onChange={(e) => setValue(e.target.value)}

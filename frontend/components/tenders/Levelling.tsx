@@ -14,6 +14,7 @@ import { BarChart } from "@/components/ui/Charts";
 import { GroupedBars, StackedBars } from "@/components/ui/ChartsMore";
 import { TABLE_CLASS, TD_CLASS, TFOOT_ROW_CLASS, TH_CLASS } from "@/components/ui/DataTable";
 import { SkeletonCards } from "@/components/ui/Skeleton";
+import { useOwnerNames } from "@/lib/notices-api";
 import type { Tone } from "@/lib/status";
 import {
   tendersApi,
@@ -209,13 +210,15 @@ export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit:
 
 /**
  * Every plug of the tender, removed ones too, newest first: who plugged which cell at what
- * rate, and who removed it ("system" when a bid import priced the cell). Read again whenever
- * the table changes.
+ * rate, and who removed it ("system" when a bid import priced the cell). People are named
+ * from the user directory, never by id or email (as ruling R17). Read again whenever the table
+ * changes.
  */
 function PlugHistory({ tenderId, view }: { tenderId: string; view: LevellingView }) {
   const t = useTranslations("tenders.levelling.history");
   const tBasis = useTranslations("tenders.plugBasis");
   const number = useNumber();
+  const owners = useOwnerNames();
   const [plugs, setPlugs] = useState<PlugView[] | null>(null);
 
   useEffect(() => {
@@ -232,7 +235,8 @@ function PlugHistory({ tenderId, view }: { tenderId: string; view: LevellingView
   if (plugs === null) return null;
   const names = new Map(view.bids.map((b) => [b.bid_id, b.name]));
   const items = new Map(view.items.map((i) => [i.id, i.ref ?? number(i.seq)]));
-  const who = (user: string | null) => (user === "system" ? t("system") : (user ?? ""));
+  const who = (user: string | null) =>
+    user === "system" ? t("system") : (user && owners[user]) || t("someone");
   return (
     <section aria-labelledby="plug-history-heading" className="space-y-2">
       <h3 id="plug-history-heading" className="text-sm font-semibold">

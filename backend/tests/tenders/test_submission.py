@@ -1183,3 +1183,14 @@ async def test_a_letter_without_a_bid_says_why_it_was_not_filed(
     assert imports[bad_sheet]["letter_code"] == "no_bid"
     assert all(i["letter_document_id"] is None for i in imports.values())
     assert await rows(owner_engine, "select 1 from documents where tenant_id = :t", t=tenant) == []
+
+
+async def test_the_submissions_view_names_the_company_time_zone(
+    client: httpx.AsyncClient, clean: list[uuid.UUID], clock: Clock
+) -> None:
+    """The deadline is entered and shown in the company's work zone (default Asia/Riyadh)."""
+    tenant = clean[0]
+    tid, _ = await tender_with_bidders(client, tenant)
+    r = await client.get(f"/tenders/{tid}/submissions", headers=bearer(tenant, CM))
+    assert r.status_code == 200, r.text
+    assert r.json()["timezone"] == "Asia/Riyadh"

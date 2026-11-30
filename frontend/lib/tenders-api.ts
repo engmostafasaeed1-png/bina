@@ -522,6 +522,8 @@ export type SubmissionsView = {
   commercial_opened_by: string | null;
   commercial_override_reason: string | null;
   bidders: BidderSubmissionView[];
+  /** The company's work time zone (IANA): the deadline is entered and shown in it. */
+  timezone: string;
 };
 
 /** A new link: the token is in this answer only, never shown again. */

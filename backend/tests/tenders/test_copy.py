@@ -35,7 +35,8 @@ def _messages(language: str) -> dict[str, Any]:
     data: dict[str, Any] = json.loads(
         (FRONTEND / "messages" / f"{language}.json").read_text(encoding="utf-8")
     )
-    return data["tenders"]
+    tenders: dict[str, Any] = data["tenders"]
+    return tenders
 
 
 def test_every_api_error_code_is_worded() -> None:

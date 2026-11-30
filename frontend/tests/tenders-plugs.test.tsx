@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { Suspense } from "react";
@@ -285,6 +285,10 @@ describe("plug history and decided tenders", () => {
   it("lists who plugged and removed what, with both calendars, for every reader", async () => {
     auth.role = "viewer";
     mockApi(tender(), plugged);
+    const { noticesApi } = await import("@/lib/notices-api");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([
+      { user_id: "user-2", name: "Huda Al-Harbi", email: "huda@example.com", roles: [] },
+    ]);
     const list = vi.spyOn(tendersApi, "listPlugs").mockResolvedValue([
       {
         id: "p0",
@@ -316,12 +320,19 @@ describe("plug history and decided tenders", () => {
     wrap("tab=levelling");
     const entries = await screen.findAllByTestId("plug-history-entry");
     expect(list).toHaveBeenCalledWith("t1");
-    // Newest first.
-    expect(entries[0]).toHaveTextContent(
-      "user-2 plugged Beta Co's rate for item 1.1 at 17.5 (Bidders' median)",
+    // Newest first; people by their directory name, never an id or email.
+    await waitFor(() =>
+      expect(entries[0]).toHaveTextContent(
+        "Huda Al-Harbi plugged Beta Co's rate for item 1.1 at 17.5 (Bidders' median)",
+      ),
     );
     expect(entries[0]).not.toHaveTextContent("Removed by");
-    expect(entries[1]).toHaveTextContent("user-1 plugged Beta Co's rate for item 1.1 at 20");
+    // Not in the directory: a colleague, not the id.
+    expect(entries[1]).toHaveTextContent(
+      `${L.history.someone} plugged Beta Co's rate for item 1.1 at 20`,
+    );
+    const history = screen.getByTestId("plug-history").textContent ?? "";
+    expect(history).not.toMatch(/user-1|user-2|@example\.com/);
     expect(entries[1]).toHaveTextContent("Supplier quote");
     expect(entries[1]).toHaveTextContent(`Removed by ${L.history.system}`);
     // Gregorian with the Hijri date beside it.

@@ -896,6 +896,8 @@ async def bid_analysis(job: ClaimedJob, ctx: "WorkerContext") -> None:
 # --- award recommendation -------------------------------------------------------------------
 
 LANGUAGES: Final[tuple[Language, ...]] = ("en", "ar")
+# Rule-finding figure keys that carry text a bidder wrote: left out of the prompt.
+_BIDDER_TEXT: Final = frozenset({"note"})
 
 
 async def recommendation_figures(session: AsyncSession, tender_id: uuid.UUID) -> dict[str, Any]:
@@ -943,8 +945,11 @@ async def recommendation_figures(session: AsyncSession, tender_id: uuid.UUID) ->
     for f in findings:
         bidder = None if f.bid_id is None else names.get(f.bid_id)
         if f.source == "rule":
+            # A missing rate's ``note`` is the bidder's own words in a rate cell ("Included",
+            # or anything else): it never reaches the prompt, whatever the severity.
+            shown = {k: v for k, v in (f.figures or {}).items() if k not in _BIDDER_TEXT}
             rule_findings.append(
-                {"bidder": bidder, "kind": f.kind, "title": f.title, "figures": f.figures}
+                {"bidder": bidder, "kind": f.kind, "title": f.title, "figures": shown}
             )
         else:
             key = (f.kind, f.severity, bidder)

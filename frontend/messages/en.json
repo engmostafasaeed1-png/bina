@@ -3266,7 +3266,8 @@
         "empty": "No rate has been plugged.",
         "added": "{who} plugged {name}'s rate for item {item} at {rate} ({basis})",
         "removed": "Removed by {who}",
-        "system": "the system (the bid now prices this item)"
+        "system": "the system (the bid now prices this item)",
+        "someone": "a colleague"
       }
     },
     "findings": {
@@ -3529,7 +3530,7 @@
       "biddersLabel": "Bidders' links and envelopes",
       "deadline": "Submission deadline:",
       "noDeadline": "Not set",
-      "deadlineInput": "New deadline (your local time)",
+      "deadlineInput": "New deadline ({zone} time)",
       "deadlineHint": "Uploads close at this moment. It can't change once an envelope is opened.",
       "saveDeadline": "Save deadline",
       "saving": "Saving…",
@@ -3572,7 +3573,17 @@
         "no_description": "no Description column",
         "no_rate": "no Rate or Amount column",
         "other": "the file could not be imported"
-      }
+      },
+      "letterFiled": "Covering letter filed: the bid can be analysed.",
+      "letterNotFiled": "Covering letter not filed ({reason}).",
+      "letterCodes": {
+        "no_bid": "the priced BOQ was not imported, so there is no bid to link it to",
+        "not_pdf": "the file isn't a PDF",
+        "too_large": "the PDF is over 32 MB",
+        "too_many_pages": "the PDF has more than 600 pages",
+        "other": "the PDF could not be filed"
+      },
+      "importWarnings": "{name}: import warnings"
     },
     "ruleTitles": {
       "missing_rate": "{bidder}: no rate for item {item}",

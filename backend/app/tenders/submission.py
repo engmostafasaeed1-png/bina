@@ -82,6 +82,7 @@ from app.documents.router import get_object_store
 from app.documents.storage import ObjectStore
 from app.licensing import state
 from app.licensing.keys import is_dev_build
+from app.tenants.settings import get_work_settings
 from app.tenders.models import (
     Bidder,
     EnvelopeFile,
@@ -783,6 +784,8 @@ class SubmissionsView(BaseModel):
     commercial_opened_by: str | None
     commercial_override_reason: str | None
     bidders: list[BidderSubmissionView]
+    # The company's work time zone (IANA): the deadline is entered and shown in it.
+    timezone: str
 
 
 def _envelope(files: list[EnvelopeFile], opened_at: datetime | None) -> EnvelopeView:
@@ -840,6 +843,7 @@ async def submissions_view(session: AsyncSession, tender: Tender) -> Submissions
         ).scalars()
     }
     files = await envelope_files(session, tender.id)
+    zone, _ = await get_work_settings(session, tender.tenant_id)
     at = now()
     rows = []
     for bidder in bidders:
@@ -872,6 +876,7 @@ async def submissions_view(session: AsyncSession, tender: Tender) -> Submissions
         commercial_opened_by=tender.commercial_opened_by,
         commercial_override_reason=tender.commercial_override_reason,
         bidders=rows,
+        timezone=zone.key,
     )
 
 
