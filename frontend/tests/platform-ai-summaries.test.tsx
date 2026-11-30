@@ -159,13 +159,14 @@ describe("provider summaries", () => {
       reading: job("a"),
       drafting: job(null),
       links: job("b"),
+      analysis: job("a"),
     };
     const pins = [
       { tenant_id: "t1", tenant_name: "One", provider_id: "a", ok: true },
       { tenant_id: "t2", tenant_name: null, provider_id: "b", ok: false },
     ];
-    expect(summariseRouting(jobs, pins)).toEqual({ routedJobs: 3, pinnedCompanies: 2 });
-    expect(summariseRouting(jobs, [])).toEqual({ routedJobs: 3, pinnedCompanies: 0 });
+    expect(summariseRouting(jobs, pins)).toEqual({ routedJobs: 4, pinnedCompanies: 2 });
+    expect(summariseRouting(jobs, [])).toEqual({ routedJobs: 4, pinnedCompanies: 0 });
   });
 });
 
@@ -256,6 +257,7 @@ describe("routing screen", () => {
       reading: job("p-claude"),
       drafting: job("p-claude"),
       links: job("p-claude"),
+      analysis: job("p-claude"),
     },
     pins: [{ tenant_id: "t1", tenant_name: "Al Noor", provider_id: "p-claude", ok: true }],
     companies: [{ tenant_id: "t1", name: "Al Noor" }],
@@ -267,7 +269,7 @@ describe("routing screen", () => {
     vi.spyOn(platformApi, "listProviders").mockResolvedValue([CLAUDE]);
     renderAt(<RoutingPage />);
     const cards = await screen.findByRole("region", { name: P.routing.summaryLabel });
-    expect(within(cards).getByText(S.routing.jobs).parentElement).toHaveTextContent("4");
+    expect(within(cards).getByText(S.routing.jobs).parentElement).toHaveTextContent("5");
     expect(within(cards).getByText(S.routing.pins).parentElement).toHaveTextContent("1");
     expect(within(cards).queryAllByRole("button")).toHaveLength(0);
   });

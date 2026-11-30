@@ -26,6 +26,7 @@ library); rebuild them from the notices eval cases with
 Letter PDFs are made here with ``wrapped_pdf_bytes``, which needs no dependency.
 """
 
+import io
 import random
 import tempfile
 from collections.abc import Callable, Mapping
@@ -34,6 +35,8 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
+
+from openpyxl import Workbook
 
 from app.demo.synth import (
     PlantedDelay,
@@ -47,6 +50,7 @@ from app.demo.synth import (
     erp_export,
     erp_rows,
     p6_update_series,
+    paged_pdf_bytes,
     unifier_export,
     unifier_records,
     wrapped_pdf_bytes,
@@ -174,6 +178,33 @@ class DemoEvent:
 
 
 @dataclass(frozen=True)
+class DemoCitedFinding:
+    """A finding the scripted tender check or bid analysis returns, citing one page of a demo
+    document (by its title, since the document ids do not exist when the pack is built)."""
+
+    kind: str
+    severity: str
+    title: str
+    detail: str
+    document_title: str
+    page: int
+    quote: str  # words on that page of the document
+
+
+@dataclass(frozen=True)
+class DemoTenderTruth:
+    """What the scripted backend answers for the demo tender: the check's findings on the
+    tender documents, each covering letter's findings by the letter's title (none for a clean
+    letter), and the library matches proposed with one bid's analysis."""
+
+    check: tuple[DemoCitedFinding, ...]
+    letters: Mapping[str, tuple[DemoCitedFinding, ...]]
+    # The library matches the analysis of a letter's bid proposes: (BOQ item ref, the library
+    # entry's description), by the letter's title.
+    matches: Mapping[str, tuple[tuple[str, str], ...]]
+
+
+@dataclass(frozen=True)
 class DemoTruth:
     duties: Mapping[ProjectKey, tuple[DemoDuty, ...]]
     letter_events: Mapping[str, tuple[DemoEvent, ...]]  # mail number -> events
@@ -182,6 +213,7 @@ class DemoTruth:
     # slips, and the near-critical branch the critical path moves to (``p6_update_series``).
     slipped_chain: tuple[tuple[str, str], ...] = ()
     critical_branch: tuple[tuple[str, str], ...] = ()
+    tender: DemoTenderTruth | None = None
 
 
 _AWARE = "the Contractor became aware, or should have become aware, of the event"
@@ -395,6 +427,7 @@ def build_demo_truth(today: date, seed: int = DEMO_SEED) -> DemoTruth:
         link_pairs=LINK_PAIRS,
         slipped_chain=tuple((code, names[code]) for code in chain),
         critical_branch=tuple((code, names[code]) for code in branch),
+        tender=tender_truth(),
     )
 
 
@@ -436,6 +469,7 @@ class DemoPack:
     fusion: Mapping[str, DemoFile]  # profile key -> CSV export
     letters: tuple[DemoLetter, ...]
     truth: DemoTruth
+    tender: "DemoTender"
 
 
 ERP_PROJECT = "C2-1001"
@@ -914,6 +948,613 @@ def build_demo_pack(today: date, seed: int = DEMO_SEED) -> DemoPack:
         fusion=fusion,
         letters=tuple(letters),
         truth=build_demo_truth(today, seed),
+        tender=build_demo_tender(today),
+    )
+
+
+# --- the demo tender (the developer project) ------------------------------------------------
+#
+# "Main works — Phase 1" on the developer project (the employer's side): a 40-item BOQ in five
+# sections, each description in Arabic then English; three bidders with their covering
+# letters; the tender's conditions and specification; a market price list of 30 rates; and two
+# earlier tenders on the same project, each awarded to its one bidder, whose rates become the
+# library's history.
+#
+# The rates are set so the levelling rules (``app.tenders.rules``) find the planted flags and
+# nothing else:
+#
+# - TENDER_FLAWED leaves 2.08 and 3.10 unpriced (two medium missing rates), writes the amount of
+#   4.04 off by ARITHMETIC_SLIP (a medium arithmetic finding), and prices 3.04 at 1.70 x the
+#   higher of the other two rates, which is then the item's median (a high outlier, 70% above);
+# - TENDER_FRONT prices sections 1-2 at FRONT_HIGH and sections 4-5 at FRONT_LOW x each item's
+#   base rate. That is within 30% of every item's median, so no item is an outlier; but the
+#   other two bidders alternate, item by item, between the base rate and SPLIT_LOW (SPLIT_HIGH
+#   in sections 4-5), so each section's median total sits near 0.89 (1.06) of the base, and
+#   TENDER_FRONT's section index is about 1.4 in sections 1-2 and 0.8 in sections 4-5: front
+#   loaded. It is also the lowest total, and ranks second once the technical scores are in;
+#   priced at the median section totals (``rules.rerank_at_median``) it would be dearer than
+#   TENDER_FLAWED and fall to third: "Ranking would change";
+# - TENDER_CLEAN has no flag, and ranks first once the technical scores are in.
+#
+# Every rate carries a fixed jitter within 2%, so the table does not look generated. The
+# benchmarks (history and market entries with an item's description and unit) are only on
+# items of sections 3-5 other than 3.04, where every rate is within 25% of them; the other
+# library entries match no item.
+
+TENDER_PROJECT: ProjectKey = DEVELOPER
+TENDER_TITLE = "Main works — Phase 1"
+TENDER_FLAWED = "Al-Rashid Contracting Co."
+TENDER_FRONT = "Gulf Horizon Builders"
+TENDER_CLEAN = "Najd Modern Construction"
+TENDER_BIDDERS = (TENDER_FLAWED, TENDER_FRONT, TENDER_CLEAN)  # in the order they are added
+TECHNICAL_SCORES: Mapping[str, Decimal] = {
+    TENDER_FLAWED: Decimal(74),
+    TENDER_FRONT: Decimal(70),
+    TENDER_CLEAN: Decimal(88),
+}
+MISSING_REFS = ("2.08", "3.10")
+ARITHMETIC_REF = "4.04"
+ARITHMETIC_SLIP = Decimal(18000)
+OUTLIER_REF = "3.04"
+OUTLIER_FACTOR = Decimal("1.70")
+FRONT_HIGH = Decimal("1.24")
+FRONT_LOW = Decimal("0.84")
+SPLIT_LOW = Decimal("0.78")
+SPLIT_HIGH = Decimal("1.12")
+CLEAN_SHARE = Decimal("0.97")  # the clean bidder's level in section 3
+JITTER = 0.02
+SUBMITTED_DAYS_AGO = 6
+MARKET_AGE_DAYS = 45
+MARKET_REGION = "Makkah Province"
+_ONE = Decimal(1)
+_CENTS = Decimal("0.01")
+
+
+@dataclass(frozen=True)
+class TenderLine:
+    ref: str
+    description: str  # Arabic, then English
+    unit: str
+    quantity: int
+    rate: Decimal  # the base rate (SAR) the bids are set around, or a past tender's winning rate
+
+
+def _lines(*rows: tuple[str, str, int, str, str, str]) -> tuple[TenderLine, ...]:
+    """Lines from (ref, unit, quantity, rate, Arabic description, English description)."""
+    return tuple(
+        TenderLine(ref, f"{arabic} — {english}", unit, quantity, Decimal(rate))
+        for ref, unit, quantity, rate, arabic, english in rows
+    )
+
+
+TENDER_SECTIONS: tuple[tuple[str, tuple[TenderLine, ...]], ...] = (
+    ("القسم 1: أعمال الموقع — Section 1: Site works", _lines(
+        ("1.01", "m2", 18000, "6.00", "تجهيز الموقع وإزالة المخلفات",
+         "Site clearance and removal of debris"),
+        ("1.02", "m3", 9500, "28.00", "الحفر في جميع أنواع التربة",
+         "Excavation in all types of soil"),
+        ("1.03", "m3", 6200, "35.00", "الردم بمواد مختارة مع الدمك",
+         "Backfilling with selected material, compacted"),
+        ("1.04", "m3", 2400, "95.00", "طبقة أساس من الحصى المدكوك",
+         "Compacted aggregate sub-base course"),
+        ("1.05", "m2", 4200, "85.00", "أرصفة من البلاط المتداخل",
+         "Interlocking paving to walkways"),
+        ("1.06", "m", 1300, "140.00", "سور مؤقت للموقع بارتفاع 2.4 م",
+         "Temporary site hoarding 2.4 m high"),
+    )),
+    ("القسم 2: الأعمال تحت الأرض — Section 2: Substructure", _lines(
+        ("2.01", "m2", 7800, "22.00", "خرسانة نظافة بسماكة 50 مم",
+         "Blinding concrete 50 mm thick"),
+        ("2.02", "m3", 3600, "720.00", "خرسانة مسلحة C35 للأساسات",
+         "Reinforced concrete grade C35 to foundations"),
+        ("2.03", "m3", 420, "980.00", "خرسانة مسلحة للأعمدة الرقبية",
+         "Reinforced concrete to neck columns"),
+        ("2.04", "m3", 950, "860.00", "خرسانة مسلحة للميدات",
+         "Reinforced concrete to ground beams"),
+        ("2.05", "ton", 640, "3400.00", "حديد تسليح عالي المقاومة للأساسات",
+         "High-yield steel reinforcement to foundations"),
+        ("2.06", "m2", 8600, "48.00", "عزل مائي بالأغشية البيتومينية للأساسات",
+         "Bituminous membrane waterproofing to foundations"),
+        ("2.07", "m2", 7400, "165.00", "بلاطة أرضية مسلحة بسماكة 150 مم",
+         "Ground-bearing slab 150 mm thick"),
+        ("2.08", "m2", 7800, "9.00", "معالجة التربة ضد النمل الأبيض",
+         "Anti-termite soil treatment"),
+    )),
+    ("القسم 3: الهيكل الإنشائي — Section 3: Superstructure", _lines(
+        ("3.01", "m3", 880, "1050.00", "أعمدة خرسانية مسلحة لجميع الأدوار",
+         "RC columns, all floors"),
+        ("3.02", "m3", 3100, "890.00", "خرسانة مسلحة للبلاطات المصمتة",
+         "Reinforced concrete to solid slabs"),
+        ("3.03", "m3", 1150, "940.00", "خرسانة مسلحة للكمرات",
+         "Reinforced concrete to beams"),
+        ("3.04", "m3", 160, "1250.00", "خرسانة مسلحة للسلالم",
+         "Reinforced concrete to staircases"),
+        ("3.05", "ton", 720, "3450.00", "حديد تسليح للهيكل الخرساني",
+         "Steel reinforcement to superstructure"),
+        ("3.06", "m2", 16500, "78.00", "بلوك خرساني مصمت بسماكة 200 مم",
+         "Solid concrete blockwork 200 mm"),
+        ("3.07", "m2", 9200, "125.00", "بلوك خرساني معزول بسماكة 250 مم للجدران الخارجية",
+         "Insulated concrete blockwork 250 mm to external walls"),
+        ("3.08", "m2", 6900, "145.00", "عزل حراري ومائي للأسطح",
+         "Roof thermal insulation and waterproofing"),
+        ("3.09", "ton", 85, "9800.00", "أعمال حديد إنشائي للمظلات",
+         "Structural steelwork to canopies"),
+        ("3.10", "m", 1400, "620.00", "درابزين من الفولاذ المقاوم للصدأ",
+         "Stainless steel balustrades"),
+    )),
+    ("القسم 4: التشطيبات — Section 4: Finishes", _lines(
+        ("4.01", "m2", 31000, "32.00", "لياسة أسمنتية داخلية",
+         "Internal cement plaster"),
+        ("4.02", "m2", 12500, "48.00", "لياسة خارجية مع طبقة مانعة للماء",
+         "External render with waterproof coat"),
+        ("4.03", "m2", 31000, "24.00", "دهان أكريليك للجدران الداخلية",
+         "Acrylic emulsion paint to internal walls"),
+        ("4.04", "m2", 14800, "145.00", "بلاط بورسلين للأرضيات 60×60 سم",
+         "Porcelain floor tiles 600 x 600 mm"),
+        ("4.05", "m2", 5200, "420.00", "تكسية الواجهات بالحجر الطبيعي",
+         "Natural stone cladding to facades"),
+        ("4.06", "m2", 12600, "95.00", "أسقف مستعارة من ألواح الجبس",
+         "Gypsum board false ceilings"),
+        ("4.07", "nr", 640, "2300.00", "أبواب خشبية داخلية مع الإطارات",
+         "Internal timber doors with frames"),
+        ("4.08", "m2", 3900, "780.00", "نوافذ ألمنيوم بزجاج مزدوج",
+         "Aluminium windows with double glazing"),
+    )),
+    ("القسم 5: الأعمال الكهروميكانيكية — Section 5: MEP", _lines(
+        ("5.01", "m", 9800, "85.00", "تمديدات مياه الشرب",
+         "Domestic water supply pipework"),
+        ("5.02", "m", 7600, "110.00", "تمديدات الصرف الصحي",
+         "Drainage and soil pipework"),
+        ("5.03", "nr", 380, "14500.00", "مكيفات سبليت مخفية مع مجاري الهواء",
+         "Concealed ducted split AC units"),
+        ("5.04", "m2", 9400, "160.00", "مجاري هواء معدنية معزولة",
+         "Insulated sheet-metal ductwork"),
+        ("5.05", "nr", 46, "26000.00", "لوحات التوزيع الكهربائي الرئيسية",
+         "Main electrical distribution boards"),
+        ("5.06", "m", 42000, "38.00", "كابلات وتمديدات القوى الكهربائية",
+         "Power cabling and wiring"),
+        ("5.07", "nr", 5200, "310.00", "وحدات إنارة LED",
+         "LED light fittings"),
+        ("5.08", "nr", 4800, "240.00", "رشاشات إطفاء الحريق مع التمديدات",
+         "Fire sprinkler heads with pipework"),
+    )),
+)  # fmt: skip
+TENDER_LINES: Mapping[str, TenderLine] = {
+    line.ref: line for _, lines in TENDER_SECTIONS for line in lines
+}
+
+
+def _cents(value: Decimal) -> Decimal:
+    return value.quantize(_CENTS)
+
+
+def _jitter(ref: str, bidder: str) -> Decimal:
+    """A fixed factor within ``JITTER`` of 1 for one bidder's rate of one item."""
+    drawn = random.Random(f"{ref}|{bidder}").uniform(-JITTER, JITTER)
+    return _ONE + Decimal(f"{drawn:.4f}")
+
+
+def _factors(section: int, first: bool) -> dict[str, Decimal]:
+    """Each bidder's level against an item's base rate in ``section`` (1-5). ``first``: the
+    item is first, third... in its section, which decides which of the other two is lower."""
+    if section in (1, 2):
+        return {
+            TENDER_FLAWED: _ONE if first else SPLIT_LOW,
+            TENDER_FRONT: FRONT_HIGH,
+            TENDER_CLEAN: SPLIT_LOW if first else _ONE,
+        }
+    if section == 3:
+        return {TENDER_FLAWED: _ONE, TENDER_FRONT: _ONE, TENDER_CLEAN: CLEAN_SHARE}
+    return {
+        TENDER_FLAWED: _ONE if first else SPLIT_HIGH,
+        TENDER_FRONT: FRONT_LOW,
+        TENDER_CLEAN: SPLIT_HIGH if first else _ONE,
+    }
+
+
+def tender_rates() -> dict[str, dict[str, Decimal | None]]:
+    """Each bidder's rate by item ref (None: left unpriced), the planted flags included."""
+    rates: dict[str, dict[str, Decimal | None]] = {name: {} for name in TENDER_BIDDERS}
+    for number, (_, lines) in enumerate(TENDER_SECTIONS, start=1):
+        for position, line in enumerate(lines):
+            for name, factor in _factors(number, position % 2 == 0).items():
+                rates[name][line.ref] = _cents(line.rate * factor * _jitter(line.ref, name))
+    others = [rates[TENDER_FRONT][OUTLIER_REF], rates[TENDER_CLEAN][OUTLIER_REF]]
+    median = max(rate for rate in others if rate is not None)
+    rates[TENDER_FLAWED][OUTLIER_REF] = _cents(median * OUTLIER_FACTOR)
+    for ref in MISSING_REFS:
+        rates[TENDER_FLAWED][ref] = None
+    return rates
+
+
+def tender_amounts(bidder: str, rates: Mapping[str, Decimal | None]) -> dict[str, Decimal | None]:
+    """The amounts the bidder writes: quantity x rate, but for the planted slip."""
+    amounts: dict[str, Decimal | None] = {}
+    for ref, rate in rates.items():
+        amount = None if rate is None else rate * TENDER_LINES[ref].quantity
+        if amount is not None and bidder == TENDER_FLAWED and ref == ARITHMETIC_REF:
+            amount += ARITHMETIC_SLIP
+        amounts[ref] = amount
+    return amounts
+
+
+@dataclass(frozen=True)
+class PastTender:
+    """An earlier tender on the project, awarded to its one bidder at its lines' rates."""
+
+    title: str
+    winner: str
+    section: str
+    lines: tuple[TenderLine, ...]
+
+
+# The show villa's items repeat main-works items (description and unit), so their history
+# rates are those items' benchmarks; the enabling works' items match nothing of the main works.
+SHOW_VILLA_REFS = ("3.06", "3.08", "4.01", "4.03", "4.06", "5.06")
+HISTORY_FACTOR = Decimal("1.02")
+PAST_TENDERS: tuple[PastTender, ...] = (
+    PastTender(
+        "Enabling works — Phase 0",
+        "Sahara Earthworks Co.",
+        "أعمال تمهيدية — Enabling works",
+        _lines(
+            ("EW-01", "item", 1, "85000.00", "الرفع المساحي وتوقيع المحاور",
+             "Topographic survey and setting out"),
+            ("EW-02", "m", 850, "420.00", "طريق وصول مؤقت للموقع",
+             "Temporary site access road"),
+            ("EW-03", "item", 1, "310000.00", "مكاتب الموقع ومرافق العمال",
+             "Site offices and welfare facilities"),
+            ("EW-04", "item", 1, "145000.00", "توصيلات الكهرباء والمياه المؤقتة",
+             "Temporary power and water connections"),
+            ("EW-05", "m", 2100, "95.00", "سياج أمني حول الموقع",
+             "Perimeter security fencing"),
+            ("EW-06", "m2", 22000, "7.50", "تسوية الموقع للمناسيب التصميمية",
+             "Site grading to design levels"),
+        ),
+    ),
+    PastTender(
+        "Show villa — Phase 0A",
+        DEVELOPER_CONTRACTOR,
+        "فيلا العرض — Show villa",
+        tuple(
+            replace(
+                TENDER_LINES[ref],
+                ref=f"SV-{n:02d}",
+                quantity=max(1, TENDER_LINES[ref].quantity // 40),
+                rate=_cents(TENDER_LINES[ref].rate * HISTORY_FACTOR),
+            )
+            for n, ref in enumerate(SHOW_VILLA_REFS, start=1)
+        ),
+    ),
+)  # fmt: skip
+
+# The market price list: twelve rates for main-works items (description and unit), at these
+# factors of their base rate in turn, and eighteen for other work. Two of the twelve are worded
+# differently from their BOQ items (ruling R13), so no code or description matches them: the
+# scripted analysis of TENDER_CLEAN's bid proposes them as matches, for a person to confirm.
+# Their rates are within 25% of every bid's, so confirming them raises no benchmark flag.
+MARKET_REFS = (
+    "3.01", "3.02", "3.03", "3.05", "3.07", "4.04", "4.05", "4.08", "5.01", "5.03", "5.05", "5.07",
+)  # fmt: skip
+MARKET_FACTORS = (Decimal("0.98"), Decimal("1.01"), Decimal("1.03"), Decimal("0.99"))
+PROPOSED_MATCHES: Mapping[str, str] = {  # BOQ item ref -> its market entry's description
+    "3.01": "خرسانة مسلحة للأعمدة — Reinforced concrete to columns",
+    "5.03": "وحدات تكييف مجزأة بمجاري هواء — Ducted split air-conditioning units",
+}
+MARKET_OTHER: tuple[tuple[str, str, str], ...] = (
+    ("خرسانة جاهزة C40 توريد فقط — Ready-mixed concrete C40, supply only", "m3", "310.00"),
+    ("بردورات خرسانية مسبقة الصب — Precast concrete kerbs", "m", "65.00"),
+    ("بلاط سيراميك للجدران — Ceramic wall tiles", "m2", "92.00"),
+    ("أرضيات إيبوكسي — Epoxy floor coating", "m2", "118.00"),
+    ("مواسير PPR قطر 25 مم — PPR water pipe 25 mm", "m", "24.00"),
+    ("كابلات بيانات Cat 6 — Cat 6 data cabling", "m", "9.50"),
+    ("كواشف حريق قابلة للعنونة — Addressable fire detectors", "nr", "385.00"),
+    ("لوحة إنذار حريق رئيسية — Main fire alarm panel", "nr", "48000.00"),
+    ("سخانات مياه كهربائية 80 لتر — Electric water heaters 80 litres", "nr", "1250.00"),
+    ("أدوات صحية للحمامات — Sanitary ware to bathrooms", "set", "4200.00"),
+    ("عزل مائي للحمامات — Wet-area waterproofing", "m2", "58.00"),
+    ("زراعة نخيل — Palm tree planting", "nr", "2600.00"),
+    ("شبكة ري بالتنقيط — Drip irrigation network", "m2", "28.00"),
+    ("طبقة إسفلت سطحية بسماكة 50 مم — Asphalt wearing course 50 mm", "m2", "46.00"),
+    ("أعمدة إنارة خارجية — External lighting columns", "nr", "5400.00"),
+    ("مصاعد ركاب لثمانية أشخاص — Passenger lifts, 8 persons", "nr", "185000.00"),
+    ("مولد احتياطي 500 ك.ف.أ — Standby generator 500 kVA", "nr", "410000.00"),
+    ("خزان مياه أرضي خرساني — Concrete underground water tank", "m3", "780.00"),
+)  # fmt: skip
+
+# The tender documents and letters are English: the PDF writer has only a Latin font.
+TENDER_CONDITIONS = "Conditions of Contract - Main works Phase 1"
+TENDER_SPECIFICATION = "Technical Specification - Main works Phase 1"
+_DELAY_DAMAGES_QUOTE = "maximum amount of Delay Damages - not applicable"
+_C40_QUOTE = "shall be grade C40 with sulphate-resisting cement"
+_FIRE_ALARM_QUOTE = "Provide an addressable fire detection and alarm system with voice evacuation"
+_CONDITIONS_PAGES: tuple[tuple[str, ...], ...] = (
+    (
+        "Wadi Al-Noor Resort - Main works Phase 1. Conditions of Contract.",
+        f"Employer: {EMPLOYER}. The Conditions of Contract are the General Conditions of the "
+        "FIDIC Conditions of Contract for Construction, Second Edition 2017, as amended by "
+        "these Particular Conditions.",
+        "Instructions to Tenderers, clause 4. Each tender shall remain valid for 90 days after "
+        "the closing date for tenders.",
+        "Instructions to Tenderers, clause 5. The rates and prices shall include all taxes, "
+        "duties and charges, including Value Added Tax at the rate in force in the Kingdom of "
+        "Saudi Arabia.",
+        "Clause 14.3. Retention of 10% of each interim payment, up to a limit of 5% of the "
+        "Accepted Contract Amount.",
+    ),
+    (
+        "Clause 8.8 Delay Damages. The Contractor shall pay Delay Damages to the Employer at "
+        "the rate of 0.1% of the Accepted Contract Amount for each day of delay.",
+        f"Contract Data: {_DELAY_DAMAGES_QUOTE}.",
+        "Clause 17.6. Limitation of liability as the General Conditions.",
+    ),
+)
+_SPECIFICATION_PAGES: tuple[tuple[str, ...], ...] = (
+    (
+        "Wadi Al-Noor Resort - Main works Phase 1. Technical Specification.",
+        "Section 03 30 00 Cast-in-place concrete. 3.2 Concrete to foundations, neck columns "
+        f"and ground beams {_C40_QUOTE}, to SBC 304.",
+        "3.3 Concrete to the superstructure shall be grade C35, to SBC 304.",
+    ),
+    (
+        "Section 21 13 13 Wet-pipe sprinkler systems. Sprinklers to all habitable areas, to "
+        "NFPA 13.",
+        f"Section 28 31 00 Fire detection and alarm. {_FIRE_ALARM_QUOTE} throughout all "
+        "buildings, to NFPA 72 and SBC 801.",
+    ),
+)
+_VAT_QUOTE = "Our rates and prices exclude Value Added Tax (VAT)"
+_VALIDITY_QUOTE = "This offer is valid for 30 days from the closing date for tenders"
+
+
+def letter_title(bidder: str) -> str:
+    return f"Covering letter - {bidder}"
+
+
+def _letter_pages(bidder: str, on: date) -> list[list[str]]:
+    """The covering letter: one page, or for TENDER_FRONT a second page of qualifications."""
+    head = [
+        f"From: {bidder}. To: {EMPLOYER}. Date: {on:%d %B %Y}.",
+        "Subject: Tender for the Main works - Phase 1, Wadi Al-Noor Resort.",
+        "We are pleased to submit our offer for the Main works - Phase 1, with our priced bill "
+        "of quantities attached.",
+    ]
+    if bidder != TENDER_FRONT:
+        return [
+            [
+                *head,
+                "Our rates and prices include Value Added Tax as the Instructions to "
+                "Tenderers ask, and our offer remains valid for 90 days after the closing "
+                "date for tenders.",
+                "We look forward to your favourable reply.",
+            ]
+        ]
+    return [
+        [*head, "Our offer is subject to the clarifications and qualifications on the next "
+         "page."],
+        [
+            "Clarifications and qualifications.",
+            f"1. {_VAT_QUOTE}, which shall be added to each payment at the prevailing rate.",
+            f"2. {_VALIDITY_QUOTE}.",
+        ],
+    ]  # fmt: skip
+
+
+def tender_truth() -> DemoTenderTruth:
+    """The scripted answers for the demo tender (see ``DemoTenderTruth``)."""
+    check = (
+        DemoCitedFinding(
+            "gap", "medium", "The specified fire alarm system is not in the BOQ",
+            "Specification section 28 31 00 calls for an addressable fire detection and alarm "
+            "system with voice evacuation, but the MEP section of the BOQ prices only the "
+            "sprinklers (item 5.08). Add an item, or say in an addendum where it is priced.",
+            TENDER_SPECIFICATION, 2, _FIRE_ALARM_QUOTE,
+        ),
+        DemoCitedFinding(
+            "conflict", "medium", "Foundation concrete: C40 in the specification, C35 in the BOQ",
+            "Specification clause 3.2 asks for grade C40 with sulphate-resisting cement in the "
+            "foundations, but BOQ item 2.02 is described as grade C35. Say in an addendum which "
+            "grade governs, so every bidder prices the same concrete.",
+            TENDER_SPECIFICATION, 1, _C40_QUOTE,
+        ),
+        DemoCitedFinding(
+            "risk_clause", "high", "Delay damages have no maximum",
+            "Clause 8.8 sets delay damages at 0.1% of the Accepted Contract Amount per day, and "
+            "the Contract Data says the maximum is not applicable. Uncapped delay damages are "
+            "unusual under FIDIC 2017, and bidders may price the risk; consider a cap.",
+            TENDER_CONDITIONS, 2, _DELAY_DAMAGES_QUOTE,
+        ),
+    )  # fmt: skip
+    front = letter_title(TENDER_FRONT)
+    qualifications = (
+        DemoCitedFinding(
+            "qualification", "high", "Prices exclude VAT",
+            "The covering letter says the rates and prices exclude VAT, to be added to each "
+            "payment. The Instructions to Tenderers (clause 5) ask for prices including VAT, so "
+            "this bid is not on the same basis as the others. Ask the bidder to confirm its "
+            "prices include VAT before they are compared.",
+            front, 2, _VAT_QUOTE,
+        ),
+        DemoCitedFinding(
+            "qualification", "medium", "Bid validity is 30 days instead of 90",
+            "The letter limits the offer's validity to 30 days from the closing date; the "
+            "Instructions to Tenderers (clause 4) ask for 90 days. Ask the bidder to extend it "
+            "to 90 days before the evaluation ends.",
+            front, 2, _VALIDITY_QUOTE,
+        ),
+    )  # fmt: skip
+    letters: dict[str, tuple[DemoCitedFinding, ...]] = {
+        letter_title(name): () for name in TENDER_BIDDERS
+    }
+    letters[front] = qualifications
+    matches = {letter_title(TENDER_CLEAN): tuple(PROPOSED_MATCHES.items())}
+    return DemoTenderTruth(check=check, letters=letters, matches=matches)
+
+
+# --- the tender's files ---
+
+
+@dataclass(frozen=True)
+class DemoTenderDocument:
+    title: str
+    role: Literal["contract", "specification"]
+    pdf: bytes
+
+
+@dataclass(frozen=True)
+class DemoTenderBid:
+    bidder: str
+    technical_score: Decimal
+    priced_boq: DemoFile
+    letter_title: str
+    letter: bytes  # the covering letter's PDF
+    submitted_on: date
+
+
+@dataclass(frozen=True)
+class DemoPastTender:
+    title: str
+    boq: DemoFile
+    bidder: str
+    priced_boq: DemoFile
+
+
+@dataclass(frozen=True)
+class DemoTender:
+    title: str
+    boq: DemoFile
+    documents: tuple[DemoTenderDocument, ...]
+    bids: tuple[DemoTenderBid, ...]  # in the order the bidders are added
+    market: DemoFile
+    history: tuple[DemoPastTender, ...]  # awarded before the main tender is entered
+
+
+_BOQ_HEADER = ("Item No.", "Description of Works", "Unit", "Qty", "Unit Rate (SAR)", "Amount (SAR)")
+_Cell = str | int | float | date | None
+
+
+def _xlsx(rows: list[tuple[_Cell, ...]]) -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    for row in rows:
+        sheet.append(list(row))
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def _number(value: Decimal | None) -> float | None:
+    return None if value is None else float(value)
+
+
+def _bill(
+    title: str,
+    sections: tuple[tuple[str, tuple[TenderLine, ...]], ...],
+    bidder: str | None = None,
+    rates: Mapping[str, Decimal | None] | None = None,
+    amounts: Mapping[str, Decimal | None] | None = None,
+) -> bytes:
+    """A bill of quantities as Gulf tenders send it: title rows, the header, and each section's
+    title row and items. Priced (``rates`` given), each section ends with its sub-total and the
+    bill with its grand total: the sums of the amounts as written."""
+    priced = rates is not None
+    rows: list[tuple[_Cell, ...]] = [
+        (f"Wadi Al-Noor Resort - {title}",),
+        (f"Priced bill of quantities - {bidder}" if priced else "Bill of quantities",),
+        ("Rates in SAR",),
+        (),
+        _BOQ_HEADER,
+    ]
+    grand = Decimal(0)
+    for number, (section, lines) in enumerate(sections, start=1):
+        rows.append((None, section))
+        subtotal = Decimal(0)
+        for line in lines:
+            rate = None if rates is None else rates.get(line.ref)
+            amount = None if amounts is None else amounts.get(line.ref)
+            subtotal += amount or 0
+            rows.append(
+                (line.ref, line.description, line.unit, line.quantity, _number(rate),
+                 _number(amount))
+            )  # fmt: skip
+        if priced:
+            rows.append((None, f"Sub-total {number}", None, None, None, _number(subtotal)))
+            grand += subtotal
+    if priced:
+        rows.append((None, "Grand total", None, None, None, _number(grand)))
+    return _xlsx(rows)
+
+
+def _past_files(past: PastTender, slug: str) -> DemoPastTender:
+    sections = ((past.section, past.lines),)
+    rates: dict[str, Decimal | None] = {line.ref: line.rate for line in past.lines}
+    amounts: dict[str, Decimal | None] = {
+        line.ref: line.rate * line.quantity for line in past.lines
+    }
+    return DemoPastTender(
+        title=past.title,
+        boq=DemoFile(f"{slug}-boq.xlsx", _bill(past.title, sections)),
+        bidder=past.winner,
+        priced_boq=DemoFile(
+            f"{slug}-priced-boq.xlsx", _bill(past.title, sections, past.winner, rates, amounts)
+        ),
+    )
+
+
+def _market(today: date) -> bytes:
+    as_of = today - timedelta(days=MARKET_AGE_DAYS)
+    entries = [
+        (PROPOSED_MATCHES.get(ref, TENDER_LINES[ref].description), TENDER_LINES[ref].unit,
+         _cents(TENDER_LINES[ref].rate * MARKET_FACTORS[n % len(MARKET_FACTORS)]))
+        for n, ref in enumerate(MARKET_REFS)
+    ] + [(d, u, Decimal(r)) for d, u, r in MARKET_OTHER]  # fmt: skip
+    rows: list[tuple[_Cell, ...]] = [
+        ("Market price list - building works, Western Region",),
+        (),
+        ("Code", "Description", "Unit", "Rate", "Currency", "Date", "Region"),
+    ]
+    rows += [
+        (f"MP-{1000 + n}", description, unit, float(rate), "SAR", as_of, MARKET_REGION)
+        for n, (description, unit, rate) in enumerate(entries, start=1)
+    ]
+    return _xlsx(rows)
+
+
+def build_demo_tender(today: date) -> DemoTender:
+    """The demo tender's files (see the section notes), dated relative to ``today``."""
+    rates = tender_rates()
+    submitted = today - timedelta(days=SUBMITTED_DAYS_AGO)
+    bids = tuple(
+        DemoTenderBid(
+            bidder=name,
+            technical_score=TECHNICAL_SCORES[name],
+            priced_boq=DemoFile(
+                f"main-works-bid-{n}.xlsx",
+                _bill(TENDER_TITLE, TENDER_SECTIONS, name, rates[name],
+                      tender_amounts(name, rates[name])),
+            ),
+            letter_title=letter_title(name),
+            letter=paged_pdf_bytes(_letter_pages(name, submitted)),
+            submitted_on=submitted,
+        )
+        for n, name in enumerate(TENDER_BIDDERS, start=1)
+    )  # fmt: skip
+    return DemoTender(
+        title=TENDER_TITLE,
+        boq=DemoFile("main-works-boq.xlsx", _bill(TENDER_TITLE, TENDER_SECTIONS)),
+        documents=(
+            DemoTenderDocument(TENDER_CONDITIONS, "contract", paged_pdf_bytes(_CONDITIONS_PAGES)),
+            DemoTenderDocument(
+                TENDER_SPECIFICATION, "specification", paged_pdf_bytes(_SPECIFICATION_PAGES)
+            ),
+        ),
+        bids=bids,
+        market=DemoFile("market-prices-western-region.xlsx", _market(today)),
+        history=tuple(
+            _past_files(past, slug)
+            for past, slug in zip(PAST_TENDERS, ("enabling-works", "show-villa"), strict=True)
+        ),
     )
 
 
@@ -924,15 +1565,28 @@ __all__ = [
     "DEVELOPER",
     "EMPTY_TRUTH",
     "PROJECTS",
+    "PROPOSED_MATCHES",
+    "TENDER_BIDDERS",
+    "TENDER_CLEAN",
+    "TENDER_FLAWED",
+    "TENDER_FRONT",
+    "TENDER_PROJECT",
+    "TENDER_TITLE",
+    "DemoCitedFinding",
     "DemoContractDocument",
     "DemoDuty",
     "DemoEvent",
     "DemoFile",
     "DemoLetter",
     "DemoPack",
+    "DemoTender",
+    "DemoTenderTruth",
     "DemoTruth",
     "awaiting_reply",
     "build_demo_pack",
+    "build_demo_tender",
     "build_demo_truth",
     "demo_mail_set",
+    "tender_rates",
+    "tender_truth",
 ]

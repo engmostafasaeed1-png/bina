@@ -127,6 +127,7 @@ describe("project tools", () => {
       "change-records",
       "correspondence",
       "contract",
+      "tenders",
       "deadlines",
       "imports",
       "settings",
@@ -144,6 +145,7 @@ describe("project tools", () => {
     expect(buildProjectTools(t, "p1", "overview", noticesOnly).map((i) => i.key)).toEqual([
       "overview",
       "contract",
+      "tenders",
       "deadlines",
     ]);
   });
@@ -175,6 +177,7 @@ describe("project tools", () => {
       "change-records",
       "correspondence",
       "contract",
+      "tenders",
       "deadlines",
       "imports",
       "settings",

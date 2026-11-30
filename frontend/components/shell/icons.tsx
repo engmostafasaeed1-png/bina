@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LayoutGrid,
   Mail,
+  Scale,
   Settings,
   Shield,
   Sparkles,
@@ -35,6 +36,7 @@ const ICONS: Record<string, LucideIcon> = {
   book: BookOpen,
   upload: Upload,
   gear: Cog,
+  scale: Scale,
 };
 
 /** A menu icon by name; an unknown name gets a plain circle. Decorative: the label names it. */

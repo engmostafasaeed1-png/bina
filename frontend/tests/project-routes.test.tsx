@@ -89,7 +89,7 @@ function mockContractApi(contracts: ContractView[]) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("project addresses", () => {
-  it("names the nine tools and builds their addresses", () => {
+  it("names the ten tools and builds their addresses", () => {
     expect(PROJECT_TOOLS).toEqual([
       "overview",
       "schedule",
@@ -97,6 +97,7 @@ describe("project addresses", () => {
       "change-records",
       "correspondence",
       "contract",
+      "tenders",
       "deadlines",
       "imports",
       "settings",

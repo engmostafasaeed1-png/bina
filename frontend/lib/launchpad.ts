@@ -79,6 +79,17 @@ export const LAUNCH_MODULES: readonly LaunchModule[] = [
     ],
   },
   {
+    key: "tenders",
+    icon: "scale",
+    module: "tender_analysis",
+    functions: [
+      { key: "all", tool: "tenders" },
+      // The list opens each tender on its Findings tab.
+      { key: "findings", tool: "tenders", rest: "?tab=findings" },
+      { key: "library", href: "/admin/rate-library" },
+    ],
+  },
+  {
     key: "correspondence",
     icon: "mail",
     module: "pmo",
@@ -124,7 +135,7 @@ export const JOB_ROLES = {
   projectManager: ["portfolio", "projects", "schedule", "cost", "changeRecords", "contract"],
   planner: ["schedule", "projects", "integrations"],
   costController: ["cost", "changeRecords", "integrations"],
-  contracts: ["contract", "correspondence", "changeRecords", "documents"],
+  contracts: ["contract", "tenders", "correspondence", "changeRecords", "documents"],
   documentController: ["documents", "correspondence", "contract"],
   admin: ["admin", "integrations", "projects"],
 } as const satisfies Record<string, readonly string[]>;

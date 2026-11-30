@@ -104,7 +104,7 @@ export function NotAllowed({
 }
 
 /**
- * The four jobs, each with a primary and an optional fallback provider. The owner's edits are
+ * Every job, each with a primary and an optional fallback provider. The owner's edits are
  * kept per select. Saving reads the routing again first and puts only the edited selects onto
  * it, since the API takes every job: a choice changed elsewhere meanwhile is kept, and an edit
  * of a select that was changed elsewhere stops the save. A stored choice the API would refuse

@@ -575,6 +575,13 @@ describe("AI console: providers", () => {
           primary_ok: true,
           fallback_ok: null,
         },
+        analysis: {
+          primary_id: "p-or",
+          fallback_id: null,
+          cited: true,
+          primary_ok: false,
+          fallback_ok: null,
+        },
       },
       pins: [
         { tenant_id: "t-noor", tenant_name: "Al Noor", provider_id: "p-claude", ok: true },

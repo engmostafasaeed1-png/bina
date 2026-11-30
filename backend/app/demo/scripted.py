@@ -13,12 +13,28 @@ which do not exist when the pack is built (ruling F7):
 - the link matching (``pmo_link_match``) returns the planted activity and cost element pairs
   among the items offered, by activity code and by the element code its text starts with;
 - a notice letter draft (``notice_letter``) is a fixed demo draft in the language asked for;
-- a question gets a short cited answer for delays, notices or cost, else a hint of what to ask.
+- a question gets a short cited answer for delays, notices or cost, else a hint of what to ask;
+- the tender jobs (``app.tenders.ai_jobs``): the demo tender's check (its documents named as the
+  pack names them) gets the planted gap, conflict and risk clause, each citing the page of the
+  conditions or specification it is on; a demo bidder's covering letter gets that letter's
+  findings (the front-loaded bidder's two qualifications, citing page 2; none for the others).
+  Any other tender gets generic answers: a gap, a conflict and a risk clause citing page 1 of
+  the first document, and a deviation and a qualification citing page 1 of the letter. The
+  bid analysis never returns estimates; its library matching proposes the pairs planted for
+  the demo bid whose letter it just read (the clean bidder's two, ruling R13), else none. The
+  award recommendation is drafted, in the language asked for, from the figures the message
+  gives (each written as given, trailing zeros dropped, nothing computed); a message with no
+  ranked bidder gets a fixed draft with no figure. A priced BOQ read from a PDF
+  (``bid_pdf_extract``) gets four generic demo rows citing page 1 (a heading, two items, one
+  of them with an amount that is not quantity x rate, and a total).
 """
 
+import json
 import re
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from functools import lru_cache
+from typing import Any
 
 from app.ai.types import (
     AnswerPart,
@@ -38,6 +54,7 @@ from app.demo.pack import (
     DEMO_SEED,
     DEVELOPER,
     EMPTY_TRUTH,
+    DemoCitedFinding,
     DemoTruth,
     build_demo_truth,
 )
@@ -46,6 +63,13 @@ from app.notices.letters import TASK as LETTER_TASK
 from app.notices.register import TASK as REGISTER_TASK
 from app.notices.sides import ROLE_PHRASE
 from app.pmo.prompts import LINK_MATCH_TASK
+from app.tenders.prompts import (
+    BID_ANALYSIS_TASK,
+    BID_MATCH_TASK,
+    BID_PDF_EXTRACT_TASK,
+    RECOMMENDATION_TASK,
+    TENDER_CHECK_TASK,
+)
 
 MODEL = "scripted-demo"
 _EMPLOYER_SIDES = (ROLE_PHRASE["employer"], ROLE_PHRASE["employer_agent"])
@@ -152,8 +176,236 @@ DRAFT_AR = {
 }
 
 
-def _cite(doc: SourceDocument, text: str) -> Citation:
-    return Citation(doc.document_id, doc.title, 1, 1, text)
+TENDER_FINDINGS: tuple[dict[str, str], ...] = (
+    {
+        "kind": "gap",
+        "severity": "medium",
+        "title": "Demo: an item is specified but not in the BOQ",
+        "detail": "Demo finding from the scripted assistant. The specification calls for work "
+        "the bill of quantities does not price. Add the item or say where it is priced.",
+    },
+    {
+        "kind": "conflict",
+        "severity": "medium",
+        "title": "Demo: the specification and the BOQ differ",
+        "detail": "Demo finding from the scripted assistant. Two documents describe the same "
+        "work differently. Say which one governs in an addendum.",
+    },
+    {
+        "kind": "risk_clause",
+        "severity": "high",
+        "title": "Demo: delay damages have no cap",
+        "detail": "Demo finding from the scripted assistant. The delay damages clause sets no "
+        "maximum. Check it against FIDIC practice with the Saudi amendments.",
+    },
+)
+BID_FINDINGS: tuple[dict[str, str], ...] = (
+    {
+        "kind": "deviation",
+        "severity": "medium",
+        "title": "Demo: the bid validity is shorter than asked",
+        "detail": "Demo finding from the scripted assistant. The letter offers a shorter bid "
+        "validity than the tender asks for. Ask the bidder to confirm the tender's period.",
+    },
+    {
+        "kind": "qualification",
+        "severity": "high",
+        "title": "Demo: the price is subject to steel escalation",
+        "detail": "Demo finding from the scripted assistant. The letter makes the price "
+        "conditional on the steel price. Ask the bidder to withdraw it or price the risk.",
+    },
+)
+# A priced BOQ read from a PDF (``bid_pdf_extract``): generic rows, one of them with an amount
+# that is not quantity x rate, so the review table shows its check.
+PRICED_ROWS: tuple[dict[str, str], ...] = (
+    {"ref": "", "description": "Demo: concrete works", "unit": "", "qty": "", "rate": "",
+     "amount": ""},
+    {"ref": "1.1", "description": "Demo: reinforced concrete in foundations", "unit": "m3",
+     "qty": "120", "rate": "450", "amount": "54,000"},
+    {"ref": "1.2", "description": "Demo: reinforcement steel", "unit": "t", "qty": "15",
+     "rate": "3,200", "amount": "46,000"},
+    {"ref": "", "description": "Demo: total", "unit": "", "qty": "", "rate": "",
+     "amount": "100,000"},
+)  # fmt: skip
+RECOMMENDATION_EN = (
+    "Demo draft written by the demo company's scripted assistant, not by an AI model. It "
+    "shows where the award recommendation appears: the bidder ranked first in the stored "
+    "results, the reasons from the scores and the corrected totals, and the open high "
+    "findings to resolve before an award.\n\nThis is a draft. The decision is the tender "
+    "committee's."
+)
+RECOMMENDATION_AR = (
+    "مسودة توضيحية كتبها المساعد المبرمج للشركة التجريبية، وليست من نموذج ذكاء اصطناعي. "
+    "تبيّن أين تظهر توصية الترسية: المتقدّم صاحب المرتبة الأولى في النتائج المحفوظة، "
+    "وأسباب ذلك من الدرجات والإجماليات المصحّحة، والملاحظات المفتوحة عالية الخطورة الواجب "
+    "معالجتها قبل الترسية.\n\nهذه مسودة، والقرار للجنة المناقصات."
+)
+
+
+_RULE_KINDS_AR = {
+    "missing_rate": "سعر مفقود",
+    "arithmetic": "خطأ حسابي",
+    "outlier_bidders": "سعر بعيد عن وسيط المتقدمين",
+    "outlier_benchmark": "سعر بعيد عن السعر المرجعي",
+    "unbalanced": "عرض غير متوازن",
+}
+_AI_KINDS = {
+    "gap": ("gap", "نقص"),
+    "conflict": ("conflict", "تعارض"),
+    "risk_clause": ("risk clause", "بند عالي المخاطر"),
+    "deviation": ("deviation", "انحراف"),
+    "qualification": ("qualification", "تحفّظ"),
+}
+
+
+def _ai_kind(finding: dict[str, Any], *, arabic: bool) -> str:
+    kind = str(finding.get("kind"))
+    names = _AI_KINDS.get(kind)
+    return kind if names is None else names[1 if arabic else 0]
+
+
+def _figure(value: Any) -> str:
+    """A figure as given, with trailing zeros after the decimal point dropped (the prompt
+    allows that, and nothing else)."""
+    text = str(value)
+    try:
+        Decimal(text)
+    except InvalidOperation:
+        return text
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text
+
+
+def recommendation_draft(question: str, arabic: bool) -> str | None:
+    """The award recommendation from the figures the message gives (``recommendation_figures``
+    as JSON), or None when it names no ranked bidder. Every figure is one of the message's."""
+    try:
+        figures = json.loads(question)
+    except ValueError:
+        return None
+    bidders = figures.get("bidders") if isinstance(figures, dict) else None
+    if not isinstance(bidders, list) or not bidders or not isinstance(bidders[0], dict):
+        return None
+    first = bidders[0]
+    if first.get("rank") is None or first.get("commercial_score") is None:
+        return None
+    currency = str(figures.get("currency") or "")
+    weight = _figure(figures.get("commercial_weight"))
+    scored = all(b.get("overall_score") is not None for b in bidders if b.get("rank") is not None)
+    rules = [f for f in figures.get("open_high_findings") or [] if isinstance(f, dict)]
+    ai = [f for f in figures.get("open_high_ai_findings") or [] if isinstance(f, dict)]
+    others = [b for b in bidders[1:] if isinstance(b, dict) and b.get("rank") is not None]
+
+    def money(bidder: dict[str, Any]) -> str:
+        return f"{_figure(bidder.get('corrected_total'))} {currency}"
+
+    if arabic:
+        lead = (
+            f"نوصي بترسية المناقصة على {first['bidder']}، صاحب المرتبة {first['rank']} بدرجة "
+            f"إجمالية {_figure(first['overall_score'])} (الدرجة المالية "
+            f"{_figure(first['commercial_score'])} والدرجة الفنية "
+            f"{_figure(first['technical_score'])}، بوزن مالي {weight}%). إجمالي عرضه المصحّح "
+            f"{money(first)}."
+            if scored
+            else f"بحسب الدرجة المالية وحدها يتصدّر {first['bidder']} بدرجة "
+            f"{_figure(first['commercial_score'])} وإجمالي مصحّح {money(first)}. الترتيب "
+            "بالدرجة المالية فقط إلى أن تُدخل الدرجة الفنية لكل العروض."
+        )
+        rest = " ".join(
+            f"{b['bidder']} في المرتبة {b['rank']} بدرجة "
+            f"{_figure(b['overall_score'] if scored else b['commercial_score'])} "
+            f"وإجمالي مصحّح {money(b)}."
+            for b in others
+        )
+        named = [
+            f"{_RULE_KINDS_AR.get(str(f.get('kind')), str(f.get('kind')))} لدى {f.get('bidder')}"
+            + (
+                f" ({_figure(f['figures']['deviation_pct'])}%)"
+                if isinstance(f.get("figures"), dict) and "deviation_pct" in f["figures"]
+                else ""
+            )
+            for f in rules
+        ] + [
+            f"{f.get('count')} ملاحظة من نوع «{_ai_kind(f, arabic=True)}» "
+            f"على {f.get('bidder') or 'وثائق المناقصة'}"
+            for f in ai
+        ]
+        findings = (
+            "قبل الترسية ينبغي للجنة معالجة الملاحظات المفتوحة عالية الخطورة: "
+            + "؛ ".join(named)
+            + "."
+            if named
+            else "لا توجد ملاحظات مفتوحة عالية الخطورة."
+        )
+        return "\n\n".join(
+            p
+            for p in (
+                "مسودة توضيحية كتبها المساعد المبرمج للشركة التجريبية، وليست من نموذج ذكاء "
+                "اصطناعي، من نتائج التقييم المحفوظة وحدها.",
+                lead,
+                rest,
+                findings,
+                "هذه مسودة، والقرار للجنة المناقصات.",
+            )
+            if p
+        )
+    lead = (
+        f"We recommend {first['bidder']} for the award. It is ranked {first['rank']} with an "
+        f"overall score of {_figure(first['overall_score'])} (commercial "
+        f"{_figure(first['commercial_score'])}, technical {_figure(first['technical_score'])}, "
+        f"at a commercial weight of {weight}%), and its corrected total is {money(first)}."
+        if scored
+        else f"On the commercial score alone, {first['bidder']} ranks first with "
+        f"{_figure(first['commercial_score'])} and a corrected total of {money(first)}. The "
+        "ranking is by the commercial score only until every bid has a technical score."
+    )
+    rest = " ".join(
+        f"{b['bidder']} is ranked {b['rank']} with "
+        f"{'an overall' if scored else 'a commercial'} score of "
+        f"{_figure(b['overall_score'] if scored else b['commercial_score'])} and a corrected "
+        f"total of {money(b)}."
+        for b in others
+    )
+    named = [str(f.get("title")) for f in rules] + [
+        f"{f.get('count')} {_ai_kind(f, arabic=False)} "
+        f"finding{'' if str(f.get('count')) == '1' else 's'} "
+        f"on {f.get('bidder') or 'the tender documents'}"
+        for f in ai
+    ]
+    findings = (
+        "Before an award, the committee should resolve the open high-severity findings: "
+        + "; ".join(named)
+        + "."
+        if named
+        else "There are no open high-severity findings."
+    )
+    return "\n\n".join(
+        p
+        for p in (
+            "Demo draft written by the demo company's scripted assistant, not by an AI model, "
+            "from the stored evaluation results only.",
+            lead,
+            rest,
+            findings,
+            "This is a draft. The decision is the tender committee's.",
+        )
+        if p
+    )
+
+
+def _cite(doc: SourceDocument, text: str, page: int = 1) -> Citation:
+    return Citation(doc.document_id, doc.title, page, page, text)
+
+
+def _planted(finding: DemoCitedFinding, doc: SourceDocument) -> ExtractedRecord:
+    fields = {
+        "kind": finding.kind,
+        "severity": finding.severity,
+        "title": finding.title,
+        "detail": finding.detail,
+    }
+    return ExtractedRecord(fields=fields, citations=[_cite(doc, finding.quote, finding.page)])
 
 
 def _done(records: list[ExtractedRecord]) -> ExtractResult:
@@ -165,11 +417,20 @@ class ScriptedDemoBackend:
 
     def __init__(self, truth: DemoTruth) -> None:
         self.truth = truth
+        # The demo letter this backend last read: a bid analysis reads the letter, then asks
+        # for the library matches of the same bid, on the same backend.
+        self._last_letter: str | None = None
 
     async def aclose(self) -> None:
         """Nothing to release; present to satisfy the backend protocol."""
 
     async def ask(self, req: AskRequest) -> AskResult:
+        if req.task == RECOMMENDATION_TASK:
+            arabic = "Write Arabic only" in req.instructions
+            text = recommendation_draft(req.question, arabic) or (
+                RECOMMENDATION_AR if arabic else RECOMMENDATION_EN
+            )
+            return AskResult("answered", [AnswerPart(text, [])], MODEL, 0, 0)
         arabic = bool(_ARABIC.search(req.question))
         topic = topic_of(req.question)
         if topic == DELAY:
@@ -192,7 +453,70 @@ class ScriptedDemoBackend:
             return self._letter(req)
         if req.task == DRAFT_TASK:
             return self._draft(req)
+        if req.task == TENDER_CHECK_TASK:
+            return self._tender_check(req) or self._findings(
+                req, TENDER_FINDINGS, "Demo tender document, page 1."
+            )
+        if req.task == BID_ANALYSIS_TASK:
+            return self._bid_letter(req) or self._findings(
+                req, BID_FINDINGS, "Demo bid letter, page 1."
+            )
+        if req.task == BID_PDF_EXTRACT_TASK:
+            return self._findings(req, PRICED_ROWS, "Demo priced BOQ, page 1.")
         return _done([])
+
+    def _tender_check(self, req: ExtractRequest) -> ExtractResult | None:
+        """The demo tender's planted findings, when its documents are among those sent."""
+        tender = self.truth.tender
+        if tender is None:
+            return None
+        by_title = {doc.title: doc for doc in req.documents}
+        records = [
+            _planted(f, by_title[f.document_title])
+            for f in tender.check
+            if f.document_title in by_title
+        ]
+        return _done(records) if records else None
+
+    def _bid_letter(self, req: ExtractRequest) -> ExtractResult | None:
+        """A demo bidder's letter's findings (none for a clean letter); None for any other."""
+        tender = self.truth.tender
+        if tender is None or not req.documents:
+            return None
+        doc = req.documents[0]
+        if doc.title not in tender.letters:
+            return None
+        self._last_letter = doc.title
+        return _done([_planted(f, doc) for f in tender.letters[doc.title]])
+
+    def _bid_match(self, req: MatchRequest) -> MatchResult:
+        """The planted library matches of the bid whose letter was just read, among the items
+        and entries offered (an item is sent as "ref — description — unit", an entry as
+        "code — description — unit")."""
+        tender = self.truth.tender
+        planted = (
+            ()
+            if tender is None or self._last_letter is None
+            else tender.matches.get(self._last_letter, ())
+        )
+        pairs = []
+        for ref, description in planted:
+            left = next((i for i in req.left if i.text.startswith(f"{ref} — ")), None)
+            right = next((i for i in req.right if f" — {description} — " in i.text), None)
+            if left is not None and right is not None:
+                pairs.append(
+                    MatchedPair(left.key, right.key, "high", "The same work and the same unit.")
+                )
+        return MatchResult("done", pairs, MODEL, 0, 0)
+
+    @staticmethod
+    def _findings(
+        req: ExtractRequest, findings: tuple[dict[str, str], ...], quote: str
+    ) -> ExtractResult:
+        if not req.documents:
+            return _done([])
+        cite = _cite(req.documents[0], quote)
+        return _done([ExtractedRecord(fields=dict(f), citations=[cite]) for f in findings])
 
     def _register(self, req: ExtractRequest) -> ExtractResult:
         if not req.documents:
@@ -266,6 +590,8 @@ class ScriptedDemoBackend:
         return _done([ExtractedRecord(fields=fields, citations=citations)])
 
     async def match(self, req: MatchRequest) -> MatchResult:
+        if req.task == BID_MATCH_TASK:
+            return self._bid_match(req)
         if req.task != LINK_MATCH_TASK:
             return MatchResult("done", [], MODEL, 0, 0)
         pairs = []

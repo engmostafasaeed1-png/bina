@@ -36,6 +36,10 @@ from app.projects.router import router as projects_router
 from app.qa.router import router as qa_router
 from app.roles import ForbiddenError, forbidden_handler
 from app.tenants.router import router as settings_router
+from app.tenders.api import TenderError, tender_error_handler
+from app.tenders.api import router as tenders_router
+from app.tenders.submission import install_log_redaction, warn_if_unconfigured
+from app.tenders.submission import public_router as submission_public_router
 
 
 @asynccontextmanager
@@ -43,6 +47,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     require_release_keys()  # a release build without a production key could take no licence
     settings = get_settings()  # fails here on missing or inconsistent settings
     await check_runtime_role(get_engine())  # tenant isolation depends on RLS applying
+    warn_if_unconfigured()  # the public submission route's rate limits
     store = ObjectStore.from_settings()
     await store.ensure_bucket()
     app.state.object_store = store
@@ -109,6 +114,7 @@ class RefuseNullInQuery:
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Bina", lifespan=lifespan)
+    install_log_redaction()  # no submission token in the access log
     app.add_middleware(RefuseNullInQuery)
     app.add_exception_handler(ForbiddenError, forbidden_handler)
     app.add_exception_handler(LicenceDenied, licence_denied_handler)
@@ -116,6 +122,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(RequestValidationError, validation_handler)
     app.add_exception_handler(SecretsKeyMissing, secrets_error_handler)
     app.add_exception_handler(SecretUnreadable, secrets_error_handler)
+    app.add_exception_handler(TenderError, tender_error_handler)
     app.include_router(directory_router)
     app.include_router(documents_router)
     app.include_router(licence_router)
@@ -133,6 +140,9 @@ def create_app() -> FastAPI:
     app.include_router(projects_router)
     app.include_router(qa_router)
     app.include_router(settings_router)
+    app.include_router(tenders_router)
+    # The one public route (no sign-in, no licence guard): a bidder's sealed submission link.
+    app.include_router(submission_public_router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

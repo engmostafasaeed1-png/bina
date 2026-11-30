@@ -6,24 +6,20 @@ marks it ``slow`` only above 60 s).
 """
 
 import uuid
-from collections.abc import AsyncIterator
-from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
-import pytest_asyncio
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.gateway import SettingsBackends
 from app.auth import CurrentUser
-from app.config import Settings, get_settings
 from app.db import tenant_session
 from app.demo import __main__ as cli
 from app.demo import seed as seed_module
-from app.demo.pack import LATE_NOTICE_DAYS_LATE, LINK_PAIRS
+from app.demo.pack import LATE_NOTICE_DAYS_LATE, LINK_PAIRS, TENDER_TITLE
 from app.demo.seed import (
     ADMIN_ROLES,
     DEMO_COMPANY,
@@ -31,90 +27,20 @@ from app.demo.seed import (
     DemoUsers,
     SeedError,
     demo_tenant_id,
-    in_process_drain,
     reset,
     seed,
 )
-from app.demo.wipe import WipeRefused, wipe_tenant
-from app.directory import FakeDirectory
+from app.demo.wipe import WipeRefused
 from app.documents.models import Document
 from app.documents.storage import ObjectStore
 from app.licensing import keys
-from app.mail import MemoryMailer
 from app.notices.clocks import late_by_days
 from app.notices.models import Clock
 from app.pmo.earned_value import earned_value
 from app.qa.service import ask_document
-from app.worker.handlers import WorkerContext
+from tests.demo.conftest import TODAY, USERS, DemoDirectory, demo_settings, seed_demo
 
 pytestmark = pytest.mark.usefixtures("app_engine_reset")
-
-KEY_FILE = Path(__file__).resolve().parents[1] / "fixtures" / "licence-dev-keys" / "dev-private.pem"
-USERS = DemoUsers(admin="demo-admin-sub", planner="demo-planner-sub", viewer="demo-viewer-sub")
-TODAY = date.today()
-_DEMO_COLUMNS = (
-    "demo_tenant_id",
-    "demo_seed_day",
-    "demo_seed",
-    "platform_tenant_id",
-    "updated_by",
-)
-
-
-def _settings() -> Settings:
-    return get_settings().model_copy(update={"dev_licence_key_file": str(KEY_FILE)})
-
-
-@pytest_asyncio.fixture
-async def demo_slot(owner_engine: AsyncEngine, store: ObjectStore) -> AsyncIterator[None]:
-    """An empty demo slot in ``platform_settings`` for the test; afterwards the demo company the
-    test made is wiped and deleted, and the row is put back as it was."""
-    cols = ", ".join(_DEMO_COLUMNS)
-    async with owner_engine.begin() as conn:
-        before = dict(
-            (await conn.execute(text(f"select {cols} from platform_settings where id = 1")))
-            .mappings()
-            .one()
-        )
-        await conn.execute(text("update platform_settings set demo_tenant_id = null where id = 1"))
-    try:
-        yield
-    finally:
-        made = await demo_tenant_id(owner_engine)
-        if made is not None and made != before["demo_tenant_id"]:
-            await wipe_tenant(owner_engine, store, made, force=True)
-            async with owner_engine.begin() as conn:
-                await conn.execute(text("delete from tenants where id = :t"), {"t": made})
-        sets = ", ".join(f"{c} = :{c}" for c in before)
-        async with owner_engine.begin() as conn:
-            await conn.execute(text(f"update platform_settings set {sets} where id = 1"), before)
-
-
-class _DemoDirectory(FakeDirectory):
-    """The three demo users, listed for whatever tenant the seed makes."""
-
-    def __init__(self) -> None:
-        super().__init__({})
-
-    async def users(self, tenant_id: uuid.UUID) -> list[Any]:
-        return USERS.directory_users()
-
-
-async def _seed(owner: AsyncEngine, store: ObjectStore, *, again: bool = False) -> Any:
-    directory = _DemoDirectory()
-    ctx = WorkerContext(
-        store=store, backends=SettingsBackends(), directory=directory, mailer=MemoryMailer()
-    )
-    run = reset if again else seed
-    return await run(
-        owner,
-        store,
-        directory,
-        USERS,
-        today=TODAY,
-        drain=lambda tenant_id: in_process_drain(owner, ctx, tenant_id),
-        settings=_settings(),
-    )
 
 
 async def _scalar(owner: AsyncEngine, sql: str, **params: Any) -> Any:
@@ -215,7 +141,7 @@ async def _assert_populated(owner: AsyncEngine, store: ObjectStore, tenant_id: u
 async def test_seed_produces_populated_screens(
     owner_engine: AsyncEngine, store: ObjectStore
 ) -> None:
-    report = await _seed(owner_engine, store)
+    report = await seed_demo(owner_engine, store)
 
     tenant_id = report.tenant_id
     assert await demo_tenant_id(owner_engine) == tenant_id
@@ -236,11 +162,11 @@ async def test_seed_produces_populated_screens(
 async def test_seed_twice_refuses_reset_is_idempotent(
     owner_engine: AsyncEngine, store: ObjectStore
 ) -> None:
-    first = await _seed(owner_engine, store)
+    first = await seed_demo(owner_engine, store)
     with pytest.raises(AlreadySeededError, match="already seeded, use reset"):
-        await _seed(owner_engine, store)
+        await seed_demo(owner_engine, store)
 
-    again = await _seed(owner_engine, store, again=True)
+    again = await seed_demo(owner_engine, store, again=True)
 
     assert again.tenant_id == first.tenant_id  # the Keycloak demo users stay valid
     assert again.wiped is not None and again.wiped.objects > 0
@@ -255,6 +181,29 @@ async def test_seed_twice_refuses_reset_is_idempotent(
         == 2
     )
     await _assert_populated(owner_engine, store, first.tenant_id)
+    # The demo tender once again, its library not doubled.
+    assert (
+        await _scalar(
+            owner_engine,
+            "select count(*) from tenders where tenant_id = :t and title = :n",
+            t=first.tenant_id,
+            n=TENDER_TITLE,
+        )
+        == 1
+    )
+    async with owner_engine.connect() as conn:
+        sources: dict[str, int] = dict(
+            (
+                await conn.execute(
+                    text(
+                        "select source, count(*) from rate_library_items "
+                        "where tenant_id = :t group by source"
+                    ),
+                    {"t": first.tenant_id},
+                )
+            ).all()
+        )
+    assert sources == {"market": 30, "history": 12}
     # The reset's wipe is in the platform log, with its counts (Task 5 review, done in Task 6).
     async with owner_engine.begin() as conn:
         logged = (
@@ -293,7 +242,7 @@ async def test_seed_refuses_a_demo_company_with_projects(
         )
     try:
         with pytest.raises(AlreadySeededError):
-            await seed(owner_engine, store, _DemoDirectory(), USERS, settings=_settings())
+            await seed(owner_engine, store, DemoDirectory(), USERS, settings=demo_settings())
         assert (
             await _scalar(
                 owner_engine, "select count(*) from licences where tenant_id = :t", t=tenant_id
@@ -320,7 +269,7 @@ async def test_seed_refuses_users_of_another_tenant(
         )
     others = DemoUsers("a", "p", "v", tenant_id=uuid.uuid4())
     with pytest.raises(SeedError, match="another tenant"):
-        await seed(owner_engine, store, _DemoDirectory(), others, settings=_settings())
+        await seed(owner_engine, store, DemoDirectory(), others, settings=demo_settings())
 
 
 def test_users_file_schema() -> None:
@@ -450,7 +399,7 @@ async def test_seed_refuses_to_adopt_a_tenant_that_is_not_an_empty_demo_company(
     }[case]
     try:
         with pytest.raises(SeedError, match=expected):
-            await seed(owner_engine, store, _DemoDirectory(), users, settings=_settings())
+            await seed(owner_engine, store, DemoDirectory(), users, settings=demo_settings())
         await _nothing_written(owner_engine, tenant_id)
         assert (
             await _scalar(owner_engine, "select name from tenants where id = :t", t=tenant_id)
@@ -489,7 +438,7 @@ async def test_reset_checks_the_users_file_before_wiping(
         )
     others = DemoUsers("a", "p", "v", tenant_id=uuid.uuid4())
     with pytest.raises(SeedError, match="another tenant"):
-        await reset(owner_engine, store, _DemoDirectory(), others, settings=_settings())
+        await reset(owner_engine, store, DemoDirectory(), others, settings=demo_settings())
     assert (
         await _scalar(
             owner_engine, "select count(*) from projects where tenant_id = :t", t=tenant_id
@@ -504,7 +453,7 @@ async def test_seed_refused_by_a_release_build_before_anything_is_written(
 ) -> None:
     monkeypatch.setattr(keys, "is_dev_build", lambda: False)
     with pytest.raises(SeedError, match="dev build"):
-        await seed(owner_engine, store, _DemoDirectory(), USERS, settings=_settings())
+        await seed(owner_engine, store, DemoDirectory(), USERS, settings=demo_settings())
     assert await demo_tenant_id(owner_engine) is None
 
 
@@ -520,7 +469,7 @@ async def test_reset_refused_by_a_release_build_before_anything_is_wiped(
     monkeypatch.setattr(keys, "is_dev_build", lambda: False)
     try:
         with pytest.raises(SeedError, match="dev build"):
-            await reset(owner_engine, store, _DemoDirectory(), USERS, settings=_settings())
+            await reset(owner_engine, store, DemoDirectory(), USERS, settings=demo_settings())
         assert (
             await _scalar(
                 owner_engine, "select count(*) from projects where tenant_id = :t", t=tenant_id
@@ -554,7 +503,7 @@ async def test_reset_refuses_to_wipe_a_tenant_that_is_not_the_demo_company(
         )
     try:
         with pytest.raises(SeedError, match="nothing was wiped"):
-            await reset(owner_engine, store, _DemoDirectory(), USERS, settings=_settings())
+            await reset(owner_engine, store, DemoDirectory(), USERS, settings=demo_settings())
         assert (
             await _scalar(
                 owner_engine, "select count(*) from projects where tenant_id = :t", t=tenant_id

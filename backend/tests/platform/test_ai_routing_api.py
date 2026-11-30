@@ -291,6 +291,7 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
         questions=(other, claude),
         drafting=(other, None),  # drafting is held to the reading pass
         links=(links, other),
+        analysis=(other, None),  # tender analysis too
     )
     r = await _put(client, jobs=jobs)
     assert r.status_code == 200, r.text
@@ -325,12 +326,20 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
             "primary_ok": True,
             "fallback_ok": True,
         },
+        "analysis": {
+            "primary_id": str(other.id),
+            "fallback_id": None,
+            "cited": True,
+            "primary_ok": True,
+            "fallback_ok": None,
+        },
     }
     assert await _routing_rows(owner_engine) == {
         "questions": (other.id, claude.id),
         "reading": (claude.id, None),
         "drafting": (other.id, None),
         "links": (links.id, other.id),
+        "analysis": (other.id, None),
     }
     # Ids only: never a key, an address, a price or a model.
     assert KEY not in r.text and URL not in r.text

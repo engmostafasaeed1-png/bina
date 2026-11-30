@@ -3,7 +3,9 @@
 ``wipe_tenant`` finds the tables from the catalogue (every base table of the ``public`` schema
 with a ``tenant_id`` column) and deletes the tenant's rows children first, in the order of the
 foreign keys among them (a table's own self-reference is ignored: its rows go in one statement),
-in one transaction with every deferrable constraint deferred. It keeps:
+in one transaction with every deferrable constraint deferred. A deferrable key is left out of the
+order (it is checked at commit, when both tables are empty): that is how two tables may refer to
+each other, as ``tenders`` and ``bidders`` do (migration 0034). It keeps:
 
 - the ``tenants`` row itself, so the tenant id stays valid (``reset`` seeds into it again, and
   the Keycloak users carry it; ruling F13). Deleting the company is ``company wipe`` (Task 6);
@@ -79,7 +81,8 @@ async def tenant_tables(conn: AsyncConnection) -> list[str]:
         text(
             "select distinct conrelid::regclass::text as child, "
             "confrelid::regclass::text as parent from pg_constraint "
-            "where contype = 'f' and connamespace = 'public'::regnamespace"
+            "where contype = 'f' and connamespace = 'public'::regnamespace "
+            "and not condeferrable"
         )
     )
     return delete_order(tables, [(e.child, e.parent) for e in edges])
@@ -88,8 +91,10 @@ async def tenant_tables(conn: AsyncConnection) -> list[str]:
 def delete_order(tables: set[str], edges: list[tuple[str, str]]) -> list[str]:
     """``tables`` with every referencing (child) table before the tables it references.
 
-    Edges to or from other tables and self-references are ignored. A cycle between two tables
-    raises ``ValueError``: no such cycle exists, and one would need deferred constraints.
+    Edges to or from other tables and self-references are ignored. ``tenant_tables`` passes no
+    deferrable key (such keys are checked at commit), so the tables that refer to each other
+    through one (``tenders`` and ``bidders``) form no cycle here. Any other cycle raises
+    ``ValueError``: it would need a deferrable key.
     """
     children: dict[str, set[str]] = defaultdict(set)  # parent -> its child tables
     waiting: dict[str, int] = dict.fromkeys(tables, 0)  # child tables not yet placed

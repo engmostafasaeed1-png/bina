@@ -696,6 +696,10 @@ def test_every_mutating_route_is_guarded() -> None:
             # The Platform tenant has no licence: owner routes carry require_platform_owner.
             assert _guards(route) == 0, route.path
             assert _has_platform_owner_check(route.dependant), route.path
+        elif route.path == "/submit" or route.path.startswith("/submit/"):
+            # A bidder's sealed submission link: no user, so no guard; the route checks the
+            # company's licence itself (app.tenders.submission).
+            assert _guards(route) == 0, route.path
         elif not route.methods <= {"GET", "HEAD"}:
             assert _guards(route) == 1, (sorted(route.methods), route.path)  # exactly one
             checked += 1
