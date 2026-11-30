@@ -15,15 +15,20 @@ exceptions or logs; only counts and short codes do.
   title as a decided one is not added twice.
 - ``bid_analysis`` reads one bid's covering letter and stores cited ``deviation`` and
   ``qualification`` findings on the bid (a rerun replaces that bid's open ones), labelled
-  ``ai_estimate`` library entries for items without a benchmark (one per item: a new estimate
-  replaces the item's old one), and, from a second call, match proposals to the company's
-  history and market rates (``proposed`` only; a pair already proposed or decided is never
-  proposed again). An estimate is never a benchmark (``app.tenders.library.benchmark_for``).
+  ``ai_estimate`` library entries for items without a benchmark (one per item and bid, named
+  "AI estimate · <bidder>": a new estimate replaces that bid's old one), and, from a second
+  call, match proposals to the company's history and market rates (``proposed`` only; a pair
+  already proposed or decided is never proposed again). An estimate is never a benchmark
+  (``app.tenders.library.benchmark_for``).
 - ``tender_recommendation`` drafts the award recommendation in English and in Arabic from the
   stored figures only (``recommendation_figures``): each bidder's stated and corrected totals,
-  scores and rank from ``app.tenders.rules``, and the open high findings (title and figures). No
-  document and no item text is sent. The drafts are kept on the run with the model, the provider
-  and the figures they were written from.
+  scores and rank from ``app.tenders.rules``, the open high rule findings (title and figures),
+  and the open high AI findings as counts only (kind, severity, bidder): a model-written title,
+  read from a bidder's letter, never reaches the prompt. No document and no item text is sent.
+  The call is an ``ask`` with no documents under the job ``analysis``: on Claude it is answered
+  natively (no citation is required of it and the router gates only non-Claude providers).
+  The drafts are kept on the run with the model, the provider and the figures they were written
+  from.
 
 No number the model writes goes into a total: findings carry citations, and estimates live only
 in the rate library under their label.
@@ -65,6 +70,7 @@ from app.tenders.models import (
     CONFIDENCES,
     SEVERITIES,
     Bid,
+    Bidder,
     BoqItem,
     RateLibraryItem,
     RunKind,
@@ -107,7 +113,6 @@ WORKER_ACTOR: Final = "system:tender_analysis"
 CHECK_KINDS: Final = ("gap", "conflict", "risk_clause")
 BID_KINDS: Final = ("deviation", "qualification")
 ESTIMATE: Final = "estimate"
-ESTIMATE_SOURCE_REF: Final = "AI estimate (bid analysis)"
 _EMPTY: Final = frozenset({"", "none", "n/a", "na", "-", "null", "nil"})
 _MAX_TITLE: Final = 300
 _MAX_DETAIL: Final = 4000
@@ -407,6 +412,7 @@ def check_request(loaded: _CheckInput, pdfs: list[bytes]) -> ExtractRequest:
             [(d.title, d.role) for d in loaded.documents], loaded.items
         ),
         keys=TENDER_CHECK_KEYS,
+        terminal_key="detail",  # a key-like line inside the detail never cuts it short
     )
 
 
@@ -488,6 +494,7 @@ class _Item:
 class _BidInput:
     tender_id: uuid.UUID
     bid_id: uuid.UUID
+    bidder: str
     currency: str
     letter: _Doc
     unmatched: list[_Item]
@@ -501,7 +508,8 @@ async def _load_bid(job: ClaimedJob) -> _BidInput | None:
             return None
         found = (
             await session.execute(
-                select(Bid, Tender)
+                select(Bid, Bidder, Tender)
+                .join(Bidder, (Bidder.tenant_id == Bid.tenant_id) & (Bidder.id == Bid.bidder_id))
                 .join(Tender, (Tender.tenant_id == Bid.tenant_id) & (Tender.id == Bid.tender_id))
                 .where(Bid.id == run.bid_id)
             )
@@ -509,7 +517,7 @@ async def _load_bid(job: ClaimedJob) -> _BidInput | None:
         if found is None:
             _fail_now(run, "no_bid")
             return None
-        bid, tender = found
+        bid, bidder, tender = found
         document = (
             None
             if bid.letter_document_id is None
@@ -558,6 +566,7 @@ async def _load_bid(job: ClaimedJob) -> _BidInput | None:
         return _BidInput(
             tender_id=tender.id,
             bid_id=bid.id,
+            bidder=bidder.name,
             currency=tender.currency,
             letter=_Doc(document.id, document.title, document.storage_key, "letter"),
             unmatched=unmatched,
@@ -574,6 +583,7 @@ def bid_request(loaded: _BidInput, pdf: bytes) -> ExtractRequest:
             [(i.alias, i.ref, i.description, i.unit) for i in loaded.unmatched],
         ),
         keys=BID_ANALYSIS_KEYS,
+        terminal_key="detail",  # a line "item: ..." or "rate: ..." in the detail stays in it
     )
 
 
@@ -686,19 +696,28 @@ async def _analyse(job: ClaimedJob, ctx: "WorkerContext") -> None:
         )
 
 
+def estimate_source_ref(bidder: str) -> str:
+    """Where an AI estimate came from: the bid analysis of this bidder (bidder names are unique
+    within a tender, and the estimate's ``tender_id`` names the tender)."""
+    return f"AI estimate · {bidder}"
+
+
 async def _store_estimates(
     session: AsyncSession,
     tenant_id: uuid.UUID,
     loaded: _BidInput,
     estimates: dict[uuid.UUID, _Estimate],
 ) -> list[uuid.UUID]:
-    """One labelled AI estimate per item: a new one replaces the item's earlier estimate."""
+    """One AI estimate per item and bid, named after the bid (``estimate_source_ref``): a new
+    one replaces that bid's earlier estimate of the item, never another bid's."""
     if not estimates:
         return []
+    source_ref = estimate_source_ref(loaded.bidder)
     await session.execute(
         delete(RateLibraryItem).where(
             RateLibraryItem.source == "ai_estimate",
             RateLibraryItem.boq_item_id.in_(list(estimates)),
+            RateLibraryItem.source_ref == source_ref,
         )
     )
     today = datetime.now(UTC).date()
@@ -712,7 +731,7 @@ async def _store_estimates(
             rate=e.rate,
             currency=loaded.currency,
             source="ai_estimate",
-            source_ref=ESTIMATE_SOURCE_REF,
+            source_ref=source_ref,
             as_of=today,
             tender_id=loaded.tender_id,
             boq_item_id=e.item.id,
@@ -769,8 +788,9 @@ LANGUAGES: Final[tuple[Language, ...]] = ("en", "ar")
 async def recommendation_figures(session: AsyncSession, tender_id: uuid.UUID) -> dict[str, Any]:
     """The stored figures a recommendation is drafted from, as JSON-safe values: the currency
     and commercial weight; per bidder (best rank first) the stated and corrected totals, the
-    scores and the rank, all from ``app.tenders.rules``; and the open high findings with their
-    titles and rule figures. Raises ``LookupError`` when the tender is not visible."""
+    scores and the rank, all from ``app.tenders.rules``; the open high rule findings with their
+    titles and figures; and the open high AI findings as counts by kind, severity and bidder.
+    Raises ``LookupError`` when the tender is not visible."""
     view = await levelling_view(session, tender_id)
     names = {b.bid_id: b.name for b in view.bids}
     bidders = []
@@ -799,19 +819,31 @@ async def recommendation_figures(session: AsyncSession, tender_id: uuid.UUID) ->
             .order_by(TenderFinding.kind, TenderFinding.created_at, TenderFinding.id)
         )
     ).scalars()
+    # A rule finding's title and figures are written by app.tenders.rules. An AI finding's title
+    # is model text read from a bidder's letter or the tender documents: only its kind,
+    # severity, bidder and a count reach the prompt, never its words.
+    rule_findings: list[dict[str, Any]] = []
+    ai_counts: dict[tuple[str, str, str | None], int] = {}
+    for f in findings:
+        bidder = None if f.bid_id is None else names.get(f.bid_id)
+        if f.source == "rule":
+            rule_findings.append(
+                {"bidder": bidder, "kind": f.kind, "title": f.title, "figures": f.figures}
+            )
+        else:
+            key = (f.kind, f.severity, bidder)
+            ai_counts[key] = ai_counts.get(key, 0) + 1
     figures: dict[str, Any] = json_safe(
         {
             "currency": view.currency,
             "commercial_weight": view.commercial_weight,
             "bidders": bidders,
-            "open_high_findings": [
-                {
-                    "bidder": None if f.bid_id is None else names.get(f.bid_id),
-                    "kind": f.kind,
-                    "title": f.title,
-                    "figures": f.figures,
-                }
-                for f in findings
+            "open_high_findings": rule_findings,
+            "open_high_ai_findings": [
+                {"kind": kind, "severity": severity, "bidder": bidder, "count": count}
+                for (kind, severity, bidder), count in sorted(
+                    ai_counts.items(), key=lambda kv: (kv[0][0], kv[0][2] or "")
+                )
             ],
         }
     )

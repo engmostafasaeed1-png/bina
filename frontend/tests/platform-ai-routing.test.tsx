@@ -158,7 +158,7 @@ afterEach(() => {
 });
 
 describe("AI console: routing", () => {
-  it("the four jobs render with their current choices", async () => {
+  it("every job renders with its current choices", async () => {
     mockApi();
     wrap();
     const q = await group(P.jobs.questions);
