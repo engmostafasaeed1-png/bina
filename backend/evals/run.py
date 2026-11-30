@@ -12,7 +12,7 @@ import asyncio
 import os
 import sys
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from decimal import Decimal
 from pathlib import Path
 
@@ -147,7 +147,7 @@ class OracleBackend:
     async def research(self, req: ResearchRequest) -> ResearchResult:
         raise NotImplementedError("the Q&A evals never research")
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         raise NotImplementedError
         yield  # makes this an async generator
 

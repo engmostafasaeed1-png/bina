@@ -1,7 +1,7 @@
 import base64
 import logging
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -718,7 +718,7 @@ class ClaudeBackend:
             searches=searches,
         )
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         """One model turn, streamed: the text as ``TextDelta``s, then each tool call whole, then
         ``TurnEnd``; or a ``ConverseError``. Thinking (adaptive) is not returned as text; the
         turn's own content, thinking included, is ``TurnEnd.provider_state``, and an assistant

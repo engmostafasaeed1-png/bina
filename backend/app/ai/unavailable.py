@@ -9,7 +9,7 @@ router adds two more set-up codes of its own (``ROUTING_CODES``): the company's 
 switched off, or it has not passed the accuracy test for a cited job.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Final
 
 from app.ai.types import (
@@ -70,5 +70,5 @@ class UnavailableBackend:
     async def research(self, req: ResearchRequest) -> ResearchResult:
         return ResearchResult("error", [], MODEL, 0, 0, self.code)
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         yield ConverseError(self.code)

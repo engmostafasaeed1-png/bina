@@ -39,7 +39,7 @@ which do not exist when the pack is built (ruling F7):
 
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
@@ -801,7 +801,7 @@ class ScriptedDemoBackend:
         ]
         return ResearchResult("done", records, MODEL, 0, 0)
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         """A placeholder answer until the demo's scripted agent turns exist (tender agent,
         task 8)."""
         yield TextDelta("Demo answer.")

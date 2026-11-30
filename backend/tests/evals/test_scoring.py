@@ -1,6 +1,6 @@
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import pytest
@@ -223,7 +223,7 @@ class _Boom:
     async def research(self, req: object) -> ResearchResult:
         raise RuntimeError("network down")
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         raise NotImplementedError
         yield  # makes this an async generator
 

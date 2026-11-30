@@ -44,6 +44,26 @@ skipped or unusable provider), when the connector's own checks stopped it before
 the connector raised. ``not_supported`` (web research on a provider without a search tool) is
 final, like a refusal: it never goes to the fallback.
 
+Conversation turns (``converse``, the tender agent) follow the same route, with these
+differences:
+
+- The switch and the cap are checked before every attempt, the fallback's too.
+- The agent's jobs (``TOOL_JOBS``) on a provider that is not Claude also need a current pass on
+  the ``tools`` eval (``TOOLS_EVAL_JOB``; the same "current" rules), else the provider is
+  skipped (``provider_not_passed``).
+- The fallback is tried only when the primary's turn failed **before its first event**: its
+  first event is a ``ConverseError`` flagged ``retryable`` (``tools_not_supported`` is), or the
+  connector raised before yielding anything. Once any event was passed on, every later one is
+  passed on as it comes and the turn never switches provider, whatever happens.
+- Events are passed on untouched, except the last (``TurnEnd`` or ``ConverseError``), which is
+  stamped with the provider's name. A turn that stops without a last event, or raises after
+  its first event, ends with a non-retryable ``ai_unavailable``.
+- Each attempt that reached the provider is one ``ai_usage`` row, recorded from its last
+  event (``answered``, ``refused`` or ``error``), cut-off turns included; one that raised
+  after its first event is a zero-token ``error`` row. A connector that raised before any
+  event, a provider that could not be used, and an OpenAI-compatible provider's own
+  before-sending refusal (``document_too_large`` with no tokens) are not recorded.
+
 What reaches a result: the provider's display name (``provider``) and ``model``, the
 provider's model name, visible to the company as Claude's model name is today. Nothing else
 of ``ai_providers`` (address, key, prices). The key is decrypted only when a backend is built,
@@ -53,8 +73,9 @@ and is never logged.
 import asyncio
 import hashlib
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass, replace
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Final, TypeVar
 from uuid import UUID
@@ -65,7 +86,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.addresses import check_address
 from app.ai.claude_backend import UNAVAILABLE_MESSAGE, ClaudeBackend
-from app.ai.jobs import CITED_JOBS, GATE_JOB, QV_PROMPT_VERSION, Job, UnknownTask, job_of
+from app.ai.jobs import (
+    CITED_JOBS,
+    GATE_JOB,
+    QV_PROMPT_VERSION,
+    TOOL_JOBS,
+    TOOLS_EVAL_JOB,
+    Job,
+    UnknownTask,
+    job_of,
+)
 from app.ai.openai_backend import NOT_SUPPORTED, OpenAICompatibleBackend
 from app.ai.types import (
     AskRequest,
@@ -80,6 +110,7 @@ from app.ai.types import (
     ModelBackend,
     ResearchRequest,
     ResearchResult,
+    TurnEnd,
 )
 from app.ai.unavailable import (
     AI_OFF,
@@ -91,7 +122,7 @@ from app.ai.unavailable import (
     PROVIDER_OFF,
     SPEND_CAP_REACHED,
 )
-from app.ai.usage import month_spend_usd, record_call
+from app.ai.usage import month_spend_usd, record_call, record_turn
 from app.db import get_engine
 from app.platform.models import AiCompanyPin, AiEvalResult, AiProvider, AiRouting, PlatformSettings
 from app.platform.secrets import decrypt
@@ -255,14 +286,25 @@ class Route:
     pinned: bool
     providers: list[AiProvider]  # pinned: [pin]; else [primary] or [primary, fallback]
     passed: dict[UUID, bool]  # a current gate pass, for each provider the gate applies to
+    # a current pass on the tools eval, for each provider that needs one (``needs_tools_pass``)
+    tools_passed: dict[UUID, bool] = field(default_factory=dict)
 
     def gate_ok(self, provider: AiProvider) -> bool:
-        return not needs_pass(provider, self.job) or self.passed.get(provider.id, False)
+        cited_ok = not needs_pass(provider, self.job) or self.passed.get(provider.id, False)
+        tools_ok = not needs_tools_pass(provider, self.job) or self.tools_passed.get(
+            provider.id, False
+        )
+        return cited_ok and tools_ok
 
 
 def needs_pass(provider: AiProvider, job: Job) -> bool:
     """A cited job on any provider that is not Claude must hold a current pass."""
     return job in CITED_JOBS and provider.kind != CLAUDE
+
+
+def needs_tools_pass(provider: AiProvider, job: Job) -> bool:
+    """An agent job on any provider that is not Claude must also hold a current tools pass."""
+    return job in TOOL_JOBS and provider.kind != CLAUDE
 
 
 _gated = needs_pass  # the old private name, kept for code that still imports it
@@ -287,18 +329,30 @@ def result_is_current(result: AiEvalResult, provider: AiProvider) -> bool:
     )
 
 
-async def has_current_pass(session: AsyncSession, provider: AiProvider, job: Job) -> bool:
-    """Whether the latest result of ``provider`` on ``GATE_JOB[job]`` is a pass that is current
-    (``result_is_current``). Two results at the same time count as a fail."""
+async def _latest_is_current_pass(
+    session: AsyncSession, provider: AiProvider, eval_job: str
+) -> bool:
     latest = (
         await session.scalars(
             select(AiEvalResult)
-            .where(AiEvalResult.provider_id == provider.id, AiEvalResult.job == GATE_JOB[job])
+            .where(AiEvalResult.provider_id == provider.id, AiEvalResult.job == eval_job)
             .order_by(*LATEST_FIRST)
             .limit(1)
         )
     ).one_or_none()
     return latest is not None and latest.passed and result_is_current(latest, provider)
+
+
+async def has_current_pass(session: AsyncSession, provider: AiProvider, job: Job) -> bool:
+    """Whether the latest result of ``provider`` on ``GATE_JOB[job]`` is a pass that is current
+    (``result_is_current``). Two results at the same time count as a fail."""
+    return await _latest_is_current_pass(session, provider, GATE_JOB[job])
+
+
+async def has_tools_pass(session: AsyncSession, provider: AiProvider) -> bool:
+    """Whether the latest result of ``provider`` on the tools eval is a current pass (the same
+    rules as ``has_current_pass``)."""
+    return await _latest_is_current_pass(session, provider, TOOLS_EVAL_JOB)
 
 
 async def read_route(session: AsyncSession, tenant_id: UUID, job: Job) -> Route | str:
@@ -325,7 +379,16 @@ async def read_route(session: AsyncSession, tenant_id: UUID, job: Job) -> Route 
     passed = {
         p.id: await has_current_pass(session, p, job) for p in providers if needs_pass(p, job)
     }
-    return Route(job=job, pinned=pin is not None, providers=providers, passed=passed)
+    tools_passed = {
+        p.id: await has_tools_pass(session, p) for p in providers if needs_tools_pass(p, job)
+    }
+    return Route(
+        job=job,
+        pinned=pin is not None,
+        providers=providers,
+        passed=passed,
+        tools_passed=tools_passed,
+    )
 
 
 # --- failures the router answers itself ----------------------------------------------------
@@ -360,6 +423,36 @@ def _reached(provider: AiProvider, result: Result) -> bool:
         and result.input_tokens == 0
         and result.output_tokens == 0
     )
+
+
+def _turn_reached(provider: AiProvider, end: TurnEnd | ConverseError) -> bool:
+    """Whether a turn sent anything to the provider (and so is recorded)."""
+    return not (
+        isinstance(end, ConverseError)
+        and provider.kind == OPENAI_COMPATIBLE
+        and end.code in _BEFORE_SENDING
+        and end.input_tokens == 0
+        and end.output_tokens == 0
+    )
+
+
+async def _close_stream(stream: AsyncGenerator[ConverseEvent, None]) -> None:
+    """Close a connector's turn that was left before its end."""
+    try:
+        await stream.aclose()
+    except Exception as exc:
+        logger.warning("Closing an AI provider's turn failed with %s", type(exc).__name__)
+
+
+async def _switch_and_cap(session: AsyncSession) -> str | None:
+    """``ai_off`` when the master switch is off, ``spend_cap_reached`` when this month's spend
+    is at or above the cap, else None."""
+    settings = await session.get(PlatformSettings, 1)
+    if settings is None or not settings.enabled:
+        return AI_OFF
+    if await month_spend_usd(session) >= settings.monthly_cap_usd:
+        return SPEND_CAP_REACHED
+    return None
 
 
 def _retryable(result: Result) -> bool:
@@ -405,18 +498,136 @@ class RoutingBackend:
 
         return await self._run(req.task, call, _research_error)
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
-        """Not routed yet (tender agent, task 3): fails without calling any provider."""
-        yield ConverseError("not_built")
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        """One conversation turn, routed (see the module's notes on ``converse``)."""
+        route = await self._read(req.task)
+        if isinstance(route, str):
+            yield ConverseError(route, model=MODEL)
+            return
+        candidates: list[AiProvider] = []
+        gate_skipped = False
+        for provider in route.providers:
+            if not provider.enabled:
+                continue
+            if not route.gate_ok(provider):
+                gate_skipped = True
+                continue
+            candidates.append(provider)
+        if not candidates:
+            yield ConverseError(PROVIDER_NOT_PASSED if gate_skipped else PROVIDER_OFF, model=MODEL)
+            return
+        # Only a failure of the primary goes to the fallback: a pinned provider, or a fallback
+        # used because the primary was skipped, has nothing behind it.
+        if route.pinned or candidates[0].id != route.providers[0].id:
+            candidates = candidates[:1]
+        for index, provider in enumerate(candidates):
+            last = index == len(candidates) - 1
+            if index > 0:
+                code = await self._switch_and_cap()
+                if code is not None:
+                    yield ConverseError(code, model=MODEL)
+                    return
+            async with aclosing(self._converse_attempt(provider, req)) as attempt:
+                first = await anext(attempt)
+                if isinstance(first, ConverseError) and first.retryable and not last:
+                    logger.warning(
+                        "AI provider %s failed (%s) before its first event on job %s; trying %s",
+                        provider.name,
+                        first.code,
+                        route.job,
+                        candidates[index + 1].name,
+                    )
+                    continue
+                yield first
+                async for event in attempt:
+                    yield event
+                return
+
+    async def _converse_attempt(
+        self, provider: AiProvider, req: ConverseRequest
+    ) -> AsyncGenerator[ConverseEvent, None]:
+        """One turn on ``provider``: its events, ending with exactly one ``TurnEnd`` or
+        ``ConverseError`` stamped with the provider's name; recorded when it reached the
+        provider. A raise before the first event is a retryable ``ai_unavailable``. A turn the
+        caller stopped reading after its first event is recorded as a zero-token error."""
+        try:
+            backend = await self._clients.backend_for(provider)
+        except ProviderUnusable as exc:
+            yield ConverseError(exc.code, model=MODEL, provider=provider.name)
+            return
+        started = recorded = False
+
+        async def record(end: TurnEnd | ConverseError) -> None:
+            nonlocal recorded
+            recorded = True
+            await self._record_turn(provider, req.task, end)
+
+        def failure(retryable: bool = False) -> ConverseError:
+            return ConverseError(
+                AI_UNAVAILABLE, retryable=retryable, model=provider.model, provider=provider.name
+            )
+
+        stream = backend.converse(req)
+        end: TurnEnd | ConverseError | None = None
+        try:
+            try:
+                async for event in stream:
+                    if isinstance(event, TurnEnd | ConverseError):
+                        end = replace(event, provider=provider.name)
+                        break
+                    started = True
+                    yield event
+            except Exception as exc:  # a connector bug; its message may quote the key or history
+                logger.error(
+                    "AI provider %s raised %s during a turn; answered as unavailable",
+                    provider.name,
+                    type(exc).__name__,
+                )
+                end = failure(retryable=not started)
+                if started:
+                    await record(end)
+                yield end
+                return
+            if end is None:
+                logger.error("AI provider %s ended a turn without a last event", provider.name)
+                end = failure()
+                if started:
+                    await record(end)
+            else:
+                if isinstance(end, ConverseError) and started:
+                    end = replace(end, retryable=False)
+                if _turn_reached(provider, end):
+                    await record(end)
+            yield end
+        finally:
+            await _close_stream(stream)
+            if started and not recorded:  # the caller stopped reading mid-turn
+                await record(failure())
+
+    async def _record_turn(
+        self, provider: AiProvider, task: str, end: TurnEnd | ConverseError
+    ) -> None:
+        await record_turn(
+            self.tenant_id,
+            task,
+            end,
+            model=end.model or provider.model,
+            provider=provider.name,
+            price_in=provider.price_in_usd,
+            price_out=provider.price_out_usd,
+        )
+
+    async def _switch_and_cap(self) -> str | None:
+        """``ai_off`` or ``spend_cap_reached`` when a call may not go ahead now, else None."""
+        async with AsyncSession(get_engine(), expire_on_commit=False) as session, session.begin():
+            return await _switch_and_cap(session)
 
     async def _read(self, task: str) -> Route | str:
         """Everything one call needs, in one short transaction; or the code it fails with."""
         async with AsyncSession(get_engine(), expire_on_commit=False) as session, session.begin():
-            settings = await session.get(PlatformSettings, 1)
-            if settings is None or not settings.enabled:
-                return AI_OFF
-            if await month_spend_usd(session) >= settings.monthly_cap_usd:
-                return SPEND_CAP_REACHED
+            stopped = await _switch_and_cap(session)
+            if stopped is not None:
+                return stopped
             try:
                 job = job_of(task)
             except UnknownTask:

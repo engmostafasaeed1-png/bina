@@ -25,14 +25,18 @@ Behaviour worth knowing:
   nothing is a normal outcome for a register or a letter, not a failure.
 - The model reported in a response is used only when it is the configured model or a version of
   it (a name starting with it); otherwise the configured name is recorded.
+- ``converse`` (the tender agent) streams one ``chat/completions`` turn with ``tools`` and
+  assembles the streamed ``tool_calls``; see ``OpenAICompatibleBackend._converse``. It sends no
+  PDFs and no quote-and-verify rules: the agent checks figures itself.
 """
 
 import asyncio
 import json
 import logging
 import re
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
+import uuid
+from collections.abc import AsyncGenerator
+from dataclasses import dataclass, field
 from typing import Any, Final
 
 import httpx
@@ -64,15 +68,26 @@ from app.ai.types import (
     ResearchRequest,
     ResearchResult,
     SourceDocument,
+    StopReason,
+    TextDelta,
+    ToolCall,
+    ToolCallEvent,
+    TurnEnd,
 )
 from app.ai.verify import find_quote
 
-__all__ = ["QV_INSTRUCTIONS", "QV_PROMPT_VERSION", "OpenAICompatibleBackend"]
+__all__ = ["QV_INSTRUCTIONS", "QV_PROMPT_VERSION", "TOOLS_NOT_SUPPORTED", "OpenAICompatibleBackend"]
 
 logger = logging.getLogger(__name__)
 
 # The error code of a call this connector cannot make (web research: no search tool).
 NOT_SUPPORTED: Final = "not_supported"
+# A converse turn the endpoint refused because it does not take tools (retryable: routing
+# tries the fallback provider).
+TOOLS_NOT_SUPPORTED: Final = "tools_not_supported"
+_TOOLS_WORDS: Final = re.compile(r"tool|function", re.IGNORECASE)
+_ERROR_BODY_BYTES: Final = 4096
+_MAX_RAW_ARGUMENTS: Final = 8000
 
 # The quote-and-verify rules appended to the caller's instructions. Changing this text changes
 # what accuracy results mean: bump QV_PROMPT_VERSION in app/ai/jobs.py with it.
@@ -656,6 +671,326 @@ class OpenAICompatibleBackend:
         with ``not_supported`` without sending anything."""
         return ResearchResult("error", [], self._model, 0, 0, error_code=NOT_SUPPORTED)
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
-        """Not built yet (tender agent, task 3): fails without sending anything."""
-        yield ConverseError("not_built", model=self._model)
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        """One streamed ``chat/completions`` turn with tools (see ``_converse``). No exception
+        leaves it: a failure is the turn's last event, a ``ConverseError``."""
+        state = _TurnState()
+        try:
+            async for event in self._converse(req, state):
+                yield event
+        except Exception as exc:  # a bug must not escape; its message may quote the history
+            logger.error("Provider converse failed: %s", type(exc).__name__)
+            yield self._converse_failure(state, "ai_unavailable")
+
+    def _converse_failure(
+        self, state: "_TurnState", code: str, *, retryable: bool = False
+    ) -> ConverseError:
+        """A failed turn with the tokens reported so far. Never retryable once anything was
+        passed on: the router does not switch provider mid-turn."""
+        return ConverseError(
+            code,
+            retryable=retryable and not state.yielded,
+            input_tokens=state.input_tokens,
+            output_tokens=state.output_tokens,
+            model=self._answering_model(state.reported_model),
+        )
+
+    async def _converse(
+        self, req: ConverseRequest, state: "_TurnState"
+    ) -> AsyncGenerator[ConverseEvent, None]:
+        """The turn: text deltas as they stream, then the assembled tool calls, then
+        ``TurnEnd``; or a ``ConverseError``.
+
+        - PDFs are not sent (``req.documents`` is ignored, with a log line): a provider that is
+          not Claude reads page text through the agent's ``read_document`` tool.
+        - Each wait for the next piece of the stream is bounded by what is left of the call's
+          deadline; no wait spans a ``yield``, so a slow consumer is never timed out.
+        - A 400 or 422 to a request with tools whose body mentions tools or functions is
+          ``tools_not_supported`` (retryable, so routing tries the fallback). The body is read
+          (at most 4 kB) only for that test, and never logged.
+        - Tool-call arguments are parsed whole once the stream ends. Arguments that are not a
+          JSON object are passed on as ``{"_raw": <text>}`` (cut to 8,000 characters): the
+          agent's input check then answers the call with an error result and the loop goes on.
+        - ``finish_reason`` ``length`` is ``TurnEnd("max_tokens")`` with no tool calls, as for
+          Claude; ``content_filter`` is ``refused``; a stream without a finish reason, or with
+          another one, is ``answer_cut_off``.
+        """
+        if req.documents:
+            logger.info("Provider converse: %s PDF(s) not sent (text only)", len(req.documents))
+        body: dict[str, Any] = {
+            "model": self._model,
+            "messages": _chat_messages(req),
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if req.tools:
+            body["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.input_schema,
+                    },
+                }
+                for t in req.tools
+            ]
+        try:
+            encoded = json.dumps(body, ensure_ascii=False)
+            payload = encoded.encode()
+        except Exception as exc:  # e.g. a lone surrogate in a tool result
+            logger.warning("Provider request could not be encoded: %s", type(exc).__name__)
+            yield self._converse_failure(state, "ai_unavailable")
+            return
+        if len(encoded) / CHARS_PER_TOKEN > self._context_tokens:
+            yield self._converse_failure(state, "document_too_large")
+            return
+
+        deadline = asyncio.get_running_loop().time() + self._deadline
+        request = self._client.build_request(
+            "POST", self._url, content=payload, headers=self._headers, timeout=CALL_TIMEOUT
+        )
+        try:
+            async with asyncio.timeout_at(deadline):
+                response = await self._client.send(request, stream=True)
+        except Exception as exc:
+            yield self._transport_failure(state, exc)
+            return
+        try:
+            if response.status_code != 200:
+                code, retryable = await self._status_failure(response, deadline, bool(req.tools))
+                yield self._converse_failure(state, code, retryable=retryable)
+                return
+            chunks = response.aiter_bytes()
+            buffer = b""
+            size = 0
+            ended = False
+            while not ended:
+                try:
+                    async with asyncio.timeout_at(deadline):
+                        chunk = await anext(chunks, None)
+                except Exception as exc:
+                    yield self._transport_failure(state, exc)
+                    return
+                if chunk is None:
+                    lines, buffer, ended = [buffer], b"", True
+                else:
+                    size += len(chunk)
+                    if size > self._max_bytes:
+                        logger.warning("Provider stream is larger than %s bytes", self._max_bytes)
+                        yield self._converse_failure(state, "ai_unavailable")
+                        return
+                    *lines, buffer = (buffer + chunk).split(b"\n")
+                for line in lines:
+                    data = _sse_data(line)
+                    if data is None:
+                        continue
+                    if data == "[DONE]":
+                        ended = True
+                        break
+                    if not state.take(_json(data.encode())):
+                        logger.warning("Provider stream reported an error")
+                        yield self._converse_failure(state, "ai_unavailable", retryable=True)
+                        return
+                    for text in state.drain_text():
+                        state.yielded = True
+                        yield TextDelta(text)
+        finally:
+            try:
+                await response.aclose()
+            except Exception as exc:  # the turn's events are already out; only log
+                logger.warning("Closing a provider stream failed: %s", type(exc).__name__)
+
+        for event in self._turn_end(state):
+            yield event
+
+    def _turn_end(self, state: "_TurnState") -> list[ConverseEvent]:
+        """The tool calls and ``TurnEnd`` once the stream ended, by its finish reason."""
+        finish = state.finish_reason
+        if finish == "content_filter":
+            return [self._converse_failure(state, "refused")]
+        if finish == "length":
+            return [self._turn(state, "max_tokens")]
+        if finish not in ("stop", "tool_calls", "function_call"):
+            logger.warning("Provider answer stopped early or had no finish reason")
+            return [self._converse_failure(state, "answer_cut_off")]
+        calls: list[ConverseEvent] = [ToolCallEvent(call) for call in state.tool_calls()]
+        return [*calls, self._turn(state, "tool_use" if calls else "end_turn")]
+
+    def _turn(self, state: "_TurnState", stop: StopReason) -> TurnEnd:
+        model = self._answering_model(state.reported_model)
+        return TurnEnd(stop, state.input_tokens, state.output_tokens, model)
+
+    def _transport_failure(self, state: "_TurnState", exc: BaseException) -> ConverseError:
+        """A failure to get (the rest of) the stream: retryable as ``_post`` decides. Only the
+        exception's type is logged."""
+        if isinstance(exc, TimeoutError):
+            logger.warning("Provider stream failed: deadline of %ss passed", self._deadline)
+            transient = True
+        else:
+            logger.warning("Provider stream failed: %s", type(exc).__name__)
+            transient = isinstance(exc, httpx.TransportError) and not isinstance(
+                exc, httpx.UnsupportedProtocol
+            )
+        return self._converse_failure(state, "ai_unavailable", retryable=transient)
+
+    async def _status_failure(
+        self, response: httpx.Response, deadline: float, with_tools: bool
+    ) -> tuple[str, bool]:
+        """``(code, retryable)`` for a status other than 200."""
+        status = response.status_code
+        logger.warning("Provider request failed with status %s (%s)", status, _status_type(status))
+        if status in (400, 422) and with_tools and await _mentions_tools(response, deadline):
+            return TOOLS_NOT_SUPPORTED, True
+        if status == 413:
+            return "document_too_large", False
+        return "ai_unavailable", status == 429 or status >= 500
+
+
+# --- converse helpers ------------------------------------------------------------------------
+
+
+def _chat_messages(req: ConverseRequest) -> list[dict[str, Any]]:
+    """The neutral history as chat messages: the system text first; an assistant message with
+    its ``tool_calls`` (arguments as JSON text); each tool result as its own ``tool`` message,
+    an error one prefixed ``Error:`` (the API has no error flag). Empty messages are left out."""
+    out: list[dict[str, Any]] = [{"role": "system", "content": req.system}]
+    for message in req.messages:
+        if message.role == "user":
+            if message.text:
+                out.append({"role": "user", "content": message.text})
+        elif message.role == "assistant":
+            if not (message.text or message.tool_calls):
+                continue
+            item: dict[str, Any] = {"role": "assistant", "content": message.text or None}
+            if message.tool_calls:
+                item["tool_calls"] = [
+                    {
+                        "id": call.id,
+                        "type": "function",
+                        "function": {
+                            "name": call.name,
+                            "arguments": json.dumps(call.input, ensure_ascii=False),
+                        },
+                    }
+                    for call in message.tool_calls
+                ]
+            out.append(item)
+        else:
+            for result in message.tool_results:
+                content = f"Error: {result.content}" if result.is_error else result.content
+                out.append({"role": "tool", "tool_call_id": result.call_id, "content": content})
+    return out
+
+
+def _sse_data(line: bytes) -> str | None:
+    """The payload of an SSE ``data:`` line; ``None`` for any other line (comments, keep-alives,
+    ``event:`` lines, blanks)."""
+    text = line.decode("utf-8", errors="replace").strip()
+    if not text.startswith("data:"):
+        return None
+    return text[5:].strip()
+
+
+async def _mentions_tools(response: httpx.Response, deadline: float) -> bool:
+    """Whether the first 4 kB of an error body mention tools or functions. Never logged."""
+    read = b""
+    try:
+        async with asyncio.timeout_at(min(deadline, asyncio.get_running_loop().time() + 15)):
+            async for chunk in response.aiter_bytes():
+                read += chunk
+                if len(read) >= _ERROR_BODY_BYTES:
+                    break
+    except Exception:
+        return False
+    return _TOOLS_WORDS.search(read[:_ERROR_BODY_BYTES].decode(errors="replace")) is not None
+
+
+@dataclass
+class _PendingCall:
+    id: str = ""
+    name: str = ""
+    arguments: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _TurnState:
+    """What a streamed turn has reported so far."""
+
+    yielded: bool = False  # whether any event was passed on
+    reported_model: object = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    finish_reason: str | None = None
+    _text: list[str] = field(default_factory=list)
+    _calls: dict[int, _PendingCall] = field(default_factory=dict)
+
+    def take(self, chunk: object) -> bool:
+        """Add one parsed chunk; False when it is an error report. A chunk that is not an
+        object, or a part that has an unexpected shape, is skipped."""
+        if not isinstance(chunk, dict):
+            return True
+        if chunk.get("error") is not None:
+            return False
+        if chunk.get("model") is not None:
+            self.reported_model = chunk.get("model")
+        usage = chunk.get("usage")
+        if isinstance(usage, dict):
+            self.input_tokens = _count(usage.get("prompt_tokens")) or self.input_tokens
+            self.output_tokens = _count(usage.get("completion_tokens")) or self.output_tokens
+        choices = chunk.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            return True
+        choice = choices[0]
+        finish = choice.get("finish_reason")
+        if isinstance(finish, str) and finish:
+            self.finish_reason = finish.lower()
+        delta = choice.get("delta")
+        if not isinstance(delta, dict):
+            return True
+        content = delta.get("content")
+        if isinstance(content, str) and content:
+            self._text.append(content)
+        tool_calls = delta.get("tool_calls")
+        if isinstance(tool_calls, list):
+            for part in tool_calls:
+                if isinstance(part, dict):
+                    self._take_call(part)
+        return True
+
+    def _take_call(self, part: dict[str, Any]) -> None:
+        """One tool-call fragment, by its ``index``. A fragment without one (some providers
+        send each call whole) is the call with its id, or a new call."""
+        index = part.get("index")
+        call_id = part.get("id")
+        if not isinstance(index, int) or isinstance(index, bool):
+            found = [i for i, c in self._calls.items() if call_id and c.id == call_id]
+            index = found[0] if found else len(self._calls)
+        call = self._calls.setdefault(index, _PendingCall())
+        if isinstance(call_id, str) and call_id:
+            call.id = call_id
+        function = part.get("function")
+        if isinstance(function, dict):
+            name = function.get("name")
+            if isinstance(name, str) and name:
+                call.name = name
+            arguments = function.get("arguments")
+            if isinstance(arguments, str):
+                call.arguments.append(arguments)
+
+    def drain_text(self) -> list[str]:
+        out, self._text = self._text, []
+        return out
+
+    def tool_calls(self) -> list[ToolCall]:
+        """The assembled calls in index order, each input parsed whole (see ``_converse``). A
+        call the provider gave no id gets one, so its result can answer it."""
+        out: list[ToolCall] = []
+        for index in sorted(self._calls):
+            call = self._calls[index]
+            text = "".join(call.arguments)
+            parsed = _json(text.encode()) if text.strip() else {}
+            arguments = parsed if isinstance(parsed, dict) else {"_raw": text[:_MAX_RAW_ARGUMENTS]}
+            call_id = call.id or f"call_{uuid.uuid4().hex[:24]}"
+            out.append(ToolCall(id=call_id, name=call.name, input=arguments))
+        return out

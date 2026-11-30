@@ -10,7 +10,7 @@ calls a real provider.
 
 import logging
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -298,7 +298,7 @@ class Stub:
         self.calls.append(req.task)
         return self.research_result or ResearchResult("done", [], self.model, 100, 20)
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         raise NotImplementedError
         yield  # makes this an async generator
 
@@ -561,7 +561,7 @@ class Raising(Stub):
     async def research(self, req: ResearchRequest) -> ResearchResult:
         raise RuntimeError(f"bug {KEY}")
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         raise NotImplementedError
         yield  # makes this an async generator
 

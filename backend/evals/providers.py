@@ -34,9 +34,9 @@ run on a custom set (not the bundled one) prints its figures and stores nothing
 import math
 import re
 import sys
-from collections.abc import AsyncIterator, Awaitable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Mapping
 from decimal import Decimal
-from typing import Any, Final, TextIO, TypeVar
+from typing import Any, Final, Literal, TextIO, TypeVar
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -117,6 +117,9 @@ def not_recorded_custom_set(passed: bool) -> int:
 
 
 R = TypeVar("R", AskResult, ExtractResult, MatchResult, ResearchResult)
+
+# An eval job that gates something without being a routed job: the tools check.
+EvalJob = Literal["tools"]
 
 
 class ProviderRunError(Exception):
@@ -203,7 +206,7 @@ class MeteredBackend:
     async def research(self, req: ResearchRequest) -> ResearchResult:
         return await self._call(self.inner.research(req))
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         """The inner turn's events, passed on; the tokens of its last event are added, and a
         ``ConverseError`` (or a raise) counts as a failure."""
         self.calls += 1
@@ -326,7 +329,7 @@ def usage_figures(provider: AiProvider, backend: MeteredBackend) -> dict[str, An
 
 
 async def record_result(
-    provider: AiProvider, job: Job, score: Decimal, passed: bool, detail: dict[str, Any]
+    provider: AiProvider, job: Job | EvalJob, score: Decimal, passed: bool, detail: dict[str, Any]
 ) -> None:
     """Store one result for ``provider`` on ``job``, with the model and address it was run on
     and the present prompt version. Nothing is stored when the provider was removed, or its
@@ -361,7 +364,7 @@ async def record_result(
 
 
 async def finish_run(
-    provider: AiProvider, job: Job, score: Decimal, passed: bool, detail: dict[str, Any]
+    provider: AiProvider, job: Job | EvalJob, score: Decimal, passed: bool, detail: dict[str, Any]
 ) -> int:
     """Store the result and say so; the exit code: 0 on a pass, 1 on a fail or when nothing
     could be stored."""

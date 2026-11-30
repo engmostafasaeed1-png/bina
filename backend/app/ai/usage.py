@@ -14,7 +14,7 @@ every provider in the current calendar month (UTC).
 
 import logging
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import replace
 from decimal import Decimal
 from typing import Final, Literal
@@ -248,7 +248,7 @@ class UsageRecordingBackend:
         await self._record(req.task, result)
         return result
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         """The inner turn's events, passed on; its last event (``TurnEnd`` or ``ConverseError``)
         is marked provider ``Claude`` and recorded before it is passed on. A turn that ends
         without one (the backend raised, or the caller stopped reading) is recorded as an error

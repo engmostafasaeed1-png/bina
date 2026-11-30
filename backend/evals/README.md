@@ -82,6 +82,18 @@ longer documents cost more.
 - The score is the pass rate (questions), the lower of duty recall and precision (notices) and
   link recall over every kind (links).
 
+## Tools check (job `tools`, the tender agent)
+
+The agent's jobs (`agent`, `agent_fast`, `agent_review`) go to a provider that is not Claude
+only when it also holds a current pass on `tools`:
+
+    uv run python -m evals.tools.run --backend fake                 # plumbing only, records nothing
+    uv run python -m evals.tools.run --provider "<name>" [--yes]    # job tools: every case must pass
+
+Two short cases (EN, AR), each a two-turn conversation with one tool, `get_rate(item)`: the
+model must call it with the case's item and nothing else, then answer with the returned rate.
+Confirmation, cost, the stored row and the "current" rules are as above.
+
 ## Live pass rate
 
 | Date | Model | Cases | Pass rate | Wall time |

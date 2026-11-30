@@ -11,7 +11,7 @@ import io
 import json
 import shutil
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -167,7 +167,7 @@ class Stub:
         self.calls += 1
         return self._tok(await self.inner.research(req))  # type: ignore[no-any-return]
 
-    def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         self.calls += 1
         return self.inner.converse(req)  # type: ignore[no-any-return]
 
@@ -594,7 +594,7 @@ class SetOracle:
     async def research(self, req: ResearchRequest) -> ResearchResult:
         raise NotImplementedError
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         raise NotImplementedError
         yield  # makes this an async generator
 
@@ -637,7 +637,7 @@ class RegisterOracle:
     async def research(self, req: ResearchRequest) -> ResearchResult:
         raise NotImplementedError
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         raise NotImplementedError
         yield  # makes this an async generator
 

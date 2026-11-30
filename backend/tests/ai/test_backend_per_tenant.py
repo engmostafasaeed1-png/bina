@@ -169,7 +169,7 @@ class Billed:
         self.calls.append(req.task)
         return ResearchResult("done", [], self.model, self.input_tokens, self.output_tokens)
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         self.calls.append(req.task)
         yield TextDelta("Hi.")
         if req.system == "raise":

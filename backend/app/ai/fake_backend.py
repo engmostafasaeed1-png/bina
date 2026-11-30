@@ -1,5 +1,5 @@
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 
 from app.ai.types import (
     AnswerPart,
@@ -284,7 +284,7 @@ class FakeBackend:
         ]
         return ResearchResult("done", records, "fake", 0, 0)
 
-    async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         """The scripted events of this call (by call index); by default the text "Fake answer."
         and an ``end_turn``."""
         index = len(self.converse_requests)

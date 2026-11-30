@@ -55,11 +55,15 @@ _TASK_JOB: Final[dict[str, Job]] = {
 }
 
 
-# The eval job that gates tool use (a small scripted tool-calling task) for providers that are
-# not Claude. It is an ``ai_eval_results.job`` value only, not a routed ``Job``: nothing is
-# routed to it, so it is not in ``JOBS`` and has no ``GATE_JOB`` entry. The agent jobs need a
-# passed result on it as well as on their ``GATE_JOB`` (spec 5.8.1); the check is a later task.
+# The eval job that gates tool use (a small scripted tool-calling task, ``evals.tools``) for
+# providers that are not Claude. It is an ``ai_eval_results.job`` value only, not a routed
+# ``Job``: nothing is routed to it, so it is not in ``JOBS`` and has no ``GATE_JOB`` entry.
 TOOLS_EVAL_JOB: Final = "tools"
+
+# The agent's jobs: on a provider that is not Claude they need a current pass on
+# ``TOOLS_EVAL_JOB`` as well as on their ``GATE_JOB`` when cited (spec 5.8.1). ``agent_fast``
+# (history summaries) is held to it too, so one provider is fit for the whole agent or not.
+TOOL_JOBS: Final[frozenset[Job]] = frozenset({"agent", "agent_fast", "agent_review"})
 
 
 class UnknownTask(ValueError):

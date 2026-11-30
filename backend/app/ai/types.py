@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 from uuid import UUID
@@ -279,7 +279,7 @@ class ModelBackend(Protocol):
 
     async def research(self, req: ResearchRequest) -> ResearchResult: ...
 
-    def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
+    def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         """One model turn as a stream of events (an async generator). It ends with exactly one
         ``TurnEnd`` or ``ConverseError``; ``ToolCallEvent``s come before a ``TurnEnd``."""
         ...
