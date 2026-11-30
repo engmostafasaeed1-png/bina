@@ -15,7 +15,7 @@ from app.db import tenant_session
 from app.demo.pack import EMPTY_TRUTH
 from app.demo.scripted import CLARIFICATIONS_AR, CLARIFICATIONS_EN, ScriptedDemoBackend
 from app.documents.storage import ObjectStore
-from app.tenders.deep_jobs import bid_clarifications
+from app.tenders.deep_jobs import _numbers, bid_clarifications, check_draft
 from app.tenders.models import Tender, TenderFinding
 from app.tenders.prompts import DATA_GUARD, bid_clarifications_instructions
 from app.worker.handlers import HANDLERS
@@ -136,7 +136,7 @@ async def test_both_languages_are_stored_with_the_bid_scoped_sheet(
     assert other_view["draft"] is None
 
 
-async def test_a_bid_without_a_letter_sends_no_document_and_unknown_ids_are_counted(
+async def test_a_bid_without_a_letter_sends_no_document_and_bad_lines_are_dropped(
     client: httpx.AsyncClient,
     ai_tenants: list[uuid.UUID],
     owner_engine: AsyncEngine,
@@ -146,13 +146,69 @@ async def test_a_bid_without_a_letter_sends_no_document_and_unknown_ids_are_coun
     _, ids, _, _ = await _bid_ready(client, store, tenant)
     cm = bearer(tenant, CM)
     run = (await client.post(f"/bids/{ids['B']}/clarifications", headers=cm)).json()
-    backend = _Drafting("Ask about F9 and F9.", "اسأل عن F8.")
+    backend = _Drafting(
+        "Clarification questions\n1. Confirm the scope.\n2. Explain F9.\n3. Confirm 987654 days.",
+        "أسئلة التوضيح\n1. أكّد النطاق.\n2. اشرح البند F8.\n3. أكّد ٩٨٧٦٥٤ يوماً.",
+    )
     await run_queued(owner_engine, store, run["id"], backend)
     assert all(r.documents == [] for r in backend.requests)
     finished = await run_row(owner_engine, run["id"])
-    assert (finished.status, finished.invalid_count) == ("done", 2)  # F9 and F8: not on the sheet
+    assert (finished.status, finished.invalid_count) == ("done", 4)
+    assert finished.result["en"] == "Clarification questions\n1. Confirm the scope."
+    assert finished.result["ar"] == "أسئلة التوضيح\n1. أكّد النطاق."
     listed = (await client.get(f"/bids/{ids['B']}/clarifications", headers=cm)).json()
-    assert listed["run"]["invalid_count"] == 2
+    assert listed["run"]["invalid_count"] == 4
+
+
+def test_check_draft_keeps_sheet_figures_in_any_digits_and_drops_the_rest() -> None:
+    sheet = _numbers("B1: 1,250.50 | 3\nF2: x | 12.5")
+    listed = {"F1", "F2"}
+    assert sheet >= {"1250.5", "12.5", "3", "1", "2"}
+    text = "\n".join(
+        [
+            "Heading",
+            "1. Confirm 1,250.50 SAR for F2.",  # a sheet figure
+            "2) أكّد ١٢٥٠٫٥٠ للبند F2.",  # the same figure in Arabic-Indic digits
+            "3. The letter says 4,000 on page 2.",  # a figure only the letter has
+            "4. See F7 about the bond.",  # an id the sheet does not list
+            "5. Check F2،وB1 on I1.1.",  # ids next to Arabic letters, and sheet ids
+        ]
+    )
+    kept, dropped = check_draft(text, listed, sheet)
+    assert dropped == 2
+    assert kept.splitlines() == [
+        "Heading",
+        "1. Confirm 1,250.50 SAR for F2.",
+        "2) أكّد ١٢٥٠٫٥٠ للبند F2.",
+        "5. Check F2،وB1 on I1.1.",
+    ]
+    # an id touching an Arabic letter is still read
+    assert check_draft("اقرأF9", listed, sheet) == ("", 1)
+
+
+async def test_a_draft_with_nothing_valid_left_fails_the_run(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    _, ids, _, _ = await _bid_ready(client, store, tenant)
+    cm = bearer(tenant, CM)
+    run = (await client.post(f"/bids/{ids['A']}/clarifications", headers=cm)).json()
+    backend = _Drafting("Confirm F9.\nThe letter offers 987654.", "أكّد البند F9.")
+    await run_queued(owner_engine, store, run["id"], backend)
+    failed = await run_row(owner_engine, run["id"])
+    assert (failed.status, failed.error_code, failed.result) == ("failed", "draft_rejected", None)
+    assert failed.invalid_count == 3
+    view = (await client.get(f"/bids/{ids['A']}/clarifications", headers=cm)).json()
+    assert view["draft"] is None
+
+
+def test_the_prompt_takes_figures_from_the_sheet_only() -> None:
+    text = bid_clarifications_instructions("FACTS\n", "en")
+    assert "only in the letter" in text and "quote the words" not in text
+    assert "paraphrase" in text
 
 
 @pytest.mark.parametrize("failing", ["en", "ar"])

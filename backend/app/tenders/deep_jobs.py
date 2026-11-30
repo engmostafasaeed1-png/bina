@@ -30,9 +30,10 @@ call the model with no connection held (``_while_held``), store in a new transac
   English and in Arabic (one ``ask`` per language, like ``tender_recommendation``): the
   bid-scoped facts sheet is in the instructions, the bid's covering letter is the only document
   (none when the bid has no letter). Each draft names findings by their sheet ids; an id the
-  sheet does not list is counted on the run (``invalid_count``). If either language fails, the
-  run fails and nothing is stored; otherwise ``run.result`` is ``{en, ar, model, provider,
-  drafted_at}``.
+  sheet does not list, and any line with a figure the sheet does not hold, is dropped and counted
+  on the run (``invalid_count``); a language left empty fails the run (``draft_rejected``). If
+  either language fails, the run fails and nothing is stored; otherwise ``run.result`` is
+  ``{en, ar, model, provider, drafted_at}``.
 """
 
 import logging
@@ -669,7 +670,44 @@ async def tender_question(job: ClaimedJob, ctx: "WorkerContext") -> None:
 
 # --- clarification and negotiation pack -------------------------------------------------------
 
-_FINDING_REF = re.compile(r"\bF\d+\b")
+_FINDING_REF = re.compile(r"F(\d+)")  # no word boundary: an id may touch an Arabic letter
+_ID_TOKEN = re.compile(r"[A-Za-z]\d+(?:\.\d+)*")  # B1, F3, I1.1, W2: ids, not figures
+_LIST_MARKER = re.compile(r"^\s*\d+\s*[.)\-:]\s*")
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+_DIGITS = {ord(c): str(n) for n, c in enumerate("٠١٢٣٤٥٦٧٨٩")} | {
+    ord(c): str(n) for n, c in enumerate("۰۱۲۳۴۵۶۷۸۹")
+}
+
+
+def _numbers(text: str) -> set[str]:
+    """The figures in ``text``: Arabic-Indic digits and thousands separators normalised,
+    trailing decimal zeros dropped."""
+    text = text.translate(_DIGITS)
+    text = re.sub(r"(?<=\d)[,٬](?=\d{3}(?!\d))", "", text)
+    text = text.replace("٫", ".")
+    found = set()
+    for number in _NUMBER.findall(text):
+        found.add(number.rstrip("0").rstrip(".") if "." in number else number)
+    return found
+
+
+def check_draft(text: str, listed: set[str], sheet: set[str]) -> tuple[str, int]:
+    """The draft without the lines that name a finding id the sheet does not list or write a
+    figure the sheet does not hold (list markers and ids are not figures); and how many lines
+    were dropped."""
+    kept: list[str] = []
+    dropped = 0
+    for line in text.split("\n"):
+        normal = line.translate(_DIGITS)
+        if any(f"F{n}" not in listed for n in _FINDING_REF.findall(normal)):
+            dropped += 1
+            continue
+        body = _ID_TOKEN.sub(" ", _LIST_MARKER.sub("", normal, count=1))
+        if not _numbers(body) <= sheet:
+            dropped += 1
+            continue
+        kept.append(line)
+    return "\n".join(kept).strip(), dropped
 
 
 @dataclass
@@ -753,19 +791,23 @@ async def _clarify(job: ClaimedJob, ctx: "WorkerContext") -> None:
             _fail_now(run, _failure_code(last) if last.status != "answered" else "empty_answer")
             logger.info("Clarifications %s failed: %s", run.id, run.error_code)
             return
-        unknown = {
-            ref
-            for text in drafts.values()
-            for ref in _FINDING_REF.findall(text)
-            if ref not in loaded.listed
-        }
+        sheet = _numbers(loaded.facts)
+        checked: dict[str, str] = {}
+        dropped = 0
+        for language, text in drafts.items():
+            checked[language], n = check_draft(text, loaded.listed, sheet)
+            dropped += n
+        run.invalid_count = dropped
+        if not all(checked.get(lang) for lang in LANGUAGES):
+            _fail_now(run, "draft_rejected")
+            logger.info("Clarifications %s failed: %s", run.id, run.error_code)
+            return
         finished = datetime.now(UTC)
         run.status, run.error_code, run.finished_at = "done", None, finished
         run.provider = last.provider
-        run.invalid_count = len(unknown)
         run.result = {
-            "en": drafts["en"],
-            "ar": drafts["ar"],
+            "en": checked["en"],
+            "ar": checked["ar"],
             "model": last.model,
             "provider": last.provider,
             "drafted_at": finished.isoformat(),
@@ -779,7 +821,7 @@ async def _clarify(job: ClaimedJob, ctx: "WorkerContext") -> None:
             data={
                 "run_id": str(run.id),
                 "bid_id": str(loaded.bid_id),
-                "unknown_finding_ids": len(unknown),
+                "dropped_lines": dropped,
             },
         )
 
