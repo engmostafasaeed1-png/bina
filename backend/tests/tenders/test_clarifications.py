@@ -182,6 +182,11 @@ def test_check_draft_keeps_sheet_figures_in_any_digits_and_drops_the_rest() -> N
         "2) أكّد ١٢٥٠٫٥٠ للبند F2.",
         "5. Check F2،وB1 on I1.1.",
     ]
+    # a figure glued to letters is still a figure (SAR1250000.00, x1.15), not an id
+    assert check_draft("1. Pay SAR1250000.00 now.", listed, sheet) == ("", 1)
+    assert check_draft("1. Pay SR 1250000 now.", listed, sheet) == ("", 1)
+    assert check_draft("1. Apply x1.15 uplift.", listed, sheet) == ("", 1)
+    assert check_draft("1. Check B1, F1, I1.1 and W2.", listed, sheet)[1] == 0
     # an id touching an Arabic letter is still read
     assert check_draft("اقرأF9", listed, sheet) == ("", 1)
 

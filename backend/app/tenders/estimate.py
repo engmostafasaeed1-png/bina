@@ -50,6 +50,7 @@ OUTPUT_TOKENS: Final[dict[str, int]] = {
     "market_signals": 3_000,
 }
 CHECKED_KINDS: Final = frozenset({"tender_check", "bid_analysis", "bid_risk_check"})
+TWO_LANGUAGE_KINDS: Final = frozenset({"bid_clarifications"})  # one call in English, one in Arabic
 BID_KINDS: Final = ("bid_analysis", "bid_risk_check", "bid_clarifications")
 TENDER_KINDS: Final = (
     "tender_check",
@@ -94,7 +95,7 @@ def kind_tokens(kind: str, *, pages: int, chars: int) -> tuple[int, int]:
         return MARKET_INPUT_TOKENS, OUTPUT_TOKENS[kind]
     tokens_in = pages * TOKENS_PER_PAGE + text_tokens(chars) + PROMPT_OVERHEAD
     tokens_out = OUTPUT_TOKENS[kind]
-    if kind in CHECKED_KINDS:
+    if kind in CHECKED_KINDS or kind in TWO_LANGUAGE_KINDS:
         return tokens_in * 2, tokens_out * 2
     return tokens_in, tokens_out
 

@@ -671,7 +671,8 @@ async def tender_question(job: ClaimedJob, ctx: "WorkerContext") -> None:
 # --- clarification and negotiation pack -------------------------------------------------------
 
 _FINDING_REF = re.compile(r"F(\d+)")  # no word boundary: an id may touch an Arabic letter
-_ID_TOKEN = re.compile(r"[A-Za-z]\d+(?:\.\d+)*")  # B1, F3, I1.1, W2: ids, not figures
+# B1, F3, I1.1, W2: the sheet's own id shapes, not glued to a letter or digit (SAR1250000 stays)
+_ID_TOKEN = re.compile(r"(?<![A-Za-z0-9])[BFIW]\d+(?:\.\d+)*(?!\d|\.\d)")
 _LIST_MARKER = re.compile(r"^\s*\d+\s*[.)\-:]\s*")
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _DIGITS = {ord(c): str(n) for n, c in enumerate("٠١٢٣٤٥٦٧٨٩")} | {

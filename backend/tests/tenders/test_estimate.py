@@ -126,8 +126,9 @@ async def test_the_endpoint_counts_the_stored_pages(
     assert bid["kinds"]["bid_risk_check"]["input_tokens"] == (32 * 1_600 + 3_000) * 2
     assert bid["kinds"]["bid_analysis"]["input_tokens"] == (2 * 1_600 + boq + 3_000) * 2
     clar = bid["kinds"]["bid_clarifications"]
-    assert clar["input_tokens"] == 2 * 1_600 + est.text_tokens(scoped) + 3_000
-    assert clar["output_tokens"] == 2_500  # no checking pass
+    # one call in English and one in Arabic
+    assert clar["input_tokens"] == (2 * 1_600 + est.text_tokens(scoped) + 3_000) * 2
+    assert clar["output_tokens"] == 2_500 * 2
 
     other = await client.get(f"/tenders/{tid}/ai-estimate?bid_id={uuid.uuid4()}", headers=cm)
     assert other.status_code == 404

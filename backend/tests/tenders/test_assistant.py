@@ -298,6 +298,27 @@ async def test_the_history_sent_is_capped_and_each_answer_keeps_its_language(
     assert "Q3\n" not in request.question  # still the last six only
 
 
+async def test_a_tender_runs_at_most_three_questions_at_once(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    tid = await new_tender(client, tenant)
+    cm = bearer(tenant, CM)
+    first = (await ask(client, tid, cm, "One?")).json()
+    for text in ("Two?", "Three?"):
+        assert (await ask(client, tid, cm, text)).status_code == 202
+    capped = await ask(client, tid, cm, "Four?")  # a fourth thread, while three are queued
+    assert (capped.status_code, capped.json()["code"]) == (409, "run_in_progress")
+    other = await new_tender(client, tenant)  # the cap is per tender
+    assert (await ask(client, other, cm, "Elsewhere?")).status_code == 202
+
+    await run_queued(owner_engine, store, first["run"]["id"], FakeBackend())
+    assert (await ask(client, tid, cm, "Four?")).status_code == 202
+
+
 async def test_a_decided_tender_takes_questions(
     client: httpx.AsyncClient, ai_tenants: list[uuid.UUID]
 ) -> None:

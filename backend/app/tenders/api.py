@@ -2470,6 +2470,9 @@ async def _question_view(session: AsyncSession, row: TenderQuestion) -> Question
     )
 
 
+MAX_RUNNING_QUESTIONS: Final = 3  # paid answers running at once on one tender
+
+
 @router.post("/tenders/{tender_id}/questions", status_code=202)
 async def ask_question(tender_id: uuid.UUID, body: QuestionIn, user: Readers) -> QuestionView:
     """Ask the tender assistant a question (every reader; asking is a read, so a decided tender
@@ -2499,6 +2502,20 @@ async def ask_question(tender_id: uuid.UUID, body: QuestionIn, user: Readers) ->
             ).scalar_one()
             if (await shown(session, previous))[0] in RUNNING:
                 raise TenderError("run_in_progress")
+        running = 0
+        for other in (
+            await session.execute(
+                select(TenderAiRun).where(
+                    TenderAiRun.tender_id == tender_id,
+                    TenderAiRun.kind == "tender_question",
+                    TenderAiRun.status.in_(RUNNING),
+                )
+            )
+        ).scalars():
+            if (await shown(session, other))[0] in RUNNING:
+                running += 1
+        if running >= MAX_RUNNING_QUESTIONS:  # a reader cannot queue unlimited paid answers
+            raise TenderError("run_in_progress")
         run = await request_run(session, user, tender, "tender_question", check_running=False)
         row = TenderQuestion(
             id=uuid.uuid4(),
