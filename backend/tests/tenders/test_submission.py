@@ -516,9 +516,11 @@ async def test_rate_limit(
     tenant = clean[0]
     _, [bidder] = await tender_with_bidders(client, tenant)
     token = await new_link(client, tenant, bidder)
-    monkeypatch.setattr(submission, "TOKEN_LIMIT", 3)
-    monkeypatch.setattr(submission, "IP_LIMIT", 6)
+    monkeypatch.setattr(submission, "VALID_TOKEN_LIMIT", 3)
+    monkeypatch.setattr(submission, "TOKEN_LIMIT", 2)
+    monkeypatch.setattr(submission, "IP_LIMIT", 3)
 
+    # A valid token has its own generous ceiling.
     for _ in range(3):
         assert (await client.get(f"/submit/{token}")).status_code == 200
     limited = await client.get(f"/submit/{token}")
@@ -527,29 +529,81 @@ async def test_rate_limit(
     assert int(limited.headers["retry-after"]) > 0
     assert (await submit(client, token, "technical", pdf_file())).status_code == 429
 
-    # Guessing tokens from one address hits the address limit; a forged X-Forwarded-For does
-    # not help (no trusted proxy is set).
+    # Guessing tokens from one address hits the address limit (only failures count); a forged
+    # X-Forwarded-For does not help (no trusted proxy is set).
     answers = [
         (await client.get(f"/submit/guess{i}", headers={"X-Forwarded-For": f"10.0.0.{i}"}))
-        for i in range(3)
+        for i in range(5)
     ]
-    assert [a.status_code for a in answers] == [404, 429, 429]
+    assert [a.status_code for a in answers] == [404, 404, 404, 429, 429]
 
     # The next window starts afresh.
     clock.value = NOW + timedelta(seconds=submission.WINDOW_SECONDS)
     assert (await client.get(f"/submit/{token}")).status_code == 200
 
+    # Retrying one bad (here: revoked) token hits the token limit before the address limit.
+    r = await client.delete(f"/bidders/{bidder}/submission-link", headers=bearer(tenant, CM))
+    assert r.status_code in (200, 204), r.text
+    codes = [(await client.get(f"/submit/{token}")).status_code for _ in range(3)]
+    assert codes == [404, 404, 429]
+
     # Behind a trusted proxy, the address is the one the proxy saw.
+    clock.value = NOW + timedelta(seconds=2 * submission.WINDOW_SECONDS)
     monkeypatch.setattr(
         submission, "trusted_proxies", lambda: (ipaddress.ip_network("127.0.0.0/8"),)
     )
-    for i in range(6):
+    for i in range(3):
         r = await client.get(f"/submit/guess{i}", headers={"X-Forwarded-For": "203.0.113.9"})
         assert r.status_code == 404
     r = await client.get("/submit/guess", headers={"X-Forwarded-For": "203.0.113.9"})
     assert r.status_code == 429
     r = await client.get("/submit/guess", headers={"X-Forwarded-For": "203.0.113.10"})
     assert r.status_code == 404
+
+
+async def test_a_valid_bidder_uploading_its_files_is_never_throttled(
+    client: httpx.AsyncClient,
+    clean: list[uuid.UUID],
+    clock: Clock,
+) -> None:
+    """With the real limits: 40 uploads (20 per envelope) and page loads in one window."""
+    tenant = clean[0]
+    _, [bidder] = await tender_with_bidders(client, tenant)
+    token = await new_link(client, tenant, bidder)
+    header = {"X-Submission-Token": token}
+    assert (await client.get("/submit", headers=header)).status_code == 200
+    for i in range(submission.MAX_FILES):
+        for envelope in ("technical", "commercial"):
+            r = await client.post(
+                "/submit",
+                data={"envelope": envelope},
+                files=pdf_file(f"{envelope}-{i}.pdf", PDF + str(i).encode()),
+                headers=header,
+            )
+            assert r.status_code == 201, (i, envelope, r.text)
+        assert (await client.get("/submit", headers=header)).status_code == 200
+    page = await client.get("/submit", headers=header)
+    assert page.status_code == 200
+    assert len(page.json()["receipts"]) == 2 * submission.MAX_FILES
+    # An invalid-token flood from the same address is still throttled.
+    codes = [
+        (await client.get(f"/submit/guess{i}")).status_code for i in range(submission.IP_LIMIT + 1)
+    ]
+    assert codes[: submission.IP_LIMIT] == [404] * submission.IP_LIMIT
+    assert codes[-1] == 429
+
+
+def test_a_placeholder_rate_key_warns_in_dev_and_refuses_a_release(
+    proxies: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    proxies("172.30.241.10", submission.RATE_KEY_PLACEHOLDER)
+    monkeypatch.setattr(submission, "is_dev_build", lambda: True)
+    with caplog.at_level(logging.WARNING, logger="app.tenders.submission"):
+        warnings = submission.warn_if_unconfigured()
+    assert len(warnings) == 1 and "placeholder" in warnings[0]
+    monkeypatch.setattr(submission, "is_dev_build", lambda: False)
+    with pytest.raises(RuntimeError, match="BINA_SUBMISSION_RATE_KEY"):
+        submission.warn_if_unconfigured()
 
 
 # --- isolation and authentication -----------------------------------------------------------

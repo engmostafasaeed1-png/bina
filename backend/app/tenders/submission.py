@@ -12,12 +12,16 @@ with neither a user nor the licence guard (``SubmissionRoute``). The token comes
 is still read, and ``RedactSubmissionTokens`` masks such paths in ``uvicorn.access``. Before
 the body is read, in this order:
 
-1. the caller's address is counted (``IP_LIMIT`` requests per ``WINDOW_SECONDS``; IPv6 per
-   /64), then the token's digest (``TOKEN_LIMIT``); past either, 429 ``rate_limited`` with
-   ``Retry-After``. The counts live in ``submission_rate_counters`` (fixed windows), keyed by an
-   HMAC under ``BINA_SUBMISSION_RATE_KEY``. The address is the peer's, or the last
-   ``X-Forwarded-For`` entry when the peer is in ``BINA_TRUSTED_PROXIES`` (addresses or CIDR
-   networks; the laptop stack trusts its Caddy). Startup warns when either setting is empty;
+1. the caller's address (IPv6 per /64) and the token's digest may each have had at most
+   ``IP_LIMIT`` and ``TOKEN_LIMIT`` *failed* lookups (an unknown, rotated or revoked token) in
+   the current ``WINDOW_SECONDS``; past either, 429 ``rate_limited`` with ``Retry-After``. Only
+   failures count there, so a bidder uploading its ``MAX_FILES`` files per envelope is never
+   held back by them; a valid token's own requests count against the generous
+   ``VALID_TOKEN_LIMIT`` instead. The counts live in ``submission_rate_counters`` (fixed
+   windows), keyed by an HMAC under ``BINA_SUBMISSION_RATE_KEY``. The address is the peer's, or
+   the last ``X-Forwarded-For`` entry when the peer is in ``BINA_TRUSTED_PROXIES`` (addresses
+   or CIDR networks; the laptop stack trusts its Caddy). Startup warns when either setting is
+   empty, and refuses to start in production when the rate key is still the placeholder;
 2. the token's digest is looked up by ``submission_token_lookup`` (migration 0034), the one
    path that crosses tenants: a SECURITY DEFINER function, owned by a role that may read only
    the token's tenant, bidder and tender and the tender's deadline and status. The stored digest
@@ -77,6 +81,7 @@ from app.db import get_engine, tenant_session
 from app.documents.router import get_object_store
 from app.documents.storage import ObjectStore
 from app.licensing import state
+from app.licensing.keys import is_dev_build
 from app.tenders.models import (
     Bidder,
     EnvelopeFile,
@@ -94,10 +99,13 @@ MAX_FILES: Final = 20
 # Room for the multipart boundaries and part headers around the file.
 _MULTIPART_OVERHEAD: Final = 64 * 1024
 _CHUNK: Final = 1024 * 1024
-# Requests per address and per token, per fixed window. Module attributes, so tests lower them.
+# Per fixed window. Module attributes, so tests lower them. IP_LIMIT and TOKEN_LIMIT count
+# failed lookups only (per address, per token digest); VALID_TOKEN_LIMIT counts every request of
+# a valid token (2 envelopes x MAX_FILES uploads plus page loads stay well inside it).
 WINDOW_SECONDS = 600
 IP_LIMIT = 60
 TOKEN_LIMIT = 30
+VALID_TOKEN_LIMIT = 200
 # Counter rows older than this many windows are deleted as new ones come.
 _KEEP_WINDOWS: Final = 6
 # Tender statuses that close the uploads whatever the deadline says.
@@ -174,11 +182,24 @@ def _rate_key() -> bytes:
     return configured.encode() if configured else _PROCESS_RATE_KEY
 
 
+# The value .env.example ships for BINA_SUBMISSION_RATE_KEY: public, so never a real key.
+RATE_KEY_PLACEHOLDER: Final = "replace-with-a-generated-secret"
+
+
 def warn_if_unconfigured() -> list[str]:
     """Log (loudly) what weakens the public route's rate limits; returns the warnings. Called
-    at startup. Never logs a setting's value."""
+    at startup. Never logs a setting's value. A release build refuses to start while the rate
+    key is still the ``.env.example`` placeholder (anyone can compute its counter keys)."""
     settings = get_settings()
     warnings = []
+    if settings.submission_rate_key.get_secret_value().strip() == RATE_KEY_PLACEHOLDER:
+        message = (
+            "BINA_SUBMISSION_RATE_KEY is still the placeholder from .env.example: set a long "
+            "random value (e.g. `openssl rand -hex 32`)."
+        )
+        if not is_dev_build():
+            raise RuntimeError(message)
+        warnings.append(message)
     if not settings.trusted_proxies.strip():
         warnings.append(
             "BINA_TRUSTED_PROXIES is empty: the public submission route (/submit) counts "
@@ -322,21 +343,53 @@ def _hashed(kind: str, value: bytes) -> str:
     return f"{kind}:{mac}"
 
 
+_PEEK: Final = text(
+    "select coalesce(max(hits), 0) from submission_rate_counters "
+    "where key = :key and window_start = :window"
+)
+
+
+def _window() -> tuple[datetime, int]:
+    """The current window's start and the seconds until it ends (``Retry-After``)."""
+    at = int(now().timestamp())
+    start = at // WINDOW_SECONDS * WINDOW_SECONDS
+    return datetime.fromtimestamp(start, UTC), max(1, start + WINDOW_SECONDS - at)
+
+
 async def over_limit(key: str, limit: int, *, prune: bool = False) -> int | None:
     """Count one request for ``key`` in the current window: None while within ``limit``,
     else the seconds until the window ends (``Retry-After``)."""
-    at = now()
-    start = int(at.timestamp()) // WINDOW_SECONDS * WINDOW_SECONDS
-    window = datetime.fromtimestamp(start, UTC)
+    window, retry = _window()
     async with AsyncSession(get_engine()) as session, session.begin():
         if prune:
             await session.execute(
                 _PRUNE, {"before": window - timedelta(seconds=WINDOW_SECONDS * _KEEP_WINDOWS)}
             )
         hits = (await session.execute(_HIT, {"key": key, "window": window})).scalar_one()
-    if hits <= limit:
-        return None
-    return max(1, start + WINDOW_SECONDS - int(at.timestamp()))
+    return None if hits <= limit else retry
+
+
+async def exhausted(limits: list[tuple[str, int]]) -> int | None:
+    """Without counting: the seconds until the window ends when any ``key`` has already
+    reached its ``limit`` in it, else None."""
+    window, retry = _window()
+    async with AsyncSession(get_engine()) as session, session.begin():
+        for key, limit in limits:
+            hits = (await session.execute(_PEEK, {"key": key, "window": window})).scalar_one()
+            if hits >= limit:
+                return retry
+    return None
+
+
+async def count_failure(keys: list[str]) -> None:
+    """Count one failed lookup against each key (and drop counters of old windows)."""
+    window, _ = _window()
+    async with AsyncSession(get_engine()) as session, session.begin():
+        await session.execute(
+            _PRUNE, {"before": window - timedelta(seconds=WINDOW_SECONDS * _KEEP_WINDOWS)}
+        )
+        for key in keys:
+            await session.execute(_HIT, {"key": key, "window": window})
 
 
 def _address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -433,16 +486,18 @@ class SubmissionRoute(APIRoute):
         async def handler(request: Request) -> Response:
             address = client_ip(request)
             token_digest = digest(request_token(request))
-            retry = await over_limit(
-                _hashed("ip", address_bucket(address).encode()), IP_LIMIT, prune=True
-            )
-            if retry is None:
-                retry = await over_limit(_hashed("token", token_digest), TOKEN_LIMIT)
+            ip_key = _hashed("ip", address_bucket(address).encode())
+            token_key = _hashed("token", token_digest)
+            retry = await exhausted([(ip_key, IP_LIMIT), (token_key, TOKEN_LIMIT)])
             if retry is not None:
                 return public_error("rate_limited", {"Retry-After": str(retry)})
             grant = await lookup(token_digest)
             if grant is None:
+                await count_failure([ip_key, token_key])
                 return public_error("not_found")
+            retry = await over_limit(_hashed("valid", token_digest), VALID_TOKEN_LIMIT)
+            if retry is not None:
+                return public_error("rate_limited", {"Retry-After": str(retry)})
             if request.method == "POST":
                 declared = request.headers.get("content-length", "")
                 if not declared.isdigit():
