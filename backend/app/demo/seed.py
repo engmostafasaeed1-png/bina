@@ -73,6 +73,7 @@ from app.demo.pack import (
     FUSION_PROFILES,
     OWN_ORGANISATION,
     PROJECTS,
+    TENDER_FRONT,
     TENDER_PROJECT,
     DemoFile,
     DemoPack,
@@ -105,8 +106,10 @@ from app.projects.router import (
     create_project,
 )
 from app.tenders import api as tenders_api
-from app.tenders.ai_jobs import shown
-from app.tenders.models import TenderAiRun
+from app.tenders import market as market_api
+from app.tenders.ai_jobs import RUNNING, shown
+from app.tenders.models import MarketSignalRun, TenderAiRun
+from app.worker.ai_jobs import shown_status
 from app.worker.handlers import HANDLERS, WorkerContext
 from app.worker.main import run_job
 from app.worker.queue import ClaimedJob, JobKind
@@ -116,6 +119,11 @@ DEMO_COUNTRY = "SA"
 DEMO_SEATS = 5
 DEMO_MODULES = ("notices_claims", "pmo", "tender_analysis")
 LICENCE_DAYS = 365
+# The questions put to the demo tender's assistant, in one thread: English, then Arabic.
+DEMO_QUESTIONS = (
+    "Why does Gulf Horizon Builders rank where it does, and what should we ask it?",
+    "ما أبرز المخاطر في شروط العقد وكيف أثرت على أسعار مقدمي العطاءات؟",
+)
 STEP_TIMEOUT_SECONDS = 600.0
 POLL_SECONDS = 2.0
 MAX_MAPPING_ROUNDS = 3
@@ -714,13 +722,49 @@ class _Seeder:
         runs += [await tenders_api.run_bid_analysis(bid_id, self.user) for bid_id in bid_ids]
         for run in runs:
             await self.wait(f"The tender's {run.kind.replace('_', ' ')}", self._ran(run.id))
+        await self._deep_ai(main.id, bid_ids[[b.bidder for b in tender.bids].index(TENDER_FRONT)])
 
-    def _ran(self, run_id: uuid.UUID) -> Callable[[], Awaitable[bool]]:
+    async def _deep_ai(self, tender_id: uuid.UUID, bid_id: uuid.UUID) -> None:
+        """The deep AI the demo shows, through the same functions the API calls: a risk check and
+        a clarification draft on the front-loaded bid, a note on each open outlier, one assistant
+        thread with an English and an Arabic answer, and the market signals for the BOQ."""
+        runs = [
+            await tenders_api.run_bid_risk_check(bid_id, self.user),
+            await tenders_api.run_clarifications(bid_id, self.user),
+            await tenders_api.run_explain_outliers(tender_id, self.user),
+        ]
+        for run in runs:
+            await self.wait(f"The tender's {run.kind.replace('_', ' ')}", self._ran(run.id))
+        thread: uuid.UUID | None = None
+        for question in DEMO_QUESTIONS:
+            asked = await tenders_api.ask_question(
+                tender_id, tenders_api.QuestionIn(question=question, thread_id=thread), self.user
+            )
+            thread = asked.thread_id
+            await self.wait("The tender assistant's answer", self._ran(asked.run.id))
+        market = await market_api.refresh_market_signals(
+            self.user, market_api.RefreshBody(tender_id=tender_id)
+        )
+        await self.wait("The market signals", self._ran(market.id, market_run=True))
+
+    def _ran(self, run_id: uuid.UUID, *, market_run: bool = False) -> Callable[[], Awaitable[bool]]:
         async def finished() -> bool:
             async with tenant_session(self.user.tenant_id) as session:
-                run = await session.get(TenderAiRun, run_id)
-                assert run is not None
-                status, code = await shown(session, run)
+                if market_run:
+                    market = await session.get(MarketSignalRun, run_id)
+                    assert market is not None
+                    status, code = await shown_status(
+                        session,
+                        "market_signals",
+                        market.id,
+                        market.status,
+                        market.error_code,
+                        RUNNING,
+                    )
+                else:
+                    run = await session.get(TenderAiRun, run_id)
+                    assert run is not None
+                    status, code = await shown(session, run)
             if status == "failed":
                 raise SeedError(f"A tender analysis failed ({code}).")
             return status == "done"

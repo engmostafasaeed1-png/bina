@@ -30,7 +30,7 @@ import io
 import random
 import tempfile
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -192,6 +192,22 @@ class DemoCitedFinding:
 
 
 @dataclass(frozen=True)
+class DemoExposure:
+    """A planted exposure: a contract clause that puts a risk on the contractor, and the words
+    of a bid letter that push it back to the employer (each with its page)."""
+
+    title: str
+    detail: str
+    clause: str
+    exclusion: str
+    contract_title: str
+    contract_page: int
+    contract_quote: str
+    letter_page: int
+    letter_quote: str
+
+
+@dataclass(frozen=True)
 class DemoTenderTruth:
     """What the scripted backend answers for the demo tender: the check's findings on the
     tender documents, each covering letter's findings by the letter's title (none for a clean
@@ -202,6 +218,8 @@ class DemoTenderTruth:
     # The library matches the analysis of a letter's bid proposes: (BOQ item ref, the library
     # entry's description), by the letter's title.
     matches: Mapping[str, tuple[tuple[str, str], ...]]
+    # The exposure the risk check of a letter's bid finds, by the letter's title.
+    exposures: Mapping[str, DemoExposure] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -1388,7 +1406,25 @@ def tender_truth() -> DemoTenderTruth:
     }
     letters[front] = qualifications
     matches = {letter_title(TENDER_CLEAN): tuple(PROPOSED_MATCHES.items())}
-    return DemoTenderTruth(check=check, letters=letters, matches=matches)
+    exposures = {
+        front: DemoExposure(
+            title="VAT exclusion returns a tax cost to the employer",
+            detail=(
+                "The Instructions to Tenderers put all taxes, VAT included, in the contractor's "
+                "prices. The bidder's letter excludes VAT and asks for it to be added to each "
+                "payment, so a cost the contractor should carry moves to the employer. Ask the "
+                "bidder to withdraw the exclusion and confirm VAT is in its prices."
+            ),
+            clause="Instructions to Tenderers, clause 5 (prices include all taxes and VAT)",
+            exclusion=_VAT_QUOTE,
+            contract_title=TENDER_CONDITIONS,
+            contract_page=1,
+            contract_quote="The rates and prices shall include all taxes, duties and charges",
+            letter_page=2,
+            letter_quote=_VAT_QUOTE,
+        )
+    }
+    return DemoTenderTruth(check=check, letters=letters, matches=matches, exposures=exposures)
 
 
 # --- the tender's files ---
@@ -1580,6 +1616,7 @@ __all__ = [
     "DemoLetter",
     "DemoPack",
     "DemoTender",
+    "DemoExposure",
     "DemoTenderTruth",
     "DemoTruth",
     "awaiting_reply",

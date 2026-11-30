@@ -34,8 +34,11 @@ from app.tenders.ai_jobs import figures_text
 from app.tenders.levelling import run_rules
 from app.tenders.models import (
     BoqItem,
+    MarketSignal,
+    MarketSignalRun,
     RateLibraryItem,
     Tender,
+    TenderAiRun,
     TenderFinding,
     TenderMatchProposal,
 )
@@ -57,7 +60,7 @@ RULE_FINDINGS = Counter(
         ("unbalanced", "medium", TENDER_FRONT, None): 1,
     }
 )
-# (kind, severity, bidder, cited document title, cited page) of the scripted readings.
+# (kind, severity, bidder, first cited document title, its page) of the scripted readings.
 AI_FINDINGS = Counter(
     {
         ("gap", "medium", None, SPECIFICATION, 2): 1,
@@ -65,6 +68,8 @@ AI_FINDINGS = Counter(
         ("risk_clause", "high", None, CONDITIONS, 2): 1,
         ("qualification", "high", TENDER_FRONT, letter_title(TENDER_FRONT), 2): 1,
         ("qualification", "medium", TENDER_FRONT, letter_title(TENDER_FRONT), 2): 1,
+        # the risk check's exposure: the conditions' clause 5 against the VAT exclusion
+        ("exposure", "high", TENDER_FRONT, CONDITIONS, 1): 1,
     }
 )
 
@@ -219,7 +224,8 @@ async def test_demo_tender_flags_add_up(owner_engine: AsyncEngine, store: Object
         for f in ai
     )
     assert cited == AI_FINDINGS
-    assert all(len(f.citations) == 1 and f.citations[0]["cited_text"] for f in ai)
+    assert all(len(f.citations) == (2 if f.kind == "exposure" else 1) for f in ai)
+    assert all(c["cited_text"] for f in ai for c in f.citations)
 
     # The recommendation, asked for as a person would: drafted from the stored figures only.
     ctx = WorkerContext(
@@ -254,3 +260,59 @@ async def test_demo_tender_flags_add_up(owner_engine: AsyncEngine, store: Object
     given = {_bare(n) for n in _NUMBER.findall(figures_text(figures))}
     for text in (draft.en, draft.ar):
         assert {_bare(n) for n in _NUMBER.findall(text)} <= given, text
+
+
+@pytest.mark.real_licence
+@pytest.mark.usefixtures("demo_slot")
+async def test_demo_tender_shows_the_deep_ai(owner_engine: AsyncEngine, store: ObjectStore) -> None:
+    """A fresh demo tender has an assistant thread with an English and an Arabic answer, a
+    clarification draft and an exposure finding for the front-loaded bid, notes on its outliers
+    and a market-signals run with signals, all from the scripted backend (no tokens)."""
+    report = await seed_demo(owner_engine, store)
+    tenant_id, tender_id = report.tenant_id, report.tender_id
+    assert tender_id is not None
+    admin = CurrentUser(USERS.admin, tenant_id, "", ADMIN_ROLES)
+
+    questions = await tenders_api.list_questions(tender_id, admin)
+    assert [q.language for q in questions] == ["en", "ar"]
+    assert len({q.thread_id for q in questions}) == 1
+    for q in questions:
+        assert q.run.status == "done" and q.answer is not None and q.answer.parts
+        assert bool(_ARABIC.search(q.answer.parts[0].text)) == (q.language == "ar")
+    assert len(await tenders_api.list_threads(tender_id, admin)) == 1
+
+    async with tenant_session(tenant_id) as session:
+        front = next(
+            b
+            for b in (await tenders_api.get_levelling(tender_id, admin)).bids
+            if b.name == TENDER_FRONT
+        )
+        findings = list(
+            (
+                await session.execute(
+                    select(TenderFinding).where(TenderFinding.tender_id == tender_id)
+                )
+            ).scalars()
+        )
+        runs = list(
+            (
+                await session.execute(select(TenderAiRun).where(TenderAiRun.tender_id == tender_id))
+            ).scalars()
+        )
+        signals = list((await session.execute(select(MarketSignal))).scalars())
+        market = list((await session.execute(select(MarketSignalRun))).scalars())
+
+    exposures = [f for f in findings if f.kind == "exposure"]
+    assert [(f.bid_id, f.severity) for f in exposures] == [(front.bid_id, "high")]
+    assert "VAT" in exposures[0].title and exposures[0].citations
+
+    draft = await tenders_api.get_clarifications(front.bid_id, admin)
+    assert draft.draft is not None and draft.draft.en and _ARABIC.search(draft.draft.ar)
+
+    outliers = [f for f in findings if f.kind == "outlier_bidders" and f.status == "open"]
+    assert outliers and all(f.ai_note and f.ai_note_citations for f in outliers)
+
+    assert len(market) == 1 and market[0].status == "done"
+    assert signals and all(s.url.startswith("https://example.com/") for s in signals)
+    # Nothing the demo shows was paid for: the scripted backend answered every run.
+    assert {r.model for r in runs} == {"scripted-demo"}

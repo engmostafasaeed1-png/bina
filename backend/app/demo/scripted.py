@@ -28,9 +28,11 @@ which do not exist when the pack is built (ruling F7):
   (``bid_pdf_extract``) gets four generic demo rows citing page 1 (a heading, two items, one
   of them with an amount that is not quantity x rate, and a total).
 - the checking pass (``finding_verify``) says every candidate it is given is supported; the
-  risk vs. exclusion cross-check (``bid_risk_check``) gets one demo exposure citing page 1 of
-  the first contract document and of the bid letter; the outlier explanations
-  (``outlier_explain``) get one demo note per outlier listed, citing page 1 of the first document.
+  risk vs. exclusion cross-check (``bid_risk_check``) gets the demo bid's planted exposure (the
+  front-loaded bidder's VAT exclusion against the conditions' clause 5), else one generic demo
+  exposure citing page 1 of the first contract document and of the bid letter; the outlier
+  explanations (``outlier_explain``) get one demo note per outlier listed, citing page 1 of
+  the first document.
 - web research for market prices (``market_signals``) gets fixed demo signals (``DEMO_SIGNALS``),
   each citing one demo web page; any other research finds nothing. No search is run.
 """
@@ -608,13 +610,31 @@ class ScriptedDemoBackend:
             ]
         )
 
-    @staticmethod
-    def _exposure(req: ExtractRequest) -> ExtractResult:
-        """The cross-check: one demo exposure citing page 1 of the first contract document and
-        of the bid letter (sent last)."""
+    def _exposure(self, req: ExtractRequest) -> ExtractResult:
+        """The cross-check: the demo bid's planted exposure when its letter (sent last) is
+        known, else one generic demo exposure citing page 1 of the first contract document and
+        of the letter."""
         if len(req.documents) < 2:
             return _done([])
         contract, letter = req.documents[0], req.documents[-1]
+        tender = self.truth.tender
+        planted = None if tender is None else tender.exposures.get(letter.title)
+        if planted is not None:
+            doc = next((d for d in req.documents[:-1] if d.title == planted.contract_title), None)
+            if doc is not None:
+                fields = {
+                    "kind": "exposure",
+                    "severity": "high",
+                    "title": planted.title,
+                    "clause": planted.clause,
+                    "exclusion": planted.exclusion,
+                    "detail": planted.detail,
+                }
+                citations = [
+                    _cite(doc, planted.contract_quote, planted.contract_page),
+                    _cite(letter, planted.letter_quote, planted.letter_page),
+                ]
+                return _done([ExtractedRecord(fields=fields, citations=citations)])
         citations = [
             _cite(contract, "Demo contract: the contractor bears the risk of ground conditions."),
             _cite(letter, "Demo letter: our price excludes unforeseen ground conditions."),
