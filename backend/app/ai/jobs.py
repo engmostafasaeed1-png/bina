@@ -36,6 +36,12 @@ _TASK_JOB: Final[dict[str, Job]] = {
     "bid_library_match": "analysis",
     "tender_recommendation": "analysis",
     "bid_pdf_extract": "analysis",
+    "tender_question": "analysis",
+    "bid_clarifications": "analysis",
+    "bid_risk_check": "analysis",
+    "outlier_explain": "analysis",
+    "finding_verify": "analysis",
+    "market_signals": "analysis",
 }
 
 

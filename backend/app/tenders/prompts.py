@@ -24,6 +24,12 @@ BID_ANALYSIS_TASK = "bid_analysis"
 BID_MATCH_TASK = "bid_library_match"
 RECOMMENDATION_TASK = "tender_recommendation"
 BID_PDF_EXTRACT_TASK = "bid_pdf_extract"
+TENDER_QUESTION_TASK = "tender_question"
+BID_CLARIFICATIONS_TASK = "bid_clarifications"
+BID_RISK_CHECK_TASK = "bid_risk_check"
+OUTLIER_EXPLAIN_TASK = "outlier_explain"
+FINDING_VERIFY_TASK = "finding_verify"
+MARKET_SIGNALS_TASK = "market_signals"
 
 # --- Tender check (``task="tender_check"``) ---
 

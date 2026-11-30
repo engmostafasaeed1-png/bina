@@ -3049,7 +3049,8 @@
       "outlier_benchmark": "Outlier against benchmark",
       "unbalanced": "Unbalanced rate",
       "deviation": "Deviation",
-      "qualification": "Qualification"
+      "qualification": "Qualification",
+      "exposure": "Exposure"
     },
     "severity": {
       "high": "High",

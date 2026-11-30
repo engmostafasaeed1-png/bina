@@ -3049,7 +3049,8 @@
       "outlier_benchmark": "سعر شاذ عن المرجع",
       "unbalanced": "سعر غير متوازن",
       "deviation": "انحراف",
-      "qualification": "تحفّظ"
+      "qualification": "تحفّظ",
+      "exposure": "التزام معرَّض"
     },
     "severity": {
       "high": "عالية",

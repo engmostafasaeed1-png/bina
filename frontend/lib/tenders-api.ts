@@ -31,6 +31,7 @@ export const FINDING_KINDS = [
   "unbalanced",
   "deviation",
   "qualification",
+  "exposure",
 ] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
 /** The kinds the tender check (`POST /tenders/{id}/check`) finds. */
@@ -159,7 +160,15 @@ export type FindingView = {
   created_at: string;
 };
 
-export type RunKind = "tender_check" | "bid_analysis" | "tender_recommendation" | "bid_pdf_extract";
+export type RunKind =
+  | "tender_check"
+  | "bid_analysis"
+  | "tender_recommendation"
+  | "bid_pdf_extract"
+  | "tender_question"
+  | "bid_clarifications"
+  | "bid_risk_check"
+  | "outlier_explain";
 export type RunStatus = "queued" | "running" | "done" | "failed";
 /** A run in these statuses has not finished: poll it. */
 export const RUN_RUNNING: readonly RunStatus[] = ["queued", "running"];
