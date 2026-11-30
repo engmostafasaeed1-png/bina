@@ -35,6 +35,7 @@ from app.directory import Directory, DirectoryUnavailableError
 from app.documents.intake import IntakeError, discard_object, ingest_pdf
 from app.documents.storage import ObjectStore
 from app.notices.calendar import DueDate, Period, WorkCalendar, compute_due, format_dual
+from app.notices.claims import ensure_claim
 from app.notices.letters import confirmed_duties, normalise_ref
 from app.notices.models import Clock, NoticeDuty, PossibleEvent, ReminderStep, SignedCopy
 from app.notices.sides import OwedBy
@@ -381,7 +382,7 @@ async def confirm_event(
     if event.kind == "other_side_notice":
         if not is_theirs(duty):
             raise ClockError(422, "not_their_duty", NOT_THEIR_DUTY_MESSAGE)
-        return await _confirm_their_notice(
+        received = await _confirm_their_notice(
             session,
             user,
             event,
@@ -391,6 +392,9 @@ async def confirm_event(
             clock_id=clock_id,
             received_on=received_on or event.event_date,
         )
+        # On a developer project their notice opens a claim to review (Plan 10, spec 5.1).
+        await ensure_claim(session, user, event, received)
+        return received
     start = start_date or event.event_date
     if start is None:
         raise ClockError(422, "start_date_required", "Enter the date the clock starts from.")
