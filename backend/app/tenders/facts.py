@@ -20,6 +20,7 @@ tender-level findings, but still the medians, benchmarks and the lowest correcte
 bids for comparison.
 """
 
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -55,19 +56,52 @@ class FactSignal:
     price_text: str
     url: str
     retrieved_at: datetime
+    title: str | None = None
+    cited_text: str | None = None
 
 
 def _clean(text: str | None) -> str:
     """One line, without the block delimiters."""
     if not text:
         return ""
-    for token in (BLOCK_OPEN, BLOCK_CLOSE):
-        text = text.replace(token, "")
-    return " ".join(text.split())
+    text = " ".join(text.split())
+    while BLOCK_OPEN in text or BLOCK_CLOSE in text:
+        text = " ".join(text.replace(BLOCK_OPEN, "").replace(BLOCK_CLOSE, "").split())
+    return text
 
 
 def _num(value: Decimal | None) -> str:
-    return "-" if value is None else str(value)
+    """A number as plain digits (never scientific notation)."""
+    return "-" if value is None else format(value, "f")
+
+
+_NUMERIC = re.compile(r"-?\d+(\.\d+)?")
+
+
+def _split_figures(
+    figures: dict[str, object] | None, prefix: str = ""
+) -> tuple[list[str], list[str]]:
+    """Figures as (numbers, texts): ``key=value`` for numbers, ``key: text`` for any other string.
+    Texts may come from a bidder, so the caller puts them inside the data block."""
+    numbers: list[str] = []
+    texts: list[str] = []
+    for key, value in sorted((figures or {}).items()):
+        name = f"{prefix}{key}"
+        if value is None:
+            continue
+        if isinstance(value, dict):
+            n, t = _split_figures(value, f"{name}.")
+            numbers += n
+            texts += t
+        elif isinstance(value, Decimal):
+            numbers.append(f"{name}={format(value, 'f')}")
+        elif isinstance(value, bool | int | float):
+            numbers.append(f"{name}={value}")
+        elif isinstance(value, str) and _NUMERIC.fullmatch(value):
+            numbers.append(f"{name}={value}")
+        else:
+            texts.append(f"{name}: {_clean(str(value))}")
+    return numbers, texts
 
 
 def finding_ids(findings: list[FactFinding]) -> dict[str, uuid.UUID]:
@@ -120,39 +154,40 @@ def render_facts(
 
     flagged = _flagged(view, in_scope)
     shown_items = flagged[:MAX_ITEMS]
-    lines += ["", "FLAGGED ITEMS (unit | quantity | median rate | benchmark rate and source)"]
+    lines += ["", "FLAGGED ITEMS (quantity | median rate | benchmark rate and source)"]
     for item in shown_items:
         bench = "-" if item.benchmark is None else f"{item.benchmark.rate} {item.benchmark.source}"
-        lines.append(
-            f"I{item.seq}: {item.unit or '-'} | {_num(item.quantity)} | "
-            f"{_num(item.median)} | {bench}"
-        )
+        lines.append(f"I{item.seq}: {_num(item.quantity)} | {_num(item.median)} | {bench}")
     if len(flagged) > MAX_ITEMS:
         lines.append(f"({len(flagged) - MAX_ITEMS} more not shown)")
 
     lines += ["", "OPEN FINDINGS (kind | severity | bidder | item | figures)"]
     seq_of = {i.id: i.seq for i in view.items}
     for fid, f in in_scope:
-        figures = ", ".join(f"{k}={v}" for k, v in sorted((f.figures or {}).items()))
+        figures = ", ".join(_split_figures(f.figures)[0])
         who = bidder_ids.get(f.bid_id, "-") if f.bid_id else "-"
         what = f"I{seq_of[f.boq_item_id]}" if f.boq_item_id in seq_of else "-"
         lines.append(f"{fid}: {f.kind} | {f.severity} | {who} | {what} | {figures or '-'}")
 
-    lines += ["", "MARKET SIGNALS (web source, not a bid or library figure)"]
-    for s in signals:
-        lines.append(
-            f"web source: {_clean(s.material)} | {_clean(s.price_text)} | "
-            f"{_clean(s.url)} | {s.retrieved_at.date().isoformat()}"
-        )
+    lines += ["", "MARKET SIGNALS (web source, not a bid or library figure; text in the block)"]
+    for n, s in enumerate(signals, 1):
+        lines.append(f"web source W{n}: retrieved {s.retrieved_at.date().isoformat()}")
 
     lines += ["", BLOCK_OPEN]
     for col in shown_bids:
         lines.append(f"{bidder_ids[col.bid_id]}: {_clean(col.name)}")
     for item in shown_items:
-        lines.append(f"I{item.seq}: {_clean(item.description)}")
+        unit = _clean(item.unit)
+        lines.append(
+            f"I{item.seq}: {_clean(item.description)}" + (f" [unit: {unit}]" if unit else "")
+        )
     for fid, f in in_scope:
         detail = _clean(f.detail)
         lines.append(f"{fid}: {_clean(f.title)}" + (f" - {detail}" if detail else ""))
+        lines += [f"{fid} {text}" for text in _split_figures(f.figures)[1]]
+    for n, s in enumerate(signals, 1):
+        parts = [s.material, s.price_text, s.url, s.title, s.cited_text]
+        lines.append(f"W{n}: " + " | ".join(_clean(p) for p in parts if p))
     lines.append(BLOCK_CLOSE)
     return "\n".join(lines) + "\n"
 
