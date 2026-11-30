@@ -31,7 +31,15 @@ Award: ``PATCH /tenders/{id}`` with ``status="awarded"`` and ``awarded_bidder_id
 the tender with a bid) sets the award and adds the winning bid's priced items to the rate
 library as ``history`` (``app.tenders.library.add_history``); repeating the same award adds
 nothing. After an award the status can only become ``cancelled`` (409 ``award_final``), and a
-different winner is refused (409 ``already_awarded``).
+different winner is refused (409 ``already_awarded``). The status moves draft -> issued ->
+evaluating -> awarded or cancelled (forward only); cancelled is terminal; anything else is 409
+``bad_transition`` (ruling R22).
+
+Decided is final (rulings R15, R22): on an awarded or cancelled tender, 409 ``tender_decided``
+answers a bid import, a PDF bid upload, an extraction confirm, a change of ``commercial_weight``,
+``currency``, ``rank_basis`` or a technical score, the opening of either envelope, a submission
+link's issue, rotation or revocation, a deadline change, and a plug added or removed. Each is
+checked after the tender's row is locked. Reads still work.
 
 Rate library (company level): ``POST /rate-library/upload`` (an editor) adds a market price
 list; ``GET /rate-library`` is for every reader; ``DELETE /rate-library/{id}`` (an editor)
@@ -221,6 +229,7 @@ ErrorCode = Literal[
     "no_letter",
     "no_bids",
     "tender_decided",
+    "bad_transition",
     "no_deadline",
     "submission_closed",
     "before_deadline",
@@ -258,7 +267,12 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "no_documents": "Attach the tender documents before running the check.",
     "no_letter": "Upload the bidder's covering letter before analysing the bid.",
     "no_bids": "Import at least one priced bid before drafting a recommendation.",
-    "tender_decided": "This tender is awarded or cancelled: its plugs and ranking basis are final.",
+    "tender_decided": "This tender has been decided, so it can no longer be changed.",
+    "bad_transition": (
+        "This status change isn't allowed. A tender goes from draft to issued to evaluating, "
+        "then to awarded or cancelled; an awarded tender can only be cancelled, and a cancelled "
+        "one stays cancelled."
+    ),
     "no_deadline": "Set the submission deadline before sending bidders their links.",
     "submission_closed": "The submission deadline has passed.",
     "before_deadline": "The envelopes open only after the submission deadline.",
@@ -314,6 +328,7 @@ _STATUS: Final[dict[ErrorCode, int]] = {
     "no_letter": 409,
     "no_bids": 409,
     "tender_decided": 409,
+    "bad_transition": 409,
     "no_deadline": 409,
     "submission_closed": 409,
     "before_deadline": 409,
@@ -722,24 +737,48 @@ async def _company_today(session: AsyncSession, tenant_id: uuid.UUID) -> date:
     return datetime.now(zone).date()
 
 
+def _refuse_if_decided(tender: Tender) -> None:
+    """Rulings R15 and R22: an awarded or cancelled tender is final. Called after the tender's
+    row is locked, so a decision made meanwhile is seen."""
+    if tender.status in DECIDED_STATUSES:
+        raise TenderError("tender_decided")
+
+
+# The order a tender's status moves in (a step may be skipped); ``cancelled`` is reachable from
+# every status but itself and leads nowhere (ruling R22).
+_STATUS_ORDER: Final[dict[str, int]] = {"draft": 0, "issued": 1, "evaluating": 2, "awarded": 3}
+
+
 def _check_status(tender: Tender, status: TenderStatus | None, winner: uuid.UUID | None) -> bool:
-    """Whether the patch is a new award; refuses what the tender's state does not allow."""
+    """Whether the patch is a new award; refuses what the tender's state does not allow.
+
+    draft -> issued -> evaluating -> awarded or cancelled (forward only; a step may be
+    skipped); awarded -> cancelled only (409 ``award_final``); cancelled is terminal (409
+    ``tender_cancelled`` for an award, else ``bad_transition``); a move back is
+    ``bad_transition``. Sending the status the tender already has changes nothing."""
     if winner is not None and status != "awarded":
         raise TenderError("bidder_needs_award")
     if status == "awarded" and winner is None:
         raise TenderError("award_needs_bidder")
-    if tender.awarded_bidder_id is not None:  # awarded, or cancelled after the award
-        if status in ("draft", "issued", "evaluating"):
-            raise TenderError("award_final")
+    if status is None:
+        return False
+    current = tender.status
+    if current == "awarded":
         if status == "awarded":
-            if tender.status != "awarded":
-                raise TenderError("award_final")
             if winner != tender.awarded_bidder_id:
                 raise TenderError("already_awarded")
             return False  # the same award again: nothing to add
+        if status != "cancelled":
+            raise TenderError("award_final")
         return False
-    if status == "awarded" and tender.status == "cancelled":
-        raise TenderError("tender_cancelled")
+    if current == "cancelled":
+        if status == "cancelled":
+            return False
+        raise TenderError("tender_cancelled" if status == "awarded" else "bad_transition")
+    if status == "cancelled" or status == current:
+        return False
+    if _STATUS_ORDER[status] < _STATUS_ORDER[current]:
+        raise TenderError("bad_transition")
     return status == "awarded"
 
 
@@ -785,10 +824,11 @@ async def _award(
 async def update_tender(tender_id: uuid.UUID, body: TenderPatch, user: Editors) -> TenderView:
     async with tenant_session(user.tenant_id) as session:
         tender = await _tender_or_404(session, tender_id, lock=True)
-        if (
-            body.rank_basis is not None
-            and body.rank_basis != tender.rank_basis
-            and tender.status in DECIDED_STATUSES
+        # A decided tender's ranking inputs are final; sending the value it has changes nothing.
+        final_fields = ("rank_basis", "currency", "commercial_weight")
+        if tender.status in DECIDED_STATUSES and any(
+            getattr(body, f) is not None and getattr(body, f) != getattr(tender, f)
+            for f in final_fields
         ):
             raise TenderError("tender_decided")
         new_award = _check_status(tender, body.status, body.awarded_bidder_id)
@@ -949,8 +989,10 @@ async def add_bidder(tender_id: uuid.UUID, body: BidderIn, user: Editors) -> Bid
 async def update_bidder(bidder_id: uuid.UUID, body: BidderPatch, user: Editors) -> BidderView:
     async with tenant_session(user.tenant_id) as session:
         bidder = await _bidder_or_404(session, bidder_id)
-        await _tender_or_404(session, bidder.tender_id, lock=True)
+        tender = await _tender_or_404(session, bidder.tender_id, lock=True)
         sent = body.model_fields_set
+        if "technical_score" in sent and body.technical_score != bidder.technical_score:
+            _refuse_if_decided(tender)
         changes: dict[str, str | None] = {}
         if "name" in sent and body.name is not None:
             name = " ".join(body.name.split())
@@ -1001,6 +1043,7 @@ async def import_bid(
     async with tenant_session(user.tenant_id) as session:
         bidder = await _bidder_or_404(session, bidder_id)
         tender = await _tender_or_404(session, bidder.tender_id, lock=True)
+        _refuse_if_decided(tender)  # ruling R15: so no plug is removed by a re-import either
         if isinstance(letter, uuid.UUID):
             await _document_exists(session, letter)
         items = await _boq_items(session, tender.id)
@@ -1209,6 +1252,7 @@ async def set_submission_deadline(
 ) -> TenderView:
     async with tenant_session(user.tenant_id) as session:
         tender = await _tender_or_404(session, tender_id, lock=True)
+        _refuse_if_decided(tender)
         if tender.technical_opened_at is not None:
             raise TenderError("envelopes_opened")
         deadline = body.deadline.astimezone(UTC) if body.deadline is not None else None
@@ -1252,8 +1296,7 @@ async def issue_submission_link(
     async with tenant_session(user.tenant_id) as session:
         bidder = await _bidder_or_404(session, bidder_id)
         tender = await _tender_or_404(session, bidder.tender_id, lock=True)
-        if tender.status in DECIDED_STATUSES:
-            raise TenderError("tender_decided")
+        _refuse_if_decided(tender)
         if tender.submission_deadline is None:
             raise TenderError("no_deadline")
         if submission.now() >= tender.submission_deadline:
@@ -1278,6 +1321,7 @@ async def issue_submission_link(
 async def revoke_submission_link(bidder_id: uuid.UUID, user: Editors) -> None:
     async with tenant_session(user.tenant_id) as session:
         bidder = await _bidder_or_404(session, bidder_id)
+        _refuse_if_decided(await _tender_or_404(session, bidder.tender_id, lock=True))
         if await submission.revoke_link(session, user, bidder):
             await record_event(
                 session,
@@ -1313,6 +1357,7 @@ def _check_can_open(tender: Tender, kind: EnvelopeKind) -> datetime:
 async def open_technical(tender_id: uuid.UUID, user: Editors) -> submission.SubmissionsView:
     async with tenant_session(user.tenant_id) as session:
         tender = await _tender_or_404(session, tender_id, lock=True)
+        _refuse_if_decided(tender)
         at = _check_can_open(tender, "technical")
         opened = await submission.mark_opened(session, user, tender, "technical", at)
         await record_event(
@@ -1336,11 +1381,10 @@ async def open_commercial(
 ) -> CommercialOpenView:
     async with tenant_session(user.tenant_id) as session:
         tender = await _tender_or_404(session, tender_id, lock=True)
+        _refuse_if_decided(tender)
         at = _check_can_open(tender, "commercial")
         if tender.technical_opened_at is None:
             raise TenderError("technical_not_opened")
-        if tender.status in DECIDED_STATUSES:
-            raise TenderError("tender_decided")
         files = await submission.envelope_files(session, tender_id)
         submitters = {f.bidder_id for f in files}
         bidders = {
@@ -1674,8 +1718,7 @@ async def create_plug(tender_id: uuid.UUID, body: PlugIn, user: Editors) -> Leve
     with the levelling table."""
     async with tenant_session(user.tenant_id) as session:
         tender = await _tender_or_404(session, tender_id, lock=True)
-        if tender.status in DECIDED_STATUSES:
-            raise TenderError("tender_decided")
+        _refuse_if_decided(tender)
         try:
             plug = await add_plug(
                 session,
@@ -1710,8 +1753,7 @@ async def remove_plug_route(plug_id: uuid.UUID, user: Editors) -> LevellingView:
             raise HTTPException(status_code=404, detail="Plug not found.")
         # The tender first, as a plug or a rules run takes it, then the plug.
         tender = await _tender_or_404(session, tender_id, lock=True)
-        if tender.status in DECIDED_STATUSES:
-            raise TenderError("tender_decided")
+        _refuse_if_decided(tender)
         plug = (
             await session.execute(select(BidPlug).where(BidPlug.id == plug_id).with_for_update())
         ).scalar_one()
@@ -2329,6 +2371,7 @@ async def upload_bid_pdf(
     async with tenant_session(user.tenant_id) as session:
         bidder = await _bidder_or_404(session, bidder_id)
         tender = await _tender_or_404(session, bidder.tender_id, lock=True)
+        _refuse_if_decided(tender)
         if not await _boq_items(session, tender.id):
             raise TenderError("no_boq")
         open_draft = (
@@ -2438,8 +2481,9 @@ async def confirm_extraction_draft(draft_id: uuid.UUID, user: Editors) -> Extrac
     earlier bid as a spreadsheet import would). The bid keeps its covering letter and date.
     422 ``no_items`` when the rows hold no item (headings and totals only)."""
     async with tenant_session(user.tenant_id) as session:
-        draft = await _open_draft(session, draft_id)
+        draft = await _open_draft(session, draft_id)  # its tender is locked first
         tender = await _tender_or_404(session, draft.tender_id)
+        _refuse_if_decided(tender)
         items = await _boq_items(session, tender.id)
         if not items:
             raise TenderError("no_boq")

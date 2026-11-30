@@ -3165,7 +3165,7 @@
       "plug_rate_not_allowed": "The rate of a median or benchmark plug is worked out, not sent.",
       "plug_needs_rate": "Enter the rate for a manual plug.",
       "plug_needs_note": "Say where a manual rate comes from in the note.",
-      "tender_decided": "This tender is awarded or cancelled: its plugs and ranking basis are final.",
+      "tender_decided": "This tender has been decided, so it can no longer be changed.",
       "no_deadline": "Set the submission deadline before sending bidders their links.",
       "submission_closed": "The submission deadline has passed.",
       "before_deadline": "The envelopes open only after the submission deadline.",
@@ -3182,7 +3182,8 @@
       "draft_closed": "This extraction is already confirmed or discarded.",
       "unknown_row": "Each row must be one of the extraction's own rows, once.",
       "empty_description": "Every row needs a description. Remove the row instead.",
-      "document_duplicate": "This PDF is already uploaded, but the stored copy can't be found. Try again."
+      "document_duplicate": "This PDF is already uploaded, but the stored copy can't be found. Try again.",
+      "bad_transition": "This status change isn't allowed. A tender goes from draft to issued to evaluating, then to awarded or cancelled; an awarded tender can only be cancelled, and a cancelled one stays cancelled."
     },
     "benchmark": {
       "history": "History",

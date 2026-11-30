@@ -897,6 +897,7 @@ export const TENDER_ERROR_CODES = [
   "library_no_rate",
   "library_no_rows",
   "tender_decided",
+  "bad_transition",
   "rate_given",
   "no_quantity",
   "already_plugged",
