@@ -82,6 +82,10 @@ ProposalStatus = Literal["proposed", "accepted", "dismissed"]
 PROPOSAL_STATUSES: tuple[ProposalStatus, ...] = ("proposed", "accepted", "dismissed")
 Confidence = Literal["high", "medium", "low"]
 CONFIDENCES: tuple[Confidence, ...] = ("high", "medium", "low")
+RankBasis = Literal["corrected", "normalised"]
+RANK_BASES: tuple[RankBasis, ...] = ("corrected", "normalised")
+PlugBasis = Literal["median", "benchmark", "manual"]
+PLUG_BASES: tuple[PlugBasis, ...] = ("median", "benchmark", "manual")
 
 # Quantities, rates, amounts, totals, weights and scores.
 Amount = Numeric(18, 4)
@@ -116,6 +120,8 @@ class Tender(Base):
     currency: Mapped[str] = mapped_column(Text, server_default=text("'SAR'"))
     # Percent of the overall score that is commercial; the rest is technical.
     commercial_weight: Mapped[Decimal] = mapped_column(Amount, server_default=text("70"))
+    # The total the ranking uses: the corrected total, or the normalised one (with the plugs).
+    rank_basis: Mapped[str] = mapped_column(Text, server_default=text("'corrected'"))
     awarded_bidder_id: Mapped[uuid.UUID | None]
     created_by: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -255,6 +261,49 @@ class BidRate(Base):
     rate: Mapped[Decimal | None] = mapped_column(Amount)
     amount: Mapped[Decimal | None] = mapped_column(Amount)
     note: Mapped[str | None] = mapped_column(Text)
+
+
+class BidPlug(Base):
+    """A rate a reviewer plugs into a bid's missing rate, from the item's median, its confirmed
+    benchmark or typed by hand (with a note). It never changes ``bid_rates``; it counts only in
+    the normalised total. Never deleted: removing it sets ``removed_at`` and ``removed_by``.
+    At most one active plug per bid and item (partial unique index)."""
+
+    __tablename__ = "bid_plugs"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(["tenant_id", "tender_id"], ["tenders.tenant_id", "tenders.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "bid_id"],
+            ["bids.tenant_id", "bids.tender_id", "bids.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "boq_item_id"],
+            ["boq_items.tenant_id", "boq_items.tender_id", "boq_items.id"],
+        ),
+        Index(
+            "bid_plugs_active_key",
+            "bid_id",
+            "boq_item_id",
+            unique=True,
+            postgresql_where=text("removed_at is null"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    tender_id: Mapped[uuid.UUID]
+    bid_id: Mapped[uuid.UUID]
+    boq_item_id: Mapped[uuid.UUID]
+    rate: Mapped[Decimal] = mapped_column(Amount)
+    basis: Mapped[str] = mapped_column(Text)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    removed_by: Mapped[str | None] = mapped_column(Text)
 
 
 class TenderFinding(Base):

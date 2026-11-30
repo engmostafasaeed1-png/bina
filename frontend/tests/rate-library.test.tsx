@@ -229,6 +229,7 @@ const tender = (over: Partial<TenderView> = {}): TenderView => ({
   status: "evaluating",
   currency: "SAR",
   commercial_weight: "70",
+  rank_basis: "corrected",
   awarded_bidder_id: null,
   created_by: "u1",
   created_at: "2026-11-20T08:00:00Z",

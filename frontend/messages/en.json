@@ -3135,7 +3135,16 @@
       "library_no_header": "No header row was found in the first 30 rows (Code, Description, Unit, Rate…).",
       "library_no_description": "The price list has no Description column.",
       "library_no_rate": "The price list has no Rate column.",
-      "library_no_rows": "No rates were found in this file."
+      "library_no_rows": "No rates were found in this file.",
+      "rate_given": "This bid priced the item: only a missing rate can be plugged.",
+      "no_quantity": "Only an item with a quantity can be plugged.",
+      "already_plugged": "This rate is already plugged. Remove the plug first.",
+      "plug_removed": "This plug has already been removed.",
+      "no_median": "No bidder priced this item, so it has no median.",
+      "no_benchmark": "This item has no confirmed benchmark (history or market).",
+      "plug_rate_not_allowed": "The rate of a median or benchmark plug is worked out, not sent.",
+      "plug_needs_rate": "Enter the rate for a manual plug.",
+      "plug_needs_note": "Say where a manual rate comes from in the note."
     },
     "benchmark": {
       "history": "History",
@@ -3171,14 +3180,37 @@
         "corrected": "Corrected amount",
         "median": "Median",
         "benchmark": "Benchmark",
-        "none": "No rate"
+        "none": "No rate",
+        "plugged": "Plugged rate ({basis}), not the bid's",
+        "plugNote": "Plug note"
       },
       "charts": {
         "totals": "Totals by bidder",
         "stated": "Stated",
         "corrected": "Corrected",
         "sections": "Section totals by bidder",
-        "findings": "Findings by bidder"
+        "findings": "Findings by bidder",
+        "normalised": "Normalised"
+      },
+      "normalised": "Normalised total",
+      "normalisedHint": "Corrected total plus the plugged rates",
+      "plug": {
+        "action": "Plug",
+        "remove": "Remove plug",
+        "plugFor": "Plug the missing rate of {name} for item {item}",
+        "removeFor": "Remove the plug on {name}'s rate for item {item}",
+        "marker": "plugged · {basis}",
+        "heading": "Plug the missing rate of {name} for item {item}",
+        "intro": "A plug fills a missing rate for comparison only. It never changes the bid, it counts in the normalised total only, and the missing-rate finding stays.",
+        "basis": "Rate from",
+        "unavailable": "not available",
+        "rate": "Rate",
+        "note": "Note",
+        "noteHint": "Where this rate comes from (required).",
+        "invalid": "Enter a rate (up to 4 decimal places) and a note.",
+        "save": "Plug rate",
+        "saving": "Plugging…",
+        "cancel": "Cancel"
       }
     },
     "findings": {
@@ -3235,7 +3267,8 @@
         "high_above": "High above",
         "low_below": "Low below",
         "n_bids": "Bids compared",
-        "sections": "Section index"
+        "sections": "Section index",
+        "plugged": "Plugged rate"
       },
       "patterns": {
         "front_loaded": "Front loaded",
@@ -3244,7 +3277,7 @@
     },
     "recommendation": {
       "heading": "Ranking",
-      "intro": "The commercial score comes from the corrected totals, the technical score from the evaluation. The overall score weighs them by the commercial weight.",
+      "intro": "The commercial score comes from the corrected totals, or from the normalised totals when the ranking uses them, the technical score from the evaluation. The overall score weighs them by the commercial weight.",
       "noBids": "Import at least one priced bid to rank the bids.",
       "weight": "Commercial weight (%)",
       "weightHint": "From 0 to 100. The technical weight is the rest.",
@@ -3256,7 +3289,8 @@
         "total": "Corrected total",
         "commercial": "Commercial",
         "technical": "Technical score",
-        "overall": "Overall"
+        "overall": "Overall",
+        "normalised": "Normalised total"
       },
       "scoreFor": "Technical score for {name}",
       "save": "Save and rank again",
@@ -3280,7 +3314,15 @@
       "confirmAward": "Award to {name}",
       "cancel": "Cancel",
       "awarded": "Awarded",
-      "awardedTo": "Awarded to {name}"
+      "awardedTo": "Awarded to {name}",
+      "scoreLine": "Commercial score: {score}",
+      "basis": {
+        "label": "Rank on",
+        "corrected": "Corrected total",
+        "normalised": "Normalised total (with plugs)",
+        "hint": "The normalised total adds the rates plugged into missing rates.",
+        "shown": "Ranked on: {basis}"
+      }
     },
     "analysis": {
       "heading": "Bid analysis",
@@ -3350,6 +3392,11 @@
       "dismiss": "Dismiss",
       "acceptLabel": "Accept the suggested rate for {item}",
       "dismissLabel": "Dismiss the suggested rate for {item}"
+    },
+    "plugBasis": {
+      "median": "Bidders' median",
+      "benchmark": "Benchmark",
+      "manual": "Typed rate"
     }
   }
 }

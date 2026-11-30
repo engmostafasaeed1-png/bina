@@ -581,6 +581,7 @@ async def test_recommendation_prompt_contains_only_stored_figures(
     assert set(sent) == {
         "currency",
         "commercial_weight",
+        "rank_basis",
         "bidders",
         "open_high_findings",
         "open_high_ai_findings",
@@ -594,6 +595,7 @@ async def test_recommendation_prompt_contains_only_stored_figures(
             "bidder": bidder["bidder"],
             "stated_total": totals["stated"],
             "corrected_total": totals["corrected"],
+            "normalised_total": totals["normalised"],
             "commercial_score": scores["commercial"],
             "technical_score": scores["technical"],
             "overall_score": scores["overall"],

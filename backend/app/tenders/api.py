@@ -16,6 +16,14 @@ findings (``app.tenders.levelling``); ``GET /tenders/{id}/levelling`` and ``GET
 /tenders/{id}/findings`` are for every reader; ``PATCH /findings/{id}`` (an editor) accepts,
 dismisses or reopens a finding.
 
+Plugs (``app.tenders.plugs``): ``POST /tenders/{id}/plugs`` (an editor) plugs a bid's missing
+rate for an item, from the item's median, its confirmed benchmark or a typed rate with a note;
+``POST /plugs/{id}/remove`` (an editor) marks a plug removed (it is kept). Each runs the rules
+again, so the missing-rate finding shows the plug, and answers with the levelling table. ``GET
+/tenders/{id}/plugs`` (every reader) lists every plug of the tender, removed ones too: the
+audit trail. ``PATCH /tenders/{id}`` with ``rank_basis`` (``corrected`` or ``normalised``)
+chooses the total the ranking uses.
+
 Award: ``PATCH /tenders/{id}`` with ``status="awarded"`` and ``awarded_bidder_id`` (a bidder of
 the tender with a bid) sets the award and adds the winning bid's priced items to the rate
 library as ``history`` (``app.tenders.library.add_history``); repeating the same award adds
@@ -93,13 +101,16 @@ from app.tenders.library import (
 from app.tenders.models import (
     Bid,
     Bidder,
+    BidPlug,
     BidRate,
     BoqItem,
     DocumentRole,
     FindingKind,
     FindingStatus,
     LibrarySource,
+    PlugBasis,
     ProposalStatus,
+    RankBasis,
     RateLibraryItem,
     RunKind,
     Tender,
@@ -108,6 +119,15 @@ from app.tenders.models import (
     TenderFinding,
     TenderMatchProposal,
     TenderStatus,
+)
+from app.tenders.plugs import (
+    PLUG_CONFLICTS,
+    PLUG_MESSAGES,
+    PlugError,
+    PlugErrorCode,
+    PlugView,
+    add_plug,
+    remove_plug,
 )
 
 MODULE: Final = "tender_analysis"
@@ -146,6 +166,7 @@ ErrorCode = Literal[
     "no_documents",
     "no_letter",
     "no_bids",
+    PlugErrorCode,
 ]
 MESSAGES: Final[dict[ErrorCode, str]] = {
     "too_large": "This file is over 20 MB.",
@@ -167,6 +188,7 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "no_bids": "Import at least one priced bid before drafting a recommendation.",
 }
 MESSAGES.update({code: text for code, text in IMPORT_MESSAGES.items()})
+MESSAGES.update({code: text for code, text in PLUG_MESSAGES.items()})
 _LIBRARY_CODES: Final[dict[str, ErrorCode]] = {
     "wrong_file_type": "library_wrong_file_type",
     "not_tabular": "library_not_tabular",
@@ -191,6 +213,7 @@ _STATUS: Final[dict[ErrorCode, int]] = {
     "no_documents": 409,
     "no_letter": 409,
     "no_bids": 409,
+    **dict.fromkeys(PLUG_CONFLICTS, 409),
 }
 
 
@@ -267,6 +290,7 @@ class TenderPatch(BaseModel):
     awarded_bidder_id: uuid.UUID | None = None
     currency: Currency | None = None
     commercial_weight: Weight | None = None
+    rank_basis: RankBasis | None = None
 
 
 class TenderDocumentIn(BaseModel):
@@ -337,6 +361,7 @@ class TenderView(BaseModel):
     status: str
     currency: str
     commercial_weight: Decimal
+    rank_basis: str
     awarded_bidder_id: uuid.UUID | None
     created_by: str
     created_at: datetime
@@ -463,6 +488,7 @@ async def _tender_view(session: AsyncSession, tender: Tender) -> TenderView:
         status=tender.status,
         currency=tender.currency,
         commercial_weight=tender.commercial_weight,
+        rank_basis=tender.rank_basis,
         awarded_bidder_id=tender.awarded_bidder_id,
         created_by=tender.created_by,
         created_at=tender.created_at,
@@ -1050,6 +1076,103 @@ async def decide_finding(finding_id: uuid.UUID, body: FindingPatch, user: Editor
             },
         )
         return FindingView.model_validate(finding)
+
+
+# --- plugs ----------------------------------------------------------------------------------
+
+
+Rate = Annotated[Decimal, Field(ge=0, max_digits=18, decimal_places=4)]
+
+
+class PlugIn(BaseModel):
+    """``rate`` only for a manual plug (with its ``note``): a median or benchmark plug's rate
+    is worked out by the server."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    bid_id: uuid.UUID
+    boq_item_id: uuid.UUID
+    basis: PlugBasis
+    rate: Rate | None = None
+    note: str | None = Field(default=None, max_length=1000)
+
+
+def _plug_event(plug: BidPlug) -> dict[str, Any]:
+    return {
+        "tender_id": str(plug.tender_id),
+        "bid_id": str(plug.bid_id),
+        "boq_item_id": str(plug.boq_item_id),
+        "basis": plug.basis,
+        "rate": str(plug.rate),
+        "note": plug.note,
+    }
+
+
+@router.post("/tenders/{tender_id}/plugs")
+async def create_plug(tender_id: uuid.UUID, body: PlugIn, user: Editors) -> LevellingView:
+    """Plug a bid's missing rate (see ``app.tenders.plugs``), run the rules again and answer
+    with the levelling table."""
+    async with tenant_session(user.tenant_id) as session:
+        tender = await _tender_or_404(session, tender_id, lock=True)
+        try:
+            plug = await add_plug(
+                session,
+                tender,
+                bid_id=body.bid_id,
+                boq_item_id=body.boq_item_id,
+                basis=body.basis,
+                rate=body.rate,
+                note=body.note,
+                user_id=user.user_id,
+            )
+        except LookupError as exc:
+            what = "Bid" if exc.args == ("bid",) else "BOQ item"
+            raise HTTPException(status_code=404, detail=f"{what} not found.") from None
+        except PlugError as exc:
+            raise TenderError(exc.code) from None
+        await record_event(
+            session, user, "tender.plug_added", "bid_plug", str(plug.id), data=_plug_event(plug)
+        )
+        return await run_rules(session, tender_id)
+
+
+@router.post("/plugs/{plug_id}/remove")
+async def remove_plug_route(plug_id: uuid.UUID, user: Editors) -> LevellingView:
+    """Mark a plug removed (it is kept), run the rules again and answer with the table."""
+    async with tenant_session(user.tenant_id) as session:
+        tender_id = (
+            await session.execute(select(BidPlug.tender_id).where(BidPlug.id == plug_id))
+        ).scalar_one_or_none()
+        if tender_id is None:
+            raise HTTPException(status_code=404, detail="Plug not found.")
+        # The tender first, as a plug or a rules run takes it, then the plug.
+        await _tender_or_404(session, tender_id, lock=True)
+        plug = (
+            await session.execute(select(BidPlug).where(BidPlug.id == plug_id).with_for_update())
+        ).scalar_one()
+        try:
+            await remove_plug(session, plug, user_id=user.user_id)
+        except PlugError as exc:
+            raise TenderError(exc.code) from None
+        await record_event(
+            session, user, "tender.plug_removed", "bid_plug", str(plug.id), data=_plug_event(plug)
+        )
+        return await run_rules(session, tender_id)
+
+
+@router.get("/tenders/{tender_id}/plugs")
+async def list_plugs(tender_id: uuid.UUID, user: Readers) -> list[PlugView]:
+    """Every plug of the tender, oldest first, removed ones too."""
+    async with tenant_session(user.tenant_id) as session:
+        await _tender_or_404(session, tender_id)
+        found = (
+            await session.execute(
+                select(BidPlug)
+                .where(BidPlug.tender_id == tender_id)
+                .order_by(BidPlug.created_at, BidPlug.id)
+            )
+        ).scalars()
+        return [PlugView.model_validate(p) for p in found]
 
 
 # --- rate library ---------------------------------------------------------------------------

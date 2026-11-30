@@ -15,12 +15,14 @@ import { Pill } from "@/components/ui/Pill";
 import { SkeletonCards } from "@/components/ui/Skeleton";
 import {
   latestRun,
+  RANK_BASES,
   rankedBids,
   RUN_FAILURE_CODES,
   RUN_RUNNING,
   tendersApi,
   useTenderError,
   type LevellingView,
+  type RankBasis,
   type RecommendationDraft,
   type TenderView,
 } from "@/lib/tenders-api";
@@ -43,7 +45,9 @@ const same = (a: string | null, b: string | null) =>
 
 /**
  * The award recommendation: the commercial weight and each bidder's technical score (an editor
- * changes them and the API ranks again), the ranking from the API's scores, the AI's drafts in
+ * changes them and the API ranks again), the total the ranking uses (the corrected total, or the
+ * normalised one with the plugged rates; an editor switches it), the ranking from the API's
+ * scores with both totals and their commercial scores, the AI's drafts in
  * English and Arabic, and the award itself, which asks to confirm, names the bidder and says
  * it cannot be undone. Once awarded, the tab shows the winner and no controls.
  */
@@ -65,6 +69,7 @@ export function RecommendationTab({
   const [scores, setScores] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [invalid, setInvalid] = useState(false);
+  const [basisSaving, setBasisSaving] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -113,7 +118,21 @@ export function RecommendationTab({
     }
   };
 
+  const changeBasis = async (basis: RankBasis) => {
+    setBasisSaving(true);
+    setError(null);
+    try {
+      onTender(await tendersApi.updateTender(tender.id, { rank_basis: basis }));
+      setView(await tendersApi.getLevelling(tender.id));
+    } catch (err) {
+      setError(toNotice(err));
+    } finally {
+      setBasisSaving(false);
+    }
+  };
+
   const ranked = view ? rankedBids(view) : [];
+  const basis: RankBasis = view?.rank_basis ?? tender.rank_basis;
 
   return (
     <div className="space-y-4">
@@ -157,6 +176,31 @@ export function RecommendationTab({
                 {t("weightShown", { weight: number(view.commercial_weight) })}
               </p>
             )}
+            {editable ? (
+              <fieldset className="space-y-1" data-testid="rank-basis">
+                <legend className="text-sm font-medium">{t("basis.label")}</legend>
+                <div className="flex flex-wrap gap-4">
+                  {RANK_BASES.map((b) => (
+                    <label key={b} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="radio"
+                        name="rank-basis"
+                        value={b}
+                        checked={basis === b}
+                        disabled={basisSaving}
+                        onChange={() => void changeBasis(b)}
+                      />
+                      {t(`basis.${b}`)}
+                    </label>
+                  ))}
+                </div>
+                <p className="text-xs text-muted">{t("basis.hint")}</p>
+              </fieldset>
+            ) : (
+              <p className="text-sm" data-testid="rank-basis">
+                {t("basis.shown", { basis: t(`basis.${basis}`) })}
+              </p>
+            )}
             <div className="overflow-x-auto">
               <table className={TABLE_CLASS} data-testid="ranking">
                 <caption className="sr-only">{t("caption")}</caption>
@@ -170,6 +214,9 @@ export function RecommendationTab({
                     </th>
                     <th scope="col" className={`${TH_CLASS} text-end`}>
                       {t("columns.total")}
+                    </th>
+                    <th scope="col" className={`${TH_CLASS} text-end`}>
+                      {t("columns.normalised")}
                     </th>
                     <th scope="col" className={`${TH_CLASS} text-end`}>
                       {t("columns.commercial")}
@@ -193,11 +240,23 @@ export function RecommendationTab({
                         <th scope="row" className={`${TD_CLASS} text-start font-medium`}>
                           <span dir="auto">{b.name}</span>
                         </th>
-                        <td className={`${TD_CLASS} text-end`}>
+                        <td className={`${TD_CLASS} text-end`} data-testid="ranking-corrected">
                           <Money
                             amount={view.totals[b.bid_id]?.corrected}
                             currency={view.currency}
                           />
+                          <span className="block text-xs text-muted tabular-nums">
+                            {t("scoreLine", { score: number(s?.commercial_corrected) || "—" })}
+                          </span>
+                        </td>
+                        <td className={`${TD_CLASS} text-end`} data-testid="ranking-normalised">
+                          <Money
+                            amount={view.totals[b.bid_id]?.normalised}
+                            currency={view.currency}
+                          />
+                          <span className="block text-xs text-muted tabular-nums">
+                            {t("scoreLine", { score: number(s?.commercial_normalised) || "—" })}
+                          </span>
                         </td>
                         <td className={`${TD_CLASS} text-end tabular-nums`}>
                           {number(s?.commercial)}

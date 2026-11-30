@@ -34,6 +34,13 @@ drafts with the stored figures they were written from (``result``). The ``jobs``
 gains the three kinds, and the AI console's ``ai_routing`` gains the job ``analysis``: its
 routing row starts as a copy of ``reading``'s (the job it is gated by).
 
+``bid_plugs`` holds the rates a reviewer plugs into a bid's missing rates (``app.tenders.plugs``):
+the rate, its basis (``median``, ``benchmark`` or ``manual``, a manual plug with a note), who
+plugged it and when. A plug is never deleted: removing it sets ``removed_at`` and
+``removed_by``, and a partial unique index allows one active plug per bid and item. It reaches
+the bid and the item of its own tender through the composite keys. ``tenders.rank_basis``
+(``corrected`` or ``normalised``, default ``corrected``) is the total the ranking uses.
+
 Numbers are ``numeric(18,4)``. Value sets are check constraints, as in spec 5.1. The runtime
 role gets select, insert, update and delete from the default privileges of 0001; every table is
 tenant-isolated by row-level security. The downgrade drops the tables.
@@ -75,6 +82,8 @@ PROPOSAL_STATUSES = ("proposed", "accepted", "dismissed")
 CONFIDENCES = ("high", "medium", "low")
 RUN_KINDS = ("tender_check", "bid_analysis", "tender_recommendation")
 RUN_STATUSES = ("queued", "running", "done", "failed")
+RANK_BASES = ("corrected", "normalised")
+PLUG_BASES = ("median", "benchmark", "manual")
 # The jobs kind check before and after this migration (0026's list, then the tender jobs).
 OLD_JOB_KINDS = (
     "extract_register",
@@ -99,6 +108,7 @@ TABLES = (
     "tender_findings",
     "tender_match_proposals",
     "tender_ai_runs",
+    "bid_plugs",
 )
 
 
@@ -148,6 +158,7 @@ def upgrade() -> None:
         sa.Column("status", sa.Text(), nullable=False, server_default="draft"),
         sa.Column("currency", sa.Text(), nullable=False, server_default="SAR"),
         _amount("commercial_weight", nullable=False, server_default=sa.text("70")),
+        sa.Column("rank_basis", sa.Text(), nullable=False, server_default="corrected"),
         sa.Column("awarded_bidder_id", sa.Uuid(), nullable=True),
         sa.Column("created_by", sa.Text(), nullable=False),
         _created_at(),
@@ -173,6 +184,7 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "status <> 'awarded' or awarded_bidder_id is not null", name="tenders_awarded_check"
         ),
+        sa.CheckConstraint(_in("rank_basis", RANK_BASES), name="tenders_rank_basis_check"),
     )
     op.create_index("tenders_project_idx", "tenders", ["tenant_id", "project_id"])
 
@@ -507,6 +519,53 @@ def upgrade() -> None:
         postgresql_where=sa.text("bid_id is not null"),
     )
 
+    op.create_table(
+        "bid_plugs",
+        _id(),
+        *_tenant_tender(),
+        sa.Column("bid_id", sa.Uuid(), nullable=False),
+        sa.Column("boq_item_id", sa.Uuid(), nullable=False),
+        _amount("rate", nullable=False),
+        sa.Column("basis", sa.Text(), nullable=False),
+        sa.Column("note", sa.Text(), nullable=True),
+        sa.Column("created_by", sa.Text(), nullable=False),
+        _created_at(),
+        sa.Column("removed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("removed_by", sa.Text(), nullable=True),
+        sa.UniqueConstraint("tenant_id", "id", name="bid_plugs_tenant_id_id_key"),
+        _to_tender("bid_plugs"),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "bid_id"],
+            ["bids.tenant_id", "bids.tender_id", "bids.id"],
+            name="bid_plugs_tenant_bid_fkey",
+            ondelete="cascade",
+        ),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "boq_item_id"],
+            ["boq_items.tenant_id", "boq_items.tender_id", "boq_items.id"],
+            name="bid_plugs_tenant_item_fkey",
+            ondelete="cascade",
+        ),
+        sa.CheckConstraint(_in("basis", PLUG_BASES), name="bid_plugs_basis_check"),
+        sa.CheckConstraint("rate >= 0", name="bid_plugs_rate_check"),
+        # A manual plug says why; a removal says who and when.
+        sa.CheckConstraint(
+            "basis <> 'manual' or length(btrim(coalesce(note, ''))) > 0",
+            name="bid_plugs_manual_note_check",
+        ),
+        sa.CheckConstraint(
+            "(removed_at is null) = (removed_by is null)", name="bid_plugs_removed_check"
+        ),
+    )
+    op.create_index(
+        "bid_plugs_active_key",
+        "bid_plugs",
+        ["bid_id", "boq_item_id"],
+        unique=True,
+        postgresql_where=sa.text("removed_at is null"),
+    )
+    op.create_index("bid_plugs_tender_idx", "bid_plugs", ["tenant_id", "tender_id"])
+
     for table in TABLES:
         enable_tenant_rls(table)
 
@@ -541,8 +600,9 @@ def downgrade() -> None:
         "alter table rate_library_items drop constraint if exists"
         " rate_library_items_tenant_boq_item_fkey"
     )
-    # "if exists": a database migrated before the runs table was added to 0034 lacks it.
+    # "if exists": a database migrated before these tables were added to 0034 lacks them.
+    op.execute("drop table if exists bid_plugs")
     op.execute("drop table if exists tender_ai_runs")
     for table in reversed(TABLES):
-        if table != "tender_ai_runs":
+        if table not in ("tender_ai_runs", "bid_plugs"):
             op.drop_table(table)

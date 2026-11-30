@@ -83,6 +83,7 @@ const tender = (over: Partial<TenderView> = {}): TenderView => ({
   status: "evaluating",
   currency: "SAR",
   commercial_weight: "70",
+  rank_basis: "corrected",
   awarded_bidder_id: null,
   created_by: "u1",
   created_at: "2026-11-20T08:00:00Z",
@@ -117,6 +118,7 @@ const item = (over: Partial<LevellingItem> = {}): LevellingItem => ({
   median: "17.50",
   benchmark: { rate: "12.00", source: "market", as_of: "2026-10-01", library_item_id: "L1" },
   flags: {},
+  plugs: {},
   ...over,
 });
 
@@ -124,14 +126,15 @@ const levelling = (over: Partial<LevellingView> = {}): LevellingView => ({
   tender_id: "t1",
   currency: "SAR",
   commercial_weight: "70",
+  rank_basis: "corrected",
   bids: [
     { bid_id: "A", bidder_id: "bA", name: "Alpha Co", technical_score: "60" },
     { bid_id: "B", bidder_id: "bB", name: "Beta Co", technical_score: "90" },
   ],
   items: [item()],
   totals: {
-    A: { stated: "1000.00", computed: "1000.00", corrected: "1000.00" },
-    B: { stated: "2400.00", computed: "2400.00", corrected: "2500.00" },
+    A: { stated: "1000.00", computed: "1000.00", corrected: "1000.00", normalised: "1000.00" },
+    B: { stated: "2400.00", computed: "2400.00", corrected: "2500.00", normalised: "2500.00" },
   },
   sections: [
     {
@@ -143,8 +146,22 @@ const levelling = (over: Partial<LevellingView> = {}): LevellingView => ({
     },
   ],
   scores: {
-    A: { commercial: "100", technical: "60", overall: "88", rank: 2 },
-    B: { commercial: "40", technical: "90", overall: "55", rank: 1 },
+    A: {
+      commercial: "100",
+      technical: "60",
+      overall: "88",
+      rank: 2,
+      commercial_corrected: "100",
+      commercial_normalised: "100",
+    },
+    B: {
+      commercial: "40",
+      technical: "90",
+      overall: "55",
+      rank: 1,
+      commercial_corrected: "40",
+      commercial_normalised: "40",
+    },
   },
   bid_flags: {},
   open_findings: 0,

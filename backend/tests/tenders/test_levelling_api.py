@@ -247,6 +247,7 @@ async def test_levelling_table_totals_sections_scores_and_benchmarks(
         "stated": None,
         "computed": "1270.0000",
         "corrected": "1220.0000",
+        "normalised": "1220.0000",
     }
     assert view["totals"][b]["corrected"] == "1100.0000"
     assert view["totals"][c]["corrected"] == "2220.0000"
@@ -262,6 +263,8 @@ async def test_levelling_table_totals_sections_scores_and_benchmarks(
         "technical": None,
         "overall": None,
         "rank": 1,
+        "commercial_corrected": "100.00",
+        "commercial_normalised": "100.00",
     }
     assert view["scores"][a]["commercial"] == "90.16"
     assert view["scores"][a]["overall"] == "87.11"  # 90.16 x 0.7 + 80 x 0.3

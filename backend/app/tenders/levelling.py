@@ -12,11 +12,15 @@ matched to a stored one by its key ``(kind, bid_id, boq_item_id)``:
 AI findings (``source = 'ai'``) are never touched. ``levelling_view`` computes the screen's
 numbers (rates, medians, benchmarks, totals, section indices, scores) with ``app.tenders.rules``
 and reads the flags from the stored findings; it writes nothing.
+
+The tender's active plugs (``app.tenders.plugs``) go into the rules as plain data: they add to
+the normalised total, mark the missing-rate findings ``plugged``, and are shown beside the cell
+(``LevellingItem.plugs``), never as the bid's rate. The scores rank on ``tender.rank_basis``.
 """
 
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -26,7 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tenders import rules
 from app.tenders.library import benchmark_for
-from app.tenders.models import Bid, Bidder, BidRate, BoqItem, Tender, TenderFinding
+from app.tenders.models import Bid, Bidder, BidPlug, BidRate, BoqItem, Tender, TenderFinding
+from app.tenders.plugs import active_plugs, as_rules
 
 
 class Flag(BaseModel):
@@ -42,6 +47,19 @@ class RateCell(BaseModel):
     amount: Decimal | None
     corrected_amount: Decimal | None
     note: str | None
+
+
+class PlugCell(BaseModel):
+    """An active plug on a cell: the reviewer's rate (never the bid's), its basis and note,
+    and its rate x quantity (what it adds to the normalised total)."""
+
+    id: uuid.UUID
+    rate: Decimal
+    basis: str
+    note: str | None
+    amount: Decimal | None
+    created_by: str
+    created_at: datetime
 
 
 class BenchmarkView(BaseModel):
@@ -63,6 +81,7 @@ class LevellingItem(BaseModel):
     median: Decimal | None
     benchmark: BenchmarkView | None
     flags: dict[uuid.UUID, list[Flag]]
+    plugs: dict[uuid.UUID, PlugCell]
 
 
 class BidColumn(BaseModel):
@@ -76,6 +95,7 @@ class TotalsView(BaseModel):
     stated: Decimal | None
     computed: Decimal | None
     corrected: Decimal
+    normalised: Decimal
 
 
 class SectionView(BaseModel):
@@ -87,10 +107,15 @@ class SectionView(BaseModel):
 
 
 class ScoreView(BaseModel):
+    """``commercial``, ``overall`` and ``rank`` on the tender's ``rank_basis``; the commercial
+    score on each basis beside them."""
+
     commercial: Decimal | None
     technical: Decimal | None
     overall: Decimal | None
     rank: int | None
+    commercial_corrected: Decimal | None
+    commercial_normalised: Decimal | None
 
 
 class LevellingView(BaseModel):
@@ -100,6 +125,7 @@ class LevellingView(BaseModel):
     tender_id: uuid.UUID
     currency: str
     commercial_weight: Decimal
+    rank_basis: str
     bids: list[BidColumn]
     items: list[LevellingItem]
     totals: dict[uuid.UUID, TotalsView]
@@ -117,6 +143,11 @@ class _Loaded:
     items: list[rules.Item]
     bids: list[rules.BidData]
     benchmarks: dict[uuid.UUID, rules.Benchmark | None]
+    plug_rows: list[BidPlug]
+
+    @property
+    def plugs(self) -> dict[rules.PlugKey, rules.Plug]:
+        return as_rules(self.plug_rows)
 
 
 def json_safe(value: Any) -> Any:
@@ -189,6 +220,7 @@ async def _load(session: AsyncSession, tender: Tender) -> _Loaded:
             for bid, bidder in bid_rows
         ],
         benchmarks=await benchmark_for(session, rows, currency=tender.currency),
+        plug_rows=await active_plugs(session, tender.id),
     )
 
 
@@ -271,12 +303,15 @@ async def _view(session: AsyncSession, loaded: _Loaded) -> LevellingView:
         else:
             item_flags.setdefault(f.boq_item_id, {}).setdefault(f.bid_id, []).append(flag)
 
+    plugs = loaded.plugs
+    plug_rows = {(p.bid_id, p.boq_item_id): p for p in loaded.plug_rows}
     medians = rules.item_medians(items, bids)
-    totals = rules.totals(items, bids)
+    totals = rules.totals(items, bids, plugs)
     scores = rules.scores(
         totals,
         {c.bid_id: c.technical_score for c in loaded.columns},
         tender.commercial_weight,
+        "normalised" if tender.rank_basis == "normalised" else "corrected",
     )
     level_items: list[LevellingItem] = []
     for row, item in zip(loaded.rows, items, strict=True):
@@ -292,6 +327,21 @@ async def _view(session: AsyncSession, loaded: _Loaded) -> LevellingView:
                 amount=price.amount,
                 corrected_amount=None if corrected is None else rules.money(corrected),
                 note=price.note,
+            )
+        plugged: dict[uuid.UUID, PlugCell] = {}
+        for bid in bids:
+            row_plug = plug_rows.get((bid.id, item.id))
+            if row_plug is None:
+                continue
+            amount = rules.plugged_amount(item, bid.prices.get(item.id), plugs[(bid.id, item.id)])
+            plugged[bid.id] = PlugCell(
+                id=row_plug.id,
+                rate=row_plug.rate,
+                basis=row_plug.basis,
+                note=row_plug.note,
+                amount=None if amount is None else rules.money(amount),
+                created_by=row_plug.created_by,
+                created_at=row_plug.created_at,
             )
         mid = medians[item.id]
         level_items.append(
@@ -314,16 +364,20 @@ async def _view(session: AsyncSession, loaded: _Loaded) -> LevellingView:
                     library_item_id=benchmark.library_item_id,
                 ),
                 flags=item_flags.get(item.id, {}),
+                plugs=plugged,
             )
         )
     return LevellingView(
         tender_id=tender.id,
         currency=tender.currency,
         commercial_weight=tender.commercial_weight,
+        rank_basis=tender.rank_basis,
         bids=loaded.columns,
         items=level_items,
         totals={
-            bid_id: TotalsView(stated=t.stated, computed=t.computed, corrected=t.corrected)
+            bid_id: TotalsView(
+                stated=t.stated, computed=t.computed, corrected=t.corrected, normalised=t.normalised
+            )
             for bid_id, t in totals.items()
         },
         sections=[
@@ -338,7 +392,12 @@ async def _view(session: AsyncSession, loaded: _Loaded) -> LevellingView:
         ],
         scores={
             bid_id: ScoreView(
-                commercial=s.commercial, technical=s.technical, overall=s.overall, rank=s.rank
+                commercial=s.commercial,
+                technical=s.technical,
+                overall=s.overall,
+                rank=s.rank,
+                commercial_corrected=s.commercial_corrected,
+                commercial_normalised=s.commercial_normalised,
             )
             for bid_id, s in scores.items()
         },
@@ -362,7 +421,8 @@ async def run_rules(session: AsyncSession, tender_id: uuid.UUID) -> LevellingVie
     if tender is None:
         raise LookupError(tender_id)
     loaded = await _load(session, tender)
-    await _store(session, loaded, rules.check_all(loaded.items, loaded.bids, loaded.benchmarks))
+    found = rules.check_all(loaded.items, loaded.bids, loaded.benchmarks, loaded.plugs)
+    await _store(session, loaded, found)
     return await _view(session, loaded)
 
 

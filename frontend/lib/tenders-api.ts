@@ -80,6 +80,8 @@ export type TenderView = {
   status: TenderStatus;
   currency: string;
   commercial_weight: string;
+  /** The total the ranking uses. */
+  rank_basis: RankBasis;
   awarded_bidder_id: string | null;
   created_by: string;
   created_at: string;
@@ -263,6 +265,47 @@ export type RateCell = {
   note: string | null;
 };
 
+export const PLUG_BASES = ["median", "benchmark", "manual"] as const;
+export type PlugBasis = (typeof PLUG_BASES)[number];
+export const RANK_BASES = ["corrected", "normalised"] as const;
+export type RankBasis = (typeof RANK_BASES)[number];
+
+/** A reviewer's rate in a bid's missing rate (never the bid's own rate). */
+export type PlugCell = {
+  id: string;
+  rate: string;
+  basis: PlugBasis;
+  note: string | null;
+  /** rate × quantity: what it adds to the normalised total. */
+  amount: string | null;
+  created_by: string;
+  created_at: string;
+};
+
+/** A plug as kept in the audit trail, removed ones too. */
+export type PlugView = {
+  id: string;
+  tender_id: string;
+  bid_id: string;
+  boq_item_id: string;
+  rate: string;
+  basis: PlugBasis;
+  note: string | null;
+  created_by: string;
+  created_at: string;
+  removed_at: string | null;
+  removed_by: string | null;
+};
+
+/** `rate` only for a manual plug, which also needs a `note`. */
+export type PlugIn = {
+  bid_id: string;
+  boq_item_id: string;
+  basis: PlugBasis;
+  rate?: string;
+  note?: string;
+};
+
 export type BenchmarkView = {
   rate: string;
   source: LibrarySource;
@@ -284,6 +327,8 @@ export type LevellingItem = {
   benchmark: BenchmarkView | null;
   /** By bid id. */
   flags: Record<string, Flag[]>;
+  /** Active plugs, by bid id. */
+  plugs: Record<string, PlugCell>;
 };
 
 export type BidColumn = {
@@ -293,7 +338,13 @@ export type BidColumn = {
   technical_score: string | null;
 };
 
-export type TotalsView = { stated: string | null; computed: string | null; corrected: string };
+export type TotalsView = {
+  stated: string | null;
+  computed: string | null;
+  corrected: string;
+  /** The corrected total plus the active plugs. */
+  normalised: string;
+};
 
 export type SectionView = {
   section: string | null;
@@ -303,17 +354,21 @@ export type SectionView = {
   index: Record<string, string | null>;
 };
 
+/** `commercial`, `overall` and `rank` on the tender's `rank_basis`. */
 export type ScoreView = {
   commercial: string | null;
   technical: string | null;
   overall: string | null;
   rank: number | null;
+  commercial_corrected: string | null;
+  commercial_normalised: string | null;
 };
 
 export type LevellingView = {
   tender_id: string;
   currency: string;
   commercial_weight: string;
+  rank_basis: RankBasis;
   /** In the order the bidders were added. */
   bids: BidColumn[];
   items: LevellingItem[];
@@ -350,6 +405,7 @@ export type TenderPatch = {
   awarded_bidder_id?: string;
   currency?: string;
   commercial_weight?: string;
+  rank_basis?: RankBasis;
 };
 
 export type BidderPatch = { name?: string; technical_score?: string };
@@ -438,6 +494,18 @@ export const tendersApi = {
   /** Run the rules again and store their findings; answers with the new table. */
   runLevelling(tenderId: string): Promise<LevellingView> {
     return request(`/tenders/${id(tenderId)}/levelling/run`, { method: "POST" });
+  },
+  /** Plug a bid's missing rate; the rules run again and the new table comes back. */
+  addPlug(tenderId: string, body: PlugIn): Promise<LevellingView> {
+    return request(`/tenders/${id(tenderId)}/plugs`, json("POST", body));
+  },
+  /** Mark a plug removed (it is kept in the trail); answers with the new table. */
+  removePlug(plugId: string): Promise<LevellingView> {
+    return request(`/plugs/${id(plugId)}/remove`, { method: "POST" });
+  },
+  /** Every plug of the tender, removed ones too, oldest first. */
+  listPlugs(tenderId: string): Promise<PlugView[]> {
+    return request(`/tenders/${id(tenderId)}/plugs`);
   },
   /** Accept or dismiss a finding; `open` reopens it. */
   decideFinding(findingId: string, status: FindingStatus): Promise<FindingView> {
@@ -634,6 +702,15 @@ export const TENDER_ERROR_CODES = [
   "library_no_description",
   "library_no_rate",
   "library_no_rows",
+  "rate_given",
+  "no_quantity",
+  "already_plugged",
+  "plug_removed",
+  "no_median",
+  "no_benchmark",
+  "plug_rate_not_allowed",
+  "plug_needs_rate",
+  "plug_needs_note",
 ] as const;
 const TENDER_CODES: readonly string[] = TENDER_ERROR_CODES;
 

@@ -22,6 +22,11 @@ The thresholds are exactly those of spec §5.2:
   by ``seq`` above 1.25 and the trailing ones below 0.85 (front loaded), or the reverse (back
   loaded). It needs at least 3 bids with section totals. Medium.
 
+Plugs (``app.tenders.plugs``) come in as plain data, by ``(bid_id, boq_item_id)``: a rate a
+reviewer put in a bid's missing rate. A plug never counts as the bid's rate (medians, outliers
+and the corrected total ignore it); it adds ``rate x quantity`` to the normalised total only,
+and a missing-rate finding carries it in its figures as ``plugged``.
+
 A finding's key is ``(kind, bid_id, boq_item_id)``; each check returns at most one finding per
 key, so a rerun can keep a person's accept or dismiss decision.
 """
@@ -36,6 +41,7 @@ from typing import Final, Literal
 Kind = Literal["missing_rate", "arithmetic", "outlier_bidders", "outlier_benchmark", "unbalanced"]
 Severity = Literal["high", "medium", "low"]
 BenchmarkSource = Literal["history", "market"]
+RankBasis = Literal["corrected", "normalised"]
 
 ARITHMETIC_MIN: Final = Decimal(1)
 ARITHMETIC_SHARE: Final = Decimal("0.005")
@@ -106,6 +112,17 @@ class Benchmark:
 
 
 @dataclass(frozen=True)
+class Plug:
+    """A reviewer's rate for a bid's missing rate, and where it came from."""
+
+    rate: Decimal
+    basis: str
+
+
+PlugKey = tuple[uuid.UUID, uuid.UUID]  # (bid_id, boq_item_id)
+
+
+@dataclass(frozen=True)
 class RuleFinding:
     kind: Kind
     severity: Severity
@@ -123,19 +140,26 @@ class RuleFinding:
 class Totals:
     """``stated``: the bid's own grand total. ``computed``: the sum of its line amounts as
     written. ``corrected``: the sum of quantity x rate (the line amount where an item has no
-    quantity); unpriced items count 0."""
+    quantity); unpriced items count 0. ``normalised``: the corrected total plus each active
+    plug's rate x quantity (equal to ``corrected`` when the bid has no plug)."""
 
     stated: Decimal | None
     computed: Decimal | None
     corrected: Decimal
+    normalised: Decimal
 
 
 @dataclass(frozen=True)
 class Score:
+    """``commercial``, ``overall`` and ``rank`` are on the ranking's basis; the commercial score
+    on each basis is also given (``commercial_corrected``, ``commercial_normalised``)."""
+
     commercial: Decimal | None
     technical: Decimal | None
     overall: Decimal | None
     rank: int | None
+    commercial_corrected: Decimal | None = None
+    commercial_normalised: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -177,16 +201,36 @@ def _price(bid: BidData, item: Item) -> Price | None:
     return bid.prices.get(item.id)
 
 
-def missing_rates(items: Sequence[Item], bids: Sequence[BidData]) -> list[RuleFinding]:
+def _missing(item: Item, price: Price | None) -> bool:
+    """The rule's missing rate: a quantity above 0 and no rate (blank or given as text)."""
+    if item.quantity is None or item.quantity <= 0:
+        return False
+    return price is None or price.rate is None
+
+
+def missing_rates(
+    items: Sequence[Item],
+    bids: Sequence[BidData],
+    plugs: Mapping[PlugKey, Plug] | None = None,
+) -> list[RuleFinding]:
+    """One finding per missing rate. While a plug is active its figures gain ``plugged``
+    (rate and basis): the finding stays, the bid's rate is still missing."""
+    plugs = plugs or {}
     found: list[RuleFinding] = []
     for bid in bids:
         for item in items:
-            if item.quantity is None or item.quantity <= 0:
-                continue
             price = _price(bid, item)
-            if price is not None and price.rate is not None:
+            if not _missing(item, price):
                 continue
             note = price.note if price is not None and price.note else None
+            figures: dict[str, object] = {
+                "quantity": item.quantity,
+                "unit": item.unit,
+                "note": note,
+            }
+            plugged = plugs.get((bid.id, item.id))
+            if plugged is not None:
+                figures["plugged"] = {"rate": plugged.rate, "basis": plugged.basis}
             found.append(
                 RuleFinding(
                     kind="missing_rate",
@@ -195,7 +239,7 @@ def missing_rates(items: Sequence[Item], bids: Sequence[BidData]) -> list[RuleFi
                     bid_id=bid.id,
                     boq_item_id=item.id,
                     title=f"{bid.name}: no rate for item {_label(item)}",
-                    figures={"quantity": item.quantity, "unit": item.unit, "note": note},
+                    figures=figures,
                 )
             )
     return found
@@ -459,9 +503,10 @@ def check_all(
     items: Sequence[Item],
     bids: Sequence[BidData],
     benchmarks: Mapping[uuid.UUID, Benchmark | None],
+    plugs: Mapping[PlugKey, Plug] | None = None,
 ) -> list[RuleFinding]:
     return [
-        *missing_rates(items, bids),
+        *missing_rates(items, bids, plugs),
         *arithmetic(items, bids),
         *bidder_outliers(items, bids),
         *benchmark_outliers(items, bids, benchmarks),
@@ -469,7 +514,20 @@ def check_all(
     ]
 
 
-def totals(items: Sequence[Item], bids: Sequence[BidData]) -> dict[uuid.UUID, Totals]:
+def plugged_amount(item: Item, price: Price | None, plug: Plug | None) -> Decimal | None:
+    """A plug's rate x quantity, when the item's rate is missing (else None: never counted)."""
+    if plug is None or not _missing(item, price):
+        return None
+    assert item.quantity is not None
+    return item.quantity * plug.rate
+
+
+def totals(
+    items: Sequence[Item],
+    bids: Sequence[BidData],
+    plugs: Mapping[PlugKey, Plug] | None = None,
+) -> dict[uuid.UUID, Totals]:
+    plugs = plugs or {}
     result: dict[uuid.UUID, Totals] = {}
     for bid in bids:
         amounts = [p.amount for i in items if (p := _price(bid, i)) is not None]
@@ -479,34 +537,53 @@ def totals(items: Sequence[Item], bids: Sequence[BidData]) -> dict[uuid.UUID, To
             else None
         )
         corrected = sum((corrected_amount(i, _price(bid, i)) or _ZERO for i in items), _ZERO)
+        added = sum(
+            (plugged_amount(i, _price(bid, i), plugs.get((bid.id, i.id))) or _ZERO for i in items),
+            _ZERO,
+        )
         result[bid.id] = Totals(
-            stated=bid.stated_total, computed=computed, corrected=money(corrected)
+            stated=bid.stated_total,
+            computed=computed,
+            corrected=money(corrected),
+            normalised=money(corrected + added),
         )
     return result
+
+
+def _commercial(totals: Mapping[uuid.UUID, Totals], basis: RankBasis) -> dict[uuid.UUID, Decimal]:
+    """100 x the lowest positive total / each bid's total, on one basis (unrounded)."""
+    values = {
+        b: (t.normalised if basis == "normalised" else t.corrected) for b, t in totals.items()
+    }
+    positive = [v for v in values.values() if v > 0]
+    if not positive:
+        return {}
+    lowest = min(positive)
+    return {b: _HUNDRED * lowest / v for b, v in values.items() if v > 0}
 
 
 def scores(
     totals: Mapping[uuid.UUID, Totals],
     technical: Mapping[uuid.UUID, Decimal | None],
     weight: Decimal = DEFAULT_COMMERCIAL_WEIGHT,
+    basis: RankBasis = "corrected",
 ) -> dict[uuid.UUID, Score]:
-    """Commercial = 100 x lowest corrected total / this bid's corrected total (None for a bid
-    with no positive total). Overall = commercial x w + technical x (1 - w), with ``weight``
-    the commercial percent; None until the technical score is entered.
+    """Commercial = 100 x lowest total / this bid's total (None for a bid with no positive
+    total), on ``basis``: the corrected total (the default) or the normalised one. Overall =
+    commercial x w + technical x (1 - w), with ``weight`` the commercial percent; None until
+    the technical score is entered.
 
     Rank (ruling R6): by commercial score until every priced bid (one with a commercial score)
-    has a technical score, then by overall score. A bid with no corrected total has rank None.
-    Ties share a rank (1, 1, 3)."""
+    has a technical score, then by overall score. A bid with no total on the basis has rank
+    None. Ties share a rank (1, 1, 3)."""
     share = weight / _HUNDRED
-    positive = [t.corrected for t in totals.values() if t.corrected > 0]
-    lowest = min(positive) if positive else None
+    by_basis: dict[RankBasis, dict[uuid.UUID, Decimal]] = {
+        "corrected": _commercial(totals, "corrected"),
+        "normalised": _commercial(totals, "normalised"),
+    }
     raw: dict[uuid.UUID, tuple[Decimal | None, Decimal | None, Decimal | None]] = {}
-    for bid_id, total in totals.items():
-        commercial = (
-            _HUNDRED * lowest / total.corrected
-            if lowest is not None and total.corrected > 0
-            else None
-        )
+    for bid_id in totals:
+        commercial = by_basis[basis].get(bid_id)
         tech = technical.get(bid_id)
         overall = (
             commercial * share + tech * (1 - share)
@@ -533,12 +610,18 @@ def scores(
             if previous is not None and order(previous) == order(bid_id)
             else position
         )
+
+    def rounded(value: Decimal | None) -> Decimal | None:
+        return None if value is None else ratio(value)
+
     return {
         bid_id: Score(
-            commercial=None if commercial is None else ratio(commercial),
+            commercial=rounded(commercial),
             technical=tech,
-            overall=None if overall is None else ratio(overall),
+            overall=rounded(overall),
             rank=rank.get(bid_id),
+            commercial_corrected=rounded(by_basis["corrected"].get(bid_id)),
+            commercial_normalised=rounded(by_basis["normalised"].get(bid_id)),
         )
         for bid_id, (commercial, tech, overall) in raw.items()
     }

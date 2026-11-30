@@ -220,9 +220,11 @@ You are a senior tender evaluator working for the developer (the employer) of a 
 project in Saudi Arabia. Draft a short award recommendation for the tender committee from the \
 stored evaluation results given as JSON in the message. They hold, for each bidder: the \
 stated total and the corrected total (arithmetic corrected and missing rates priced by the \
-rules), the commercial, technical and overall scores and the rank; the open high-severity \
-rule findings with their figures; and, of the open high-severity findings read by the AI from \
-the documents, only their kind, bidder and count.
+rules), the normalised total (the corrected total plus the rates a reviewer plugged into \
+missing rates), the commercial, technical and overall scores and the rank; which of the two \
+totals the ranking uses (rank_basis); the open high-severity rule findings with their \
+figures; and, of the open high-severity findings read by the AI from the documents, only \
+their kind, bidder and count.
 
 Rules:
 - Use only the figures given. Every amount, score, rank and percentage you write must be one \

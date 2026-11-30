@@ -787,9 +787,10 @@ LANGUAGES: Final[tuple[Language, ...]] = ("en", "ar")
 
 async def recommendation_figures(session: AsyncSession, tender_id: uuid.UUID) -> dict[str, Any]:
     """The stored figures a recommendation is drafted from, as JSON-safe values: the currency
-    and commercial weight; per bidder (best rank first) the stated and corrected totals, the
-    scores and the rank, all from ``app.tenders.rules``; the open high rule findings with their
-    titles and figures; and the open high AI findings as counts by kind, severity and bidder.
+    and commercial weight, and the total the ranking uses (``rank_basis``); per bidder (best
+    rank first) the stated, corrected and normalised totals, the scores and the rank, all from
+    ``app.tenders.rules``; the open high rule findings with their titles and figures; and the
+    open high AI findings as counts by kind, severity and bidder.
     Raises ``LookupError`` when the tender is not visible."""
     view = await levelling_view(session, tender_id)
     names = {b.bid_id: b.name for b in view.bids}
@@ -801,6 +802,7 @@ async def recommendation_figures(session: AsyncSession, tender_id: uuid.UUID) ->
                 "bidder": column.name,
                 "stated_total": None if totals is None else totals.stated,
                 "corrected_total": None if totals is None else totals.corrected,
+                "normalised_total": None if totals is None else totals.normalised,
                 "commercial_score": None if score is None else score.commercial,
                 "technical_score": None if score is None else score.technical,
                 "overall_score": None if score is None else score.overall,
@@ -837,6 +839,7 @@ async def recommendation_figures(session: AsyncSession, tender_id: uuid.UUID) ->
         {
             "currency": view.currency,
             "commercial_weight": view.commercial_weight,
+            "rank_basis": view.rank_basis,
             "bidders": bidders,
             "open_high_findings": rule_findings,
             "open_high_ai_findings": [

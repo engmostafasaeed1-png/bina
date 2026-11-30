@@ -60,7 +60,10 @@ def test_arithmetic_tolerance_is_max_of_1_or_half_percent() -> None:
     assert found[1].figures["difference"] == D("-600.0000")
     # The corrected total uses quantity x rate, not the written amount.
     assert rules.totals([small, large], bids)[bids[1].id] == rules.Totals(
-        stated=None, computed=D("100701.5000"), corrected=D("100100.0000")
+        stated=None,
+        computed=D("100701.5000"),
+        corrected=D("100100.0000"),
+        normalised=D("100100.0000"),
     )
 
 
@@ -230,16 +233,20 @@ def test_scores_commercial_from_lowest_corrected_total_and_70_30_weight() -> Non
     unscored = bid("Unscored", {line.id: priced("200", "200")})
     totals = rules.totals([line], [cheap, dear, unscored])
     assert totals[cheap.id] == rules.Totals(
-        stated=D("90"), computed=D("100.0000"), corrected=D("100.0000")
+        stated=D("90"), computed=D("100.0000"), corrected=D("100.0000"), normalised=D("100.0000")
     )
 
     scored = rules.scores(totals, {cheap.id: D("60"), dear.id: D("90"), unscored.id: None}, D(70))
 
     # Cheap: 100 x 0.7 + 60 x 0.3 = 88; Dear: 80 x 0.7 + 90 x 0.3 = 83.
-    assert scored[cheap.id] == rules.Score(D("100.00"), D("60"), D("88.00"), 1)
-    assert scored[dear.id] == rules.Score(D("80.00"), D("90"), D("83.00"), 2)
+    assert scored[cheap.id] == rules.Score(
+        D("100.00"), D("60"), D("88.00"), 1, D("100.00"), D("100.00")
+    )
+    assert scored[dear.id] == rules.Score(
+        D("80.00"), D("90"), D("83.00"), 2, D("80.00"), D("80.00")
+    )
     # No technical score: no overall. Ranked by commercial while a priced bid lacks one.
-    assert scored[unscored.id] == rules.Score(D("50.00"), None, None, 3)
+    assert scored[unscored.id] == rules.Score(D("50.00"), None, None, 3, D("50.00"), D("50.00"))
     # The weight is the tender's: at 50/50 Dear wins.
     even = rules.scores(totals, {cheap.id: D("60"), dear.id: D("90"), unscored.id: D("0")}, D(50))
     assert (even[dear.id].overall, even[dear.id].rank) == (D("85.00"), 1)

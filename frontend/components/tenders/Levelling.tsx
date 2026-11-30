@@ -8,6 +8,7 @@ import { Money } from "@/components/pmo/Money";
 import { Notice } from "@/components/pmo/ui";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { Field } from "@/components/ui/Field";
 import { BarChart } from "@/components/ui/Charts";
 import { GroupedBars, StackedBars } from "@/components/ui/ChartsMore";
 import { TABLE_CLASS, TD_CLASS, TFOOT_ROW_CLASS, TH_CLASS } from "@/components/ui/DataTable";
@@ -21,6 +22,9 @@ import {
   type Flag,
   type LevellingItem,
   type LevellingView,
+  type PlugBasis,
+  type PlugCell,
+  type RateCell,
   type Severity,
   type TenderView,
 } from "@/lib/tenders-api";
@@ -36,6 +40,21 @@ export const FLAG_CELL: Record<Severity, string> = {
 
 const SECTION_TONES: readonly Tone[] = ["lapis", "green", "amber", "grey", "red"];
 
+/** A missing rate, as the rules see it: a quantity above 0 and no rate (blank or text). */
+export const isMissing = (item: LevellingItem, cell: RateCell | undefined) =>
+  Number(item.quantity ?? 0) > 0 && (cell === undefined || cell.rate === null);
+
+/** A manual plug's rate as typed: up to 4 decimal places, not negative. */
+const RATE_PATTERN = /^\d+(\.\d{1,4})?$/;
+
+type PlugTarget = { item: LevellingItem; bid: BidColumn };
+type PlugActions = {
+  canEdit: boolean;
+  busy: boolean;
+  onPlug: (target: PlugTarget) => void;
+  onRemove: (plug: PlugCell) => void;
+};
+
 /** The flags that still count on a whole bid or a cell (a dismissed finding does not). */
 const counted = (flags: readonly Flag[] | undefined) =>
   (flags ?? []).filter((f) => f.status !== "dismissed");
@@ -43,9 +62,13 @@ const counted = (flags: readonly Flag[] | undefined) =>
 /**
  * The levelling table: one row per BOQ item, one rate column per bid (a cell takes the tone of
  * its worst flag, and its tooltip gives the figures), the bidders' median and the benchmark
- * with its source. Below it the stated and corrected totals and the findings on a whole bid,
- * then the charts. Every figure comes from the API (`app/tenders/rules.py`); an editor runs
- * the rules again with "Run rules".
+ * with its source. Below it the stated, corrected and normalised totals and the findings on a
+ * whole bid, then the charts. Every figure comes from the API (`app/tenders/rules.py`); an
+ * editor runs the rules again with "Run rules".
+ *
+ * An editor can plug a missing rate (from the item's median, its benchmark, or a typed rate
+ * with a note) and remove the plug. A plugged cell shows the plug in italics with a "plugged"
+ * marker, never as the bid's rate; the plugs count in the normalised total only.
  */
 export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit: boolean }) {
   const t = useTranslations("tenders.levelling");
@@ -53,6 +76,8 @@ export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit:
   const [view, setView] = useState<LevellingView | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [running, setRunning] = useState(false);
+  const [target, setTarget] = useState<PlugTarget | null>(null);
+  const [plugBusy, setPlugBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -75,6 +100,29 @@ export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit:
     } finally {
       setRunning(false);
     }
+  };
+
+  const plugWith = async (call: () => Promise<LevellingView>) => {
+    setPlugBusy(true);
+    setError(null);
+    try {
+      setView(await call());
+      setTarget(null);
+    } catch (err) {
+      setError(toNotice(err));
+    } finally {
+      setPlugBusy(false);
+    }
+  };
+
+  const actions: PlugActions = {
+    canEdit,
+    busy: plugBusy,
+    onPlug: (next) => {
+      setError(null);
+      setTarget(next);
+    },
+    onRemove: (plug) => void plugWith(() => tendersApi.removePlug(plug.id)),
   };
 
   return (
@@ -114,7 +162,25 @@ export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit:
             <p className="text-sm text-muted" role="status">
               {t("open", { n: String(view.open_findings) })}
             </p>
-            <LevellingTable view={view} />
+            {canEdit && target && (
+              <PlugForm
+                key={`${target.item.id}:${target.bid.bid_id}`}
+                target={target}
+                busy={plugBusy}
+                onCancel={() => setTarget(null)}
+                onSave={(basis, rate, note) =>
+                  void plugWith(() =>
+                    tendersApi.addPlug(tender.id, {
+                      bid_id: target.bid.bid_id,
+                      boq_item_id: target.item.id,
+                      basis,
+                      ...(basis === "manual" ? { rate, note } : {}),
+                    }),
+                  )
+                }
+              />
+            )}
+            <LevellingTable view={view} actions={actions} />
           </>
         )}
       </Card>
@@ -123,7 +189,121 @@ export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit:
   );
 }
 
-function LevellingTable({ view }: { view: LevellingView }) {
+/** The plug of one missing rate: its basis, and for a manual plug the rate and a note. */
+function PlugForm({
+  target,
+  busy,
+  onCancel,
+  onSave,
+}: {
+  target: PlugTarget;
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (basis: PlugBasis, rate: string, note: string) => void;
+}) {
+  const t = useTranslations("tenders.levelling.plug");
+  const tBasis = useTranslations("tenders.plugBasis");
+  const number = useNumber();
+  const { item, bid } = target;
+  const benchmark =
+    item.benchmark && item.benchmark.source !== "ai_estimate" ? item.benchmark : null;
+  const offered: { basis: PlugBasis; rate: string | null }[] = [
+    { basis: "median", rate: item.median },
+    { basis: "benchmark", rate: benchmark?.rate ?? null },
+    { basis: "manual", rate: null },
+  ];
+  const [basis, setBasis] = useState<PlugBasis>(
+    item.median !== null ? "median" : benchmark ? "benchmark" : "manual",
+  );
+  const [rate, setRate] = useState("");
+  const [note, setNote] = useState("");
+  const [invalid, setInvalid] = useState(false);
+
+  const save = () => {
+    if (basis === "manual" && (!RATE_PATTERN.test(rate.trim()) || note.trim() === "")) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    onSave(basis, rate.trim(), note.trim());
+  };
+
+  return (
+    <div
+      role="group"
+      aria-labelledby="plug-heading"
+      className="space-y-3 rounded-[var(--radius-ctl)] border border-line bg-surface-2 p-4"
+      data-testid="plug-form"
+    >
+      <p id="plug-heading" className="font-medium">
+        {t("heading", { name: bid.name, item: item.ref ?? number(item.seq) })}
+      </p>
+      <p className="text-sm text-muted">{t("intro")}</p>
+      <fieldset className="space-y-1">
+        <legend className="text-sm font-medium">{t("basis")}</legend>
+        {offered.map((o) => {
+          const unavailable = o.basis !== "manual" && o.rate === null;
+          return (
+            <label key={o.basis} className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="plug-basis"
+                value={o.basis}
+                checked={basis === o.basis}
+                disabled={unavailable}
+                onChange={() => setBasis(o.basis)}
+              />
+              <span>
+                {tBasis(o.basis)}
+                {o.rate !== null && (
+                  <span className="text-muted tabular-nums"> · {number(o.rate)}</span>
+                )}
+                {unavailable && <span className="text-muted"> · {t("unavailable")}</span>}
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
+      {basis === "manual" && (
+        <div className="flex flex-wrap items-start gap-3">
+          <Field
+            label={t("rate")}
+            type="text"
+            inputMode="decimal"
+            value={rate}
+            onChange={(e) => setRate(e.target.value)}
+            wrapperClassName="max-w-40"
+          />
+          <Field
+            as="textarea"
+            label={t("note")}
+            hint={t("noteHint")}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={1000}
+            rows={2}
+            wrapperClassName="min-w-64 flex-1"
+          />
+        </div>
+      )}
+      {invalid && (
+        <p role="alert" className="text-sm text-on-red">
+          {t("invalid")}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button kind="brass" onClick={save} disabled={busy}>
+          {busy ? t("saving") : t("save")}
+        </Button>
+        <Button kind="ghost" onClick={onCancel} disabled={busy}>
+          {t("cancel")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function LevellingTable({ view, actions }: { view: LevellingView; actions: PlugActions }) {
   const t = useTranslations("tenders.levelling");
   const tKinds = useTranslations("tenders.kinds");
   return (
@@ -156,7 +336,7 @@ function LevellingTable({ view }: { view: LevellingView }) {
         </thead>
         <tbody>
           {view.items.map((item) => (
-            <ItemRow key={item.id} item={item} bids={view.bids} />
+            <ItemRow key={item.id} item={item} bids={view.bids} actions={actions} />
           ))}
         </tbody>
         <tfoot>
@@ -178,6 +358,18 @@ function LevellingTable({ view }: { view: LevellingView }) {
             {view.bids.map((b) => (
               <td key={b.bid_id} className={`${TD_CLASS} text-end`} data-testid="total-corrected">
                 <Money amount={view.totals[b.bid_id]?.corrected} currency={view.currency} />
+              </td>
+            ))}
+            <td className={TD_CLASS} colSpan={2} />
+          </tr>
+          <tr className={TFOOT_ROW_CLASS}>
+            <th scope="row" colSpan={3} className={`${TD_CLASS} text-start`}>
+              {t("normalised")}
+              <span className="block text-xs font-normal text-muted">{t("normalisedHint")}</span>
+            </th>
+            {view.bids.map((b) => (
+              <td key={b.bid_id} className={`${TD_CLASS} text-end`} data-testid="total-normalised">
+                <Money amount={view.totals[b.bid_id]?.normalised} currency={view.currency} />
               </td>
             ))}
             <td className={TD_CLASS} colSpan={2} />
@@ -206,8 +398,17 @@ function LevellingTable({ view }: { view: LevellingView }) {
   );
 }
 
-function ItemRow({ item, bids }: { item: LevellingItem; bids: BidColumn[] }) {
+function ItemRow({
+  item,
+  bids,
+  actions,
+}: {
+  item: LevellingItem;
+  bids: BidColumn[];
+  actions: PlugActions;
+}) {
   const t = useTranslations("tenders.levelling");
+  const tBasis = useTranslations("tenders.plugBasis");
   const tKinds = useTranslations("tenders.kinds");
   const tSeverity = useTranslations("tenders.severity");
   const number = useNumber();
@@ -230,6 +431,8 @@ function ItemRow({ item, bids }: { item: LevellingItem; bids: BidColumn[] }) {
         const cell = item.rates[b.bid_id];
         const flags = counted(item.flags[b.bid_id]);
         const worst = worstFlag(flags, source);
+        const missing = isMissing(item, cell);
+        const plug = missing ? (item.plugs[b.bid_id] ?? null) : null;
         const tip = [
           `${t("tip.rate")}: ${cell?.rate != null ? number(cell.rate) : (cell?.note ?? t("tip.none"))}`,
           cell?.amount != null ? `${t("tip.amount")}: ${number(cell.amount)}` : null,
@@ -238,6 +441,8 @@ function ItemRow({ item, bids }: { item: LevellingItem; bids: BidColumn[] }) {
             : null,
           item.median != null ? `${t("tip.median")}: ${number(item.median)}` : null,
           item.benchmark ? `${t("tip.benchmark")}: ${number(item.benchmark.rate)}` : null,
+          plug ? `${t("tip.plugged", { basis: tBasis(plug.basis) })}: ${number(plug.rate)}` : null,
+          plug?.note ? `${t("tip.plugNote")}: ${plug.note}` : null,
           ...flags.map((f) => `${tKinds(f.kind)} (${tSeverity(f.severity)})`),
         ]
           .filter(Boolean)
@@ -249,6 +454,7 @@ function ItemRow({ item, bids }: { item: LevellingItem; bids: BidColumn[] }) {
             title={tip}
             data-testid="rate-cell"
             data-flag={worst ?? undefined}
+            data-plugged={plug ? plug.basis : undefined}
           >
             {cell?.rate != null ? (
               number(cell.rate)
@@ -256,8 +462,30 @@ function ItemRow({ item, bids }: { item: LevellingItem; bids: BidColumn[] }) {
               <span dir="auto" className="text-xs">
                 {cell.note}
               </span>
-            ) : (
+            ) : plug ? null : (
               <span aria-label={t("tip.none")}>—</span>
+            )}
+            {plug && (
+              <span className="block" data-testid="plugged-rate">
+                <span className="italic">{number(plug.rate)}</span>{" "}
+                <span className="text-xs text-muted">
+                  {t("plug.marker", { basis: tBasis(plug.basis) })}
+                </span>
+              </span>
+            )}
+            {missing && actions.canEdit && (
+              <button
+                type="button"
+                className="block w-full cursor-pointer text-end text-xs text-lapis underline disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={actions.busy}
+                onClick={() => (plug ? actions.onRemove(plug) : actions.onPlug({ item, bid: b }))}
+                aria-label={t(plug ? "plug.removeFor" : "plug.plugFor", {
+                  name: b.name,
+                  item: item.ref ?? number(item.seq),
+                })}
+              >
+                {t(plug ? "plug.remove" : "plug.action")}
+              </button>
             )}
           </td>
         );
@@ -288,6 +516,7 @@ function LevellingCharts({ view }: { view: LevellingView }) {
     values: [
       Number(view.totals[b.bid_id]?.stated ?? 0),
       Number(view.totals[b.bid_id]?.corrected ?? 0),
+      Number(view.totals[b.bid_id]?.normalised ?? 0),
     ],
   }));
   const sections = view.sections.map((s, i) => ({
@@ -316,6 +545,7 @@ function LevellingCharts({ view }: { view: LevellingView }) {
         series={[
           { key: "stated", label: t("stated"), tone: "grey" },
           { key: "corrected", label: t("corrected"), tone: "lapis" },
+          { key: "normalised", label: t("normalised"), tone: "amber" },
         ]}
         rows={totals}
         format={(v) => number(v)}

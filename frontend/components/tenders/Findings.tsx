@@ -313,6 +313,7 @@ const HIDDEN_FIGURES = new Set(["library_item_id"]);
 
 function Figures({ figures }: { figures: Record<string, unknown> }) {
   const t = useTranslations("tenders.figures");
+  const tBasis = useTranslations("tenders.plugBasis");
   const number = useNumber();
   const label = (key: string) =>
     t.has(`labels.${key}`) ? t(`labels.${key}` as "labels.rate") : key;
@@ -325,6 +326,17 @@ function Figures({ figures }: { figures: Record<string, unknown> }) {
       return t(`patterns.${v}` as "patterns.front_loaded");
     }
     if (key === "deviation_pct") return `${number(v as string)}%`;
+    if (key === "plugged" && v && typeof v === "object") {
+      // A reviewer's plug on a missing rate: its rate and basis, never the bid's rate.
+      const plug = v as { rate?: string; basis?: string };
+      const basis =
+        plug.basis && tBasis.has(plug.basis) ? tBasis(plug.basis as "median") : plug.basis;
+      return (
+        <span data-testid="figure-plugged">
+          <span className="italic tabular-nums">{number(plug.rate ?? null)}</span> ({basis})
+        </span>
+      );
+    }
     if (typeof v === "number" || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v))) {
       return <span className="tabular-nums">{number(v)}</span>;
     }
