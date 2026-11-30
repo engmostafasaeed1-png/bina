@@ -414,6 +414,20 @@ export type ScoreView = {
   commercial_normalised: string | null;
 };
 
+/**
+ * Whether a bid flagged unbalanced decides the ranking (`rules.rerank_at_median`): its rank and
+ * total on the ranking's basis now, and with its sections priced at the median section totals.
+ */
+export type RankingCheck = {
+  finding_id: string;
+  bidder_id: string | null;
+  rank_now: number | null;
+  rank_at_median: number | null;
+  changed: boolean;
+  total_now: string;
+  total_at_median: string;
+};
+
 export type LevellingView = {
   tender_id: string;
   currency: string;
@@ -426,6 +440,8 @@ export type LevellingView = {
   sections: SectionView[];
   scores: Record<string, ScoreView>;
   bid_flags: Record<string, Flag[]>;
+  /** By bid id: each bid with an unbalanced finding that is not dismissed. */
+  ranking_checks: Record<string, RankingCheck>;
   open_findings: number;
 };
 

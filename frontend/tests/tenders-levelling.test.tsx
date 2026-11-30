@@ -165,9 +165,27 @@ const levelling = (over: Partial<LevellingView> = {}): LevellingView => ({
     },
   },
   bid_flags: {},
+  ranking_checks: {},
   open_findings: 0,
   ...over,
 });
+
+/** Alpha Co flagged unbalanced: second now, first if priced at the median section totals. */
+const unbalancedTable = (changed = true) =>
+  levelling({
+    bid_flags: { A: [flag({ finding_id: "fu", kind: "unbalanced" })] },
+    ranking_checks: {
+      A: {
+        finding_id: "fu",
+        bidder_id: "bA",
+        rank_now: 2,
+        rank_at_median: changed ? 1 : 2,
+        changed,
+        total_now: "1000.0000",
+        total_at_median: "1250.5000",
+      },
+    },
+  });
 
 const run = (over: Partial<RunView> = {}): RunView => ({
   id: "r1",
@@ -326,6 +344,17 @@ describe("levelling", () => {
     );
   });
 
+  it("the unbalanced flag's tooltip gives the ranking check", async () => {
+    mockApi(tender(), unbalancedTable());
+    wrap("tab=levelling");
+    const flagged = await screen.findByTestId("bid-flag");
+    expect(flagged).toHaveTextContent(en.tenders.kinds.unbalanced);
+    expect(flagged.getAttribute("title")).toContain(
+      "Ranking would change: Alpha Co moves from #2 to #1 if priced at median section rates",
+    );
+    expect(flagged.getAttribute("title")).toContain("1,250.5");
+  });
+
   it("run rules replaces the table with the new run", async () => {
     mockApi();
     const runRules = vi
@@ -339,6 +368,34 @@ describe("levelling", () => {
 });
 
 describe("findings", () => {
+  it("an unbalanced finding shows its ranking check as of the run", async () => {
+    mockApi();
+    vi.spyOn(tendersApi, "listFindings").mockResolvedValue([
+      finding({
+        kind: "unbalanced",
+        severity: "medium",
+        bid_id: "A",
+        boq_item_id: null,
+        title: "Alpha Co: bid looks front loaded",
+        figures: {
+          pattern: "front_loaded",
+          rerank: {
+            bidder_id: "bA",
+            rank_now: 2,
+            rank_at_median: 1,
+            changed: true,
+            total_now: "1000.0000",
+            total_at_median: "1250.5000",
+          },
+        },
+      }),
+    ]);
+    wrap("tab=findings");
+    expect(await screen.findByTestId("figure-rerank")).toHaveTextContent(
+      "Would move from #2 to #1 at median section rates (total now 1,000, at median 1,250.5)",
+    );
+  });
+
   it("dismissing a finding updates its row", async () => {
     mockApi();
     vi.spyOn(tendersApi, "listFindings").mockResolvedValue([
@@ -412,6 +469,42 @@ describe("recommendation", () => {
     expect(screen.queryByRole("button", { name: en.tenders.recommendation.award })).toBeNull();
     expect(screen.queryByRole("button", { name: en.tenders.recommendation.draft })).toBeNull();
     expect(screen.queryByLabelText(en.tenders.recommendation.weight)).toBeNull();
+  });
+
+  it("the recommendation shows when unbalanced pricing would change the ranking", async () => {
+    mockApi(tender(), unbalancedTable());
+    wrap("tab=recommendation");
+    const check = await screen.findByTestId("ranking-check");
+    expect(check).toHaveTextContent(en.tenders.rankingCheck.heading);
+    expect(check).toHaveTextContent(
+      "Ranking would change: Alpha Co moves from #2 to #1 if priced at median section rates",
+    );
+    expect(check).toHaveTextContent("1,000");
+    expect(check).toHaveTextContent("1,250.5");
+    expect(check).not.toHaveTextContent("Ranking holds");
+  });
+
+  it("the ranking check says the ranking holds, in Arabic too", async () => {
+    mockApi(tender(), unbalancedTable(false));
+    const english = wrap("tab=recommendation");
+    const check = await screen.findByTestId("ranking-check");
+    expect(check).toHaveTextContent("Ranking holds");
+    expect(check).not.toHaveTextContent("Ranking would change");
+    expect(check).toHaveTextContent("1,250.5");
+    english.unmount();
+
+    mockApi(tender(), unbalancedTable());
+    wrap("tab=recommendation", "ar");
+    expect(await screen.findByTestId("ranking-check")).toHaveTextContent(
+      "سيتغير الترتيب: ينتقل Alpha Co من المرتبة 2 إلى المرتبة 1 إذا سُعّر بالأسعار الوسيطة للأقسام",
+    );
+  });
+
+  it("no ranking check without a bid flagged unbalanced", async () => {
+    mockApi();
+    wrap("tab=recommendation");
+    await screen.findByTestId("ranking");
+    expect(screen.queryByTestId("ranking-check")).toBeNull();
   });
 
   it("saves the weight and scores, then reads the new ranking", async () => {

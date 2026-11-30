@@ -285,8 +285,10 @@ stated total and the corrected total (arithmetic corrected and missing rates pri
 rules), the normalised total (the corrected total plus the rates a reviewer plugged into \
 missing rates), the commercial, technical and overall scores and the rank; which of the two \
 totals the ranking uses (rank_basis); the open high-severity rule findings with their \
-figures; and, of the open high-severity findings read by the AI from the documents, only \
-their kind, bidder and count.
+figures; for each bid whose pricing the rules found unbalanced, its rank and total now and \
+if its sections were priced at the median section totals (ranking_checks; changed says \
+whether the rank would move); and, of the open high-severity findings read by the AI from the \
+documents, only their kind, bidder and count.
 
 Rules:
 - Use only the figures given. Every amount, score, rank and percentage you write must be one \

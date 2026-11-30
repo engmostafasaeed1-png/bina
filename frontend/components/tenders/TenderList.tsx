@@ -8,7 +8,6 @@ import { DualDate } from "@/components/pmo/DualDate";
 import { Notice } from "@/components/pmo/ui";
 import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
-import { EmptyState } from "@/components/ui/EmptyState";
 import { FilterBar } from "@/components/ui/FilterBar";
 import { ListSearch } from "@/components/ui/ListSearch";
 import { SkeletonCards } from "@/components/ui/Skeleton";
@@ -33,6 +32,32 @@ import { STATUS_TONE, StatusPill, useCanEditTenders, useNumber } from "./parts";
 export function tenderHref(projectId: string, tenderId: string, tab?: string | null): string {
   const base = `${projectHref(projectId, "tenders")}/${encodeURIComponent(tenderId)}`;
   return tab ? `${base}?tab=${encodeURIComponent(tab)}` : base;
+}
+
+/**
+ * No tender yet: what the module is for first (checking the package before it is issued, and
+ * bills of quantities in Arabic and English), then how to start.
+ */
+function EmptyTenders() {
+  const t = useTranslations("tenders.list");
+  const points = [
+    { title: t("pitch.check"), body: t("pitch.checkBody") },
+    { title: t("pitch.bilingual"), body: t("pitch.bilingualBody") },
+  ];
+  return (
+    <Card className="space-y-5 px-6 py-10" data-testid="tenders-empty">
+      <h2 className="text-center font-display text-lg font-semibold">{t("empty")}</h2>
+      <ul className="mx-auto grid max-w-3xl gap-3 sm:grid-cols-2">
+        {points.map((p) => (
+          <li key={p.title} className="rounded-ctl border border-line bg-surface-2 p-4">
+            <h3 className="font-semibold text-text">{p.title}</h3>
+            <p className="mt-1 text-sm text-muted">{p.body}</p>
+          </li>
+        ))}
+      </ul>
+      <p className="mx-auto max-w-prose text-center text-muted">{t("emptyBody")}</p>
+    </Card>
+  );
 }
 
 /**
@@ -149,7 +174,7 @@ export function TenderList({ projectId, openTab }: { projectId: string; openTab:
             />
           </FilterBar>
           {all.length === 0 ? (
-            <EmptyState title={t("empty")} body={t("emptyBody")} />
+            <EmptyTenders />
           ) : shown.length === 0 ? (
             <p className="text-muted">{t("noMatches")}</p>
           ) : (

@@ -20,7 +20,8 @@ export type GuideKey =
   | "licence"
   | "platformAi"
   | "companies"
-  | "importCheck";
+  | "importCheck"
+  | "tenders";
 
 type Href = string | ((projectId: string) => string);
 export type GuideSpec = { steps: [Href | null, Href | null, Href | null] };
@@ -46,6 +47,7 @@ export const GUIDES: Record<GuideKey, GuideSpec> = {
   platformAi: { steps: [null, "/platform/ai/routing", "/platform/ai/usage"] },
   companies: { steps: [null, null, null] },
   importCheck: { steps: [null, null, null] },
+  tenders: { steps: [null, null, null] },
 };
 
 /** A step's address, or null when it has none here (a project link outside a project). */

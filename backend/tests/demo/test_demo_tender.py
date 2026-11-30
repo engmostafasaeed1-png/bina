@@ -4,6 +4,7 @@ it, and nothing else."""
 
 import re
 from collections import Counter
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -180,15 +181,30 @@ async def test_demo_tender_flags_add_up(owner_engine: AsyncEngine, store: Object
     assert sorted(t.status for t in others) == ["awarded", "awarded"]
 
     # The scores: commercially the front-loaded bid is lowest; with the technical scores the
-    # clean bidder ranks first.
+    # clean bidder ranks first and the front-loaded one second.
     by_name = {names[bid_id]: score for bid_id, score in view.scores.items()}
     assert by_name[TENDER_FRONT].commercial == 100
     assert all(score.technical is not None for score in by_name.values())
     assert {name: score.rank for name, score in by_name.items()} == {
         TENDER_CLEAN: 1,
-        TENDER_FLAWED: 2,
-        TENDER_FRONT: 3,
+        TENDER_FRONT: 2,
+        TENDER_FLAWED: 3,
     }
+    # The ranking check: priced at the median section totals, the front-loaded bid would fall
+    # from second to third. Stored in the finding's figures, and the same on the screen.
+    totals = {names[bid_id]: t for bid_id, t in view.totals.items()}
+    rerank = unbalanced.figures["rerank"]
+    assert {k: rerank[k] for k in ("rank_now", "rank_at_median", "changed")} == {
+        "rank_now": 2,
+        "rank_at_median": 3,
+        "changed": True,
+    }
+    assert rerank["total_now"] == str(totals[TENDER_FRONT].corrected)
+    assert Decimal(rerank["total_at_median"]) > totals[TENDER_FLAWED].corrected
+    [(checked, check)] = view.ranking_checks.items()
+    assert names[checked] == TENDER_FRONT and check.finding_id == unbalanced.id
+    assert (check.rank_now, check.rank_at_median, check.changed) == (2, 3, True)
+    assert str(check.total_at_median) == rerank["total_at_median"]
 
     # The scripted check and bid analyses: cited to the demo documents' pages.
     ai = [f for f in findings if f.source == "ai"]
@@ -220,6 +236,15 @@ async def test_demo_tender_flags_add_up(owner_engine: AsyncEngine, store: Object
     assert draft is not None
     figures: dict[str, Any] = draft.figures
     assert figures["bidders"][0]["bidder"] == TENDER_CLEAN
+    [ranking_check] = figures["ranking_checks"]
+    assert ranking_check == {
+        "bidder": TENDER_FRONT,
+        "rank_now": 2,
+        "rank_at_median": 3,
+        "changed": True,
+        "total_now": rerank["total_now"],
+        "total_at_median": rerank["total_at_median"],
+    }
     assert draft.en.startswith("Demo draft") and f"We recommend {TENDER_CLEAN}" in draft.en
     assert f"نوصي بترسية المناقصة على {TENDER_CLEAN}" in draft.ar
     top = figures["bidders"][0]

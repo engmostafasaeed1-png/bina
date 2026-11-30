@@ -1,6 +1,7 @@
 """The levelling rules (spec §5.2): pure functions, no database."""
 
 import uuid
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal as D
 
@@ -304,3 +305,127 @@ def test_missing_rate_only_for_a_quantity_above_zero() -> None:
         (bids[0].id, line.id, "Included"),
         (bids[1].id, line.id, None),
     ]
+
+
+def _front_loaded_tender(
+    front_rates: tuple[str, str, str] = ("200", "100", "40"),
+) -> tuple[list[Item], list[BidData]]:
+    """Three sections (one item each, quantity 1) and four bids: Even (300), Low (295), High
+    (310), and Front, which prices the first section high and the last one low. The section
+    medians are 102.5 (of 95, 100, 105 and Front's), 100 and 100, so re-priced at the median
+    sections Front's total is 302.5 in each test here."""
+    a, b, c = item(1, "1", "Substructure"), item(2, "1", "Frame"), item(3, "1", "Finishes")
+
+    def priced_bid(name: str, rates: tuple[str, str, str]) -> BidData:
+        return BidData(
+            id=uuid.uuid4(),
+            name=name,
+            prices={i.id: priced(r) for i, r in zip((a, b, c), rates, strict=True)},
+            bidder_id=uuid.uuid4(),
+        )
+
+    bids = [
+        priced_bid("Even", ("100", "100", "100")),
+        priced_bid("Low", ("95", "100", "100")),
+        priced_bid("High", ("105", "100", "105")),
+        priced_bid("Front", front_rates),
+    ]
+    return [a, b, c], bids
+
+
+def test_rerank_at_median_reports_changed_order() -> None:
+    items, bids = _front_loaded_tender()
+    even, low, high, front = bids
+    [finding] = rules.unbalanced(items, bids)
+    assert (finding.bid_id, finding.figures["pattern"]) == (front.id, "front_loaded")
+    technical = {b.id: D("80") for b in bids}
+    now = rules.scores(rules.totals(items, bids), technical, D(70))
+    assert [now[b.id].rank for b in bids] == [2, 1, 3, 4]
+
+    reranked = rules.rerank_at_median(items, bids, [front.id], technical, D(70))
+
+    # Front's 340 re-priced at the median sections is 302.5: between Even (300) and High (310).
+    assert reranked == {
+        front.id: {
+            "bidder_id": front.bidder_id,
+            "rank_now": 4,
+            "rank_at_median": 3,
+            "changed": True,
+            "total_now": D("340.0000"),
+            "total_at_median": D("302.5000"),
+        }
+    }
+    # with_rerank stores it in the unbalanced finding's figures, and touches no other finding.
+    found = rules.with_rerank(rules.check_all(items, bids, {}), items, bids, technical, D(70))
+    [stored] = [f for f in found if f.kind == "unbalanced"]
+    assert stored.figures["rerank"] == reranked[front.id]
+    assert stored.figures["pattern"] == "front_loaded"
+    assert all("rerank" not in f.figures for f in found if f.kind != "unbalanced")
+
+
+def test_no_change_reports_nothing() -> None:
+    # Front loaded at 305, third; at the median sections it is 302.5, still third.
+    items, bids = _front_loaded_tender(("200", "100", "5"))
+    front = bids[3]
+    [finding] = rules.unbalanced(items, bids)
+    assert finding.bid_id == front.id
+    technical = {b.id: D("80") for b in bids}
+
+    reranked = rules.rerank_at_median(items, bids, [front.id], technical, D(70))
+
+    check = reranked[front.id]
+    assert check["changed"] is False
+    assert check["rank_now"] == check["rank_at_median"] == 3
+    assert (check["total_now"], check["total_at_median"]) == (D("305.0000"), D("302.5000"))
+    # Still stored (the screen says the ranking holds), with no "would change" anywhere.
+    [stored] = rules.with_rerank([finding], items, bids, technical, D(70))
+    assert stored.figures["rerank"] == check
+    assert "Ranking would change" not in stored.title
+    # No unbalanced finding: the findings come back as they were.
+    plain = rules.arithmetic(items, bids)
+    assert rules.with_rerank(plain, items, bids, technical) == plain
+
+
+def test_rerank_at_median_on_the_normalised_basis_keeps_the_plugs() -> None:
+    # Low leaves its Frame rate out (corrected 195); a plug of 110 makes its normalised 305.
+    items, bids = _front_loaded_tender()
+    even, low, high, front = bids
+    frame = items[1]
+    low = replace(low, prices={**low.prices, frame.id: priced(None)})
+    bids = [even, low, high, front]
+    plugs = {(low.id, frame.id): rules.Plug(D("110"), "manual")}
+    technical: dict[uuid.UUID, D | None] = {b.id: None for b in bids}  # ranked by commercial
+
+    corrected = rules.rerank_at_median(items, bids, [front.id], technical, D(70), "corrected")
+    normalised = rules.rerank_at_median(
+        items, bids, [front.id], technical, D(70), "normalised", plugs
+    )
+
+    # Corrected: Low 195, Even 300, Front 302.5, High 310. Frame's median is still 100.
+    assert corrected[front.id] == {
+        "bidder_id": front.bidder_id,
+        "rank_now": 4,
+        "rank_at_median": 3,
+        "changed": True,
+        "total_now": D("340.0000"),
+        "total_at_median": D("302.5000"),
+    }
+    # Normalised: Even 300, Front 302.5, Low 305, High 310: the plug decides second place.
+    assert normalised[front.id] == {
+        "bidder_id": front.bidder_id,
+        "rank_now": 4,
+        "rank_at_median": 2,
+        "changed": True,
+        "total_now": D("340.0000"),
+        "total_at_median": D("302.5000"),
+    }
+    # A plug on the re-priced bid stays in its normalised total: Front without a Frame rate is
+    # 240 + plug 90 = 330; Frame's median becomes 50 (of 0, 0, 100, 100), so the sections shift
+    # it by -97.5 + 50 + 60 = 12.5.
+    gap = replace(front, prices={**front.prices, frame.id: priced(None)})
+    gap_bids = [even, low, high, gap]
+    gap_plugs = {**plugs, (gap.id, frame.id): rules.Plug(D("90"), "manual")}
+    [check] = rules.rerank_at_median(
+        items, gap_bids, [gap.id], technical, D(70), "normalised", gap_plugs
+    ).values()
+    assert (check["total_now"], check["total_at_median"]) == (D("330.0000"), D("342.5000"))

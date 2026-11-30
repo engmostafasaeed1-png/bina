@@ -820,8 +820,9 @@ async def recommendation_figures(session: AsyncSession, tender_id: uuid.UUID) ->
     """The stored figures a recommendation is drafted from, as JSON-safe values: the currency
     and commercial weight, and the total the ranking uses (``rank_basis``); per bidder (best
     rank first) the stated, corrected and normalised totals, the scores and the rank, all from
-    ``app.tenders.rules``; the open high rule findings with their titles and figures; and the
-    open high AI findings as counts by kind, severity and bidder.
+    ``app.tenders.rules``; the open high rule findings with their titles and figures; the
+    ranking check of each bid flagged unbalanced (``LevellingView.ranking_checks``: ranks and
+    totals only); and the open high AI findings as counts by kind, severity and bidder.
     Raises ``LookupError`` when the tender is not visible."""
     view = await levelling_view(session, tender_id)
     names = {b.bid_id: b.name for b in view.bids}
@@ -873,6 +874,17 @@ async def recommendation_figures(session: AsyncSession, tender_id: uuid.UUID) ->
             "rank_basis": view.rank_basis,
             "bidders": bidders,
             "open_high_findings": rule_findings,
+            "ranking_checks": [
+                {
+                    "bidder": names.get(bid_id),
+                    "rank_now": check.rank_now,
+                    "rank_at_median": check.rank_at_median,
+                    "changed": check.changed,
+                    "total_now": check.total_now,
+                    "total_at_median": check.total_at_median,
+                }
+                for bid_id, check in view.ranking_checks.items()
+            ],
             "open_high_ai_findings": [
                 {"kind": kind, "severity": severity, "bidder": bidder, "count": count}
                 for (kind, severity, bidder), count in sorted(

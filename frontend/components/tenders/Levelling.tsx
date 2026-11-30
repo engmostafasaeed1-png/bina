@@ -31,7 +31,7 @@ import {
   type TenderView,
 } from "@/lib/tenders-api";
 
-import { BenchmarkSource, SeverityPill, useNumber } from "./parts";
+import { BenchmarkSource, SeverityPill, useNumber, useRankingCheckText } from "./parts";
 
 /** A cell's tone from its worst flag: high red, medium amber, low a subtle tint. */
 export const FLAG_CELL: Record<Severity, string> = {
@@ -383,6 +383,14 @@ function PlugForm({
 function LevellingTable({ view, actions }: { view: LevellingView; actions: PlugActions }) {
   const t = useTranslations("tenders.levelling");
   const tKinds = useTranslations("tenders.kinds");
+  const rankingText = useRankingCheckText();
+  /** An unbalanced flag's tooltip: the ranking check, when the API gives one for the bid. */
+  const flagTip = (f: Flag, b: BidColumn) => {
+    const check = f.kind === "unbalanced" ? view.ranking_checks?.[b.bid_id] : undefined;
+    if (!check) return undefined;
+    const { line, totals } = rankingText(check, b.name, view.currency);
+    return `${line}\n${totals}`;
+  };
   return (
     <div className="overflow-x-auto">
       <table className={TABLE_CLASS} data-testid="levelling-table">
@@ -459,7 +467,12 @@ function LevellingTable({ view, actions }: { view: LevellingView; actions: PlugA
               <td key={b.bid_id} className={`${TD_CLASS} text-end`}>
                 <span className="flex flex-wrap justify-end gap-1">
                   {counted(view.bid_flags[b.bid_id]).map((f) => (
-                    <span key={f.finding_id} className="inline-flex items-center gap-1 text-xs">
+                    <span
+                      key={f.finding_id}
+                      className="inline-flex items-center gap-1 text-xs"
+                      title={flagTip(f, b)}
+                      data-testid="bid-flag"
+                    >
                       <SeverityPill severity={f.severity} />
                       {tKinds(f.kind)}
                     </span>

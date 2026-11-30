@@ -16,6 +16,10 @@ and reads the flags from the stored findings; it writes nothing.
 The tender's active plugs (``app.tenders.plugs``) go into the rules as plain data: they add to
 the normalised total, mark the missing-rate findings ``plugged``, and are shown beside the cell
 (``LevellingItem.plugs``), never as the bid's rate. The scores rank on ``tender.rank_basis``.
+
+An unbalanced finding's figures carry ``rerank`` (``rules.rerank_at_median``) as of the run. The
+view's ``ranking_checks`` give the same check on the current scores, weight and basis, for each
+bid with an unbalanced rule finding that is not dismissed.
 """
 
 import uuid
@@ -118,9 +122,23 @@ class ScoreView(BaseModel):
     commercial_normalised: Decimal | None
 
 
+class RankingCheck(BaseModel):
+    """``rules.rerank_at_median`` for one bid flagged unbalanced: its rank and total on the
+    ranking's basis now, and if its sections were priced at the median section totals."""
+
+    finding_id: uuid.UUID
+    bidder_id: uuid.UUID | None
+    rank_now: int | None
+    rank_at_median: int | None
+    changed: bool
+    total_now: Decimal
+    total_at_median: Decimal
+
+
 class LevellingView(BaseModel):
     """Bids are keyed by bid id everywhere; ``bids`` names them, in the order bidders were
-    added. ``bid_flags`` holds the findings on a whole bid (unbalanced)."""
+    added. ``bid_flags`` holds the findings on a whole bid (unbalanced); ``ranking_checks``,
+    by bid id, whether an unbalanced bid's pricing decides the ranking."""
 
     tender_id: uuid.UUID
     currency: str
@@ -132,6 +150,7 @@ class LevellingView(BaseModel):
     sections: list[SectionView]
     scores: dict[uuid.UUID, ScoreView]
     bid_flags: dict[uuid.UUID, list[Flag]]
+    ranking_checks: dict[uuid.UUID, RankingCheck]
     open_findings: int
 
 
@@ -148,6 +167,14 @@ class _Loaded:
     @property
     def plugs(self) -> dict[rules.PlugKey, rules.Plug]:
         return as_rules(self.plug_rows)
+
+    @property
+    def technical(self) -> dict[uuid.UUID, Decimal | None]:
+        return {c.bid_id: c.technical_score for c in self.columns}
+
+    @property
+    def basis(self) -> rules.RankBasis:
+        return "normalised" if self.tender.rank_basis == "normalised" else "corrected"
 
 
 def json_safe(value: Any) -> Any:
@@ -215,7 +242,11 @@ async def _load(session: AsyncSession, tender: Tender) -> _Loaded:
         ],
         bids=[
             rules.BidData(
-                id=bid.id, name=bidder.name, stated_total=bid.stated_total, prices=prices[bid.id]
+                id=bid.id,
+                name=bidder.name,
+                stated_total=bid.stated_total,
+                prices=prices[bid.id],
+                bidder_id=bidder.id,
             )
             for bid, bidder in bid_rows
         ],
@@ -307,11 +338,17 @@ async def _view(session: AsyncSession, loaded: _Loaded) -> LevellingView:
     plug_rows = {(p.bid_id, p.boq_item_id): p for p in loaded.plug_rows}
     medians = rules.item_medians(items, bids)
     totals = rules.totals(items, bids, plugs)
-    scores = rules.scores(
-        totals,
-        {c.bid_id: c.technical_score for c in loaded.columns},
-        tender.commercial_weight,
-        "normalised" if tender.rank_basis == "normalised" else "corrected",
+    scores = rules.scores(totals, loaded.technical, tender.commercial_weight, loaded.basis)
+    unbalanced = {
+        f.bid_id: f.id
+        for f in findings
+        if f.kind == "unbalanced"
+        and f.source == "rule"
+        and f.status != "dismissed"
+        and f.bid_id is not None
+    }
+    reranked = rules.rerank_at_median(
+        items, bids, unbalanced, loaded.technical, tender.commercial_weight, loaded.basis, plugs
     )
     level_items: list[LevellingItem] = []
     for row, item in zip(loaded.rows, items, strict=True):
@@ -402,6 +439,10 @@ async def _view(session: AsyncSession, loaded: _Loaded) -> LevellingView:
             for bid_id, s in scores.items()
         },
         bid_flags=bid_flags,
+        ranking_checks={
+            bid_id: RankingCheck.model_validate({**check, "finding_id": unbalanced[bid_id]})
+            for bid_id, check in reranked.items()
+        },
         open_findings=sum(1 for f in findings if f.status == "open"),
     )
 
@@ -421,7 +462,15 @@ async def run_rules(session: AsyncSession, tender_id: uuid.UUID) -> LevellingVie
     if tender is None:
         raise LookupError(tender_id)
     loaded = await _load(session, tender)
-    found = rules.check_all(loaded.items, loaded.bids, loaded.benchmarks, loaded.plugs)
+    found = rules.with_rerank(
+        rules.check_all(loaded.items, loaded.bids, loaded.benchmarks, loaded.plugs),
+        loaded.items,
+        loaded.bids,
+        loaded.technical,
+        tender.commercial_weight,
+        loaded.basis,
+        loaded.plugs,
+    )
     await _store(session, loaded, found)
     return await _view(session, loaded)
 

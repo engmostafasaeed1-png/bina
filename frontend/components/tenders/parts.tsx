@@ -7,7 +7,7 @@ import { DualDate } from "@/components/pmo/DualDate";
 import { Pill } from "@/components/ui/Pill";
 import { canDecide, useRoles } from "@/lib/notices-api";
 import type { Tone } from "@/lib/status";
-import type { LibrarySource, Severity, TenderStatus } from "@/lib/tenders-api";
+import type { LibrarySource, RankingCheck, Severity, TenderStatus } from "@/lib/tenders-api";
 
 export const STATUS_TONE: Record<TenderStatus, Tone> = {
   draft: "grey",
@@ -40,6 +40,30 @@ export function useNumber(): (value: number | string | null | undefined) => stri
       return Number.isFinite(n) ? format.format(n) : String(value);
     };
   }, [locale]);
+}
+
+/**
+ * A ranking check (`rules.rerank_at_median`) in words: "Ranking would change: <bidder> moves
+ * from #2 to #1 if priced at median section rates" or "Ranking holds: ...", and its two totals.
+ * Every figure is the API's.
+ */
+export function useRankingCheckText(): (
+  check: RankingCheck,
+  name: string,
+  currency: string,
+) => { line: string; totals: string } {
+  const t = useTranslations("tenders.rankingCheck");
+  const number = useNumber();
+  return (check, name, currency) => {
+    const rank = (n: number | null) => (n === null ? "—" : number(n));
+    const money = (amount: string) => `${number(amount)} ${currency}`;
+    return {
+      line: check.changed
+        ? t("changed", { name, from: rank(check.rank_now), to: rank(check.rank_at_median) })
+        : t("holds", { name, rank: rank(check.rank_now) }),
+      totals: t("totals", { now: money(check.total_now), atMedian: money(check.total_at_median) }),
+    };
+  };
 }
 
 /**

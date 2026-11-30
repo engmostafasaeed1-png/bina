@@ -23,6 +23,7 @@ import {
   type FindingStatus,
   type FindingView,
   type LibrarySource,
+  type RankingCheck,
   type TenderView,
 } from "@/lib/tenders-api";
 import { useListFilters } from "@/lib/useListFilters";
@@ -314,6 +315,7 @@ const HIDDEN_FIGURES = new Set(["library_item_id"]);
 function Figures({ figures }: { figures: Record<string, unknown> }) {
   const t = useTranslations("tenders.figures");
   const tBasis = useTranslations("tenders.plugBasis");
+  const tRank = useTranslations("tenders.rankingCheck");
   const number = useNumber();
   const label = (key: string) =>
     t.has(`labels.${key}`) ? t(`labels.${key}` as "labels.rate") : key;
@@ -326,6 +328,21 @@ function Figures({ figures }: { figures: Record<string, unknown> }) {
       return t(`patterns.${v}` as "patterns.front_loaded");
     }
     if (key === "deviation_pct") return `${number(v as string)}%`;
+    if (key === "rerank" && v && typeof v === "object") {
+      // The ranking check as of the run (the Recommendation tab has it on the current scores).
+      const check = v as Partial<RankingCheck>;
+      if (typeof check.changed !== "boolean") return null;
+      return (
+        <span data-testid="figure-rerank" className="tabular-nums">
+          {tRank(check.changed ? "changedShort" : "holdsShort", {
+            from: number(check.rank_now ?? null) || "—",
+            to: number(check.rank_at_median ?? null) || "—",
+            now: number(check.total_now ?? null),
+            atMedian: number(check.total_at_median ?? null),
+          })}
+        </span>
+      );
+    }
     if (key === "plugged" && v && typeof v === "object") {
       // A reviewer's plug on a missing rate: its rate and basis, never the bid's rate.
       const plug = v as { rate?: string; basis?: string };

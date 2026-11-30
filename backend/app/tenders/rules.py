@@ -20,7 +20,9 @@ The thresholds are exactly those of spec §5.2:
   never an AI estimate) is medium, more than 50% high;
 - unbalanced: per section, the bid's total over the median section total; the leading sections
   by ``seq`` above 1.25 and the trailing ones below 0.85 (front loaded), or the reverse (back
-  loaded). It needs at least 3 bids with section totals. Medium.
+  loaded). It needs at least 3 bids with section totals. Medium. ``rerank_at_median`` then
+  checks whether the bid's pricing decides the ranking: the bid's total with each section total
+  replaced by the median section total, ranked again (``figures["rerank"]``).
 
 Plugs (``app.tenders.plugs``) come in as plain data, by ``(bid_id, boq_item_id)``: a rate a
 reviewer put in a bid's missing rate. A plug never counts as the bid's rate (medians, outliers
@@ -33,7 +35,7 @@ key, so a rerun can keep a person's accept or dismiss decision.
 
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Final, Literal
@@ -93,12 +95,13 @@ class Price:
 
 @dataclass(frozen=True)
 class BidData:
-    """A bid with its prices by BOQ item id."""
+    """A bid with its prices by BOQ item id, and its bidder's id when known."""
 
     id: uuid.UUID
     name: str
     stated_total: Decimal | None = None
     prices: Mapping[uuid.UUID, Price] = field(default_factory=dict)
+    bidder_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -635,3 +638,75 @@ def scores(
         )
         for bid_id, (commercial, tech, overall) in raw.items()
     }
+
+
+def rerank_at_median(
+    items: Sequence[Item],
+    bids: Sequence[BidData],
+    flagged: Iterable[uuid.UUID],
+    technical: Mapping[uuid.UUID, Decimal | None],
+    weight: Decimal = DEFAULT_COMMERCIAL_WEIGHT,
+    basis: RankBasis = "corrected",
+    plugs: Mapping[PlugKey, Plug] | None = None,
+) -> dict[uuid.UUID, dict[str, object]]:
+    """For each bid in ``flagged`` (the bids flagged ``unbalanced``): its total on ``basis`` with
+    each of its section totals replaced by the median section total (``section_index``), and the
+    rank it would then have, scored by ``scores`` with the same technical scores, weight and
+    basis and only that bid's total changed. By bid id: ``bidder_id``, ``rank_now``,
+    ``rank_at_median``, ``changed`` (the two ranks differ), ``total_now`` and
+    ``total_at_median``. Plugs stay as they are: only the bid's own prices are re-priced."""
+    sections = section_index(items, bids)
+    now = totals(items, bids, plugs)
+    ranked_now = scores(now, technical, weight, basis)
+    by_id = {bid.id: bid for bid in bids}
+    result: dict[uuid.UUID, dict[str, object]] = {}
+    for bid_id in flagged:
+        bid = by_id.get(bid_id)
+        if bid is None or bid_id in result:
+            continue
+        shift = sum(
+            (
+                s.median - s.totals[bid_id]
+                for s in sections
+                if s.median is not None and bid_id in s.totals
+            ),
+            _ZERO,
+        )
+        own = now[bid_id]
+        moved = replace(
+            own, corrected=money(own.corrected + shift), normalised=money(own.normalised + shift)
+        )
+        ranked = scores({**now, bid_id: moved}, technical, weight, basis)
+        rank_now, rank_at_median = ranked_now[bid_id].rank, ranked[bid_id].rank
+        result[bid_id] = {
+            "bidder_id": bid.bidder_id,
+            "rank_now": rank_now,
+            "rank_at_median": rank_at_median,
+            "changed": rank_now != rank_at_median,
+            "total_now": own.normalised if basis == "normalised" else own.corrected,
+            "total_at_median": moved.normalised if basis == "normalised" else moved.corrected,
+        }
+    return result
+
+
+def with_rerank(
+    found: Sequence[RuleFinding],
+    items: Sequence[Item],
+    bids: Sequence[BidData],
+    technical: Mapping[uuid.UUID, Decimal | None],
+    weight: Decimal = DEFAULT_COMMERCIAL_WEIGHT,
+    basis: RankBasis = "corrected",
+    plugs: Mapping[PlugKey, Plug] | None = None,
+) -> list[RuleFinding]:
+    """``found`` with each unbalanced finding's figures given ``rerank`` (``rerank_at_median``),
+    whether the ranking would change or not."""
+    flagged = [f.bid_id for f in found if f.kind == "unbalanced" and f.bid_id is not None]
+    if not flagged:
+        return list(found)
+    reranked = rerank_at_median(items, bids, flagged, technical, weight, basis, plugs)
+    return [
+        replace(f, figures={**f.figures, "rerank": reranked[f.bid_id]})
+        if f.kind == "unbalanced" and f.bid_id in reranked
+        else f
+        for f in found
+    ]

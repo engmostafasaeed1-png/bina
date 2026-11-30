@@ -2787,6 +2787,16 @@
       "s2Body": "Upload the CSV or Excel file, and the sheet name if it has several.",
       "s3": "Fix and try again",
       "s3Body": "Share the findings with the customer so their first real import works."
+    },
+    "tenders": {
+      "value": "Issue a cleaner tender, then compare the bids on figures you can check.",
+      "expect": "Your tenders by status. Open one to check its documents, level its bids and draft the recommendation.",
+      "s1": "Check your tender package before you issue it",
+      "s1Body": "Run the check on the documents and fix the gaps and conflicts it finds.",
+      "s2": "Arabic and English bills of quantities",
+      "s2Body": "Import the BOQ and the priced bids in Arabic, English or both.",
+      "s3": "Level the bids",
+      "s3Body": "See totals, outliers, unbalanced pricing and the ranking, all worked out by the rules."
     }
   },
   "charts": {
@@ -2912,6 +2922,12 @@
       "loading": "Loading tenders",
       "empty": "No tenders yet",
       "emptyBody": "Create a tender, then attach its documents, import its BOQ and add the bids.",
+      "pitch": {
+        "check": "Check your tender package before you issue it",
+        "checkBody": "Find gaps, conflicts and risky clauses in the documents while you can still fix them.",
+        "bilingual": "Arabic and English bills of quantities",
+        "bilingualBody": "Import a BOQ in either language, or both, and level the bids side by side."
+      },
       "noMatches": "No tender matches these filters.",
       "summaryLabel": "Tenders by status",
       "byStatus": "Tenders by status",
@@ -3297,7 +3313,8 @@
         "low_below": "Low below",
         "n_bids": "Bids compared",
         "sections": "Section index",
-        "plugged": "Plugged rate"
+        "plugged": "Plugged rate",
+        "rerank": "Ranking check"
       },
       "patterns": {
         "front_loaded": "Front loaded",
@@ -3352,6 +3369,15 @@
         "hint": "The normalised total adds the rates plugged into missing rates.",
         "shown": "Ranked on: {basis}"
       }
+    },
+    "rankingCheck": {
+      "heading": "Ranking check",
+      "intro": "Each bid flagged unbalanced, priced again at the median section totals and ranked again on the same scores. The rules work this out, not the AI.",
+      "changed": "Ranking would change: {name} moves from #{from} to #{to} if priced at median section rates",
+      "holds": "Ranking holds: {name} stays #{rank} if priced at median section rates",
+      "totals": "Total now: {now}. At median section rates: {atMedian}.",
+      "changedShort": "Would move from #{from} to #{to} at median section rates (total now {now}, at median {atMedian})",
+      "holdsShort": "Holds at #{from} at median section rates (total now {now}, at median {atMedian})"
     },
     "analysis": {
       "heading": "Bid analysis",

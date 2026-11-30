@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import TenderPage from "@/app/[locale]/(portal)/projects/[id]/tenders/[tenderId]/page";
 import TendersPage from "@/app/[locale]/(portal)/projects/[id]/tenders/page";
+import { resetGuideCache } from "@/lib/guide-state";
 import { launchModules } from "@/lib/launchpad";
 import { buildProjectTools, toolShown } from "@/lib/nav";
 import {
@@ -144,6 +145,7 @@ function mockTender(view: TenderView) {
     sections: [],
     scores: {},
     bid_flags: {},
+    ranking_checks: {},
     open_findings: 0,
   });
 }
@@ -220,6 +222,45 @@ describe("the tenders list", () => {
       within(cards).getByRole("button", { name: new RegExp(en.tenders.status.evaluating) }),
     ).toHaveTextContent("1");
     expect(screen.getByRole("heading", { name: en.tenders.create.heading })).toBeVisible();
+  });
+});
+
+describe("the tenders pitch", () => {
+  const POINTS = [
+    "Check your tender package before you issue it",
+    "Arabic and English bills of quantities",
+  ];
+
+  it("the empty list and the screen guide lead with the pre-issue check and the bilingual BOQ", async () => {
+    // A first visit: the guide is open (the test setup folds every guide).
+    window.localStorage.removeItem("manara.guides.folded");
+    resetGuideCache();
+    vi.spyOn(tendersApi, "listTenders").mockResolvedValue([]);
+    wrap(<TendersPage params={params({ id: "p1" })} />);
+
+    const empty = await screen.findByTestId("tenders-empty");
+    const points = within(empty).getAllByRole("listitem");
+    expect(points.map((p) => within(p).getByRole("heading").textContent)).toEqual(POINTS);
+    expect(points[0]).toHaveTextContent(en.tenders.list.pitch.checkBody);
+    expect(points[1]).toHaveTextContent(en.tenders.list.pitch.bilingualBody);
+    expect(empty).toHaveTextContent(en.tenders.list.emptyBody);
+
+    const guide = screen.getByRole("region", { name: en.guide.heading });
+    const steps = guide.querySelectorAll("ol > li");
+    expect(steps[0]).toHaveTextContent(POINTS[0]);
+    expect(steps[1]).toHaveTextContent(POINTS[1]);
+  });
+
+  it("speaks Arabic", async () => {
+    vi.spyOn(tendersApi, "listTenders").mockResolvedValue([]);
+    wrap(<TendersPage params={params({ id: "p1" })} />, "", "ar");
+    const empty = await screen.findByTestId("tenders-empty");
+    const headings = within(empty)
+      .getAllByRole("heading", { level: 3 })
+      .map((h) => h.textContent);
+    expect(headings).toEqual([ar.tenders.list.pitch.check, ar.tenders.list.pitch.bilingual]);
+    expect(ar.guide.tenders.s1).toBe(ar.tenders.list.pitch.check);
+    expect(ar.guide.tenders.s2).toBe(ar.tenders.list.pitch.bilingual);
   });
 });
 

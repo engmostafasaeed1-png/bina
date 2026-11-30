@@ -132,6 +132,7 @@ const levelling = (over: Partial<LevellingView> = {}): LevellingView => ({
   sections: [],
   scores: { A: score("80", 2), B: score("100", 1) },
   bid_flags: {},
+  ranking_checks: {},
   open_findings: 1,
   ...over,
 });

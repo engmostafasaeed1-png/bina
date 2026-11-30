@@ -584,6 +584,7 @@ async def test_recommendation_prompt_contains_only_stored_figures(
         "rank_basis",
         "bidders",
         "open_high_findings",
+        "ranking_checks",
         "open_high_ai_findings",
     }
     # the bidders' figures are exactly the stored levelling results

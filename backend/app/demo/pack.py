@@ -971,7 +971,9 @@ def build_demo_pack(today: date, seed: int = DEMO_SEED) -> DemoPack:
 #   other two bidders alternate, item by item, between the base rate and SPLIT_LOW (SPLIT_HIGH
 #   in sections 4-5), so each section's median total sits near 0.89 (1.06) of the base, and
 #   TENDER_FRONT's section index is about 1.4 in sections 1-2 and 0.8 in sections 4-5: front
-#   loaded. It is also the lowest total;
+#   loaded. It is also the lowest total, and ranks second once the technical scores are in;
+#   priced at the median section totals (``rules.rerank_at_median``) it would be dearer than
+#   TENDER_FLAWED and fall to third: "Ranking would change";
 # - TENDER_CLEAN has no flag, and ranks first once the technical scores are in.
 #
 # Every rate carries a fixed jitter within 2%, so the table does not look generated. The
@@ -987,7 +989,7 @@ TENDER_CLEAN = "Najd Modern Construction"
 TENDER_BIDDERS = (TENDER_FLAWED, TENDER_FRONT, TENDER_CLEAN)  # in the order they are added
 TECHNICAL_SCORES: Mapping[str, Decimal] = {
     TENDER_FLAWED: Decimal(74),
-    TENDER_FRONT: Decimal(64),
+    TENDER_FRONT: Decimal(70),
     TENDER_CLEAN: Decimal(88),
 }
 MISSING_REFS = ("2.08", "3.10")

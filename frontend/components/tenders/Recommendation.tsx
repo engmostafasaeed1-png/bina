@@ -27,7 +27,7 @@ import {
   type TenderView,
 } from "@/lib/tenders-api";
 
-import { useNumber } from "./parts";
+import { useNumber, useRankingCheckText } from "./parts";
 import { useAiRuns } from "./useAiRuns";
 
 const FAILURE_CODES: readonly string[] = RUN_FAILURE_CODES;
@@ -47,7 +47,8 @@ const same = (a: string | null, b: string | null) =>
  * The award recommendation: the commercial weight and each bidder's technical score (an editor
  * changes them and the API ranks again), the total the ranking uses (the corrected total, or the
  * normalised one with the plugged rates; an editor switches it), the ranking from the API's
- * scores with both totals and their commercial scores, the AI's drafts in
+ * scores with both totals and their commercial scores, the ranking check of each bid flagged
+ * unbalanced (would its rank change if priced at the median section totals), the AI's drafts in
  * English and Arabic, and the award itself, which asks to confirm, names the bidder and says
  * it cannot be undone. Once awarded, the tab shows the winner and no controls.
  */
@@ -304,6 +305,7 @@ export function RecommendationTab({
           </>
         )}
       </Card>
+      {view !== null && <RankingChecks view={view} />}
       <DraftCard tender={tender} canEdit={editable} />
       {editable && view !== null && view.bids.length > 0 && (
         <AwardCard
@@ -313,6 +315,50 @@ export function RecommendationTab({
         />
       )}
     </div>
+  );
+}
+
+/**
+ * One card per bid flagged unbalanced: whether its rank would change if its sections were
+ * priced at the median section totals, with its total now and at those rates. Nothing when no
+ * bid is flagged (or its finding was dismissed).
+ */
+function RankingChecks({ view }: { view: LevellingView }) {
+  const t = useTranslations("tenders.rankingCheck");
+  const text = useRankingCheckText();
+  const checks = view.bids.flatMap((b) => {
+    const check = view.ranking_checks?.[b.bid_id];
+    return check ? [{ bid: b, check }] : [];
+  });
+  if (checks.length === 0) return null;
+  return (
+    <section className="space-y-3" aria-labelledby="ranking-check-heading">
+      <div className="max-w-prose space-y-1">
+        <h2 id="ranking-check-heading" className="font-display text-lg font-semibold">
+          {t("heading")}
+        </h2>
+        <p className="text-sm text-muted">{t("intro")}</p>
+      </div>
+      {checks.map(({ bid, check }) => {
+        const { line, totals } = text(check, bid.name, view.currency);
+        return (
+          <Card
+            key={bid.bid_id}
+            className="flex flex-wrap items-start gap-3 p-4"
+            data-testid="ranking-check"
+            data-changed={check.changed}
+          >
+            <Pill tone={check.changed ? "amber" : "green"}>{t("heading")}</Pill>
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="font-medium" dir="auto">
+                {line}
+              </p>
+              <p className="text-sm text-muted tabular-nums">{totals}</p>
+            </div>
+          </Card>
+        );
+      })}
+    </section>
   );
 }
 
