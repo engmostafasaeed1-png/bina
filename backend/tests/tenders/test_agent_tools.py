@@ -19,6 +19,7 @@ from app.ai.fake_backend import FakeBackend
 from app.ai.types import ResearchRecord, ResearchResult, WebCitation
 from app.db import tenant_session
 from app.documents.storage import ObjectStore
+from app.tenders import agent_tools
 from app.tenders.agent_models import AgentPendingAction
 from app.tenders.agent_tools import (
     ACTIONS,
@@ -182,6 +183,11 @@ async def test_the_calculator_does_decimal_arithmetic(expression: str, result: s
         ("1 +", "invalid_expression"),
         ("9" * 20, "number_too_large"),
         ("99999999 * 99999999", "number_too_large"),
+        ("999999999999999 + 1", "number_too_large"),
+        ("1000000000000000", "number_too_large"),
+        ("+".join(["1"] * 201), "invalid_expression"),
+        ("-" * 1500 + "1", "invalid_expression"),
+        ("(" * 300 + "1" + ")" * 300, "invalid_expression"),
         ("1 / 0", "division_by_zero"),
         ("5 % (2 - 2)", "division_by_zero"),
     ],
@@ -197,6 +203,9 @@ async def test_the_calculator_refuses_anything_but_arithmetic(expression: str, c
 
 def test_evaluate_is_exact() -> None:
     assert evaluate("1.10 + 2.20") == D("3.30")
+    # The cap counts numbers, not operators: 200 numbers are fine.
+    assert evaluate(" + ".join(["1.5"] * 200)) == D("300.0")
+    assert evaluate("999999999999999") == D("999999999999999")
 
 
 async def test_invalid_input_and_unknown_tools_are_error_results() -> None:
@@ -205,7 +214,13 @@ async def test_invalid_input_and_unknown_tools_are_error_results() -> None:
         ("no_such_tool", {}, "unknown_tool"),
         ("calculate", {}, "invalid_input"),
         ("calculate", {"expression": 5}, "invalid_input"),
-        ("calculate", {"expression": "1" * 201}, "invalid_input"),
+        ("calculate", {"expression": "1" * 2001}, "invalid_input"),
+        ("calculate", {"expression": "   "}, "invalid_input"),
+        ("search_documents", {"query": " \n \t "}, "invalid_input"),
+        ("search_past_tenders", {"query": "    "}, "invalid_input"),
+        ("get_bidder_history", {"name": " "}, "invalid_input"),
+        ("search_web", {"query": "      "}, "invalid_input"),
+        ("get_item", {"item_ref": " "}, "invalid_input"),
         ("calculate", {"expression": "1", "extra": 1}, "invalid_input"),
         ("calculate", "1 + 1", "invalid_input"),
         ("get_bid", {"bid_id": "bidder one"}, "invalid_input"),
@@ -702,3 +717,115 @@ async def test_action_tools_are_refused_on_a_decided_tender(
         assert json.loads(out.content)["error"] == "tender_decided", name
     # Reading a decided tender is still allowed.
     assert not (await run_tool(c, "get_levelling", {})).is_error
+
+
+async def test_a_past_tender_not_awarded_says_so(
+    client: httpx.AsyncClient, tender_tenants: list[uuid.UUID]
+) -> None:
+    tenant = tender_tenants[0]
+    tid = await new_tender(client, tenant)
+    open_tid = await new_tender(client, tenant)
+    async with tenant_session(tenant) as session:
+        await session.execute(
+            update(Tender).where(Tender.id == uuid.UUID(open_tid)).values(title="Villa annex")
+        )
+    out = await run_tool(ctx(tenant, tid), "search_past_tenders", {"query": "villa"})
+    [found] = head(out)["tenders"]
+    assert found["awarded"] is False and found["status"] == "draft"
+    assert not any(line.startswith("T1 awarded to") for line in block(out))
+    assert not out.untrusted  # no bidder name in it
+
+
+async def _two_documents(
+    client: httpx.AsyncClient, store: ObjectStore, tenant: uuid.UUID
+) -> tuple[str, list[uuid.UUID]]:
+    """A tender with two attached documents, each matching "damages" on page 1 and page 3."""
+    tid = await new_tender(client, tenant)
+    docs = []
+    for title in ("Contract", "Specification"):
+        doc = await stored_document(store, tenant, title, [_CLAUSE, None, _CLAUSE])
+        await attach(client, tid, doc, "contract", bearer(tenant, CM))
+        docs.append(doc)
+    return tid, docs
+
+
+async def test_a_search_stops_at_the_hit_cap_without_reading_further(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = ai_tenants[0]
+    tid, docs = await _two_documents(client, store, tenant)
+    monkeypatch.setattr(agent_tools, "MAX_HITS", 1)
+    c = ctx(tenant, tid, store=store)
+    data = head(await run_tool(c, "search_documents", {"query": "damages"}))
+    assert data["hits"] == [{"document": "D1", "page": 1}]
+    assert data["stopped"] == "max_hits"
+    assert data["not_searched_documents"] == ["D2"]
+    assert set(c.page_cache) == {docs[0]}  # the second document was never fetched or parsed
+
+
+async def test_a_search_reads_only_the_first_pages_and_skips_large_documents(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = ai_tenants[0]
+    tid, docs = await _two_documents(client, store, tenant)
+    monkeypatch.setattr(agent_tools, "MAX_SEARCH_PAGES", 2)
+    c = ctx(tenant, tid, store=store)
+    data = head(await run_tool(c, "search_documents", {"query": "damages"}))
+    assert data["hits"] == [{"document": "D1", "page": 1}, {"document": "D2", "page": 1}]
+    assert data["partly_searched_documents"] == ["D1", "D2"]
+    assert data["stopped"] is None
+    assert all(len(c.page_cache[d].texts) == 2 for d in docs)
+
+    # Over the size cap (the seeded documents count 1 byte): neither searched nor read.
+    monkeypatch.setattr(agent_tools, "MAX_DOCUMENT_BYTES", 0)
+    fresh = ctx(tenant, tid, store=store)
+    data = head(await run_tool(fresh, "search_documents", {"query": "damages"}))
+    assert data["hits"] == [] and data["too_large_documents"] == ["D1", "D2"]
+    read = await run_tool(fresh, "read_document", {"document_id": "D1", "pages": "1"})
+    assert json.loads(read.content)["error"] == "document_too_large"
+    assert fresh.page_cache == {}
+
+
+async def test_a_search_out_of_time_returns_what_it_has(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = ai_tenants[0]
+    tid, _ = await _two_documents(client, store, tenant)
+    monkeypatch.setattr(agent_tools, "SEARCH_BUDGET_SECONDS", 0.0)
+    out = await run_tool(ctx(tenant, tid, store=store), "search_documents", {"query": "damages"})
+    assert not out.is_error
+    data = head(out)
+    assert data["stopped"] == "time_budget" and data["hits"] == []
+    assert data["not_searched_documents"] == ["D1", "D2"]
+    assert "ran out of time" in data["note"]
+
+
+async def test_pages_parsed_in_a_turn_are_not_parsed_again(
+    client: httpx.AsyncClient, ai_tenants: list[uuid.UUID], store: ObjectStore
+) -> None:
+    tenant = ai_tenants[0]
+    tid, docs = await _two_documents(client, store, tenant)
+    c = ctx(tenant, tid, store=store)
+    first = await run_tool(c, "read_document", {"document_id": "D1", "pages": "1-3"})
+    assert not first.is_error
+    await store.delete(f"{tenant}/{docs[0]}.pdf")  # a second fetch would now fail
+    again = await run_tool(c, "read_document", {"document_id": "D1", "pages": "3"})
+    assert not again.is_error, again.content
+    assert head(again)["page_count"] == 3
+    found = head(await run_tool(c, "search_documents", {"query": "damages"}))
+    assert {"document": "D1", "page": 3} in found["hits"]
+    assert found["unreadable_documents"] == []
+    # A new turn (a new context) reads from the store again.
+    gone = await run_tool(
+        ctx(tenant, tid, store=store), "read_document", {"document_id": "D1", "pages": "1"}
+    )
+    assert json.loads(gone.content)["error"] == "storage_unavailable"

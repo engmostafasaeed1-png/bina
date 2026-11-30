@@ -35,6 +35,7 @@ evaluated with ``Decimal``; anything else (names, calls, attributes, powers) is 
 
 import ast
 import asyncio
+import io
 import json
 import logging
 import re
@@ -45,10 +46,10 @@ from dataclasses import dataclass, field
 from decimal import Decimal, DivisionByZero, InvalidOperation, localcontext
 from typing import Any, Final, Literal
 
+from pypdf import PdfReader
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.pagetext import page_texts
 from app.ai.pricing import estimate_usd
 from app.ai.types import ModelBackend, ResearchRequest, ToolSpec
 from app.db import tenant_session
@@ -90,10 +91,21 @@ WEB_SEARCHES: Final = 3
 WEB_TIMEOUT_SECONDS: Final = 180.0
 WEB_SEARCH_TASK: Final = "agent_web_search"
 
-# The calculator's limits: the expression's length, its parts, and the size of any number.
-MAX_EXPRESSION: Final = 200
-MAX_NODES: Final = 100
+# What reading documents may cost: a document over ``MAX_DOCUMENT_BYTES`` is not parsed; a search
+# reads at most ``MAX_SEARCH_PAGES`` pages of each document, stops at ``MAX_HITS`` hits, and
+# returns what it found when ``SEARCH_BUDGET_SECONDS`` run out. Parsed pages are kept for the
+# rest of the turn (``AgentToolContext.page_cache``); documents have no stored page text.
+MAX_DOCUMENT_BYTES: Final = 25 * 1024 * 1024
+MAX_SEARCH_PAGES: Final = 300
+SEARCH_BUDGET_SECONDS: Final = 20.0
+_MIN_TEXT_CHARS: Final = 20  # as in app.ai.pagetext: fewer non-space characters is no text
+
+# The calculator's limits: the expression's length, its numbers, and the size of any number
+# (every number, given or computed, must be below 10^15).
+MAX_EXPRESSION: Final = 2_000
+MAX_LITERALS: Final = 200
 MAX_MAGNITUDE: Final = Decimal(10) ** 15
+NOT_BLANK: Final = r"[\s\S]*\S[\s\S]*"
 _LITERAL: Final = re.compile(r"(\d[\d_]*(\.\d*)?|\.\d+)")
 
 ToolKind = Literal["read", "action"]
@@ -131,6 +143,17 @@ class AgentToolContext:
     backend: ModelBackend | None = None
     session_factory: SessionFactory = field(default=tenant_session)
     store: ObjectStore | None = None
+    # Page texts parsed in this turn, by document id (one context per turn).
+    page_cache: dict[uuid.UUID, "_Pages"] = field(default_factory=dict, repr=False)
+
+
+@dataclass(frozen=True)
+class _Pages:
+    """The text of a document's first pages (``""`` for a page without text) and its page
+    count; ``len(texts) < total`` when only the first pages were parsed."""
+
+    texts: list[str]
+    total: int
 
 
 ToolRun = Callable[[AgentToolContext, dict[str, Any]], Awaitable[ToolOutput]]
@@ -298,7 +321,13 @@ BID_REF: Final[dict[str, Any]] = {
     "pattern": "[Bb][0-9]{1,4}",
     "description": "a bid id such as B1",
 }
-QUERY: Final[dict[str, Any]] = {"type": "string", "minLength": 2, "maxLength": 200}
+QUERY: Final[dict[str, Any]] = {
+    "type": "string",
+    "minLength": 2,
+    "maxLength": 200,
+    "pattern": NOT_BLANK,
+    "description": "text, not only spaces",
+}
 
 
 # --- loading --------------------------------------------------------------------------------
@@ -320,6 +349,7 @@ class _DocRef:
     storage_key: str
     page_count: int
     role: str  # the tender role, or "letter"
+    size_bytes: int
     bid_ref: str | None  # the bid whose covering letter it is
 
 
@@ -425,6 +455,7 @@ async def _documents(
                 doc.storage_key,
                 doc.page_count,
                 role,
+                doc.size_bytes,
                 bid_ref,
             )
         )
@@ -702,9 +733,38 @@ def _page_range(pages: str) -> tuple[int, int]:
     return start, end
 
 
-async def _document_pages(ctx: AgentToolContext, doc: _DocRef) -> list[str]:
-    """The document's page texts (``""`` for a page without text); a PDF that cannot be read
-    gives a blank page for each page counted at upload."""
+def parse_pages(data: bytes, upto: int) -> tuple[list[str], int]:
+    """The text of the PDF's first ``upto`` pages (as ``app.ai.pagetext.page_texts``: ``""``
+    for a page without text) and its page count; ``([], 0)`` when it cannot be read."""
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted and not reader.decrypt(""):
+            return [], 0
+        total = len(reader.pages)
+    except Exception:  # untrusted input: any parser failure means unreadable
+        return [], 0
+    texts: list[str] = []
+    for index in range(min(upto, total)):
+        try:
+            text = reader.pages[index].extract_text() or ""
+        except Exception as exc:  # one bad page must not lose the rest
+            logger.warning("page text extraction failed: %s", type(exc).__name__)
+            text = ""
+        texts.append(text if len("".join(text.split())) >= _MIN_TEXT_CHARS else "")
+    return texts, total
+
+
+async def _document_pages(ctx: AgentToolContext, doc: _DocRef, upto: int) -> _Pages:
+    """The document's first ``upto`` pages, from this turn's cache when parsed already. A PDF
+    that cannot be read gives a blank page for each page counted at upload."""
+    cached = ctx.page_cache.get(doc.document_id)
+    if cached is not None and len(cached.texts) >= min(upto, cached.total):
+        return cached
+    if doc.size_bytes > MAX_DOCUMENT_BYTES:
+        megabytes = MAX_DOCUMENT_BYTES // (1024 * 1024)
+        raise ToolError(
+            "document_too_large", f"{doc.ref} is over {megabytes} MB; its text is not read here."
+        )
     if ctx.store is None:
         raise ToolError("storage_unavailable", "The documents cannot be read just now.")
     try:
@@ -712,8 +772,13 @@ async def _document_pages(ctx: AgentToolContext, doc: _DocRef) -> list[str]:
     except Exception as exc:
         logger.warning("agent document read failed: %s", type(exc).__name__)
         raise ToolError("storage_unavailable", "The document cannot be read just now.") from exc
-    texts = await asyncio.to_thread(page_texts, data)
-    return texts or [""] * doc.page_count
+    texts, total = await asyncio.to_thread(parse_pages, data, upto)
+    if total == 0:
+        total = doc.page_count
+        texts = [""] * min(total, upto)
+    pages = _Pages(texts, total)
+    ctx.page_cache[doc.document_id] = pages
+    return pages
 
 
 async def _tender_documents(ctx: AgentToolContext) -> list[_DocRef]:
@@ -731,18 +796,19 @@ async def read_document(ctx: AgentToolContext, args: dict[str, Any]) -> ToolOutp
     if doc is None:
         known = f"D1 to D{len(docs)}" if docs else "none"
         raise ToolError("unknown_document", f"There is no document {ref}; they are {known}.")
-    texts = await _document_pages(ctx, doc)
-    if start > len(texts):
+    pages = await _document_pages(ctx, doc, end)
+    if start > pages.total:
         raise ToolError(
-            "page_out_of_range", f"{ref} has {len(texts)} pages; page {start} does not exist."
+            "page_out_of_range", f"{ref} has {pages.total} pages; page {start} does not exist."
         )
-    end = min(end, len(texts))
+    end = min(end, pages.total)
+    texts = pages.texts
     scanned = [p for p in range(start, end + 1) if not texts[p - 1]]
     data: dict[str, Any] = {
         "document": ref,
         "role": doc.role,
         "letter_of": doc.bid_ref,
-        "page_count": len(texts),
+        "page_count": pages.total,
         "pages": f"{start}-{end}",
         "scanned_pages": scanned,
     }
@@ -756,24 +822,47 @@ async def read_document(ctx: AgentToolContext, args: dict[str, Any]) -> ToolOutp
 async def search_documents(ctx: AgentToolContext, args: dict[str, Any]) -> ToolOutput:
     needle = " ".join(args["query"].split()).casefold()
     docs = (await _tender_documents(ctx))[:MAX_SEARCH_DOCUMENTS]
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + SEARCH_BUDGET_SECONDS
     hits: list[tuple[_DocRef, int, str]] = []
     unreadable: list[str] = []
+    too_large: list[str] = []
     scanned: list[str] = []
+    partly: list[str] = []  # only the first MAX_SEARCH_PAGES pages were searched
+    searched: list[str] = []
+    stopped: str | None = None
     for doc in docs:
+        if len(hits) >= MAX_HITS:
+            stopped = "max_hits"
+            break
+        left = deadline - loop.time()
+        if left <= 0:
+            stopped = "time_budget"
+            break
         try:
-            pages = await _document_pages(ctx, doc)
-        except ToolError:
-            unreadable.append(doc.ref)
+            pages = await asyncio.wait_for(_document_pages(ctx, doc, MAX_SEARCH_PAGES), left)
+        except TimeoutError:
+            stopped = "time_budget"
+            break
+        except ToolError as exc:
+            (too_large if exc.code == "document_too_large" else unreadable).append(doc.ref)
             continue
-        if not any(pages):
+        searched.append(doc.ref)
+        if not any(pages.texts):
             scanned.append(doc.ref)
-        for page, text in enumerate(pages, 1):
+        if pages.total > min(len(pages.texts), MAX_SEARCH_PAGES):
+            partly.append(doc.ref)
+        for page, text in enumerate(pages.texts[:MAX_SEARCH_PAGES], 1):
+            if len(hits) >= MAX_HITS:
+                stopped = "max_hits"
+                break
             flat = " ".join(text.split())
             at = flat.casefold().find(needle)
-            if at < 0 or len(hits) >= MAX_HITS:
+            if at < 0:
                 continue
             lo = max(at - SNIPPET_CHARS // 2, 0)
             hits.append((doc, page, flat[lo : at + len(needle) + SNIPPET_CHARS // 2]))
+    done = set(searched) | set(unreadable) | set(too_large)
     data: dict[str, Any] = {
         "documents": [
             {"id": d.ref, "role": d.role, "letter_of": d.bid_ref, "pages": d.page_count}
@@ -782,9 +871,22 @@ async def search_documents(ctx: AgentToolContext, args: dict[str, Any]) -> ToolO
         "hits": [{"document": d.ref, "page": p} for d, p, _ in hits],
         "scanned_documents": scanned,
         "unreadable_documents": unreadable,
+        "too_large_documents": too_large,
+        "partly_searched_documents": partly,
+        "not_searched_documents": [d.ref for d in docs if d.ref not in done],
+        "stopped": stopped,
     }
+    notes = []
     if scanned:
-        data["note"] = SCANNED_PAGE
+        notes.append(SCANNED_PAGE)
+    if partly:
+        notes.append(f"only the first {MAX_SEARCH_PAGES} pages of a document are searched")
+    if stopped == "max_hits":
+        notes.append(f"stopped at {MAX_HITS} hits; search with more precise words")
+    if stopped == "time_budget":
+        notes.append("the search ran out of time; the hits are partial")
+    if notes:
+        data["note"] = "; ".join(notes)
     texts: list[tuple[str, str | None]] = [(f"{d.ref} title", d.title) for d in docs]
     texts += [(f"{d.ref} p{p}", snippet) for d, p, snippet in hits]
     # Letter titles and snippets are bidder text.
@@ -1167,8 +1269,8 @@ _BINARY: Final[dict[type[ast.operator], Callable[[Decimal, Decimal], Decimal]]] 
 
 
 def _bounded(value: Decimal) -> Decimal:
-    if not value.is_finite() or abs(value) > MAX_MAGNITUDE:
-        raise ToolError("number_too_large", "Numbers must stay below 10^15.")
+    if not value.is_finite() or abs(value) >= MAX_MAGNITUDE:
+        raise ToolError("number_too_large", "Every number must be below 10^15.")
     return value
 
 
@@ -1179,10 +1281,10 @@ def evaluate(expression: str) -> Decimal:
         raise ToolError("invalid_expression", f"At most {MAX_EXPRESSION} characters.")
     try:
         tree = ast.parse(expression.strip(), mode="eval")
-    except SyntaxError as exc:
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
         raise ToolError("invalid_expression", "The expression cannot be read.") from exc
-    if sum(1 for _ in ast.walk(tree)) > MAX_NODES:
-        raise ToolError("invalid_expression", "The expression is too long.")
+    if sum(isinstance(n, ast.Constant) for n in ast.walk(tree)) > MAX_LITERALS:
+        raise ToolError("invalid_expression", f"At most {MAX_LITERALS} numbers.")
     source = expression.strip()
 
     def walk(node: ast.AST) -> Decimal:
@@ -1219,6 +1321,8 @@ def evaluate(expression: str) -> Decimal:
             return walk(tree)
         except (InvalidOperation, DivisionByZero) as exc:
             raise ToolError("invalid_expression", "The expression cannot be computed.") from exc
+        except RecursionError as exc:
+            raise ToolError("invalid_expression", "The expression is nested too deeply.") from exc
 
 
 def _plain(value: Decimal) -> str:
@@ -1320,7 +1424,15 @@ TOOLS: Final[dict[str, AgentTool]] = {
             "benchmark (with its source), plugs and findings. item_ref is I<seq> or the BOQ ref.",
             get_item,
             _object(
-                {"item_ref": {"type": "string", "minLength": 1, "maxLength": 64}}, ["item_ref"]
+                {
+                    "item_ref": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "pattern": NOT_BLANK,
+                    }
+                },
+                ["item_ref"],
             ),
         ),
         _tool(
@@ -1421,7 +1533,17 @@ TOOLS: Final[dict[str, AgentTool]] = {
             "How a bidder (by name) did in the company's other tenders: totals, rank, technical "
             "score, findings, and whether it won.",
             get_bidder_history,
-            _object({"name": {"type": "string", "minLength": 1, "maxLength": 200}}, ["name"]),
+            _object(
+                {
+                    "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "pattern": NOT_BLANK,
+                    }
+                },
+                ["name"],
+            ),
         ),
         _tool(
             "search_web",
@@ -1429,7 +1551,17 @@ TOOLS: Final[dict[str, AgentTool]] = {
             "Searches the web (costs money: the estimate is in the result). Use it only when the "
             "tender's own data cannot answer.",
             search_web,
-            _object({"query": {"type": "string", "minLength": 3, "maxLength": 300}}, ["query"]),
+            _object(
+                {
+                    "query": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 300,
+                        "pattern": NOT_BLANK,
+                    }
+                },
+                ["query"],
+            ),
         ),
         _tool(
             "get_market_signals",
@@ -1445,7 +1577,14 @@ TOOLS: Final[dict[str, AgentTool]] = {
             "for every figure you compute (differences, percentages, sums).",
             calculate,
             _object(
-                {"expression": {"type": "string", "minLength": 1, "maxLength": MAX_EXPRESSION}},
+                {
+                    "expression": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": MAX_EXPRESSION,
+                        "pattern": NOT_BLANK,
+                    }
+                },
                 ["expression"],
             ),
         ),
