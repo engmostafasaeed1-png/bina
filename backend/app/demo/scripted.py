@@ -20,9 +20,11 @@ which do not exist when the pack is built (ruling F7):
   findings (the front-loaded bidder's two qualifications, citing page 2; none for the others).
   Any other tender gets generic answers: a gap, a conflict and a risk clause citing page 1 of
   the first document, and a deviation and a qualification citing page 1 of the letter. The
-  bid analysis never returns estimates or matches. The award recommendation is drafted, in the
-  language asked for, from the figures the message gives (each written as given, trailing zeros
-  dropped, nothing computed); a message with no ranked bidder gets a fixed draft with no figure.
+  bid analysis never returns estimates; its library matching proposes the pairs planted for
+  the demo bid whose letter it just read (the clean bidder's two, ruling R13), else none. The
+  award recommendation is drafted, in the language asked for, from the figures the message
+  gives (each written as given, trailing zeros dropped, nothing computed); a message with no
+  ranked bidder gets a fixed draft with no figure.
 """
 
 import json
@@ -59,7 +61,12 @@ from app.notices.letters import TASK as LETTER_TASK
 from app.notices.register import TASK as REGISTER_TASK
 from app.notices.sides import ROLE_PHRASE
 from app.pmo.prompts import LINK_MATCH_TASK
-from app.tenders.prompts import BID_ANALYSIS_TASK, RECOMMENDATION_TASK, TENDER_CHECK_TASK
+from app.tenders.prompts import (
+    BID_ANALYSIS_TASK,
+    BID_MATCH_TASK,
+    RECOMMENDATION_TASK,
+    TENDER_CHECK_TASK,
+)
 
 MODEL = "scripted-demo"
 _EMPLOYER_SIDES = (ROLE_PHRASE["employer"], ROLE_PHRASE["employer_agent"])
@@ -395,6 +402,9 @@ class ScriptedDemoBackend:
 
     def __init__(self, truth: DemoTruth) -> None:
         self.truth = truth
+        # The demo letter this backend last read: a bid analysis reads the letter, then asks
+        # for the library matches of the same bid, on the same backend.
+        self._last_letter: str | None = None
 
     async def aclose(self) -> None:
         """Nothing to release; present to satisfy the backend protocol."""
@@ -459,7 +469,28 @@ class ScriptedDemoBackend:
         doc = req.documents[0]
         if doc.title not in tender.letters:
             return None
+        self._last_letter = doc.title
         return _done([_planted(f, doc) for f in tender.letters[doc.title]])
+
+    def _bid_match(self, req: MatchRequest) -> MatchResult:
+        """The planted library matches of the bid whose letter was just read, among the items
+        and entries offered (an item is sent as "ref — description — unit", an entry as
+        "code — description — unit")."""
+        tender = self.truth.tender
+        planted = (
+            ()
+            if tender is None or self._last_letter is None
+            else tender.matches.get(self._last_letter, ())
+        )
+        pairs = []
+        for ref, description in planted:
+            left = next((i for i in req.left if i.text.startswith(f"{ref} — ")), None)
+            right = next((i for i in req.right if f" — {description} — " in i.text), None)
+            if left is not None and right is not None:
+                pairs.append(
+                    MatchedPair(left.key, right.key, "high", "The same work and the same unit.")
+                )
+        return MatchResult("done", pairs, MODEL, 0, 0)
 
     @staticmethod
     def _findings(
@@ -542,6 +573,8 @@ class ScriptedDemoBackend:
         return _done([ExtractedRecord(fields=fields, citations=citations)])
 
     async def match(self, req: MatchRequest) -> MatchResult:
+        if req.task == BID_MATCH_TASK:
+            return self._bid_match(req)
         if req.task != LINK_MATCH_TASK:
             return MatchResult("done", [], MODEL, 0, 0)
         pairs = []

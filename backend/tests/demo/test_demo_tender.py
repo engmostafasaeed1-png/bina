@@ -14,6 +14,7 @@ from app.ai.gateway import SettingsBackends
 from app.auth import CurrentUser
 from app.db import tenant_session
 from app.demo.pack import (
+    PROPOSED_MATCHES,
     TENDER_CLEAN,
     TENDER_FLAWED,
     TENDER_FRONT,
@@ -30,9 +31,15 @@ from app.projects.models import Project
 from app.tenders import api as tenders_api
 from app.tenders.ai_jobs import figures_text
 from app.tenders.levelling import run_rules
-from app.tenders.models import BoqItem, RateLibraryItem, Tender, TenderFinding
+from app.tenders.models import (
+    BoqItem,
+    RateLibraryItem,
+    Tender,
+    TenderFinding,
+    TenderMatchProposal,
+)
 from app.worker.handlers import WorkerContext
-from tests.demo.test_seed import USERS, _DemoDirectory, _seed, demo_slot  # noqa: F401
+from tests.demo.conftest import USERS, DemoDirectory, seed_demo
 
 pytestmark = pytest.mark.usefixtures("app_engine_reset")
 
@@ -68,7 +75,7 @@ def _bare(number: str) -> str:
 @pytest.mark.real_licence
 @pytest.mark.usefixtures("demo_slot")
 async def test_demo_tender_flags_add_up(owner_engine: AsyncEngine, store: ObjectStore) -> None:
-    report = await _seed(owner_engine, store)
+    report = await seed_demo(owner_engine, store)
     tenant_id, tender_id = report.tenant_id, report.tender_id
     assert tender_id is not None
     admin = CurrentUser(USERS.admin, tenant_id, "", ADMIN_ROLES)
@@ -128,8 +135,48 @@ async def test_demo_tender_flags_add_up(owner_engine: AsyncEngine, store: Object
 
     # Benchmarks from history and market (no flag on any of them), and the library itself.
     benchmarked = Counter(i.benchmark.source for i in view.items if i.benchmark is not None)
-    assert benchmarked == {"history": 6, "market": 12}
+    assert benchmarked == {"history": 6, "market": 10}
     assert library == {"market": 30, "history": 12}
+
+    # Ruling R13: two items worded unlike their market entries get no benchmark until a person
+    # confirms the match the clean bidder's analysis proposed. Confirming adds no flag.
+    proposals = await tenders_api.list_match_proposals(tender_id, admin, status="proposed")
+    assert sorted((p.boq_item.ref, p.library_item.description) for p in proposals) == sorted(
+        PROPOSED_MATCHES.items()
+    )
+    unbenchmarked = {i.ref for i in view.items if i.benchmark is None}
+    assert set(PROPOSED_MATCHES) <= unbenchmarked
+    for proposal in proposals:
+        await tenders_api.accept_match_proposal(proposal.id, admin)
+    async with tenant_session(tenant_id) as session:
+        after = await run_rules(session, tender_id)
+        rule_after = list(
+            (
+                await session.execute(
+                    select(TenderFinding).where(
+                        TenderFinding.tender_id == tender_id, TenderFinding.source == "rule"
+                    )
+                )
+            ).scalars()
+        )
+        statuses = Counter(
+            (await session.execute(select(TenderMatchProposal.status))).scalars().all()
+        )
+    assert statuses == {"accepted": 2}
+    confirmed = {i.ref: i.benchmark for i in after.items if i.ref in PROPOSED_MATCHES}
+    assert all(b is not None and b.source == "market" for b in confirmed.values()), confirmed
+    assert (
+        Counter(
+            (
+                f.kind,
+                f.severity,
+                names[f.bid_id] if f.bid_id else None,
+                refs[f.boq_item_id] if f.boq_item_id else None,
+            )
+            for f in rule_after
+        )
+        == RULE_FINDINGS
+    )
     assert sorted(t.status for t in others) == ["awarded", "awarded"]
 
     # The scores: commercially the front-loaded bid is lowest; with the technical scores the
@@ -162,7 +209,7 @@ async def test_demo_tender_flags_add_up(owner_engine: AsyncEngine, store: Object
     ctx = WorkerContext(
         store=store,
         backends=SettingsBackends(),
-        directory=_DemoDirectory(),
+        directory=DemoDirectory(),
         mailer=MemoryMailer(),
     )
     await tenders_api.run_recommendation(tender_id, admin)
@@ -175,7 +222,10 @@ async def test_demo_tender_flags_add_up(owner_engine: AsyncEngine, store: Object
     assert figures["bidders"][0]["bidder"] == TENDER_CLEAN
     assert draft.en.startswith("Demo draft") and f"We recommend {TENDER_CLEAN}" in draft.en
     assert f"نوصي بترسية المناقصة على {TENDER_CLEAN}" in draft.ar
-    assert _bare(figures["bidders"][0]["overall_score"]) in draft.en
+    top = figures["bidders"][0]
+    for text in (draft.en, draft.ar):
+        for key in ("overall_score", "corrected_total", "commercial_score"):
+            assert _bare(top[key]) in text, (key, text)
     given = {_bare(n) for n in _NUMBER.findall(figures_text(figures))}
     for text in (draft.en, draft.ar):
         assert {_bare(n) for n in _NUMBER.findall(text)} <= given, text

@@ -194,11 +194,14 @@ class DemoCitedFinding:
 @dataclass(frozen=True)
 class DemoTenderTruth:
     """What the scripted backend answers for the demo tender: the check's findings on the
-    tender documents, and each covering letter's findings by the letter's title (none for a
-    clean letter)."""
+    tender documents, each covering letter's findings by the letter's title (none for a clean
+    letter), and the library matches proposed with one bid's analysis."""
 
     check: tuple[DemoCitedFinding, ...]
     letters: Mapping[str, tuple[DemoCitedFinding, ...]]
+    # The library matches the analysis of a letter's bid proposes: (BOQ item ref, the library
+    # entry's description), by the letter's title.
+    matches: Mapping[str, tuple[tuple[str, str], ...]]
 
 
 @dataclass(frozen=True)
@@ -1056,8 +1059,8 @@ TENDER_SECTIONS: tuple[tuple[str, tuple[TenderLine, ...]], ...] = (
          "Anti-termite soil treatment"),
     )),
     ("القسم 3: الهيكل الإنشائي — Section 3: Superstructure", _lines(
-        ("3.01", "m3", 880, "1050.00", "خرسانة مسلحة للأعمدة",
-         "Reinforced concrete to columns"),
+        ("3.01", "m3", 880, "1050.00", "أعمدة خرسانية مسلحة لجميع الأدوار",
+         "RC columns, all floors"),
         ("3.02", "m3", 3100, "890.00", "خرسانة مسلحة للبلاطات المصمتة",
          "Reinforced concrete to solid slabs"),
         ("3.03", "m3", 1150, "940.00", "خرسانة مسلحة للكمرات",
@@ -1100,8 +1103,8 @@ TENDER_SECTIONS: tuple[tuple[str, tuple[TenderLine, ...]], ...] = (
          "Domestic water supply pipework"),
         ("5.02", "m", 7600, "110.00", "تمديدات الصرف الصحي",
          "Drainage and soil pipework"),
-        ("5.03", "nr", 380, "14500.00", "وحدات تكييف مجزأة بمجاري هواء",
-         "Ducted split air-conditioning units"),
+        ("5.03", "nr", 380, "14500.00", "مكيفات سبليت مخفية مع مجاري الهواء",
+         "Concealed ducted split AC units"),
         ("5.04", "m2", 9400, "160.00", "مجاري هواء معدنية معزولة",
          "Insulated sheet-metal ductwork"),
         ("5.05", "nr", 46, "26000.00", "لوحات التوزيع الكهربائي الرئيسية",
@@ -1224,11 +1227,18 @@ PAST_TENDERS: tuple[PastTender, ...] = (
 )  # fmt: skip
 
 # The market price list: twelve rates for main-works items (description and unit), at these
-# factors of their base rate in turn, and eighteen for other work.
+# factors of their base rate in turn, and eighteen for other work. Two of the twelve are worded
+# differently from their BOQ items (ruling R13), so no code or description matches them: the
+# scripted analysis of TENDER_CLEAN's bid proposes them as matches, for a person to confirm.
+# Their rates are within 25% of every bid's, so confirming them raises no benchmark flag.
 MARKET_REFS = (
     "3.01", "3.02", "3.03", "3.05", "3.07", "4.04", "4.05", "4.08", "5.01", "5.03", "5.05", "5.07",
 )  # fmt: skip
 MARKET_FACTORS = (Decimal("0.98"), Decimal("1.01"), Decimal("1.03"), Decimal("0.99"))
+PROPOSED_MATCHES: Mapping[str, str] = {  # BOQ item ref -> its market entry's description
+    "3.01": "خرسانة مسلحة للأعمدة — Reinforced concrete to columns",
+    "5.03": "وحدات تكييف مجزأة بمجاري هواء — Ducted split air-conditioning units",
+}
 MARKET_OTHER: tuple[tuple[str, str, str], ...] = (
     ("خرسانة جاهزة C40 توريد فقط — Ready-mixed concrete C40, supply only", "m3", "310.00"),
     ("بردورات خرسانية مسبقة الصب — Precast concrete kerbs", "m", "65.00"),
@@ -1375,7 +1385,8 @@ def tender_truth() -> DemoTenderTruth:
         letter_title(name): () for name in TENDER_BIDDERS
     }
     letters[front] = qualifications
-    return DemoTenderTruth(check=check, letters=letters)
+    matches = {letter_title(TENDER_CLEAN): tuple(PROPOSED_MATCHES.items())}
+    return DemoTenderTruth(check=check, letters=letters, matches=matches)
 
 
 # --- the tender's files ---
@@ -1492,7 +1503,7 @@ def _past_files(past: PastTender, slug: str) -> DemoPastTender:
 def _market(today: date) -> bytes:
     as_of = today - timedelta(days=MARKET_AGE_DAYS)
     entries = [
-        (TENDER_LINES[ref].description, TENDER_LINES[ref].unit,
+        (PROPOSED_MATCHES.get(ref, TENDER_LINES[ref].description), TENDER_LINES[ref].unit,
          _cents(TENDER_LINES[ref].rate * MARKET_FACTORS[n % len(MARKET_FACTORS)]))
         for n, ref in enumerate(MARKET_REFS)
     ] + [(d, u, Decimal(r)) for d, u, r in MARKET_OTHER]  # fmt: skip
@@ -1552,6 +1563,7 @@ __all__ = [
     "DEVELOPER",
     "EMPTY_TRUTH",
     "PROJECTS",
+    "PROPOSED_MATCHES",
     "TENDER_BIDDERS",
     "TENDER_CLEAN",
     "TENDER_FLAWED",
