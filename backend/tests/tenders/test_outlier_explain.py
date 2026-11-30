@@ -331,3 +331,32 @@ async def test_the_demo_backend_explains_every_outlier_listed() -> None:
     assert all(r.citations[0].document_id == spec.document_id for r in answer.records)
     nothing = await demo.extract(ExtractRequest("outlier_explain", [], text))
     assert nothing.records == []
+
+
+async def test_a_rule_rerun_clears_the_note_when_the_figures_changed(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    tid, _, _, cm = await _levelled(client, store, tenant)
+    spec = await document(store, tenant, "Specification")
+    await attach(client, tid, spec, "specification", cm)
+    by_f = await sheet(tenant, tid)
+    target = next(fid for fid, f in by_f.items() if f.kind == "outlier_bidders")
+    queued = (await client.post(f"/tenders/{tid}/explain-outliers", headers=cm)).json()
+    backend = FakeBackend(extract_script={"outlier_explain": done(note(target, spec))})
+    await run_queued(owner_engine, store, queued["id"], backend)
+    finding_id = by_f[target].id
+    assert (await findings_by_id(client, tid, cm))[str(finding_id)]["ai_note"] is not None
+
+    # the figures the rule found change (as if a rate were repriced): the note is stale
+    async with tenant_session(tenant) as session:
+        row = await session.get(TenderFinding, finding_id)
+        assert row is not None
+        row.figures = {**(row.figures or {}), "median": "1.0000"}
+    assert (await client.post(f"/tenders/{tid}/levelling/run", headers=cm)).status_code == 200
+    after = (await findings_by_id(client, tid, cm))[str(finding_id)]
+    assert (after["ai_note"], after["ai_note_citations"], after["ai_note_at"]) == (None,) * 3
+    assert after["figures"]["median"] == "100.0000"  # the rule's own figures again

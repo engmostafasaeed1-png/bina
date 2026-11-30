@@ -29,7 +29,7 @@ from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import null, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tenders import rules
@@ -287,6 +287,16 @@ async def _store(session: AsyncSession, loaded: _Loaded, found: list[rules.RuleF
         figures = json_safe(rule.figures)
         existing = by_key.get(key)
         if existing is not None:
+            if (existing.severity, existing.title, existing.figures) != (
+                rule.severity,
+                rule.title,
+                figures,
+            ):
+                # The AI note explained the old numbers: it goes (a note on an unchanged
+                # finding stays, as a decision does).
+                existing.ai_note = None
+                existing.ai_note_citations = null()
+                existing.ai_note_at = None
             existing.severity = rule.severity
             existing.title = rule.title
             existing.figures = figures
