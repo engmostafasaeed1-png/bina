@@ -39,6 +39,16 @@ exceptions or logs; only counts and short codes do.
   (``app.tenders.api``), and only the confirmation imports the rows, through the same reading
   and matching as a spreadsheet.
 
+**The lease** (ruling R19). A job's lease is 15 minutes and one model call may take up to
+``MODEL_TIMEOUT_SECONDS``; the bid analysis and the recommendation make two calls in a row and
+a PDF extraction several. So the model work runs under ``_while_held``: the lease is renewed
+(``app.worker.queue.heartbeat``) before each call and every ``HEARTBEAT_SECONDS`` while calls
+run. When a renewal finds the job reclaimed by another worker, the calls are cancelled and
+the run writes nothing. ``_finish`` also checks, under a lock on the job's row, that this
+attempt still holds the job before anything is stored, so a late attempt can never turn a
+run that another attempt finished into a failure. A part of a PDF that fails cancels the
+parts still being read.
+
 No number the model writes goes into a total: findings carry citations, estimates live only in
 the rate library under their label, and extracted rates wait in a draft until a person confirms
 them.
@@ -49,13 +59,15 @@ import io
 import json
 import logging
 import uuid
+from collections.abc import Coroutine
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from pypdf import PdfReader, PdfWriter
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -114,7 +126,7 @@ from app.tenders.prompts import (
     tender_check_instructions,
 )
 from app.worker.ai_jobs import JobStepError, mark_row_failed, run_ai_job, shown_status
-from app.worker.queue import ClaimedJob, JobKind, enqueue
+from app.worker.queue import ClaimedJob, JobKind, enqueue, heartbeat
 
 if TYPE_CHECKING:  # app.worker.handlers imports this module to register the handlers
     from app.worker.handlers import WorkerContext
@@ -124,6 +136,8 @@ logger = logging.getLogger(__name__)
 # The job lease is 15 minutes: a slower model call fails into a retry instead of being
 # reclaimed by another worker while it is still running.
 MODEL_TIMEOUT_SECONDS: float = 14 * 60
+# How often the lease is renewed while model calls run (well inside the 15-minute lease).
+HEARTBEAT_SECONDS: float = 4 * 60
 RUNNING: Final = ("queued", "running")  # run statuses while its job has not finished
 WORKER_ACTOR: Final = "system:tender_analysis"
 
@@ -241,12 +255,72 @@ async def _start(session: AsyncSession, job: ClaimedJob) -> TenderAiRun | None:
     return run
 
 
+class LeaseLost(Exception):
+    """This attempt no longer holds its job (the lease ran out and another worker took it):
+    stop, and write nothing."""
+
+
+async def _keep_lease(job: ClaimedJob) -> None:
+    """Renew the lease now; ``LeaseLost`` when the job is another attempt's."""
+    if not await heartbeat(job):
+        raise LeaseLost
+
+
+async def _while_held[T](job: ClaimedJob, work: Coroutine[Any, Any, T]) -> T:
+    """Run ``work`` (the model calls) while renewing the job's lease every
+    ``HEARTBEAT_SECONDS``. When a renewal finds the job reclaimed, ``work`` is cancelled and
+    ``LeaseLost`` raised."""
+    await _keep_lease(job)
+    task = asyncio.ensure_future(work)
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=HEARTBEAT_SECONDS)
+            if done:
+                return task.result()
+            await _keep_lease(job)
+    finally:
+        if not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+
+async def _unless_reclaimed(job: ClaimedJob, steps: Coroutine[Any, Any, None]) -> None:
+    """Run a handler's steps; a lost lease ends them quietly (the other attempt owns the run,
+    and the worker's own completion of this attempt is ignored as stale)."""
+    try:
+        await steps
+    except LeaseLost:
+        logger.warning(
+            "Job %s attempt %d lost its lease; run %s left to the attempt that holds it",
+            job.id,
+            job.attempts,
+            job.ref_id,
+        )
+
+
 def _fail_now(run: TenderAiRun, code: str) -> None:
     run.status, run.error_code, run.finished_at = "failed", code, datetime.now(UTC)
 
 
+# This attempt still holds its job; the row lock keeps it so until the result is committed.
+_HELD: Final = text(
+    "select 1 from jobs where id = :id and status = 'running' and attempts = :attempts for update"
+)
+
+
 async def _finish(job: ClaimedJob, session: AsyncSession) -> TenderAiRun | None:
-    """The job's run, locked, for storing a result; None when it was removed meanwhile."""
+    """The job's run, locked, for storing a result; None when it was removed meanwhile, or
+    when this attempt no longer holds the job (then nothing may be written)."""
+    held = (await session.execute(_HELD, {"id": job.id, "attempts": job.attempts})).first()
+    if held is None:
+        logger.warning(
+            "Job %s attempt %d no longer holds its job; result of run %s dropped",
+            job.id,
+            job.attempts,
+            job.ref_id,
+        )
+        return None
     return (
         await session.execute(
             select(TenderAiRun).where(TenderAiRun.id == job.ref_id).with_for_update()
@@ -453,7 +527,9 @@ async def _check(job: ClaimedJob, ctx: "WorkerContext") -> None:
         return
     pdfs = await _pdfs(ctx, [d.storage_key for d in loaded.documents])
     backend = await ctx.backends.for_tenant(job.tenant_id)
-    result: ExtractResult = await _call(backend.extract(check_request(loaded, pdfs)))
+    result: ExtractResult = await _while_held(
+        job, _call(backend.extract(check_request(loaded, pdfs)))
+    )
     async with tenant_session(job.tenant_id) as session:
         run = await _finish(job, session)
         if run is None:
@@ -506,7 +582,7 @@ async def _check(job: ClaimedJob, ctx: "WorkerContext") -> None:
 
 async def tender_check(job: ClaimedJob, ctx: "WorkerContext") -> None:
     """Worker handler for ``tender_check`` jobs (``job.ref_id`` is the run id)."""
-    await run_ai_job(job, lambda: _check(job, ctx), mark_failed)
+    await run_ai_job(job, lambda: _unless_reclaimed(job, _check(job, ctx)), mark_failed)
 
 
 # --- bid analysis ---------------------------------------------------------------------------
@@ -655,10 +731,16 @@ async def _analyse(job: ClaimedJob, ctx: "WorkerContext") -> None:
         return
     (pdf,) = await _pdfs(ctx, [loaded.letter.storage_key])
     backend: ModelBackend = await ctx.backends.for_tenant(job.tenant_id)
-    result: ExtractResult = await _call(backend.extract(bid_request(loaded, pdf)))
-    matched: MatchResult | None = None
-    if result.status == "done" and loaded.unmatched and loaded.candidates:
-        matched = await _call(backend.match(match_request(loaded)))
+
+    async def calls() -> tuple[ExtractResult, MatchResult | None]:
+        result: ExtractResult = await _call(backend.extract(bid_request(loaded, pdf)))
+        matched: MatchResult | None = None
+        if result.status == "done" and loaded.unmatched and loaded.candidates:
+            await _keep_lease(job)  # a second call: a fresh lease for it
+            matched = await _call(backend.match(match_request(loaded)))
+        return result, matched
+
+    result, matched = await _while_held(job, calls())
     async with tenant_session(job.tenant_id) as session:
         run = await _finish(job, session)
         if run is None:
@@ -808,7 +890,7 @@ async def _store_proposals(
 
 async def bid_analysis(job: ClaimedJob, ctx: "WorkerContext") -> None:
     """Worker handler for ``bid_analysis`` jobs (``job.ref_id`` is the run id)."""
-    await run_ai_job(job, lambda: _analyse(job, ctx), mark_failed)
+    await run_ai_job(job, lambda: _unless_reclaimed(job, _analyse(job, ctx)), mark_failed)
 
 
 # --- award recommendation -------------------------------------------------------------------
@@ -933,12 +1015,18 @@ async def _recommend(job: ClaimedJob, ctx: "WorkerContext") -> None:
     backend = await ctx.backends.for_tenant(job.tenant_id)
     drafts: dict[str, str] = {}
     answers: list[AskResult] = []
-    for language in LANGUAGES:
-        answer: AskResult = await _call(backend.ask(recommendation_request(figures, language)))
-        answers.append(answer)
-        if answer.status != "answered":
-            break
-        drafts[language] = "\n\n".join(p.text.strip() for p in answer.parts if p.text.strip())
+
+    async def calls() -> None:
+        for n, language in enumerate(LANGUAGES):
+            if n:
+                await _keep_lease(job)  # one call per language: a fresh lease for each
+            answer: AskResult = await _call(backend.ask(recommendation_request(figures, language)))
+            answers.append(answer)
+            if answer.status != "answered":
+                break
+            drafts[language] = "\n\n".join(p.text.strip() for p in answer.parts if p.text.strip())
+
+    await _while_held(job, calls())
     async with tenant_session(job.tenant_id) as session:
         run = await _finish(job, session)
         if run is None:
@@ -972,7 +1060,7 @@ async def _recommend(job: ClaimedJob, ctx: "WorkerContext") -> None:
 
 async def tender_recommendation(job: ClaimedJob, ctx: "WorkerContext") -> None:
     """Worker handler for ``tender_recommendation`` jobs (``job.ref_id`` is the run id)."""
-    await run_ai_job(job, lambda: _recommend(job, ctx), mark_failed)
+    await run_ai_job(job, lambda: _unless_reclaimed(job, _recommend(job, ctx)), mark_failed)
 
 
 # --- priced BOQ from a PDF -------------------------------------------------------------------
@@ -1086,7 +1174,9 @@ def _on_document_pages(record: ExtractedRecord, part: PdfPart, title: str) -> Ex
 async def _read_parts(
     backend: ModelBackend, loaded: _PdfInput, parts: list[PdfPart]
 ) -> list[ExtractResult]:
-    """One extraction per part, at most ``_PARALLEL_CALLS`` at a time, in part order."""
+    """One extraction per part, at most ``_PARALLEL_CALLS`` at a time, in part order. The first
+    part that fails (or raises) cancels the parts still waiting or being read: the answer is
+    then that one failed result alone (or the exception)."""
     gate = asyncio.Semaphore(_PARALLEL_CALLS)
 
     async def read(part: PdfPart) -> ExtractResult:
@@ -1094,7 +1184,18 @@ async def _read_parts(
             result: ExtractResult = await _call(backend.extract(pdf_extract_request(loaded, part)))
             return result
 
-    return list(await asyncio.gather(*(read(p) for p in parts)))
+    tasks = [asyncio.ensure_future(read(p)) for p in parts]
+    try:
+        for next_done in asyncio.as_completed(tasks):
+            result = await next_done
+            if result.status != "done":
+                return [result]
+        return [t.result() for t in tasks]
+    finally:
+        for t in tasks:
+            if not t.done():
+                t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def _cell(value: str | None, limit: int = _MAX_CELL) -> str | None:
@@ -1137,7 +1238,7 @@ async def _extract_pdf(job: ClaimedJob, ctx: "WorkerContext") -> None:
     except Exception as exc:  # untrusted input; the message may quote it
         raise AnalysisError("document_unreadable") from exc
     backend: ModelBackend = await ctx.backends.for_tenant(job.tenant_id)
-    results = await _read_parts(backend, loaded, parts)
+    results = await _while_held(job, _read_parts(backend, loaded, parts))
     async with tenant_session(job.tenant_id) as session:
         run = await _finish(job, session)
         if run is None:
@@ -1218,7 +1319,7 @@ async def _extract_pdf(job: ClaimedJob, ctx: "WorkerContext") -> None:
 
 async def bid_pdf_extract(job: ClaimedJob, ctx: "WorkerContext") -> None:
     """Worker handler for ``bid_pdf_extract`` jobs (``job.ref_id`` is the run id)."""
-    await run_ai_job(job, lambda: _extract_pdf(job, ctx), mark_failed)
+    await run_ai_job(job, lambda: _unless_reclaimed(job, _extract_pdf(job, ctx)), mark_failed)
 
 
 # --- failures -------------------------------------------------------------------------------
