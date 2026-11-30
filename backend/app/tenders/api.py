@@ -15,6 +15,18 @@ Levelling: ``POST /tenders/{id}/levelling/run`` (an editor) runs the rules and s
 findings (``app.tenders.levelling``); ``GET /tenders/{id}/levelling`` and ``GET
 /tenders/{id}/findings`` are for every reader; ``PATCH /findings/{id}`` (an editor) accepts,
 dismisses or reopens a finding.
+
+Award: ``PATCH /tenders/{id}`` with ``status="awarded"`` and ``awarded_bidder_id`` (a bidder of
+the tender with a bid) sets the award and adds the winning bid's priced items to the rate
+library as ``history`` (``app.tenders.library.add_history``); repeating the same award adds
+nothing. After an award the status can only become ``cancelled`` (409 ``award_final``), and a
+different winner is refused (409 ``already_awarded``).
+
+Rate library (company level): ``POST /rate-library/upload`` (an editor) adds a market price
+list; ``GET /rate-library`` is for every reader; ``DELETE /rate-library/{id}`` (an editor)
+removes a market or AI-estimate entry, never history (409 ``history_kept``). ``POST
+/match-proposals/{id}/accept`` and ``/dismiss`` (an editor) decide a proposed benchmark: accepting
+sets the item's confirmed ``library_item_id``.
 """
 
 import uuid
@@ -23,10 +35,20 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, ClassVar, Final, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +60,7 @@ from app.documents.router import SizeLimitedRoute
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
 from app.projects.models import Project
 from app.roles import CAN_DECIDE, CAN_READ, ForbiddenError, forbidden_handler, require_roles
+from app.tenants.settings import get_work_settings
 from app.tenders.importing import (
     MESSAGES as IMPORT_MESSAGES,
 )
@@ -49,6 +72,13 @@ from app.tenders.importing import (
     read_priced_bid,
 )
 from app.tenders.levelling import LevellingView, levelling_view, run_rules
+from app.tenders.library import (
+    LIBRARY_MESSAGES,
+    LibraryImportError,
+    MarketImport,
+    add_history,
+    read_market_rates,
+)
 from app.tenders.models import (
     Bid,
     Bidder,
@@ -57,9 +87,13 @@ from app.tenders.models import (
     DocumentRole,
     FindingKind,
     FindingStatus,
+    LibrarySource,
+    RateLibraryItem,
     Tender,
     TenderDocument,
     TenderFinding,
+    TenderMatchProposal,
+    TenderStatus,
 )
 
 MODULE: Final = "tender_analysis"
@@ -81,6 +115,19 @@ ErrorCode = Literal[
     "bids_exist",
     "no_boq",
     "bidder_exists",
+    "award_needs_bidder",
+    "bidder_needs_award",
+    "no_bid",
+    "already_awarded",
+    "award_final",
+    "tender_cancelled",
+    "history_kept",
+    "library_wrong_file_type",
+    "library_not_tabular",
+    "library_no_header",
+    "library_no_description",
+    "library_no_rate",
+    "library_no_rows",
 ]
 MESSAGES: Final[dict[ErrorCode, str]] = {
     "too_large": "This file is over 20 MB.",
@@ -88,14 +135,36 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "bids_exist": "The BOQ can't be replaced once bids have been imported.",
     "no_boq": "Import the tender's BOQ before a priced bid.",
     "bidder_exists": "This tender already has a bidder with that name.",
+    "award_needs_bidder": "Choose the winning bidder to award the tender.",
+    "bidder_needs_award": "A winning bidder is set only with the status awarded.",
+    "no_bid": "The winning bidder has no imported bid.",
+    "already_awarded": "This tender is already awarded to another bidder.",
+    "award_final": "An awarded tender can only be cancelled.",
+    "tender_cancelled": "A cancelled tender can't be awarded.",
+    "history_kept": "Rates from awarded tenders are kept in the library.",
+    "library_no_rows": "No rates were found in this file.",
 }
 MESSAGES.update({code: text for code, text in IMPORT_MESSAGES.items()})
+_LIBRARY_CODES: Final[dict[str, ErrorCode]] = {
+    "wrong_file_type": "library_wrong_file_type",
+    "not_tabular": "library_not_tabular",
+    "no_header": "library_no_header",
+    "no_description": "library_no_description",
+    "no_rate": "library_no_rate",
+}
+MESSAGES.update({_LIBRARY_CODES[code]: text for code, text in LIBRARY_MESSAGES.items()})
 _STATUS: Final[dict[ErrorCode, int]] = {
     "too_large": 413,
     "wrong_file_type": 415,
+    "library_wrong_file_type": 415,
     "bids_exist": 409,
     "no_boq": 409,
     "bidder_exists": 409,
+    "no_bid": 409,
+    "already_awarded": 409,
+    "award_final": 409,
+    "tender_cancelled": 409,
+    "history_kept": 409,
 }
 
 
@@ -150,7 +219,6 @@ class TenderUploadRoute(SizeLimitedRoute):
 router = APIRouter(tags=["tenders"], dependencies=[Depends(module_guard(MODULE))])
 upload_router = APIRouter(tags=["tenders"], route_class=TenderUploadRoute)
 
-EditableStatus = Literal["draft", "issued", "evaluating", "cancelled"]
 Currency = Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
 Weight = Annotated[Decimal, Field(ge=0, le=100)]
 
@@ -164,12 +232,13 @@ class TenderIn(BaseModel):
 
 
 class TenderPatch(BaseModel):
-    """What can be edited. ``awarded`` is set by the award, not here."""
+    """What can be edited. ``status="awarded"`` goes with ``awarded_bidder_id``: the award."""
 
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = Field(default=None, min_length=1, max_length=200)
-    status: EditableStatus | None = None
+    status: TenderStatus | None = None
+    awarded_bidder_id: uuid.UUID | None = None
     currency: Currency | None = None
     commercial_weight: Weight | None = None
 
@@ -481,16 +550,84 @@ async def get_tender(tender_id: uuid.UUID, user: Readers) -> TenderView:
         return await _tender_view(session, await _tender_or_404(session, tender_id))
 
 
+async def _company_today(session: AsyncSession, tenant_id: uuid.UUID) -> date:
+    zone, _ = await get_work_settings(session, tenant_id)
+    return datetime.now(zone).date()
+
+
+def _check_status(tender: Tender, status: TenderStatus | None, winner: uuid.UUID | None) -> bool:
+    """Whether the patch is a new award; refuses what the tender's state does not allow."""
+    if winner is not None and status != "awarded":
+        raise TenderError("bidder_needs_award")
+    if status == "awarded" and winner is None:
+        raise TenderError("award_needs_bidder")
+    if tender.awarded_bidder_id is not None:  # awarded, or cancelled after the award
+        if status in ("draft", "issued", "evaluating"):
+            raise TenderError("award_final")
+        if status == "awarded":
+            if tender.status != "awarded":
+                raise TenderError("award_final")
+            if winner != tender.awarded_bidder_id:
+                raise TenderError("already_awarded")
+            return False  # the same award again: nothing to add
+        return False
+    if status == "awarded" and tender.status == "cancelled":
+        raise TenderError("tender_cancelled")
+    return status == "awarded"
+
+
+async def _award(
+    session: AsyncSession, user: CurrentUser, tender: Tender, bidder_id: uuid.UUID
+) -> None:
+    """Award the tender to one of its bidders and add the winning rates to the library."""
+    bidder = (
+        await session.execute(
+            select(Bidder).where(Bidder.id == bidder_id, Bidder.tender_id == tender.id)
+        )
+    ).scalar_one_or_none()
+    if bidder is None:
+        raise HTTPException(status_code=404, detail="Bidder not found.")
+    bid_id = (
+        await session.execute(select(Bid.id).where(Bid.bidder_id == bidder.id))
+    ).scalar_one_or_none()
+    if bid_id is None:
+        raise TenderError("no_bid")
+    project_name = (
+        await session.execute(select(Project.name).where(Project.id == tender.project_id))
+    ).scalar_one()
+    awarded_on = await _company_today(session, user.tenant_id)
+    tender.status = "awarded"
+    tender.awarded_bidder_id = bidder.id
+    await session.flush()
+    added = await add_history(session, tender, bid_id, project_name=project_name, as_of=awarded_on)
+    await record_event(
+        session,
+        user,
+        "tender.awarded",
+        "tender",
+        str(tender.id),
+        data={
+            "bidder_id": str(bidder.id),
+            "awarded_on": awarded_on.isoformat(),
+            "history_added": added,
+        },
+    )
+
+
 @router.patch("/tenders/{tender_id}")
 async def update_tender(tender_id: uuid.UUID, body: TenderPatch, user: Editors) -> TenderView:
     async with tenant_session(user.tenant_id) as session:
         tender = await _tender_or_404(session, tender_id, lock=True)
-        changes = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
+        new_award = _check_status(tender, body.status, body.awarded_bidder_id)
+        changes: dict[str, Any] = {
+            k: v
+            for k, v in body.model_dump(exclude_unset=True).items()
+            if v is not None and k != "awarded_bidder_id" and not (k == "status" and v == "awarded")
+        }
         for key, value in changes.items():
             setattr(tender, key, value)
         if changes:
             await session.flush()
-            await session.refresh(tender)
             await record_event(
                 session,
                 user,
@@ -499,6 +636,11 @@ async def update_tender(tender_id: uuid.UUID, body: TenderPatch, user: Editors) 
                 str(tender_id),
                 data={k: str(v) for k, v in changes.items()},
             )
+        if new_award:
+            assert body.awarded_bidder_id is not None
+            await _award(session, user, tender, body.awarded_bidder_id)
+        if changes or new_award:
+            await session.refresh(tender)
         return await _tender_view(session, tender)
 
 
@@ -882,6 +1024,219 @@ async def decide_finding(finding_id: uuid.UUID, body: FindingPatch, user: Editor
             },
         )
         return FindingView.model_validate(finding)
+
+
+# --- rate library ---------------------------------------------------------------------------
+
+
+class LibraryItemView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    code: str | None
+    description: str
+    unit: str | None
+    rate: Decimal
+    currency: str
+    source: str
+    source_ref: str | None
+    as_of: date | None
+    region: str | None
+    created_at: datetime
+
+
+class LibraryUploadView(BaseModel):
+    imported: int
+    skipped: int
+    header_row: int | None
+    warnings: list[str]
+
+
+class MatchProposalView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    tender_id: uuid.UUID
+    boq_item_id: uuid.UUID
+    library_item_id: uuid.UUID
+    confidence: str
+    status: str
+    decided_by: str | None
+    decided_at: datetime | None
+    created_at: datetime
+
+
+@upload_router.post("/rate-library/upload")
+async def upload_market_rates(
+    file: Annotated[UploadFile, File()], user: Editors
+) -> LibraryUploadView:
+    """Add a market price list (Excel or CSV) to the library; ``source_ref`` is the file name."""
+    data, filename = await _read_upload(file)
+    async with tenant_session(user.tenant_id) as session:
+        today = await _company_today(session, user.tenant_id)
+        # Read on the event-loop thread, as the BOQ import (the CSV field limit is process-wide).
+        try:
+            prices: MarketImport = read_market_rates(data, filename, today=today)
+        except LibraryImportError as exc:
+            raise TenderError(_LIBRARY_CODES[exc.code]) from None
+        if not prices.rows:
+            raise TenderError("library_no_rows")
+        session.add_all(
+            RateLibraryItem(
+                tenant_id=user.tenant_id,
+                code=row.code,
+                description=row.description,
+                unit=row.unit,
+                rate=row.rate,
+                currency=row.currency,
+                source="market",
+                source_ref=filename,
+                as_of=row.as_of,
+                region=row.region,
+            )
+            for row in prices.rows
+        )
+        await record_event(
+            session,
+            user,
+            "rate_library.uploaded",
+            "rate_library",
+            filename,
+            data={"filename": filename, "imported": len(prices.rows), "skipped": prices.skipped},
+        )
+    return LibraryUploadView(
+        imported=len(prices.rows),
+        skipped=prices.skipped,
+        header_row=prices.header_row,
+        warnings=prices.warnings,
+    )
+
+
+@router.get("/rate-library")
+async def list_rate_library(
+    user: Readers,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    source: LibrarySource | None = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+) -> list[LibraryItemView]:
+    """The company's library entries, newest price first; ``q`` matches the code or the
+    description (ignoring case)."""
+    async with tenant_session(user.tenant_id) as session:
+        statement = select(RateLibraryItem)
+        if source is not None:
+            statement = statement.where(RateLibraryItem.source == source)
+        term = (q or "").strip()
+        if term:
+            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            statement = statement.where(
+                or_(
+                    RateLibraryItem.code.ilike(pattern, escape="\\"),
+                    RateLibraryItem.description.ilike(pattern, escape="\\"),
+                )
+            )
+        found = (
+            await session.execute(
+                statement.order_by(
+                    RateLibraryItem.as_of.desc().nulls_last(),
+                    RateLibraryItem.created_at.desc(),
+                    RateLibraryItem.code,
+                    RateLibraryItem.id,
+                ).limit(limit)
+            )
+        ).scalars()
+        return [LibraryItemView.model_validate(entry) for entry in found]
+
+
+@router.delete("/rate-library/{item_id}", status_code=204)
+async def delete_library_item(item_id: uuid.UUID, user: Editors) -> None:
+    """Remove a market or AI-estimate entry. Items that had it as their confirmed benchmark
+    lose the link, and its match proposals go. History is kept (409 ``history_kept``)."""
+    async with tenant_session(user.tenant_id) as session:
+        entry = (
+            await session.execute(
+                select(RateLibraryItem).where(RateLibraryItem.id == item_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Library item not found.")
+        if entry.source == "history":
+            raise TenderError("history_kept")
+        unlinked = await session.execute(
+            update(BoqItem).where(BoqItem.library_item_id == item_id).values(library_item_id=None)
+        )
+        await session.execute(
+            delete(TenderMatchProposal).where(TenderMatchProposal.library_item_id == item_id)
+        )
+        await session.delete(entry)
+        await record_event(
+            session,
+            user,
+            "rate_library.deleted",
+            "rate_library_item",
+            str(item_id),
+            data={
+                "source": entry.source,
+                "source_ref": entry.source_ref,
+                "unlinked_items": getattr(unlinked, "rowcount", 0),
+            },
+        )
+
+
+async def _decide_proposal(
+    proposal_id: uuid.UUID, user: CurrentUser, status: Literal["accepted", "dismissed"]
+) -> MatchProposalView:
+    """Accepting confirms the library item as the BOQ item's benchmark; dismissing an accepted
+    proposal removes that link again."""
+    async with tenant_session(user.tenant_id) as session:
+        proposal = (
+            await session.execute(
+                select(TenderMatchProposal)
+                .where(TenderMatchProposal.id == proposal_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if proposal is None:
+            raise HTTPException(status_code=404, detail="Match proposal not found.")
+        item = (
+            await session.execute(
+                select(BoqItem).where(BoqItem.id == proposal.boq_item_id).with_for_update()
+            )
+        ).scalar_one()
+        previous = proposal.status
+        if status == "accepted":
+            item.library_item_id = proposal.library_item_id
+        elif previous == "accepted" and item.library_item_id == proposal.library_item_id:
+            item.library_item_id = None
+        proposal.status = status
+        proposal.decided_by = user.user_id
+        proposal.decided_at = datetime.now(UTC)
+        await session.flush()
+        await session.refresh(proposal)
+        await record_event(
+            session,
+            user,
+            "tender.match_accepted" if status == "accepted" else "tender.match_dismissed",
+            "tender_match_proposal",
+            str(proposal_id),
+            data={
+                "tender_id": str(proposal.tender_id),
+                "boq_item_id": str(proposal.boq_item_id),
+                "library_item_id": str(proposal.library_item_id),
+                "from": previous,
+            },
+        )
+        return MatchProposalView.model_validate(proposal)
+
+
+@router.post("/match-proposals/{proposal_id}/accept")
+async def accept_match_proposal(proposal_id: uuid.UUID, user: Editors) -> MatchProposalView:
+    return await _decide_proposal(proposal_id, user, "accepted")
+
+
+@router.post("/match-proposals/{proposal_id}/dismiss")
+async def dismiss_match_proposal(proposal_id: uuid.UUID, user: Editors) -> MatchProposalView:
+    return await _decide_proposal(proposal_id, user, "dismissed")
 
 
 router.include_router(upload_router)
