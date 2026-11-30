@@ -420,8 +420,9 @@ async def test_routes_need_the_tender_module(
     tender_routes = [
         r
         for r in _effective_routes(create_app().routes)
-        if r.path.startswith(("/tenders", "/bidders", "/findings")) or r.path.endswith("/tenders")
+        if r.path.startswith(("/tenders", "/bidders", "/bids", "/findings"))
+        or r.path.endswith("/tenders")
     ]
-    assert len(tender_routes) == 14
+    assert len(tender_routes) == 19
     for route in tender_routes:
         assert _guard_scopes(route) == ["tender_analysis"], route.path

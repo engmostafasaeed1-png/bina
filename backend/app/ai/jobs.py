@@ -1,4 +1,4 @@
-"""The four jobs the AI does, and which job each task name belongs to.
+"""The five jobs the AI does, and which job each task name belongs to.
 
 A task is the label a feature puts on a call (``AskRequest.task`` and its siblings). A job is
 what the platform owner routes: each job has a primary provider and an optional fallback.
@@ -6,20 +6,23 @@ what the platform owner routes: each job has a primary provider and an optional 
 
 from typing import Final, Literal, get_args
 
-Job = Literal["questions", "reading", "drafting", "links"]
+Job = Literal["questions", "reading", "drafting", "links", "analysis"]
 
 JOBS: Final[tuple[Job, ...]] = get_args(Job)
 
 # Jobs whose answers carry citations, so their provider must pass the citation check.
-CITED_JOBS: Final[frozenset[Job]] = frozenset({"questions", "reading", "drafting"})
+CITED_JOBS: Final[frozenset[Job]] = frozenset({"questions", "reading", "drafting", "analysis"})
 
 # The job whose evaluation gates a job. Drafting is held to the reading gate: a model that
-# cannot read letters faithfully must not draft them.
+# cannot read letters faithfully must not draft them. Tender analysis (the deep model reading
+# tender documents and bid letters with citations) is a reading task too, so it has the same
+# gate: there is no separate tender evaluation set.
 GATE_JOB: Final[dict[Job, Job]] = {
     "questions": "questions",
     "reading": "reading",
     "drafting": "reading",
     "links": "links",
+    "analysis": "reading",
 }
 
 _TASK_JOB: Final[dict[str, Job]] = {
@@ -28,6 +31,10 @@ _TASK_JOB: Final[dict[str, Job]] = {
     "letter_events": "reading",
     "notice_letter": "drafting",
     "pmo_link_match": "links",
+    "tender_check": "analysis",
+    "bid_analysis": "analysis",
+    "bid_library_match": "analysis",
+    "tender_recommendation": "analysis",
 }
 
 

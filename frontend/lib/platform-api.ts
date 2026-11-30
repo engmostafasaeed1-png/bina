@@ -40,7 +40,7 @@ export const PROVIDER_KINDS = ["claude", "openai_compatible"] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
 
 /** The jobs the AI does (backend `app/ai/jobs.py`). */
-export const AI_JOBS = ["questions", "reading", "drafting", "links"] as const;
+export const AI_JOBS = ["questions", "reading", "drafting", "links", "analysis"] as const;
 export type AiJob = (typeof AI_JOBS)[number];
 
 /** Presets that fill the address of an OpenAI-compatible provider. The owner can type any. */
@@ -171,14 +171,18 @@ export type RoutingChange = {
 };
 
 /** Jobs whose answers carry citations (backend `CITED_JOBS`): their provider needs a pass. */
-export const CITED_JOBS: readonly AiJob[] = ["questions", "reading", "drafting"];
+export const CITED_JOBS: readonly AiJob[] = ["questions", "reading", "drafting", "analysis"];
 
-/** The job whose accuracy result gates a job (backend `GATE_JOB`): drafting uses reading. */
+/**
+ * The job whose accuracy result gates a job (backend `GATE_JOB`): drafting and tender analysis
+ * use reading.
+ */
 export const GATE_JOB: Record<AiJob, AiJob> = {
   questions: "questions",
   reading: "reading",
   drafting: "reading",
   links: "links",
+  analysis: "reading",
 };
 
 /** Whether the provider holds a current pass for the job's gate (from its accuracy results). */

@@ -1933,7 +1933,8 @@
         "questions": "Questions",
         "reading": "Reading documents",
         "drafting": "Drafting",
-        "links": "Link suggestions"
+        "links": "Link suggestions",
+        "analysis": "Tender analysis"
       },
       "providers": {
         "title": "Providers",
@@ -2095,7 +2096,8 @@
           "questions": "Questions over contract documents.",
           "reading": "The contract register and incoming letters.",
           "drafting": "Notices and letters. Held to the Reading documents test.",
-          "links": "Schedule-to-cost links. No accuracy pass is needed."
+          "links": "Schedule-to-cost links. No accuracy pass is needed.",
+          "analysis": "Tender checks, bid analysis and award drafts. Held to the Reading documents test."
         },
         "primary": "Primary",
         "fallback": "Fallback",

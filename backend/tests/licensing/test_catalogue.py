@@ -14,7 +14,7 @@ from app.worker.queue import JobKind
 def test_every_job_kind_has_a_module() -> None:
     assert set(JOB_MODULES) == set(get_args(JobKind))
     assert set(JOB_MODULES.values()) <= set(MODULES)
-    assert set(JOB_MODULES.values()) == {"notices_claims", "pmo"}
+    assert set(JOB_MODULES.values()) == {"notices_claims", "pmo", "tender_analysis"}
 
 
 def test_catalogue_keys() -> None:

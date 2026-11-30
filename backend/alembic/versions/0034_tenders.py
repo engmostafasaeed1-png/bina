@@ -27,6 +27,13 @@ A ``history`` library entry names the tender and BOQ item it was awarded on (``t
 BOQ items refer to each other, so the BOQ item key is added after ``boq_items`` exists and is
 DEFERRABLE (initially immediate), like the award key.
 
+``tender_ai_runs`` holds one row per deep-model job (``tender_check``, ``bid_analysis``,
+``tender_recommendation``): the job's ``ref_id`` is the run's id. It carries the run's status
+and error code, the model and provider that answered, and for a recommendation the EN and AR
+drafts with the stored figures they were written from (``result``). The ``jobs`` kind check
+gains the three kinds, and the AI console's ``ai_routing`` gains the job ``analysis``: its
+routing row starts as a copy of ``reading``'s (the job it is gated by).
+
 Numbers are ``numeric(18,4)``. Value sets are check constraints, as in spec 5.1. The runtime
 role gets select, insert, update and delete from the default privileges of 0001; every table is
 tenant-isolated by row-level security. The downgrade drops the tables.
@@ -66,6 +73,20 @@ FINDING_STATUSES = ("open", "accepted", "dismissed")
 LIBRARY_SOURCES = ("history", "market", "ai_estimate")
 PROPOSAL_STATUSES = ("proposed", "accepted", "dismissed")
 CONFIDENCES = ("high", "medium", "low")
+RUN_KINDS = ("tender_check", "bid_analysis", "tender_recommendation")
+RUN_STATUSES = ("queued", "running", "done", "failed")
+# The jobs kind check before and after this migration (0026's list, then the tender jobs).
+OLD_JOB_KINDS = (
+    "extract_register",
+    "read_letter",
+    "draft_letter",
+    "pmo_import",
+    "pmo_propose_links",
+)
+NEW_JOB_KINDS = (*OLD_JOB_KINDS, *RUN_KINDS)
+# The AI console's jobs before and after (0031's list, then ``analysis``).
+OLD_AI_JOBS = ("questions", "reading", "drafting", "links")
+NEW_AI_JOBS = (*OLD_AI_JOBS, "analysis")
 
 TABLES = (
     "tenders",
@@ -77,6 +98,7 @@ TABLES = (
     "bid_rates",
     "tender_findings",
     "tender_match_proposals",
+    "tender_ai_runs",
 )
 
 
@@ -440,16 +462,87 @@ def upgrade() -> None:
         ["tenant_id", "tender_id"],
     )
 
+    op.create_table(
+        "tender_ai_runs",
+        _id(),
+        *_tenant_tender(),
+        sa.Column("bid_id", sa.Uuid(), nullable=True),
+        sa.Column("kind", sa.Text(), nullable=False),
+        sa.Column("status", sa.Text(), nullable=False, server_default="queued"),
+        sa.Column("error_code", sa.Text(), nullable=True),
+        sa.Column("model", sa.Text(), nullable=True),
+        sa.Column("provider", sa.Text(), nullable=True),
+        sa.Column("uncited_count", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("invalid_count", sa.Integer(), nullable=False, server_default="0"),
+        # A recommendation's drafts: {"en", "ar", "figures"}; null for the other kinds.
+        sa.Column("result", postgresql.JSONB(), nullable=True),
+        sa.Column("requested_by", sa.Text(), nullable=False),
+        _created_at(),
+        sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
+        sa.UniqueConstraint("tenant_id", "id", name="tender_ai_runs_tenant_id_id_key"),
+        _to_tender("tender_ai_runs"),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "bid_id"],
+            ["bids.tenant_id", "bids.tender_id", "bids.id"],
+            name="tender_ai_runs_tenant_bid_fkey",
+            ondelete="cascade",
+        ),
+        sa.CheckConstraint(_in("kind", RUN_KINDS), name="tender_ai_runs_kind_check"),
+        sa.CheckConstraint(_in("status", RUN_STATUSES), name="tender_ai_runs_status_check"),
+        # A bid analysis is of one bid; the tender check and the recommendation of none.
+        sa.CheckConstraint(
+            "(kind = 'bid_analysis') = (bid_id is not null)", name="tender_ai_runs_bid_check"
+        ),
+        sa.CheckConstraint(
+            "result is null or jsonb_typeof(result) = 'object'", name="tender_ai_runs_result_check"
+        ),
+    )
+    op.create_index(
+        "tender_ai_runs_tender_idx", "tender_ai_runs", ["tenant_id", "tender_id", "kind"]
+    )
+    op.create_index(
+        "tender_ai_runs_bid_idx",
+        "tender_ai_runs",
+        ["tenant_id", "bid_id"],
+        postgresql_where=sa.text("bid_id is not null"),
+    )
+
     for table in TABLES:
         enable_tenant_rls(table)
 
+    _set_job_kinds(NEW_JOB_KINDS)
+    _set_ai_jobs(NEW_AI_JOBS)
+    op.execute(
+        "insert into ai_routing (job, primary_id, fallback_id) "
+        "select 'analysis', primary_id, fallback_id from ai_routing where job = 'reading' "
+        "on conflict (job) do nothing"
+    )
+
+
+def _set_job_kinds(kinds: tuple[str, ...]) -> None:
+    op.drop_constraint("jobs_kind_check", "jobs", type_="check")
+    op.create_check_constraint("jobs_kind_check", "jobs", _in("kind", kinds))
+
+
+def _set_ai_jobs(jobs: tuple[str, ...]) -> None:
+    # 0031 declared the check inline, so it carries Postgres's default name.
+    op.drop_constraint("ai_routing_job_check", "ai_routing", type_="check")
+    op.create_check_constraint("ai_routing_job_check", "ai_routing", _in("job", jobs))
+
 
 def downgrade() -> None:
+    op.execute("delete from ai_routing where job = 'analysis'")
+    _set_ai_jobs(OLD_AI_JOBS)
+    op.execute(f"delete from jobs where {_in('kind', RUN_KINDS)}")
+    _set_job_kinds(OLD_JOB_KINDS)
     op.drop_constraint("tenders_tenant_awarded_bidder_fkey", "tenders", type_="foreignkey")
     # "if exists": a database migrated before this key was added to 0034 lacks it.
     op.execute(
         "alter table rate_library_items drop constraint if exists"
         " rate_library_items_tenant_boq_item_fkey"
     )
+    # "if exists": a database migrated before the runs table was added to 0034 lacks it.
+    op.execute("drop table if exists tender_ai_runs")
     for table in reversed(TABLES):
-        op.drop_table(table)
+        if table != "tender_ai_runs":
+            op.drop_table(table)

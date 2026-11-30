@@ -22,4 +22,7 @@ JOB_MODULES: "dict[JobKind, ModuleKey]" = {
     "draft_letter": "notices_claims",
     "pmo_import": "pmo",
     "pmo_propose_links": "pmo",
+    "tender_check": "tender_analysis",
+    "bid_analysis": "tender_analysis",
+    "tender_recommendation": "tender_analysis",
 }

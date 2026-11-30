@@ -1,0 +1,226 @@
+"""Prompt text for the tender analysis model steps (the AI console job ``analysis``).
+
+Every step works for the developer (the employer), who issues the tender and evaluates the
+bids. The model reads documents and cites them; it never computes a total, a median or a
+score: those come from ``app.tenders.rules`` and reach the recommendation as stored figures.
+"""
+
+from collections.abc import Sequence
+from typing import Final, Literal
+
+TENDER_CHECK_TASK = "tender_check"
+BID_ANALYSIS_TASK = "bid_analysis"
+BID_MATCH_TASK = "bid_library_match"
+RECOMMENDATION_TASK = "tender_recommendation"
+
+# --- Tender check (``task="tender_check"``) ---
+
+TENDER_CHECK_KEY_ORDER = ("kind", "severity", "title", "detail")
+TENDER_CHECK_KEYS = frozenset(TENDER_CHECK_KEY_ORDER)
+
+TENDER_CHECK_INSTRUCTIONS = """\
+You are a senior tender and contracts reviewer working for the developer (the employer) of a \
+construction project in Saudi Arabia. The developer is about to issue, or has issued, the \
+tender documents provided, and wants them checked before bidders price them. Read the \
+documents and the bill of quantities (BOQ) listed below, and find:
+- gap: something the works need that the documents or the BOQ leave out or leave undefined \
+(an item specified but not in the BOQ, a BOQ item with no specification, a missing \
+particular condition, a missing time, quantity or responsibility);
+- conflict: two documents, or two parts of one, that say different things about the same \
+matter (the specification against the BOQ, the drawings list against the specification, an \
+addendum against the conditions);
+- risk_clause: a clause that puts an unclear, unusual or unbalanced risk on the developer, or \
+that is likely to cause a dispute or a claim, judged against FIDIC practice with the usual \
+Saudi amendments and Saudi law (for example open-ended variations, unclear payment or time \
+for completion, delay damages without a cap, missing notice periods, governing law or \
+dispute resolution that is unclear).
+
+Rules:
+- Write one record per finding. The documents can hold several, or none.
+- Cite the documents for every record: quote the words that show the gap, the conflict \
+(both sides when they are in the documents) or the clause. A finding you cannot cite must \
+not be written.
+- Use only the documents and the BOQ below. Never invent clauses, items, quantities or dates.
+- severity: high when it can change the price, the time or the developer's liability \
+materially; medium when it needs a clarification or an addendum; low when it is a drafting \
+point.
+- title: one short line. detail: two or three plain sentences: what is wrong, why it matters \
+to the developer, and what to clarify or change.
+- Write in English. Keep clause numbers, item references, defined terms and names as written.
+- Do not compute totals or prices.
+
+Write each finding as a record in exactly this format, one key per line:
+
+@@record
+kind: gap | conflict | risk_clause
+severity: high | medium | low
+title: one short line
+detail: two or three sentences
+@@end
+
+Write nothing outside the records.
+"""
+
+# A BOQ line as the check lists it: (ref, section, description, unit, quantity text).
+BoqLine = tuple[str | None, str | None, str, str | None, str | None]
+# A document sent with the check: (title, role).
+DocumentLine = tuple[str, str]
+
+# More BOQ lines than this are not listed (the documents still are).
+MAX_BOQ_LINES: Final = 600
+
+
+def _boq_lines(items: Sequence[BoqLine]) -> str:
+    lines = []
+    for ref, section, description, unit, quantity in items[:MAX_BOQ_LINES]:
+        lines.append(
+            f"- ref: {ref or '-'} | section: {section or '-'} | description: {description} | "
+            f"unit: {unit or '-'} | quantity: {quantity or '-'}"
+        )
+    if len(items) > MAX_BOQ_LINES:
+        lines.append(f"- ... {len(items) - MAX_BOQ_LINES} more items not listed")
+    return "\n".join(lines) or "- (the tender has no BOQ items yet)"
+
+
+def tender_check_instructions(documents: Sequence[DocumentLine], items: Sequence[BoqLine]) -> str:
+    """The full system prompt for checking a tender's documents and BOQ."""
+    roles = "\n".join(f"- {title} ({role})" for title, role in documents)
+    parts = [
+        TENDER_CHECK_INSTRUCTIONS,
+        "The documents provided, with their role in the tender:",
+        roles,
+        "The bill of quantities:",
+        _boq_lines(items),
+    ]
+    return "\n\n".join(parts) + "\n"
+
+
+# --- Bid analysis (``task="bid_analysis"``) ---
+
+BID_ANALYSIS_KEY_ORDER = ("kind", "severity", "title", "detail", "item", "rate", "confidence")
+BID_ANALYSIS_KEYS = frozenset(BID_ANALYSIS_KEY_ORDER)
+
+BID_ANALYSIS_INSTRUCTIONS = """\
+You are a senior tender reviewer working for the developer (the employer) of a construction \
+project in Saudi Arabia. The document provided is one bidder's covering letter and \
+qualifications, submitted with their priced BOQ. Read it and find:
+- deviation: the bidder departs from the tender: an exclusion, an assumption, an alternative, \
+a changed payment term, programme, validity, security or condition;
+- qualification: the bidder makes the price or the offer conditional on something (a \
+condition, a reservation, a clarification that changes the scope, a price adjustment or \
+escalation clause, a provisional or "to be confirmed" item);
+- estimate: only for an item listed below under "Items without a benchmark", a rough unit \
+rate for the item in the tender's currency, when the letter says something about that item's \
+price, scope, inclusions or exclusions.
+
+Rules:
+- Write one record per finding or estimate. The letter can hold several, or none.
+- Cite the letter for every record: quote the words that show the deviation or the \
+qualification, or the words about the item an estimate is for. A record you cannot cite must \
+not be written.
+- Use only the letter and the lists below. Never invent terms, items or amounts.
+- item: the alias of the listed item the record is about (for example I3), exactly as listed; \
+leave it empty when no listed item fits.
+- For a deviation or a qualification: severity is high when it can change the price, the \
+time or the developer's risk materially, medium when it needs a clarification, low when it is \
+minor. title: one short line. detail: two or three plain sentences: what the bidder says and \
+what it means for the developer. Leave rate and confidence empty.
+- For an estimate: item and rate (a plain number, no currency or thousands separators) are \
+required, and confidence: high | medium | low. Leave severity, title and detail empty. An \
+estimate is shown labelled "AI estimate, not a market price" and is never used as a benchmark.
+- Write in English. Keep clause numbers, item references and names as written.
+- Do not compute totals.
+
+Write each record in exactly this format, one key per line:
+
+@@record
+kind: deviation | qualification | estimate
+severity: high | medium | low, or empty
+title: one short line, or empty
+detail: two or three sentences, or empty
+item: an item alias, or empty
+rate: a number, or empty
+confidence: high | medium | low, or empty
+@@end
+
+Write nothing outside the records.
+"""
+
+# An item without a benchmark as the bid analysis lists it: (alias, ref, description, unit).
+EstimateLine = tuple[str, str | None, str, str | None]
+
+MAX_ESTIMATE_ITEMS: Final = 200
+
+
+def bid_analysis_instructions(currency: str, items: Sequence[EstimateLine]) -> str:
+    """The full system prompt for reading one bid's covering letter."""
+    lines = "\n".join(
+        f"- {alias} | ref: {ref or '-'} | description: {description} | unit: {unit or '-'}"
+        for alias, ref, description, unit in items[:MAX_ESTIMATE_ITEMS]
+    )
+    parts = [
+        BID_ANALYSIS_INSTRUCTIONS,
+        f"The tender's currency: {currency}",
+        "Items without a benchmark:",
+        lines or "- (none: write no estimate)",
+    ]
+    return "\n\n".join(parts) + "\n"
+
+
+BID_MATCH_INSTRUCTIONS = """\
+You help a developer's tender team find a benchmark rate for BOQ items. The left items are \
+items of one tender's bill of quantities that have no benchmark yet, each written as \
+"ref — description — unit". The right items are entries of the company's rate library \
+(rates from earlier awarded tenders and uploaded market price lists), each written as \
+"code — description — unit".
+
+Pair a BOQ item with a library entry when they describe the same work in the same unit, so \
+that the entry's rate could serve as the item's benchmark, even when they are worded \
+differently, abbreviated, or in different languages (English and Arabic). Pair each BOQ item \
+with at most three entries.
+
+Rules:
+- Use only the item text. Never invent items, codes or aliases.
+- Never pair items whose units differ (m3 and m2, ton and kg) unless they are the same unit \
+written differently.
+- Leave an item unpaired when nothing fits; do not force a pair.
+- confidence: high when the work and the unit are clearly the same, medium when likely, low \
+when only plausible.
+- reason: one short sentence naming what the two have in common.
+- A person reviews every pair before it is used.
+"""
+
+# More library entries than this are not offered to the matching.
+MAX_MATCH_CANDIDATES: Final = 300
+
+# --- Award recommendation (``task="tender_recommendation"``) ---
+
+Language = Literal["en", "ar"]
+_LANGUAGE_NAMES: Final[dict[Language, str]] = {"en": "English", "ar": "Arabic"}
+
+RECOMMENDATION_INSTRUCTIONS = """\
+You are a senior tender evaluator working for the developer (the employer) of a construction \
+project in Saudi Arabia. Draft a short award recommendation for the tender committee from the \
+stored evaluation results given as JSON in the message. They hold, for each bidder: the \
+stated total and the corrected total (arithmetic corrected and missing rates priced by the \
+rules), the commercial, technical and overall scores and the rank; and the open high-severity \
+findings with their figures.
+
+Rules:
+- Use only the figures given. Every amount, score, rank and percentage you write must be one \
+of them, written exactly as given (you may drop trailing zeros after the decimal point). \
+Never compute, round to a new value, estimate or invent a figure.
+- Name the bidder ranked first, say why from the scores and totals, and name the open \
+high-severity findings that the committee should resolve before an award (or say there are \
+none).
+- If some bidders have no technical score, say that the ranking is by the commercial score \
+only until every bid is scored.
+- End by saying that this is a draft and that the decision is the tender committee's.
+- Write {language} only, in plain paragraphs, 150 to 300 words, with no headings, tables or \
+lists. Keep bidder names as given.
+"""
+
+
+def recommendation_instructions(language: Language) -> str:
+    """The system prompt for drafting the recommendation in ``language``."""
+    return RECOMMENDATION_INSTRUCTIONS.replace("{language}", _LANGUAGE_NAMES[language])

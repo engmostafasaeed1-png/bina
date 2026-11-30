@@ -21,6 +21,7 @@ from app.tenders.models import (
     BoqItem,
     RateLibraryItem,
     Tender,
+    TenderAiRun,
     TenderDocument,
     TenderFinding,
     TenderMatchProposal,
@@ -36,6 +37,7 @@ TABLES = (
     "tender_findings",
     "rate_library_items",
     "tender_match_proposals",
+    "tender_ai_runs",
 )
 
 
@@ -51,7 +53,7 @@ class Seeded:
 
 async def seed(tenant: uuid.UUID) -> Seeded:
     """A tender with a document, two BOQ items, two bidders with bids and rates, a finding,
-    a library item and a match proposal, written through the runtime role."""
+    a library item, a match proposal and an AI run, written through the runtime role."""
     project_id, tender_id, document_id, library_id = (uuid.uuid4() for _ in range(4))
     items = [uuid.uuid4(), uuid.uuid4()]
     bidders = [uuid.uuid4(), uuid.uuid4()]
@@ -190,6 +192,13 @@ async def seed(tenant: uuid.UUID) -> Seeded:
                     library_item_id=library_id,
                     confidence="medium",
                 ),
+                TenderAiRun(
+                    tenant_id=tenant,
+                    tender_id=tender_id,
+                    bid_id=bids[0],
+                    kind="bid_analysis",
+                    requested_by="u",
+                ),
             ]
         )
         await session.flush()
@@ -319,6 +328,8 @@ async def test_a_bid_cannot_price_another_tenders_item(tender_tenants: list[uuid
         ("tender_documents", "role", "letter"),
         ("rate_library_items", "source", "quote"),
         ("tender_match_proposals", "status", "maybe"),
+        ("tender_ai_runs", "status", "waiting"),
+        ("tender_ai_runs", "kind", "levelling"),
     ],
 )
 async def test_enum_checks_refuse_unknown_values(

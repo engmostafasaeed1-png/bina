@@ -18,6 +18,10 @@ APP = Path(__file__).parents[2] / "app"
         ("letter_events", "reading"),
         ("notice_letter", "drafting"),
         ("pmo_link_match", "links"),
+        ("tender_check", "analysis"),
+        ("bid_analysis", "analysis"),
+        ("bid_library_match", "analysis"),
+        ("tender_recommendation", "analysis"),
     ],
 )
 def test_task_maps_to_its_job(task: str, job: str) -> None:
@@ -30,13 +34,14 @@ def test_unknown_task_raises() -> None:
 
 
 def test_job_constants() -> None:
-    assert JOBS == ("questions", "reading", "drafting", "links")
-    assert CITED_JOBS == {"questions", "reading", "drafting"}
+    assert JOBS == ("questions", "reading", "drafting", "links", "analysis")
+    assert CITED_JOBS == {"questions", "reading", "drafting", "analysis"}
     assert GATE_JOB == {
         "questions": "questions",
         "reading": "reading",
         "drafting": "reading",
         "links": "links",
+        "analysis": "reading",
     }
 
 

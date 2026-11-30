@@ -13,7 +13,11 @@ which do not exist when the pack is built (ruling F7):
 - the link matching (``pmo_link_match``) returns the planted activity and cost element pairs
   among the items offered, by activity code and by the element code its text starts with;
 - a notice letter draft (``notice_letter``) is a fixed demo draft in the language asked for;
-- a question gets a short cited answer for delays, notices or cost, else a hint of what to ask.
+- a question gets a short cited answer for delays, notices or cost, else a hint of what to ask;
+- the tender jobs (``app.tenders.ai_jobs``) get generic demo answers: the tender check a gap, a
+  conflict and a risk clause citing page 1 of the first document, the bid analysis a deviation
+  and a qualification citing page 1 of the letter (no estimates, no matches), and the award
+  recommendation a fixed demo draft in the language asked for, which states no figure.
 """
 
 import re
@@ -46,6 +50,7 @@ from app.notices.letters import TASK as LETTER_TASK
 from app.notices.register import TASK as REGISTER_TASK
 from app.notices.sides import ROLE_PHRASE
 from app.pmo.prompts import LINK_MATCH_TASK
+from app.tenders.prompts import BID_ANALYSIS_TASK, RECOMMENDATION_TASK, TENDER_CHECK_TASK
 
 MODEL = "scripted-demo"
 _EMPLOYER_SIDES = (ROLE_PHRASE["employer"], ROLE_PHRASE["employer_agent"])
@@ -152,6 +157,60 @@ DRAFT_AR = {
 }
 
 
+TENDER_FINDINGS: tuple[dict[str, str], ...] = (
+    {
+        "kind": "gap",
+        "severity": "medium",
+        "title": "Demo: an item is specified but not in the BOQ",
+        "detail": "Demo finding from the scripted assistant. The specification calls for work "
+        "the bill of quantities does not price. Add the item or say where it is priced.",
+    },
+    {
+        "kind": "conflict",
+        "severity": "medium",
+        "title": "Demo: the specification and the BOQ differ",
+        "detail": "Demo finding from the scripted assistant. Two documents describe the same "
+        "work differently. Say which one governs in an addendum.",
+    },
+    {
+        "kind": "risk_clause",
+        "severity": "high",
+        "title": "Demo: delay damages have no cap",
+        "detail": "Demo finding from the scripted assistant. The delay damages clause sets no "
+        "maximum. Check it against FIDIC practice with the Saudi amendments.",
+    },
+)
+BID_FINDINGS: tuple[dict[str, str], ...] = (
+    {
+        "kind": "deviation",
+        "severity": "medium",
+        "title": "Demo: the bid validity is shorter than asked",
+        "detail": "Demo finding from the scripted assistant. The letter offers a shorter bid "
+        "validity than the tender asks for. Ask the bidder to confirm the tender's period.",
+    },
+    {
+        "kind": "qualification",
+        "severity": "high",
+        "title": "Demo: the price is subject to steel escalation",
+        "detail": "Demo finding from the scripted assistant. The letter makes the price "
+        "conditional on the steel price. Ask the bidder to withdraw it or price the risk.",
+    },
+)
+RECOMMENDATION_EN = (
+    "Demo draft written by the demo company's scripted assistant, not by an AI model. It "
+    "shows where the award recommendation appears: the bidder ranked first in the stored "
+    "results, the reasons from the scores and the corrected totals, and the open high "
+    "findings to resolve before an award.\n\nThis is a draft. The decision is the tender "
+    "committee's."
+)
+RECOMMENDATION_AR = (
+    "مسودة توضيحية كتبها المساعد المبرمج للشركة التجريبية، وليست من نموذج ذكاء اصطناعي. "
+    "تبيّن أين تظهر توصية الترسية: المتقدّم صاحب المرتبة الأولى في النتائج المحفوظة، "
+    "وأسباب ذلك من الدرجات والإجماليات المصحّحة، والملاحظات المفتوحة عالية الخطورة الواجب "
+    "معالجتها قبل الترسية.\n\nهذه مسودة، والقرار للجنة المناقصات."
+)
+
+
 def _cite(doc: SourceDocument, text: str) -> Citation:
     return Citation(doc.document_id, doc.title, 1, 1, text)
 
@@ -170,6 +229,10 @@ class ScriptedDemoBackend:
         """Nothing to release; present to satisfy the backend protocol."""
 
     async def ask(self, req: AskRequest) -> AskResult:
+        if req.task == RECOMMENDATION_TASK:
+            arabic = "Write Arabic only" in req.instructions
+            text = RECOMMENDATION_AR if arabic else RECOMMENDATION_EN
+            return AskResult("answered", [AnswerPart(text, [])], MODEL, 0, 0)
         arabic = bool(_ARABIC.search(req.question))
         topic = topic_of(req.question)
         if topic == DELAY:
@@ -192,7 +255,20 @@ class ScriptedDemoBackend:
             return self._letter(req)
         if req.task == DRAFT_TASK:
             return self._draft(req)
+        if req.task == TENDER_CHECK_TASK:
+            return self._findings(req, TENDER_FINDINGS, "Demo tender document, page 1.")
+        if req.task == BID_ANALYSIS_TASK:
+            return self._findings(req, BID_FINDINGS, "Demo bid letter, page 1.")
         return _done([])
+
+    @staticmethod
+    def _findings(
+        req: ExtractRequest, findings: tuple[dict[str, str], ...], quote: str
+    ) -> ExtractResult:
+        if not req.documents:
+            return _done([])
+        cite = _cite(req.documents[0], quote)
+        return _done([ExtractedRecord(fields=dict(f), citations=[cite]) for f in findings])
 
     def _register(self, req: ExtractRequest) -> ExtractResult:
         if not req.documents:

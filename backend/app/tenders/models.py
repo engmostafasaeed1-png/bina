@@ -379,3 +379,42 @@ class TenderMatchProposal(Base):
     decided_by: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+RunKind = Literal["tender_check", "bid_analysis", "tender_recommendation"]
+RUN_KINDS: tuple[RunKind, ...] = ("tender_check", "bid_analysis", "tender_recommendation")
+RunStatus = Literal["queued", "running", "done", "failed"]
+RUN_STATUSES: tuple[RunStatus, ...] = ("queued", "running", "done", "failed")
+
+
+class TenderAiRun(Base):
+    """One deep-model job on a tender (``app.tenders.ai_jobs``): the job's ``ref_id`` is the
+    run's id. A recommendation keeps its drafts and the figures they came from in ``result``."""
+
+    __tablename__ = "tender_ai_runs"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(["tenant_id", "tender_id"], ["tenders.tenant_id", "tenders.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "bid_id"],
+            ["bids.tenant_id", "bids.tender_id", "bids.id"],
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    tender_id: Mapped[uuid.UUID]
+    bid_id: Mapped[uuid.UUID | None]
+    kind: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"))
+    error_code: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    provider: Mapped[str | None] = mapped_column(Text)
+    uncited_count: Mapped[int] = mapped_column(server_default=text("0"))
+    invalid_count: Mapped[int] = mapped_column(server_default=text("0"))
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    requested_by: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

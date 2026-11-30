@@ -121,6 +121,7 @@ const routing = (over: Partial<Routing> = {}): Routing => ({
     reading: job(),
     drafting: job(),
     links: job({ cited: false, primary_id: "p-free" }),
+    analysis: job(),
   },
   pins: [
     { tenant_id: "t-1", tenant_name: "Al-Bayt Contracting", provider_id: "p-claude", ok: true },
@@ -137,6 +138,7 @@ const FULL_JOBS = {
   reading: { primary_id: "p-claude", fallback_id: null },
   drafting: { primary_id: "p-claude", fallback_id: null },
   links: { primary_id: "p-free", fallback_id: null },
+  analysis: { primary_id: "p-claude", fallback_id: null },
 };
 
 function mockApi(r: Routing = routing()) {

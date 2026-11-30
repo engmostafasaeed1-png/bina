@@ -83,6 +83,30 @@ class FakeBackend:
             output_tokens=0,
         )
 
+    @staticmethod
+    def _fake_tender(req: ExtractRequest) -> ExtractResult:
+        """One finding citing page 1 of the first document: a gap for the tender check, a
+        deviation for the bid analysis (task names of ``app.tenders.prompts``)."""
+        if not req.documents:
+            return ExtractResult("done", [], 0, "fake", 0, 0)
+        doc = req.documents[0]
+        kind = "gap" if req.task == "tender_check" else "deviation"
+        fields = {
+            "kind": kind,
+            "severity": "medium",
+            "title": f"Fake {kind}",
+            "detail": "A fake finding for tests.",
+        }
+        citation = Citation(doc.document_id, doc.title, 1, 1, "Fake cited text.")
+        return ExtractResult(
+            status="done",
+            records=[ExtractedRecord(fields=fields, citations=[citation])],
+            uncited_count=0,
+            model="fake",
+            input_tokens=0,
+            output_tokens=0,
+        )
+
     async def extract(self, req: ExtractRequest) -> ExtractResult:
         self.extract_requests.append(req)
         scripted = self.extract_script.get(req.task)
@@ -90,6 +114,8 @@ class FakeBackend:
             return scripted
         if req.task == "notice_letter":
             return self._fake_letter(req)
+        if req.task in ("tender_check", "bid_analysis"):
+            return self._fake_tender(req)
         citations: list[Citation] = []
         if req.documents:
             doc = req.documents[0]

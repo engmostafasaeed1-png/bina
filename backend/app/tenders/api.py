@@ -27,6 +27,15 @@ list; ``GET /rate-library`` is for every reader; ``DELETE /rate-library/{id}`` (
 removes a market or AI-estimate entry, never history (409 ``history_kept``). ``POST
 /match-proposals/{id}/accept`` and ``/dismiss`` (an editor) decide a proposed benchmark: accepting
 sets the item's confirmed ``library_item_id``.
+
+Deep-model jobs (``app.tenders.ai_jobs``, the AI console job ``analysis``): ``POST
+/tenders/{id}/check``, ``POST /bids/{id}/analyse`` and ``POST /tenders/{id}/recommendation`` (an
+editor) queue a run and answer 202 with it; a run of the same kind (and bid) still going is
+409 ``run_in_progress``. A check needs a tender document (409 ``no_documents``), an analysis the
+bid's covering letter (409 ``no_letter``), a recommendation a bid (409 ``no_bids``). ``GET
+/tenders/{id}/recommendation`` gives the latest recommendation run and the latest drafts (EN and
+AR, with the model, the time and the figures they were written from); ``GET
+/tenders/{id}/ai-runs`` the latest run of each kind and bid.
 """
 
 import uuid
@@ -61,6 +70,7 @@ from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_
 from app.projects.models import Project
 from app.roles import CAN_DECIDE, CAN_READ, ForbiddenError, forbidden_handler, require_roles
 from app.tenants.settings import get_work_settings
+from app.tenders.ai_jobs import RunInProgress, latest_run, request_run, shown
 from app.tenders.importing import (
     MESSAGES as IMPORT_MESSAGES,
 )
@@ -89,7 +99,9 @@ from app.tenders.models import (
     FindingStatus,
     LibrarySource,
     RateLibraryItem,
+    RunKind,
     Tender,
+    TenderAiRun,
     TenderDocument,
     TenderFinding,
     TenderMatchProposal,
@@ -128,6 +140,10 @@ ErrorCode = Literal[
     "library_no_description",
     "library_no_rate",
     "library_no_rows",
+    "run_in_progress",
+    "no_documents",
+    "no_letter",
+    "no_bids",
 ]
 MESSAGES: Final[dict[ErrorCode, str]] = {
     "too_large": "This file is over 20 MB.",
@@ -143,6 +159,10 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "tender_cancelled": "A cancelled tender can't be awarded.",
     "history_kept": "Rates from awarded tenders are kept in the library.",
     "library_no_rows": "No rates were found in this file.",
+    "run_in_progress": "This analysis is already running. Wait for it to finish.",
+    "no_documents": "Attach the tender documents before running the check.",
+    "no_letter": "Upload the bidder's covering letter before analysing the bid.",
+    "no_bids": "Import at least one priced bid before drafting a recommendation.",
 }
 MESSAGES.update({code: text for code, text in IMPORT_MESSAGES.items()})
 _LIBRARY_CODES: Final[dict[str, ErrorCode]] = {
@@ -165,6 +185,10 @@ _STATUS: Final[dict[ErrorCode, int]] = {
     "award_final": 409,
     "tender_cancelled": 409,
     "history_kept": 409,
+    "run_in_progress": 409,
+    "no_documents": 409,
+    "no_letter": 409,
+    "no_bids": 409,
 }
 
 
@@ -1248,6 +1272,167 @@ async def accept_match_proposal(proposal_id: uuid.UUID, user: Editors) -> MatchP
 @router.post("/match-proposals/{proposal_id}/dismiss")
 async def dismiss_match_proposal(proposal_id: uuid.UUID, user: Editors) -> MatchProposalView:
     return await _decide_proposal(proposal_id, user, "dismissed")
+
+
+# --- deep-model jobs ------------------------------------------------------------------------
+
+
+class RunView(BaseModel):
+    id: uuid.UUID
+    tender_id: uuid.UUID
+    bid_id: uuid.UUID | None
+    kind: str
+    status: str
+    error_code: str | None
+    model: str | None
+    provider: str | None
+    uncited_count: int
+    invalid_count: int
+    requested_by: str
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class RecommendationDraft(BaseModel):
+    run_id: uuid.UUID
+    en: str
+    ar: str
+    model: str | None
+    provider: str | None
+    drafted_at: datetime | None
+    # The stored figures the drafts were written from (``ai_jobs.recommendation_figures``).
+    figures: dict[str, Any]
+
+
+class RecommendationView(BaseModel):
+    run: RunView | None  # the latest run, whatever its status
+    draft: RecommendationDraft | None  # the latest finished drafts
+
+
+async def _run_view(session: AsyncSession, run: TenderAiRun) -> RunView:
+    status, code = await shown(session, run)
+    return RunView(
+        id=run.id,
+        tender_id=run.tender_id,
+        bid_id=run.bid_id,
+        kind=run.kind,
+        status=status,
+        error_code=code,
+        model=run.model,
+        provider=run.provider,
+        uncited_count=run.uncited_count,
+        invalid_count=run.invalid_count,
+        requested_by=run.requested_by,
+        created_at=run.created_at,
+        finished_at=run.finished_at,
+    )
+
+
+async def _queue(
+    session: AsyncSession,
+    user: CurrentUser,
+    tender: Tender,
+    kind: RunKind,
+    bid_id: uuid.UUID | None = None,
+) -> RunView:
+    try:
+        run = await request_run(session, user, tender, kind, bid_id)
+    except RunInProgress:
+        raise TenderError("run_in_progress") from None
+    return await _run_view(session, run)
+
+
+@router.post("/tenders/{tender_id}/check", status_code=202)
+async def run_tender_check(tender_id: uuid.UUID, user: Editors) -> RunView:
+    """Queue the deep-model check of the tender's documents and BOQ."""
+    async with tenant_session(user.tenant_id) as session:
+        tender = await _tender_or_404(session, tender_id, lock=True)
+        documents = (
+            await session.execute(select(func.count()).where(TenderDocument.tender_id == tender_id))
+        ).scalar_one()
+        if documents == 0:
+            raise TenderError("no_documents")
+        return await _queue(session, user, tender, "tender_check")
+
+
+@router.post("/bids/{bid_id}/analyse", status_code=202)
+async def run_bid_analysis(bid_id: uuid.UUID, user: Editors) -> RunView:
+    """Queue the deep-model reading of the bid's covering letter."""
+    async with tenant_session(user.tenant_id) as session:
+        bid = (await session.execute(select(Bid).where(Bid.id == bid_id))).scalar_one_or_none()
+        if bid is None:
+            raise HTTPException(status_code=404, detail="Bid not found.")
+        tender = await _tender_or_404(session, bid.tender_id, lock=True)
+        if bid.letter_document_id is None:
+            raise TenderError("no_letter")
+        return await _queue(session, user, tender, "bid_analysis", bid.id)
+
+
+@router.post("/tenders/{tender_id}/recommendation", status_code=202)
+async def run_recommendation(tender_id: uuid.UUID, user: Editors) -> RunView:
+    """Queue the award recommendation draft (EN and AR) from the stored figures."""
+    async with tenant_session(user.tenant_id) as session:
+        tender = await _tender_or_404(session, tender_id, lock=True)
+        bids = (
+            await session.execute(select(func.count()).where(Bid.tender_id == tender_id))
+        ).scalar_one()
+        if bids == 0:
+            raise TenderError("no_bids")
+        return await _queue(session, user, tender, "tender_recommendation")
+
+
+@router.get("/tenders/{tender_id}/recommendation")
+async def get_recommendation(tender_id: uuid.UUID, user: Readers) -> RecommendationView:
+    async with tenant_session(user.tenant_id) as session:
+        await _tender_or_404(session, tender_id)
+        latest = await latest_run(session, tender_id, "tender_recommendation")
+        done = (
+            await session.execute(
+                select(TenderAiRun)
+                .where(
+                    TenderAiRun.tender_id == tender_id,
+                    TenderAiRun.kind == "tender_recommendation",
+                    TenderAiRun.status == "done",
+                    TenderAiRun.result.is_not(None),
+                )
+                .order_by(TenderAiRun.created_at.desc(), TenderAiRun.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        draft = None
+        if done is not None and done.result is not None:
+            result = done.result
+            drafted = result.get("drafted_at")
+            draft = RecommendationDraft(
+                run_id=done.id,
+                en=result.get("en", ""),
+                ar=result.get("ar", ""),
+                model=result.get("model"),
+                provider=result.get("provider"),
+                drafted_at=None if drafted is None else datetime.fromisoformat(drafted),
+                figures=result.get("figures", {}),
+            )
+        return RecommendationView(
+            run=None if latest is None else await _run_view(session, latest), draft=draft
+        )
+
+
+@router.get("/tenders/{tender_id}/ai-runs")
+async def list_ai_runs(tender_id: uuid.UUID, user: Readers) -> list[RunView]:
+    """The latest run of each kind (and, for bid analyses, of each bid), newest first."""
+    async with tenant_session(user.tenant_id) as session:
+        await _tender_or_404(session, tender_id)
+        runs = (
+            await session.execute(
+                select(TenderAiRun)
+                .where(TenderAiRun.tender_id == tender_id)
+                .order_by(TenderAiRun.created_at.desc(), TenderAiRun.id.desc())
+            )
+        ).scalars()
+        latest: dict[tuple[str, uuid.UUID | None], TenderAiRun] = {}
+        for run in runs:
+            latest.setdefault((run.kind, run.bid_id), run)
+        return [await _run_view(session, run) for run in latest.values()]
 
 
 router.include_router(upload_router)

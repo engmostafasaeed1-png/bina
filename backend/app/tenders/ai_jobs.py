@@ -1,0 +1,909 @@
+"""The deep-model jobs of tender analysis: the tender check, the bid analysis and the award
+recommendation (spec 5.3). The model is reached only through the gateway, as tasks of the AI
+console job ``analysis`` (``app.ai.jobs``); the demo company gets the scripted backend.
+
+Each request is a ``tender_ai_runs`` row (status ``queued``) and a worker job whose ``ref_id`` is
+the run's id. The handlers follow the worker rule of ``app.notices.letters``: load in one short
+transaction (the run becomes ``running``), call the model with no connection held, store in a new
+transaction. Retries and failure marking follow ``app.worker.ai_jobs``; a run left running by a
+dead worker shows as ``failed`` / ``interrupted``. Model output and document text never go into
+exceptions or logs; only counts and short codes do.
+
+- ``tender_check`` reads the tender's documents with the BOQ text and stores cited ``gap``,
+  ``conflict`` and ``risk_clause`` findings (``source="ai"``). A rerun replaces the tender's open
+  AI findings of those kinds; decided ones stay, and a finding found again with the same kind and
+  title as a decided one is not added twice.
+- ``bid_analysis`` reads one bid's covering letter and stores cited ``deviation`` and
+  ``qualification`` findings on the bid (a rerun replaces that bid's open ones), labelled
+  ``ai_estimate`` library entries for items without a benchmark (one per item: a new estimate
+  replaces the item's old one), and, from a second call, match proposals to the company's
+  history and market rates (``proposed`` only; a pair already proposed or decided is never
+  proposed again). An estimate is never a benchmark (``app.tenders.library.benchmark_for``).
+- ``tender_recommendation`` drafts the award recommendation in English and in Arabic from the
+  stored figures only (``recommendation_figures``): each bidder's stated and corrected totals,
+  scores and rank from ``app.tenders.rules``, and the open high findings (title and figures). No
+  document and no item text is sent. The drafts are kept on the run with the model, the provider
+  and the figures they were written from.
+
+No number the model writes goes into a total: findings carry citations, and estimates live only
+in the rate library under their label.
+"""
+
+import asyncio
+import json
+import logging
+import uuid
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from typing import TYPE_CHECKING, Any, Final, cast
+
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.ai.types import (
+    AskRequest,
+    AskResult,
+    Citation,
+    ExtractedRecord,
+    ExtractRequest,
+    ExtractResult,
+    MatchItem,
+    MatchRequest,
+    MatchResult,
+    ModelBackend,
+    SourceDocument,
+)
+from app.audit import record_event
+from app.auth import CurrentUser
+from app.db import tenant_session
+from app.documents.models import Document
+from app.tenders.levelling import json_safe, levelling_view
+from app.tenders.library import BENCHMARK_SOURCES, benchmark_for
+from app.tenders.models import (
+    CONFIDENCES,
+    SEVERITIES,
+    Bid,
+    BoqItem,
+    RateLibraryItem,
+    RunKind,
+    Tender,
+    TenderAiRun,
+    TenderDocument,
+    TenderFinding,
+    TenderMatchProposal,
+)
+from app.tenders.prompts import (
+    BID_ANALYSIS_KEYS,
+    BID_ANALYSIS_TASK,
+    BID_MATCH_INSTRUCTIONS,
+    BID_MATCH_TASK,
+    MAX_ESTIMATE_ITEMS,
+    MAX_MATCH_CANDIDATES,
+    RECOMMENDATION_TASK,
+    TENDER_CHECK_KEYS,
+    TENDER_CHECK_TASK,
+    BoqLine,
+    Language,
+    bid_analysis_instructions,
+    recommendation_instructions,
+    tender_check_instructions,
+)
+from app.worker.ai_jobs import JobStepError, mark_row_failed, run_ai_job, shown_status
+from app.worker.queue import ClaimedJob, JobKind, enqueue
+
+if TYPE_CHECKING:  # app.worker.handlers imports this module to register the handlers
+    from app.worker.handlers import WorkerContext
+
+logger = logging.getLogger(__name__)
+
+# The job lease is 15 minutes: a slower model call fails into a retry instead of being
+# reclaimed by another worker while it is still running.
+MODEL_TIMEOUT_SECONDS: float = 14 * 60
+RUNNING: Final = ("queued", "running")  # run statuses while its job has not finished
+WORKER_ACTOR: Final = "system:tender_analysis"
+
+CHECK_KINDS: Final = ("gap", "conflict", "risk_clause")
+BID_KINDS: Final = ("deviation", "qualification")
+ESTIMATE: Final = "estimate"
+ESTIMATE_SOURCE_REF: Final = "AI estimate (bid analysis)"
+_EMPTY: Final = frozenset({"", "none", "n/a", "na", "-", "null", "nil"})
+_MAX_TITLE: Final = 300
+_MAX_DETAIL: Final = 4000
+# An estimate above this is not a unit rate (numeric(18,4) holds 14 integer digits).
+_MAX_RATE: Final = Decimal("1e12")
+
+
+class AnalysisError(JobStepError):
+    """A step of a tender job failed; the message is a short code, never model text."""
+
+
+class RunInProgress(Exception):
+    """A run of the same kind (and bid) has not finished yet."""
+
+
+# --- requesting runs (the API) --------------------------------------------------------------
+
+
+async def shown(session: AsyncSession, run: TenderAiRun) -> tuple[str, str | None]:
+    """The run's (status, error_code) as users see it: a dead worker's run is interrupted."""
+    return await shown_status(
+        session, cast(JobKind, run.kind), run.id, run.status, run.error_code, RUNNING
+    )
+
+
+async def latest_run(
+    session: AsyncSession, tender_id: uuid.UUID, kind: RunKind, bid_id: uuid.UUID | None = None
+) -> TenderAiRun | None:
+    statement = select(TenderAiRun).where(
+        TenderAiRun.tender_id == tender_id, TenderAiRun.kind == kind
+    )
+    if bid_id is not None:
+        statement = statement.where(TenderAiRun.bid_id == bid_id)
+    return (
+        await session.execute(
+            statement.order_by(TenderAiRun.created_at.desc(), TenderAiRun.id.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def request_run(
+    session: AsyncSession,
+    user: CurrentUser,
+    tender: Tender,
+    kind: RunKind,
+    bid_id: uuid.UUID | None = None,
+) -> TenderAiRun:
+    """Queue a run of ``kind`` (the caller holds the tender row locked). Raises
+    ``RunInProgress`` when the latest run of that kind (and bid) has not finished."""
+    previous = await latest_run(session, tender.id, kind, bid_id)
+    if previous is not None and (await shown(session, previous))[0] in RUNNING:
+        raise RunInProgress(kind)
+    run = TenderAiRun(
+        id=uuid.uuid4(),
+        tenant_id=tender.tenant_id,
+        tender_id=tender.id,
+        bid_id=bid_id,
+        kind=kind,
+        status="queued",
+        requested_by=user.user_id,
+    )
+    session.add(run)
+    await session.flush()
+    await enqueue(session, tender.tenant_id, kind, run.id)
+    await record_event(
+        session,
+        user,
+        "tender.ai_run_requested",
+        "tender",
+        str(tender.id),
+        data={
+            "run_id": str(run.id),
+            "kind": kind,
+            "bid_id": None if bid_id is None else str(bid_id),
+        },
+    )
+    await session.refresh(run)
+    return run
+
+
+# --- shared steps ---------------------------------------------------------------------------
+
+
+async def _start(session: AsyncSession, job: ClaimedJob) -> TenderAiRun | None:
+    """Lock the job's run and mark it running; None when it is gone or already finished."""
+    run = (
+        await session.execute(
+            select(TenderAiRun).where(TenderAiRun.id == job.ref_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if run is None or run.status not in RUNNING:
+        logger.warning("Run %s of job %s is gone or finished; nothing to do", job.ref_id, job.id)
+        return None
+    run.status, run.error_code = "running", None
+    return run
+
+
+def _fail_now(run: TenderAiRun, code: str) -> None:
+    run.status, run.error_code, run.finished_at = "failed", code, datetime.now(UTC)
+
+
+async def _finish(job: ClaimedJob, session: AsyncSession) -> TenderAiRun | None:
+    """The job's run, locked, for storing a result; None when it was removed meanwhile."""
+    return (
+        await session.execute(
+            select(TenderAiRun).where(TenderAiRun.id == job.ref_id).with_for_update()
+        )
+    ).scalar_one_or_none()
+
+
+def _failure_code(result: AskResult | ExtractResult | MatchResult) -> str:
+    return "refused" if result.status == "refused" else result.error_code or "ai_unavailable"
+
+
+async def _pdfs(ctx: "WorkerContext", keys: list[str]) -> list[bytes]:
+    try:
+        return [await ctx.store.get(key) for key in keys]
+    except Exception as exc:
+        raise AnalysisError("storage_unavailable") from exc
+
+
+async def _call(coro: Any) -> Any:
+    try:
+        return await asyncio.wait_for(coro, timeout=MODEL_TIMEOUT_SECONDS)
+    except TimeoutError as exc:
+        raise AnalysisError("timeout") from exc
+    except Exception as exc:  # a backend bug or network fault; its message may quote text
+        raise AnalysisError("ai_unavailable") from exc
+
+
+def _blank(value: str | None) -> str | None:
+    if value is None or value.strip().lower() in _EMPTY:
+        return None
+    return value.strip()
+
+
+def _citation_json(c: Citation) -> dict[str, Any]:
+    return {**asdict(c), "document_id": str(c.document_id)}
+
+
+def _worker(tenant_id: uuid.UUID) -> CurrentUser:
+    return CurrentUser(user_id=WORKER_ACTOR, tenant_id=tenant_id, email="", roles=frozenset())
+
+
+@dataclass
+class _Finding:
+    kind: str
+    severity: str
+    title: str
+    detail: str | None
+    citations: list[dict[str, Any]]
+    boq_item_id: uuid.UUID | None = None
+
+
+def _finding(
+    record: ExtractedRecord, kinds: tuple[str, ...], aliases: dict[str, uuid.UUID]
+) -> _Finding | None:
+    """A cited record as a finding, or None when a value is unusable."""
+    f = record.fields
+    kind = (_blank(f.get("kind")) or "").lower()
+    severity = (_blank(f.get("severity")) or "").lower()
+    title = _blank(f.get("title"))
+    if kind not in kinds or severity not in SEVERITIES or title is None:
+        return None
+    detail = _blank(f.get("detail"))
+    item = _blank(f.get("item"))
+    return _Finding(
+        kind=kind,
+        severity=severity,
+        title=title[:_MAX_TITLE],
+        detail=None if detail is None else detail[:_MAX_DETAIL],
+        citations=[_citation_json(c) for c in record.citations],
+        boq_item_id=None if item is None else aliases.get(item.upper()),
+    )
+
+
+def _cited(record: ExtractedRecord, document_ids: set[uuid.UUID]) -> ExtractedRecord | None:
+    """The record with only its citations to the documents sent; None when none is left."""
+    citations = [c for c in record.citations if c.document_id in document_ids]
+    return ExtractedRecord(record.fields, citations) if citations else None
+
+
+async def _replace_findings(
+    session: AsyncSession,
+    tender_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+    bid_id: uuid.UUID | None,
+    kinds: tuple[str, ...],
+    found: list[_Finding],
+) -> list[TenderFinding]:
+    """Replace the open AI findings of ``kinds`` on the tender (bid_id None) or on one bid; a
+    decided finding stays, and one found again (same kind and title) is not added twice."""
+    scope = TenderFinding.bid_id.is_(None) if bid_id is None else TenderFinding.bid_id == bid_id
+    where = (
+        TenderFinding.tender_id == tender_id,
+        TenderFinding.source == "ai",
+        TenderFinding.kind.in_(kinds),
+        scope,
+    )
+    # A row a person decides meanwhile no longer matches status = 'open' once its lock is
+    # released (Postgres re-checks the condition), so a decision is never deleted.
+    await session.execute(delete(TenderFinding).where(*where, TenderFinding.status == "open"))
+    decided = {
+        (f.kind, f.title.strip().casefold())
+        for f in (await session.execute(select(TenderFinding).where(*where))).scalars()
+    }
+    rows: list[TenderFinding] = []
+    for finding in found:
+        key = (finding.kind, finding.title.strip().casefold())
+        if key in decided:
+            continue
+        decided.add(key)  # one per kind and title within a run too
+        rows.append(
+            TenderFinding(
+                id=uuid.uuid4(),
+                tenant_id=tenant_id,
+                tender_id=tender_id,
+                bid_id=bid_id,
+                boq_item_id=finding.boq_item_id,
+                kind=finding.kind,
+                severity=finding.severity,
+                source="ai",
+                title=finding.title,
+                detail=finding.detail,
+                citations=finding.citations,
+            )
+        )
+    session.add_all(rows)
+    await session.flush()
+    return rows
+
+
+# --- tender check ---------------------------------------------------------------------------
+
+
+@dataclass
+class _Doc:
+    document_id: uuid.UUID
+    title: str
+    storage_key: str
+    role: str
+
+
+@dataclass
+class _CheckInput:
+    tender_id: uuid.UUID
+    documents: list[_Doc]
+    items: list[BoqLine]
+
+
+async def _load_check(job: ClaimedJob) -> _CheckInput | None:
+    async with tenant_session(job.tenant_id) as session:
+        run = await _start(session, job)
+        if run is None:
+            return None
+        docs = [
+            _Doc(r.id, r.title, r.storage_key, r.role)
+            for r in await session.execute(
+                select(Document.id, Document.title, Document.storage_key, TenderDocument.role)
+                .join(
+                    Document,
+                    (Document.tenant_id == TenderDocument.tenant_id)
+                    & (Document.id == TenderDocument.document_id),
+                )
+                .where(TenderDocument.tender_id == run.tender_id)
+                .order_by(TenderDocument.created_at, TenderDocument.document_id)
+            )
+        ]
+        if not docs:
+            _fail_now(run, "no_documents")
+            return None
+        items = [
+            (
+                row.ref,
+                row.section,
+                row.description,
+                row.unit,
+                None if row.quantity is None else format(row.quantity.normalize(), "f"),
+            )
+            for row in (
+                await session.execute(
+                    select(BoqItem).where(BoqItem.tender_id == run.tender_id).order_by(BoqItem.seq)
+                )
+            ).scalars()
+        ]
+        return _CheckInput(run.tender_id, docs, items)
+
+
+def check_request(loaded: _CheckInput, pdfs: list[bytes]) -> ExtractRequest:
+    return ExtractRequest(
+        task=TENDER_CHECK_TASK,
+        documents=[
+            SourceDocument(d.document_id, d.title, pdf)
+            for d, pdf in zip(loaded.documents, pdfs, strict=True)
+        ],
+        instructions=tender_check_instructions(
+            [(d.title, d.role) for d in loaded.documents], loaded.items
+        ),
+        keys=TENDER_CHECK_KEYS,
+    )
+
+
+async def _check(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    loaded = await _load_check(job)
+    if loaded is None:
+        return
+    pdfs = await _pdfs(ctx, [d.storage_key for d in loaded.documents])
+    backend = await ctx.backends.for_tenant(job.tenant_id)
+    result: ExtractResult = await _call(backend.extract(check_request(loaded, pdfs)))
+    async with tenant_session(job.tenant_id) as session:
+        run = await _finish(job, session)
+        if run is None:
+            return
+        run.model, run.provider = result.model, None
+        if result.status != "done":
+            _fail_now(run, _failure_code(result))
+            logger.info("Tender check %s failed: %s", run.id, run.error_code)
+            return
+        sent = {d.document_id for d in loaded.documents}
+        found: list[_Finding] = []
+        uncited = invalid = 0
+        for record in result.records:
+            cited = _cited(record, sent)
+            if cited is None:
+                uncited += 1
+                continue
+            finding = _finding(cited, CHECK_KINDS, {})
+            if finding is None:
+                invalid += 1
+            else:
+                found.append(finding)
+        rows = await _replace_findings(
+            session, run.tender_id, run.tenant_id, None, CHECK_KINDS, found
+        )
+        run.status, run.error_code, run.finished_at = "done", None, datetime.now(UTC)
+        run.provider = result.provider
+        run.uncited_count, run.invalid_count = result.uncited_count + uncited, invalid
+        await record_event(
+            session,
+            _worker(job.tenant_id),
+            "tender.checked",
+            "tender",
+            str(run.tender_id),
+            data={
+                "run_id": str(run.id),
+                "finding_ids": [str(r.id) for r in rows],
+                "uncited_count": run.uncited_count,
+                "invalid_count": invalid,
+            },
+        )
+        logger.info(
+            "Tender check %s: %d findings, %d uncited, %d invalid",
+            run.id,
+            len(rows),
+            run.uncited_count,
+            invalid,
+        )
+
+
+async def tender_check(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    """Worker handler for ``tender_check`` jobs (``job.ref_id`` is the run id)."""
+    await run_ai_job(job, lambda: _check(job, ctx), mark_failed)
+
+
+# --- bid analysis ---------------------------------------------------------------------------
+
+
+@dataclass
+class _Item:
+    alias: str
+    id: uuid.UUID
+    ref: str | None
+    description: str
+    unit: str | None
+
+
+@dataclass
+class _BidInput:
+    tender_id: uuid.UUID
+    bid_id: uuid.UUID
+    currency: str
+    letter: _Doc
+    unmatched: list[_Item]
+    candidates: list[tuple[uuid.UUID, str]] = field(default_factory=list)  # (id, text)
+
+
+async def _load_bid(job: ClaimedJob) -> _BidInput | None:
+    async with tenant_session(job.tenant_id) as session:
+        run = await _start(session, job)
+        if run is None:
+            return None
+        found = (
+            await session.execute(
+                select(Bid, Tender)
+                .join(Tender, (Tender.tenant_id == Bid.tenant_id) & (Tender.id == Bid.tender_id))
+                .where(Bid.id == run.bid_id)
+            )
+        ).one_or_none()
+        if found is None:
+            _fail_now(run, "no_bid")
+            return None
+        bid, tender = found
+        document = (
+            None
+            if bid.letter_document_id is None
+            else (
+                await session.execute(select(Document).where(Document.id == bid.letter_document_id))
+            ).scalar_one_or_none()
+        )
+        if document is None:
+            _fail_now(run, "no_letter")
+            return None
+        rows = list(
+            (
+                await session.execute(
+                    select(BoqItem).where(BoqItem.tender_id == tender.id).order_by(BoqItem.seq)
+                )
+            ).scalars()
+        )
+        benchmarks = await benchmark_for(session, rows, currency=tender.currency)
+        unmatched = [
+            _Item(f"I{n}", row.id, row.ref, row.description, row.unit)
+            for n, row in enumerate(
+                (r for r in rows if benchmarks.get(r.id) is None and r.library_item_id is None),
+                start=1,
+            )
+        ][:MAX_ESTIMATE_ITEMS]
+        candidates: list[tuple[uuid.UUID, str]] = []
+        if unmatched:
+            library = (
+                await session.execute(
+                    select(RateLibraryItem)
+                    .where(
+                        RateLibraryItem.source.in_(BENCHMARK_SOURCES),
+                        RateLibraryItem.currency == tender.currency,
+                    )
+                    .order_by(
+                        RateLibraryItem.as_of.desc().nulls_last(),
+                        RateLibraryItem.created_at.desc(),
+                        RateLibraryItem.id,
+                    )
+                    .limit(MAX_MATCH_CANDIDATES)
+                )
+            ).scalars()
+            candidates = [
+                (e.id, f"{e.code or '-'} — {e.description} — {e.unit or '-'}") for e in library
+            ]
+        return _BidInput(
+            tender_id=tender.id,
+            bid_id=bid.id,
+            currency=tender.currency,
+            letter=_Doc(document.id, document.title, document.storage_key, "letter"),
+            unmatched=unmatched,
+            candidates=candidates,
+        )
+
+
+def bid_request(loaded: _BidInput, pdf: bytes) -> ExtractRequest:
+    return ExtractRequest(
+        task=BID_ANALYSIS_TASK,
+        documents=[SourceDocument(loaded.letter.document_id, loaded.letter.title, pdf)],
+        instructions=bid_analysis_instructions(
+            loaded.currency,
+            [(i.alias, i.ref, i.description, i.unit) for i in loaded.unmatched],
+        ),
+        keys=BID_ANALYSIS_KEYS,
+    )
+
+
+def match_request(loaded: _BidInput) -> MatchRequest:
+    return MatchRequest(
+        task=BID_MATCH_TASK,
+        left=[
+            MatchItem(str(i.id), f"{i.ref or '-'} — {i.description} — {i.unit or '-'}")
+            for i in loaded.unmatched
+        ],
+        right=[MatchItem(str(entry_id), text) for entry_id, text in loaded.candidates],
+        instructions=BID_MATCH_INSTRUCTIONS,
+    )
+
+
+def _rate(value: str | None) -> Decimal | None:
+    text = _blank(value)
+    if text is None:
+        return None
+    try:
+        rate = Decimal(text.replace(",", ""))
+    except InvalidOperation:
+        return None
+    if not rate.is_finite() or rate <= 0 or rate >= _MAX_RATE:
+        return None
+    return rate.quantize(Decimal("0.0001"))
+
+
+@dataclass
+class _Estimate:
+    item: _Item
+    rate: Decimal
+
+
+async def _analyse(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    loaded = await _load_bid(job)
+    if loaded is None:
+        return
+    (pdf,) = await _pdfs(ctx, [loaded.letter.storage_key])
+    backend: ModelBackend = await ctx.backends.for_tenant(job.tenant_id)
+    result: ExtractResult = await _call(backend.extract(bid_request(loaded, pdf)))
+    matched: MatchResult | None = None
+    if result.status == "done" and loaded.unmatched and loaded.candidates:
+        matched = await _call(backend.match(match_request(loaded)))
+    async with tenant_session(job.tenant_id) as session:
+        run = await _finish(job, session)
+        if run is None:
+            return
+        run.model, run.provider = result.model, None
+        failed = result if result.status != "done" else matched
+        if failed is not None and failed.status != "done":
+            _fail_now(run, _failure_code(failed))
+            logger.info("Bid analysis %s failed: %s", run.id, run.error_code)
+            return
+        aliases = {i.alias: i.id for i in loaded.unmatched}
+        by_alias = {i.alias: i for i in loaded.unmatched}
+        found: list[_Finding] = []
+        estimates: dict[uuid.UUID, _Estimate] = {}
+        uncited = invalid = 0
+        for record in result.records:
+            cited = _cited(record, {loaded.letter.document_id})
+            if cited is None:
+                uncited += 1
+                continue
+            kind = (_blank(cited.fields.get("kind")) or "").lower()
+            if kind == ESTIMATE:
+                item = by_alias.get((_blank(cited.fields.get("item")) or "").upper())
+                rate = _rate(cited.fields.get("rate"))
+                if item is None or rate is None:
+                    invalid += 1
+                else:
+                    estimates[item.id] = _Estimate(item, rate)  # the last one for an item wins
+                continue
+            finding = _finding(cited, BID_KINDS, aliases)
+            if finding is None:
+                invalid += 1
+            else:
+                found.append(finding)
+        rows = await _replace_findings(
+            session, loaded.tender_id, run.tenant_id, loaded.bid_id, BID_KINDS, found
+        )
+        estimate_ids = await _store_estimates(session, run.tenant_id, loaded, estimates)
+        proposal_ids = await _store_proposals(session, run.tenant_id, loaded, matched)
+        run.status, run.error_code, run.finished_at = "done", None, datetime.now(UTC)
+        run.provider = result.provider
+        run.uncited_count, run.invalid_count = result.uncited_count + uncited, invalid
+        await record_event(
+            session,
+            _worker(job.tenant_id),
+            "tender.bid_analysed",
+            "bid",
+            str(loaded.bid_id),
+            data={
+                "run_id": str(run.id),
+                "finding_ids": [str(r.id) for r in rows],
+                "estimate_ids": [str(i) for i in estimate_ids],
+                "proposal_ids": [str(i) for i in proposal_ids],
+                "uncited_count": run.uncited_count,
+                "invalid_count": invalid,
+            },
+        )
+        logger.info(
+            "Bid analysis %s: %d findings, %d estimates, %d proposals, %d uncited, %d invalid",
+            run.id,
+            len(rows),
+            len(estimate_ids),
+            len(proposal_ids),
+            run.uncited_count,
+            invalid,
+        )
+
+
+async def _store_estimates(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    loaded: _BidInput,
+    estimates: dict[uuid.UUID, _Estimate],
+) -> list[uuid.UUID]:
+    """One labelled AI estimate per item: a new one replaces the item's earlier estimate."""
+    if not estimates:
+        return []
+    await session.execute(
+        delete(RateLibraryItem).where(
+            RateLibraryItem.source == "ai_estimate",
+            RateLibraryItem.boq_item_id.in_(list(estimates)),
+        )
+    )
+    today = datetime.now(UTC).date()
+    rows = [
+        RateLibraryItem(
+            id=uuid.uuid4(),
+            tenant_id=tenant_id,
+            code=e.item.ref,
+            description=e.item.description,
+            unit=e.item.unit,
+            rate=e.rate,
+            currency=loaded.currency,
+            source="ai_estimate",
+            source_ref=ESTIMATE_SOURCE_REF,
+            as_of=today,
+            tender_id=loaded.tender_id,
+            boq_item_id=e.item.id,
+        )
+        for e in estimates.values()
+    ]
+    session.add_all(rows)
+    await session.flush()
+    return [r.id for r in rows]
+
+
+async def _store_proposals(
+    session: AsyncSession, tenant_id: uuid.UUID, loaded: _BidInput, matched: MatchResult | None
+) -> list[uuid.UUID]:
+    """The model's pairs as ``proposed`` matches; a pair already there is left as it is."""
+    if matched is None:
+        return []
+    items = {str(i.id) for i in loaded.unmatched}
+    entries = {str(entry_id) for entry_id, _ in loaded.candidates}
+    values = [
+        {
+            "id": uuid.uuid4(),
+            "tenant_id": tenant_id,
+            "tender_id": loaded.tender_id,
+            "boq_item_id": uuid.UUID(pair.left_key),
+            "library_item_id": uuid.UUID(pair.right_key),
+            "confidence": pair.confidence,
+            "status": "proposed",
+        }
+        for pair in matched.pairs
+        if pair.left_key in items and pair.right_key in entries and pair.confidence in CONFIDENCES
+    ]
+    if not values:
+        return []
+    inserted = await session.execute(
+        insert(TenderMatchProposal)
+        .values(values)
+        .on_conflict_do_nothing(index_elements=["boq_item_id", "library_item_id"])
+        .returning(TenderMatchProposal.id)
+    )
+    return list(inserted.scalars())
+
+
+async def bid_analysis(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    """Worker handler for ``bid_analysis`` jobs (``job.ref_id`` is the run id)."""
+    await run_ai_job(job, lambda: _analyse(job, ctx), mark_failed)
+
+
+# --- award recommendation -------------------------------------------------------------------
+
+LANGUAGES: Final[tuple[Language, ...]] = ("en", "ar")
+
+
+async def recommendation_figures(session: AsyncSession, tender_id: uuid.UUID) -> dict[str, Any]:
+    """The stored figures a recommendation is drafted from, as JSON-safe values: the currency
+    and commercial weight; per bidder (best rank first) the stated and corrected totals, the
+    scores and the rank, all from ``app.tenders.rules``; and the open high findings with their
+    titles and rule figures. Raises ``LookupError`` when the tender is not visible."""
+    view = await levelling_view(session, tender_id)
+    names = {b.bid_id: b.name for b in view.bids}
+    bidders = []
+    for column in view.bids:
+        totals, score = view.totals.get(column.bid_id), view.scores.get(column.bid_id)
+        bidders.append(
+            {
+                "bidder": column.name,
+                "stated_total": None if totals is None else totals.stated,
+                "corrected_total": None if totals is None else totals.corrected,
+                "commercial_score": None if score is None else score.commercial,
+                "technical_score": None if score is None else score.technical,
+                "overall_score": None if score is None else score.overall,
+                "rank": None if score is None else score.rank,
+            }
+        )
+    bidders.sort(key=lambda b: (b["rank"] is None, b["rank"] or 0, b["bidder"]))
+    findings = (
+        await session.execute(
+            select(TenderFinding)
+            .where(
+                TenderFinding.tender_id == tender_id,
+                TenderFinding.status == "open",
+                TenderFinding.severity == "high",
+            )
+            .order_by(TenderFinding.kind, TenderFinding.created_at, TenderFinding.id)
+        )
+    ).scalars()
+    figures: dict[str, Any] = json_safe(
+        {
+            "currency": view.currency,
+            "commercial_weight": view.commercial_weight,
+            "bidders": bidders,
+            "open_high_findings": [
+                {
+                    "bidder": None if f.bid_id is None else names.get(f.bid_id),
+                    "kind": f.kind,
+                    "title": f.title,
+                    "figures": f.figures,
+                }
+                for f in findings
+            ],
+        }
+    )
+    return figures
+
+
+def figures_text(figures: dict[str, Any]) -> str:
+    """The figures as the recommendation prompt sends them."""
+    return json.dumps(figures, ensure_ascii=False, indent=1, sort_keys=True)
+
+
+def recommendation_request(figures: dict[str, Any], language: Language) -> AskRequest:
+    return AskRequest(
+        question=figures_text(figures),
+        documents=[],
+        instructions=recommendation_instructions(language),
+        task=RECOMMENDATION_TASK,
+    )
+
+
+async def _load_recommendation(job: ClaimedJob) -> dict[str, Any] | None:
+    async with tenant_session(job.tenant_id) as session:
+        run = await _start(session, job)
+        if run is None:
+            return None
+        try:
+            figures = await recommendation_figures(session, run.tender_id)
+        except LookupError:
+            _fail_now(run, "no_tender")
+            return None
+        if not figures["bidders"]:
+            _fail_now(run, "no_bids")
+            return None
+        return figures
+
+
+async def _recommend(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    figures = await _load_recommendation(job)
+    if figures is None:
+        return
+    backend = await ctx.backends.for_tenant(job.tenant_id)
+    drafts: dict[str, str] = {}
+    answers: list[AskResult] = []
+    for language in LANGUAGES:
+        answer: AskResult = await _call(backend.ask(recommendation_request(figures, language)))
+        answers.append(answer)
+        if answer.status != "answered":
+            break
+        drafts[language] = "\n\n".join(p.text.strip() for p in answer.parts if p.text.strip())
+    async with tenant_session(job.tenant_id) as session:
+        run = await _finish(job, session)
+        if run is None:
+            return
+        last = answers[-1]
+        run.model, run.provider = last.model, None
+        if last.status != "answered" or not all(drafts.get(lang) for lang in LANGUAGES):
+            _fail_now(run, _failure_code(last) if last.status != "answered" else "empty_answer")
+            logger.info("Recommendation %s failed: %s", run.id, run.error_code)
+            return
+        finished = datetime.now(UTC)
+        run.status, run.error_code, run.finished_at = "done", None, finished
+        run.provider = last.provider
+        run.result = {
+            "en": drafts["en"],
+            "ar": drafts["ar"],
+            "model": last.model,
+            "provider": last.provider,
+            "drafted_at": finished.isoformat(),
+            "figures": figures,
+        }
+        await record_event(
+            session,
+            _worker(job.tenant_id),
+            "tender.recommendation_drafted",
+            "tender",
+            str(run.tender_id),
+            data={"run_id": str(run.id), "bidders": len(figures["bidders"])},
+        )
+
+
+async def tender_recommendation(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    """Worker handler for ``tender_recommendation`` jobs (``job.ref_id`` is the run id)."""
+    await run_ai_job(job, lambda: _recommend(job, ctx), mark_failed)
+
+
+# --- failures -------------------------------------------------------------------------------
+
+
+async def mark_failed(job: ClaimedJob, code: str) -> None:
+    """Mark the job's run failed (the final attempt, or a skipped job: the licence reason)."""
+    await mark_row_failed(job, TenderAiRun.status, RUNNING, code)
+    async with tenant_session(job.tenant_id) as session:
+        run = await session.get(TenderAiRun, job.ref_id)
+        if run is not None and run.status == "failed" and run.finished_at is None:
+            run.finished_at = datetime.now(UTC)
