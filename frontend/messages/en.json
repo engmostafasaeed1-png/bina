@@ -3028,7 +3028,16 @@
       "no_text_layer": "The PDF has no text layer, so it can't be read. Upload a PDF with text.",
       "no_rows": "No cited rows could be read from the PDF.",
       "draft_open": "This bidder already had an extraction to review.",
-      "no_document": "The uploaded PDF could no longer be found. Upload it again."
+      "no_document": "The uploaded PDF could no longer be found. Upload it again.",
+      "no_bid": "The bid was removed before the analysis ran.",
+      "no_letter": "The bid had no covering letter when the analysis ran. Upload the letter, then analyse again.",
+      "no_tender": "The tender could no longer be found.",
+      "no_bids": "The tender had no priced bids when the recommendation was drafted.",
+      "empty_answer": "The AI gave an empty answer. Try again.",
+      "answer_not_verified": "The AI's answer could not be checked against the figures, so it was not kept. Try again, or use a provider that supports this task.",
+      "answer_cut_off": "The AI's answer was cut off before the end. Try again.",
+      "module_not_licensed": "Tender analysis is not in this company's licence, so the run was skipped.",
+      "licence_expired_read_only": "The licence has expired and the company is read-only, so the run was skipped."
     },
     "kinds": {
       "gap": "Gap",
@@ -3183,7 +3192,8 @@
       "unknown_row": "Each row must be one of the extraction's own rows, once.",
       "empty_description": "Every row needs a description. Remove the row instead.",
       "document_duplicate": "This PDF is already uploaded, but the stored copy can't be found. Try again.",
-      "bad_transition": "This status change isn't allowed. A tender goes from draft to issued to evaluating, then to awarded or cancelled; an awarded tender can only be cancelled, and a cancelled one stays cancelled."
+      "bad_transition": "This status change isn't allowed. A tender goes from draft to issued to evaluating, then to awarded or cancelled; an awarded tender can only be cancelled, and a cancelled one stays cancelled.",
+      "bidder_needs_award": "A winning bidder is set only with the status awarded."
     },
     "benchmark": {
       "history": "History",

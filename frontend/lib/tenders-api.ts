@@ -894,6 +894,7 @@ export const TENDER_ERROR_CODES = [
   "no_bids",
   "no_bid",
   "award_needs_bidder",
+  "bidder_needs_award",
   "already_awarded",
   "award_final",
   "tender_cancelled",
@@ -953,6 +954,15 @@ export const RUN_FAILURE_CODES = [
   "no_rows",
   "draft_open",
   "no_document",
+  "no_bid",
+  "no_letter",
+  "no_tender",
+  "no_bids",
+  "empty_answer",
+  "answer_not_verified",
+  "answer_cut_off",
+  "module_not_licensed",
+  "licence_expired_read_only",
 ] as const;
 
 /** Like useErrorNotice, with the tender API's own codes localised too. */
