@@ -225,10 +225,11 @@ def _build(
     known_headers: set[str],
     warnings: list[str],
     on_long_cell: Callable[[int], None] | None = None,
+    header_rows: int = HEADER_SEARCH_ROWS,
 ) -> TabularFile:
     known = {normalize_header(h) for h in known_headers}
     raw = _within_excel_limits(raw, on_long_cell)
-    window = list(islice(raw, HEADER_SEARCH_ROWS))
+    window = list(islice(raw, header_rows))
     best: tuple[int, int] | None = None  # (matches, index in window)
     for index, (_, cells) in enumerate(window):
         filled = [c for c in cells if not _is_blank(c)]
@@ -326,7 +327,11 @@ def _csv_cell(value: str) -> CellValue:
 
 @contextmanager
 def _open_csv(
-    path: Path, known_headers: set[str], encoding: str, report: ReportBuilder | None
+    path: Path,
+    known_headers: set[str],
+    encoding: str,
+    report: ReportBuilder | None,
+    header_rows: int = HEADER_SEARCH_ROWS,
 ) -> Iterator[TabularFile]:
     name, warnings = _resolve_encoding(path, encoding)
     errors = "replace" if name == "cp1256" else "strict"
@@ -355,6 +360,7 @@ def _open_csv(
             known_headers,
             warnings,
             long_cell if report is not None else None,
+            header_rows,
         )
 
 
@@ -478,7 +484,10 @@ def _check_zip(path: Path) -> None:
 
 @contextmanager
 def _open_xlsx(
-    path: Path, known_headers: set[str], sheet_name: str | None
+    path: Path,
+    known_headers: set[str],
+    sheet_name: str | None,
+    header_rows: int = HEADER_SEARCH_ROWS,
 ) -> Iterator[TabularFile]:
     _check_zip(path)
     try:
@@ -503,7 +512,7 @@ def _open_xlsx(
             for number, cells in enumerate(sheet.iter_rows(values_only=True), start=1):
                 yield number, [_xlsx_cell(cell) for cell in cells]
 
-        yield _build(_guard(raw(), _READ_ERRORS), known_headers, [])
+        yield _build(_guard(raw(), _READ_ERRORS), known_headers, [], header_rows=header_rows)
     finally:
         workbook.close()
 
@@ -527,17 +536,19 @@ def open_tabular(
     sheet_name: str | None = None,
     encoding: str = "auto",
     report: ReportBuilder | None = None,
+    header_rows: int = HEADER_SEARCH_ROWS,
 ) -> Iterator[TabularFile]:
     """Open ``path`` as a table. ``known_headers`` are the column names the profile knows; the
-    header row is the one of the first 20 rows that matches the most of them (earliest on a tie).
+    header row is the one of the first ``header_rows`` rows (20 unless given) that matches the
+    most of them (earliest on a tie).
 
     Pass ``report`` to skip, and count as ``cell_too_long``, the CSV rows that have a cell over
     ``MAX_CELL_CHARS``; without it such a file is refused as ``not_tabular``.
     """
     opener = (
-        _open_csv(path, known_headers, encoding, report)
+        _open_csv(path, known_headers, encoding, report, header_rows)
         if kind == "csv"
-        else _open_xlsx(path, known_headers, sheet_name)
+        else _open_xlsx(path, known_headers, sheet_name, header_rows)
     )
     with opener as tab:
         yield tab

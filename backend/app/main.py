@@ -36,6 +36,8 @@ from app.projects.router import router as projects_router
 from app.qa.router import router as qa_router
 from app.roles import ForbiddenError, forbidden_handler
 from app.tenants.router import router as settings_router
+from app.tenders.api import TenderError, tender_error_handler
+from app.tenders.api import router as tenders_router
 
 
 @asynccontextmanager
@@ -116,6 +118,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(RequestValidationError, validation_handler)
     app.add_exception_handler(SecretsKeyMissing, secrets_error_handler)
     app.add_exception_handler(SecretUnreadable, secrets_error_handler)
+    app.add_exception_handler(TenderError, tender_error_handler)
     app.include_router(directory_router)
     app.include_router(documents_router)
     app.include_router(licence_router)
@@ -133,6 +136,7 @@ def create_app() -> FastAPI:
     app.include_router(projects_router)
     app.include_router(qa_router)
     app.include_router(settings_router)
+    app.include_router(tenders_router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
