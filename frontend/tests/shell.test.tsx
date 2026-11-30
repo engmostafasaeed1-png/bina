@@ -143,6 +143,7 @@ describe("side menu", () => {
       "Change records",
       "Correspondence",
       "Contract & letters",
+      "Tenders",
       "Deadlines",
       "Imports",
       "Settings",

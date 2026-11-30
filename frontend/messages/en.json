@@ -21,6 +21,7 @@
       "change-records": "Change records",
       "correspondence": "Correspondence",
       "contract": "Contract & letters",
+      "tenders": "Tenders",
       "deadlines": "Deadlines",
       "imports": "Imports",
       "settings": "Settings"
@@ -2532,6 +2533,10 @@
         "name": "Contract and notices",
         "value": "Notice duties from the contract, letters and every deadline."
       },
+      "tenders": {
+        "name": "Tenders",
+        "value": "Tender documents, the BOQ, bid levelling and the award recommendation."
+      },
       "correspondence": {
         "name": "Correspondence",
         "value": "Aconex mail, what awaits a reply and what is overdue."
@@ -2578,6 +2583,11 @@
         "register": "Notice register",
         "letters": "Letters",
         "contractDocs": "Contract documents"
+      },
+      "tenders": {
+        "all": "All tenders",
+        "findings": "Findings to review",
+        "library": "Rate library"
       },
       "correspondence": {
         "all": "All correspondence",
@@ -2893,6 +2903,229 @@
       "value": "Value",
       "share": "Share",
       "total": "Total"
+    }
+  },
+  "tenders": {
+    "list": {
+      "caption": "Tenders of this project",
+      "find": "Find a tender",
+      "loading": "Loading tenders",
+      "empty": "No tenders yet",
+      "emptyBody": "Create a tender, then attach its documents, import its BOQ and add the bids.",
+      "noMatches": "No tender matches these filters.",
+      "summaryLabel": "Tenders by status",
+      "byStatus": "Tenders by status",
+      "columns": {
+        "title": "Tender",
+        "status": "Status",
+        "bidders": "Bidders",
+        "items": "BOQ items",
+        "currency": "Currency",
+        "created": "Created"
+      }
+    },
+    "status": {
+      "draft": "Draft",
+      "issued": "Issued",
+      "evaluating": "Evaluating",
+      "awarded": "Awarded",
+      "cancelled": "Cancelled"
+    },
+    "create": {
+      "heading": "New tender",
+      "title": "Title",
+      "currency": "Currency",
+      "currencyHint": "Three letters, such as SAR.",
+      "weight": "Commercial weight (%)",
+      "weightHint": "The share of the price in the overall score; the rest is technical.",
+      "submit": "Create tender",
+      "creating": "Creating…",
+      "readOnly": "Only a contracts manager can create tenders."
+    },
+    "page": {
+      "back": "All tenders",
+      "loading": "Loading the tender",
+      "tabsLabel": "Tender sections",
+      "currency": "Currency: {currency}",
+      "weight": "Commercial weight: {weight}%"
+    },
+    "tabs": {
+      "documents": "Documents & check",
+      "boq": "BOQ",
+      "bids": "Bids",
+      "levelling": "Levelling",
+      "findings": "Findings",
+      "recommendation": "Recommendation"
+    },
+    "next": {
+      "title": "Coming in the next step",
+      "body": "This section is being built. Documents, the BOQ and the bids are ready to use now."
+    },
+    "roles": {
+      "contract": "Contract",
+      "specification": "Specification",
+      "boq": "BOQ",
+      "drawings_list": "Drawings list",
+      "addendum": "Addendum",
+      "other": "Other"
+    },
+    "documents": {
+      "heading": "Tender documents",
+      "caption": "Documents attached to this tender",
+      "none": "No documents attached yet.",
+      "columns": {
+        "title": "Document",
+        "role": "Role"
+      },
+      "attachHeading": "Attach a document",
+      "document": "Document",
+      "pick": "Choose a document",
+      "noStored": "No documents are stored yet. Upload them on the Documents screen first.",
+      "role": "Role",
+      "attach": "Attach",
+      "attaching": "Attaching…"
+    },
+    "check": {
+      "heading": "Tender check",
+      "intro": "The AI reads the tender documents with the BOQ and lists gaps, conflicts and risky clauses, each with the text it relied on.",
+      "run": "Run check",
+      "needsDocuments": "Attach the tender documents before running the check.",
+      "never": "The check has not been run yet.",
+      "queued": "Queued: the check will start shortly.",
+      "running": "Checking the documents…",
+      "done": "Last checked {when}.",
+      "uncited": "Findings left out because they cited nothing: {n}.",
+      "findingsHeading": "Check findings",
+      "none": "The check found nothing to raise.",
+      "aiLabel": "AI finding: check it against the cited text."
+    },
+    "failed": {
+      "generic": "The check could not be completed. Try again.",
+      "no_documents": "The tender had no documents when the check ran.",
+      "interrupted": "The check was interrupted. Run it again.",
+      "ai_unavailable": "The AI service is unavailable. Try again later.",
+      "no_ai_key": "The AI is not set up for this company yet.",
+      "ai_off": "The AI is turned off for this company.",
+      "spend_cap_reached": "This month's AI spending limit has been reached.",
+      "refused": "The AI declined to read these documents.",
+      "timeout": "The check took too long. Try again.",
+      "document_too_large": "A document is too large for the AI to read.",
+      "document_unreadable": "A document could not be read.",
+      "storage_unavailable": "The documents could not be fetched from storage. Try again.",
+      "internal_error": "Something went wrong during the check. Try again."
+    },
+    "kinds": {
+      "gap": "Gap",
+      "conflict": "Conflict",
+      "risk_clause": "Risky clause",
+      "missing_rate": "Missing rate",
+      "arithmetic": "Arithmetic error",
+      "outlier_bidders": "Outlier among bidders",
+      "outlier_benchmark": "Outlier against benchmark",
+      "unbalanced": "Unbalanced rate",
+      "deviation": "Deviation",
+      "qualification": "Qualification"
+    },
+    "severity": {
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low"
+    },
+    "findingStatus": {
+      "open": "Open",
+      "accepted": "Accepted",
+      "dismissed": "Dismissed"
+    },
+    "boq": {
+      "heading": "Import the BOQ",
+      "intro": "An Excel workbook (.xlsx) or CSV file with Item, Description, Unit and Qty columns. Importing again replaces every item.",
+      "file": "BOQ file",
+      "upload": "Import BOQ",
+      "uploading": "Importing…",
+      "locked": "The BOQ can't be replaced once bids have been imported.",
+      "reportHeading": "BOQ import report",
+      "imported": "{count, plural, one {{n} item imported} other {{n} items imported}}",
+      "skipped": "{count, plural, one {{n} row skipped} other {{n} rows skipped}}",
+      "headerRow": "Header found on row {n}.",
+      "sections": "Sections: {list}",
+      "noSections": "No sections were found.",
+      "warnings": "Warnings",
+      "itemsHeading": "BOQ items",
+      "caption": "BOQ items of this tender",
+      "empty": "No BOQ has been imported yet.",
+      "columns": {
+        "seq": "#",
+        "ref": "Ref",
+        "section": "Section",
+        "description": "Description",
+        "unit": "Unit",
+        "quantity": "Qty"
+      }
+    },
+    "bids": {
+      "heading": "Bidders",
+      "caption": "Bidders and their priced BOQs",
+      "none": "No bidders yet.",
+      "columns": {
+        "name": "Bidder",
+        "file": "Priced BOQ",
+        "total": "Stated total",
+        "submitted": "Submitted"
+      },
+      "noBid": "Not imported",
+      "addHeading": "Add a bidder",
+      "name": "Bidder name",
+      "add": "Add bidder",
+      "adding": "Adding…",
+      "uploadHeading": "Import a priced BOQ",
+      "bidder": "Bidder",
+      "file": "Priced BOQ file",
+      "letter": "Covering letter",
+      "noLetter": "No covering letter",
+      "submittedOn": "Submitted on",
+      "upload": "Import priced BOQ",
+      "uploading": "Importing…",
+      "needsBoq": "Import the tender's BOQ before a priced bid.",
+      "needsBidder": "Add a bidder before importing a priced BOQ.",
+      "reportHeading": "Bid import report",
+      "reportFor": "Priced BOQ of {name}",
+      "matched": "{count, plural, one {{n} row matched} other {{n} rows matched}}",
+      "byRef": "By reference: {n}",
+      "byDescription": "By description: {n}",
+      "unpriced": "BOQ items left unpriced: {n}",
+      "skipped": "Rows skipped: {n}",
+      "statedTotal": "Stated total",
+      "noStatedTotal": "The file states no total.",
+      "warnings": "Warnings",
+      "unmatchedHeading": "Rows that matched no BOQ item",
+      "unmatchedCaption": "Unmatched rows of the priced BOQ",
+      "noUnmatched": "Every priced row matched a BOQ item.",
+      "unmatchedColumns": {
+        "row": "Row",
+        "ref": "Ref",
+        "description": "Description",
+        "rate": "Rate",
+        "amount": "Amount",
+        "reason": "Why"
+      },
+      "reasons": {
+        "no_match": "No matching BOQ item",
+        "duplicate": "Matches an item already priced"
+      }
+    },
+    "errors": {
+      "too_large": "This file is over 20 MB.",
+      "wrong_file_type": "Upload an Excel workbook (.xlsx) or a CSV file.",
+      "not_tabular": "This file can't be read as a table.",
+      "no_header": "No header row was found in the first 30 rows (Item, Description, Unit, Qty…).",
+      "no_description": "The file has no Description column.",
+      "no_rate": "The priced BOQ has no Rate or Amount column.",
+      "no_items": "No BOQ items were found in this file.",
+      "bids_exist": "The BOQ can't be replaced once bids have been imported.",
+      "no_boq": "Import the tender's BOQ before a priced bid.",
+      "bidder_exists": "This tender already has a bidder with that name.",
+      "run_in_progress": "This check is already running. Wait for it to finish.",
+      "no_documents": "Attach the tender documents before running the check."
     }
   }
 }
