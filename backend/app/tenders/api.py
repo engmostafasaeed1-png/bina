@@ -75,10 +75,10 @@ most recently asked first.
 
 A priced BOQ from a PDF or a scan (``bid_pdf_extract``): ``POST /bidders/{id}/bid-pdf`` (an
 editor, multipart ``file``) files the PDF as a document (``app.documents.intake``) and queues the
-deep-model extraction (202 with the run). A PDF with no text layer is refused with 422
-``no_text_layer``: the documents pipeline has no OCR. 409 ``no_boq`` without a BOQ,
-``draft_open`` while the bidder has an open draft, ``run_in_progress`` while an extraction of the
-bidder runs. The run keeps the rows it read as an extraction draft: ``GET
+deep-model extraction (202 with the run). A scan with no text layer is accepted: the run reads
+it when the model reads page images, and fails ``no_text_layer`` when it would need text. 409
+``no_boq`` without a BOQ, ``draft_open`` while the bidder has an open draft, ``run_in_progress``
+while an extraction of the bidder runs. The run keeps the rows it read as an extraction draft: ``GET
 /tenders/{id}/extraction-drafts`` and ``GET /extraction-drafts/{id}`` (every reader) show it,
 each row with its page citation and ``check`` (quantity x rate is not the amount, by the rules'
 arithmetic tolerance). An editor edits the rows with ``PATCH /extraction-drafts/{id}`` (the
@@ -138,7 +138,7 @@ from app.audit import record_event
 from app.auth import CurrentUser, current_user
 from app.db import tenant_session
 from app.documents.intake import MESSAGES as INTAKE_MESSAGES
-from app.documents.intake import IntakeError, discard_object, ingest_pdf
+from app.documents.intake import IntakeError, ingest_pdf
 from app.documents.models import Document
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
@@ -2698,7 +2698,6 @@ async def upload_bid_pdf(
         if previous is not None and (await shown(session, previous))[0] in RUNNING:
             raise TenderError("run_in_progress")
         title = f"{bidder.name}: priced BOQ ({tender.title})"[:200]
-        filed = True
         try:
             async with session.begin_nested():
                 document = await ingest_pdf(session, store, user, title, "tender", data)
@@ -2706,14 +2705,11 @@ async def upload_bid_pdf(
             if exc.code != "duplicate" or exc.existing_id is None:
                 raise TenderError(_INTAKE_CODES[exc.code]) from None
             # The same PDF is already filed (as a letter, say): read it from there.
-            filed = False
             document = (
                 await session.execute(select(Document).where(Document.id == exc.existing_id))
             ).scalar_one()
-        if not document.has_text_layer:
-            if filed:  # its row and audit roll back with the request; the object goes now
-                await discard_object(store, document.storage_key)
-            raise TenderError("no_text_layer")
+        # A scan without text is accepted: a model that reads page images (verification
+        # "native") can read it; the job fails ``no_text_layer`` when the model needs text.
         return await _queue(
             session, user, tender, "bid_pdf_extract", bidder_id=bidder_id, document_id=document.id
         )

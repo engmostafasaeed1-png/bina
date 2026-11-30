@@ -79,6 +79,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.pagetext import all_pages_have_text, page_texts
 from app.ai.types import (
     AskRequest,
     AskResult,
@@ -347,6 +348,21 @@ async def _finish(job: ClaimedJob, session: AsyncSession) -> TenderAiRun | None:
             select(TenderAiRun).where(TenderAiRun.id == job.ref_id).with_for_update()
         )
     ).scalar_one_or_none()
+
+
+async def _lacks_text(pdfs: list[bytes]) -> bool:
+    """True when any of the PDFs has a page without a text layer (blocking: pypdf)."""
+    for pdf in pdfs:
+        if not all_pages_have_text(await asyncio.to_thread(page_texts, pdf)):
+            return True
+    return False
+
+
+def _no_text_layer(result: ExtractResult) -> ExtractResult:
+    """``result`` replaced by the failure of a run whose model needed text the PDF lacks."""
+    return ExtractResult(
+        "error", [], 0, result.model, result.input_tokens, result.output_tokens, "no_text_layer"
+    )
 
 
 def _failure_code(result: AskResult | ExtractResult | MatchResult) -> str:
@@ -676,6 +692,9 @@ async def _check(job: ClaimedJob, ctx: "WorkerContext") -> None:
         result: ExtractResult = await _call(backend.extract(request))
         if result.status != "done":
             return result, _Sorted()
+        # A model that checks quotes against page text cannot read a scan without text.
+        if result.verification == "quotes" and await _lacks_text(pdfs):
+            return _no_text_layer(result), _Sorted()
         sorted_ = sort_findings(result.records, sent, CHECK_KINDS)
         sorted_.found, sorted_.unverified = await _checked(
             job, backend, sorted_.found, request.documents
@@ -1262,9 +1281,6 @@ async def _load_pdf(job: ClaimedJob) -> _PdfInput | None:
             _fail_now(run, "no_document")
             return None
         document, currency = found
-        if not document.has_text_layer:  # no OCR: a scan without text is not read
-            _fail_now(run, "no_text_layer")
-            return None
         return _PdfInput(
             tender_id=run.tender_id,
             bidder_id=run.bidder_id,
@@ -1406,6 +1422,10 @@ async def _extract_pdf(job: ClaimedJob, ctx: "WorkerContext") -> None:
         raise AnalysisError("document_unreadable") from exc
     backend: ModelBackend = await ctx.backends.for_tenant(job.tenant_id)
     results = await _while_held(job, _read_parts(backend, loaded, parts))
+    if any(r.status == "done" and r.verification == "quotes" for r in results) and (
+        await _lacks_text([pdf])
+    ):
+        results = [_no_text_layer(results[0])]
     async with tenant_session(job.tenant_id) as session:
         run = await _finish(job, session)
         if run is None:
