@@ -154,7 +154,7 @@ export type FindingView = {
   created_at: string;
 };
 
-export type RunKind = "tender_check" | "bid_analysis" | "tender_recommendation";
+export type RunKind = "tender_check" | "bid_analysis" | "tender_recommendation" | "bid_pdf_extract";
 export type RunStatus = "queued" | "running" | "done" | "failed";
 /** A run in these statuses has not finished: poll it. */
 export const RUN_RUNNING: readonly RunStatus[] = ["queued", "running"];
@@ -165,6 +165,9 @@ export type RunView = {
   id: string;
   tender_id: string;
   bid_id: string | null;
+  /** A PDF extraction's bidder and the document it reads (null for the other kinds). */
+  bidder_id?: string | null;
+  document_id?: string | null;
   kind: RunKind;
   status: RunStatus;
   error_code: string | null;
@@ -178,6 +181,51 @@ export type RunView = {
 };
 
 export type FindingFilters = { kind?: FindingKind; bid?: string; status?: FindingStatus };
+
+// --- A priced BOQ read from a PDF: the extraction draft a person confirms ---
+
+export type DraftStatus = "draft" | "confirmed" | "discarded";
+/** The values of a draft row a reviewer can edit, as text exactly as read. */
+export const DRAFT_ROW_FIELDS = ["ref", "description", "unit", "qty", "rate", "amount"] as const;
+export type DraftRowField = (typeof DRAFT_ROW_FIELDS)[number];
+
+export type DraftRowView = {
+  id: string;
+  ref: string | null;
+  description: string;
+  unit: string | null;
+  qty: string | null;
+  rate: string | null;
+  amount: string | null;
+  /** The page the row was read from, in the document `document_id`. */
+  document_id: string;
+  page: number;
+  cited_text: string;
+  /** Quantity x rate is not the amount, by the rules' arithmetic tolerance. */
+  check: boolean;
+};
+
+export type DraftRowIn = Pick<DraftRowView, "id" | DraftRowField>;
+
+export type ExtractionDraftView = {
+  id: string;
+  tender_id: string;
+  bidder_id: string;
+  run_id: string;
+  document_id: string;
+  document_title: string;
+  status: DraftStatus;
+  rows: DraftRowView[];
+  created_at: string;
+  updated_by: string | null;
+  updated_at: string | null;
+  confirmed_by: string | null;
+  confirmed_at: string | null;
+  discarded_by: string | null;
+  discarded_at: string | null;
+};
+
+export type ExtractionConfirmed = { draft: ExtractionDraftView; import: BidImportView };
 
 /** Where a benchmark rate comes from (backend `models.LibrarySource`). */
 export const LIBRARY_SOURCES = ["history", "market", "ai_estimate"] as const;
@@ -529,6 +577,27 @@ export const tendersApi = {
     if (options.submittedOn) form.set("submitted_on", options.submittedOn);
     return request(`/bidders/${id(bidderId)}/bid`, { method: "POST", body: form });
   },
+  /** File the bidder's priced BOQ (a PDF with text) and queue its AI extraction (202). */
+  uploadBidPdf(bidderId: string, file: File): Promise<RunView> {
+    const form = new FormData();
+    form.set("file", file);
+    return request(`/bidders/${id(bidderId)}/bid-pdf`, { method: "POST", body: form });
+  },
+  listExtractionDrafts(tenderId: string, status?: DraftStatus): Promise<ExtractionDraftView[]> {
+    const query = status ? `?status=${id(status)}` : "";
+    return request(`/tenders/${id(tenderId)}/extraction-drafts${query}`);
+  },
+  /** Save the reviewer's rows (edited, removed); each keeps its page citation. */
+  editExtractionDraft(draftId: string, rows: DraftRowIn[]): Promise<ExtractionDraftView> {
+    return request(`/extraction-drafts/${id(draftId)}`, json("PATCH", { rows }));
+  },
+  /** Import the reviewed rows as the bidder's bid, through the bid import. */
+  confirmExtractionDraft(draftId: string): Promise<ExtractionConfirmed> {
+    return request(`/extraction-drafts/${id(draftId)}/confirm`, { method: "POST" });
+  },
+  discardExtractionDraft(draftId: string): Promise<ExtractionDraftView> {
+    return request(`/extraction-drafts/${id(draftId)}/discard`, { method: "POST" });
+  },
   listFindings(tenderId: string, filters: FindingFilters = {}): Promise<FindingView[]> {
     const query = new URLSearchParams(
       Object.entries(filters).filter((entry): entry is [string, string] => !!entry[1]),
@@ -720,23 +789,33 @@ export function summariseLibrary(items: readonly LibraryItemView[]): Record<Libr
   return out;
 }
 
-/** The latest run of a kind among `GET /ai-runs` (one per kind, and per bid for analyses). */
+/** The latest run of a kind among `GET /ai-runs` (one per kind, per bid for analyses, per
+ * bidder for PDF extractions). */
 export function latestRun(
   runs: readonly RunView[],
   kind: RunKind,
   bidId: string | null = null,
+  bidderId: string | null = null,
 ): RunView | null {
-  return runs.find((r) => r.kind === kind && r.bid_id === bidId) ?? null;
+  return (
+    runs.find((r) => r.kind === kind && r.bid_id === bidId && (r.bidder_id ?? null) === bidderId) ??
+    null
+  );
 }
 
 /**
- * `next` read over `known`: the same run (by id) is replaced; for one kind and bid the later
+ * `next` read over `known`: the same run (by id) is replaced; for one kind and bid (or bidder) the later
  * run wins, so a run just started is not lost to an older read of the list.
  */
 export function mergeRuns(known: readonly RunView[], next: readonly RunView[]): RunView[] {
   const out = [...known];
   for (const run of next) {
-    const at = out.findIndex((r) => r.kind === run.kind && r.bid_id === run.bid_id);
+    const at = out.findIndex(
+      (r) =>
+        r.kind === run.kind &&
+        r.bid_id === run.bid_id &&
+        (r.bidder_id ?? null) === (run.bidder_id ?? null),
+    );
     if (at < 0) out.push(run);
     else if (out[at].id === run.id || run.created_at >= out[at].created_at) out[at] = run;
   }
@@ -820,6 +899,12 @@ export const TENDER_ERROR_CODES = [
   "envelopes_opened",
   "deadline_past",
   "deadline_locked",
+  "not_pdf",
+  "too_many_pages",
+  "no_text_layer",
+  "draft_open",
+  "draft_closed",
+  "unknown_row",
 ] as const;
 const TENDER_CODES: readonly string[] = TENDER_ERROR_CODES;
 
@@ -837,6 +922,9 @@ export const RUN_FAILURE_CODES = [
   "document_unreadable",
   "storage_unavailable",
   "internal_error",
+  "no_text_layer",
+  "no_rows",
+  "draft_open",
 ] as const;
 
 /** Like useErrorNotice, with the tender API's own codes localised too. */

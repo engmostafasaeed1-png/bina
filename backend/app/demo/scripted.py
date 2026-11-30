@@ -24,7 +24,9 @@ which do not exist when the pack is built (ruling F7):
   the demo bid whose letter it just read (the clean bidder's two, ruling R13), else none. The
   award recommendation is drafted, in the language asked for, from the figures the message
   gives (each written as given, trailing zeros dropped, nothing computed); a message with no
-  ranked bidder gets a fixed draft with no figure.
+  ranked bidder gets a fixed draft with no figure. A priced BOQ read from a PDF
+  (``bid_pdf_extract``) gets four generic demo rows citing page 1 (a heading, two items, one
+  of them with an amount that is not quantity x rate, and a total).
 """
 
 import json
@@ -64,6 +66,7 @@ from app.pmo.prompts import LINK_MATCH_TASK
 from app.tenders.prompts import (
     BID_ANALYSIS_TASK,
     BID_MATCH_TASK,
+    BID_PDF_EXTRACT_TASK,
     RECOMMENDATION_TASK,
     TENDER_CHECK_TASK,
 )
@@ -212,6 +215,18 @@ BID_FINDINGS: tuple[dict[str, str], ...] = (
         "conditional on the steel price. Ask the bidder to withdraw it or price the risk.",
     },
 )
+# A priced BOQ read from a PDF (``bid_pdf_extract``): generic rows, one of them with an amount
+# that is not quantity x rate, so the review table shows its check.
+PRICED_ROWS: tuple[dict[str, str], ...] = (
+    {"ref": "", "description": "Demo: concrete works", "unit": "", "qty": "", "rate": "",
+     "amount": ""},
+    {"ref": "1.1", "description": "Demo: reinforced concrete in foundations", "unit": "m3",
+     "qty": "120", "rate": "450", "amount": "54,000"},
+    {"ref": "1.2", "description": "Demo: reinforcement steel", "unit": "t", "qty": "15",
+     "rate": "3,200", "amount": "46,000"},
+    {"ref": "", "description": "Demo: total", "unit": "", "qty": "", "rate": "",
+     "amount": "100,000"},
+)  # fmt: skip
 RECOMMENDATION_EN = (
     "Demo draft written by the demo company's scripted assistant, not by an AI model. It "
     "shows where the award recommendation appears: the bidder ranked first in the stored "
@@ -446,6 +461,8 @@ class ScriptedDemoBackend:
             return self._bid_letter(req) or self._findings(
                 req, BID_FINDINGS, "Demo bid letter, page 1."
             )
+        if req.task == BID_PDF_EXTRACT_TASK:
+            return self._findings(req, PRICED_ROWS, "Demo priced BOQ, page 1.")
         return _done([])
 
     def _tender_check(self, req: ExtractRequest) -> ExtractResult | None:

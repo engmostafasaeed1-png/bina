@@ -24,7 +24,12 @@ from app.pmo import schedule as _schedule  # noqa: F401  (registers the P6 impor
 from app.pmo import unifier as _unifier  # noqa: F401  (registers the Unifier importer)
 from app.pmo.links import propose_links_job, skip_proposals
 from app.pmo.runner import mark_import_failed, run_import
-from app.tenders.ai_jobs import bid_analysis, tender_check, tender_recommendation
+from app.tenders.ai_jobs import (
+    bid_analysis,
+    bid_pdf_extract,
+    tender_check,
+    tender_recommendation,
+)
 from app.tenders.ai_jobs import mark_failed as mark_tender_run_failed
 from app.worker.queue import ClaimedJob, JobKind
 
@@ -52,6 +57,7 @@ HANDLERS: dict[JobKind, Handler] = {
     "tender_check": tender_check,
     "bid_analysis": bid_analysis,
     "tender_recommendation": tender_recommendation,
+    "bid_pdf_extract": bid_pdf_extract,
 }
 
 # Marks a job's subject row failed (``error_code`` = the licence reason) when the worker skips the
@@ -66,4 +72,5 @@ ON_SKIP: dict[JobKind, Callable[[ClaimedJob, str], Awaitable[None]]] = {
     "tender_check": mark_tender_run_failed,
     "bid_analysis": mark_tender_run_failed,
     "tender_recommendation": mark_tender_run_failed,
+    "bid_pdf_extract": mark_tender_run_failed,
 }

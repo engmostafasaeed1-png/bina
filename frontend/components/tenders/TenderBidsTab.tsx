@@ -22,6 +22,7 @@ import {
 } from "@/lib/tenders-api";
 
 import { BidAnalysis } from "./BidAnalysis";
+import { BidPdfExtraction } from "./BidPdfExtraction";
 import { useNumber } from "./parts";
 import { SubmissionPanel } from "./SubmissionPanel";
 
@@ -29,6 +30,8 @@ import { SubmissionPanel } from "./SubmissionPanel";
  * The tender's bidders and their priced BOQs. An editor adds a bidder and imports a bidder's
  * priced BOQ (again, replacing its rates), with its covering letter and submission date; the
  * import's report says how the rows matched the BOQ and lists the rows that matched no item.
+ * A priced BOQ in a PDF or a scan is read by the AI into a draft a person confirms
+ * (`BidPdfExtraction`); the confirmed rows go through the same import and report.
  */
 export function TenderBidsTab({
   tender,
@@ -107,6 +110,14 @@ export function TenderBidsTab({
           }}
         />
       )}
+      <BidPdfExtraction
+        tender={tender}
+        canEdit={canEdit}
+        onImported={(name, view) => {
+          setReport({ name, view });
+          onReload();
+        }}
+      />
       {report && <BidReport name={report.name} report={report.view} currency={tender.currency} />}
     </div>
   );

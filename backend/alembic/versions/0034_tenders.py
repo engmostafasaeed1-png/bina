@@ -28,11 +28,19 @@ BOQ items refer to each other, so the BOQ item key is added after ``boq_items`` 
 DEFERRABLE (initially immediate), like the award key.
 
 ``tender_ai_runs`` holds one row per deep-model job (``tender_check``, ``bid_analysis``,
-``tender_recommendation``): the job's ``ref_id`` is the run's id. It carries the run's status
-and error code, the model and provider that answered, and for a recommendation the EN and AR
-drafts with the stored figures they were written from (``result``). The ``jobs`` kind check
-gains the three kinds, and the AI console's ``ai_routing`` gains the job ``analysis``: its
-routing row starts as a copy of ``reading``'s (the job it is gated by).
+``tender_recommendation``, ``bid_pdf_extract``): the job's ``ref_id`` is the run's id. A PDF
+extraction names its bidder and the document it reads (``bidder_id``, ``document_id``). It
+carries the run's status and error code, the model and provider that answered, and for a
+recommendation the EN and AR drafts with the stored figures they were written from
+(``result``). The ``jobs`` kind check gains the four kinds, and the AI console's
+``ai_routing`` gains the job ``analysis``: its routing row starts as a copy of ``reading``'s
+(the job it is gated by).
+
+``bid_extraction_drafts`` holds the rows a PDF extraction read from a bidder's priced BOQ
+(``rows``, a JSON array of text values, each row with its page citation), for a person to review,
+edit and confirm or discard (``status`` draft, confirmed or discarded, with who and when). A
+draft is never a bid: confirming it imports the rows through the bid import. One open draft per
+bidder (partial unique index).
 
 ``bid_plugs`` holds the rates a reviewer plugs into a bid's missing rates (``app.tenders.plugs``):
 the rate, its basis (``median``, ``benchmark`` or ``manual``, a manual plug with a note), who
@@ -99,7 +107,8 @@ FINDING_STATUSES = ("open", "accepted", "dismissed")
 LIBRARY_SOURCES = ("history", "market", "ai_estimate")
 PROPOSAL_STATUSES = ("proposed", "accepted", "dismissed")
 CONFIDENCES = ("high", "medium", "low")
-RUN_KINDS = ("tender_check", "bid_analysis", "tender_recommendation")
+RUN_KINDS = ("tender_check", "bid_analysis", "tender_recommendation", "bid_pdf_extract")
+DRAFT_STATUSES = ("draft", "confirmed", "discarded")
 RUN_STATUSES = ("queued", "running", "done", "failed")
 RANK_BASES = ("corrected", "normalised")
 PLUG_BASES = ("median", "benchmark", "manual")
@@ -134,6 +143,7 @@ TABLES = (
     "bid_plugs",
     "bidder_submission_tokens",
     "bid_envelope_files",
+    "bid_extraction_drafts",
 )
 
 SUBMISSION_TOKEN_LOOKUP = """
@@ -543,6 +553,9 @@ def upgrade() -> None:
         _id(),
         *_tenant_tender(),
         sa.Column("bid_id", sa.Uuid(), nullable=True),
+        # A PDF extraction is for one bidder (who may have no bid yet) and reads one document.
+        sa.Column("bidder_id", sa.Uuid(), nullable=True),
+        sa.Column("document_id", sa.Uuid(), nullable=True),
         sa.Column("kind", sa.Text(), nullable=False),
         sa.Column("status", sa.Text(), nullable=False, server_default="queued"),
         sa.Column("error_code", sa.Text(), nullable=True),
@@ -563,11 +576,32 @@ def upgrade() -> None:
             name="tender_ai_runs_tenant_bid_fkey",
             ondelete="cascade",
         ),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "bidder_id"],
+            ["bidders.tenant_id", "bidders.tender_id", "bidders.id"],
+            name="tender_ai_runs_tenant_bidder_fkey",
+            ondelete="cascade",
+        ),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+            name="tender_ai_runs_tenant_document_fkey",
+            ondelete="cascade",
+        ),
         sa.CheckConstraint(_in("kind", RUN_KINDS), name="tender_ai_runs_kind_check"),
         sa.CheckConstraint(_in("status", RUN_STATUSES), name="tender_ai_runs_status_check"),
         # A bid analysis is of one bid; the tender check and the recommendation of none.
         sa.CheckConstraint(
             "(kind = 'bid_analysis') = (bid_id is not null)", name="tender_ai_runs_bid_check"
+        ),
+        # A PDF extraction names its bidder and document; the other kinds neither.
+        sa.CheckConstraint(
+            "(kind = 'bid_pdf_extract') = (bidder_id is not null)",
+            name="tender_ai_runs_bidder_check",
+        ),
+        sa.CheckConstraint(
+            "(kind = 'bid_pdf_extract') = (document_id is not null)",
+            name="tender_ai_runs_document_check",
         ),
         sa.CheckConstraint(
             "result is null or jsonb_typeof(result) = 'object'", name="tender_ai_runs_result_check"
@@ -581,6 +615,81 @@ def upgrade() -> None:
         "tender_ai_runs",
         ["tenant_id", "bid_id"],
         postgresql_where=sa.text("bid_id is not null"),
+    )
+    op.create_index(
+        "tender_ai_runs_bidder_idx",
+        "tender_ai_runs",
+        ["tenant_id", "bidder_id"],
+        postgresql_where=sa.text("bidder_id is not null"),
+    )
+
+    # The rows a PDF extraction read, for a person to review, edit and confirm (or discard).
+    # Nothing here is a bid: confirming imports the rows through the bid import.
+    op.create_table(
+        "bid_extraction_drafts",
+        _id(),
+        *_tenant_tender(),
+        sa.Column("bidder_id", sa.Uuid(), nullable=False),
+        sa.Column("run_id", sa.Uuid(), nullable=False),
+        sa.Column("document_id", sa.Uuid(), nullable=False),
+        sa.Column("status", sa.Text(), nullable=False, server_default="draft"),
+        # [{id, ref, description, unit, qty, rate, amount, page, cited_text}], values as text.
+        sa.Column(
+            "rows", postgresql.JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")
+        ),
+        _created_at(),
+        sa.Column("updated_by", sa.Text(), nullable=True),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("confirmed_by", sa.Text(), nullable=True),
+        sa.Column("confirmed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("discarded_by", sa.Text(), nullable=True),
+        sa.Column("discarded_at", sa.DateTime(timezone=True), nullable=True),
+        sa.UniqueConstraint("tenant_id", "id", name="bid_extraction_drafts_tenant_id_id_key"),
+        sa.UniqueConstraint("run_id", name="bid_extraction_drafts_run_key"),
+        _to_tender("bid_extraction_drafts"),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "bidder_id"],
+            ["bidders.tenant_id", "bidders.tender_id", "bidders.id"],
+            name="bid_extraction_drafts_tenant_bidder_fkey",
+            ondelete="cascade",
+        ),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "run_id"],
+            ["tender_ai_runs.tenant_id", "tender_ai_runs.id"],
+            name="bid_extraction_drafts_tenant_run_fkey",
+            ondelete="cascade",
+        ),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "document_id"],
+            ["documents.tenant_id", "documents.id"],
+            name="bid_extraction_drafts_tenant_document_fkey",
+            ondelete="cascade",
+        ),
+        sa.CheckConstraint(
+            _in("status", DRAFT_STATUSES), name="bid_extraction_drafts_status_check"
+        ),
+        sa.CheckConstraint("jsonb_typeof(rows) = 'array'", name="bid_extraction_drafts_rows_check"),
+        sa.CheckConstraint(
+            "(confirmed_at is null) = (confirmed_by is null) "
+            "and (status = 'confirmed') = (confirmed_at is not null)",
+            name="bid_extraction_drafts_confirmed_check",
+        ),
+        sa.CheckConstraint(
+            "(discarded_at is null) = (discarded_by is null) "
+            "and (status = 'discarded') = (discarded_at is not null)",
+            name="bid_extraction_drafts_discarded_check",
+        ),
+    )
+    # One open draft per bidder.
+    op.create_index(
+        "bid_extraction_drafts_open_key",
+        "bid_extraction_drafts",
+        ["bidder_id"],
+        unique=True,
+        postgresql_where=sa.text("status = 'draft'"),
+    )
+    op.create_index(
+        "bid_extraction_drafts_tender_idx", "bid_extraction_drafts", ["tenant_id", "tender_id"]
     )
 
     op.create_table(
@@ -797,6 +906,7 @@ def downgrade() -> None:
     )
     # "if exists": a database migrated before these tables were added to 0034 lacks them.
     op.execute("drop table if exists bid_plugs")
+    op.execute("drop table if exists bid_extraction_drafts")
     op.execute("drop table if exists tender_ai_runs")
     for table in reversed(TABLES):
         if table not in (
@@ -804,5 +914,6 @@ def downgrade() -> None:
             "bid_plugs",
             "bidder_submission_tokens",
             "bid_envelope_files",
+            "bid_extraction_drafts",
         ):
             op.drop_table(table)

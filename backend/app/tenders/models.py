@@ -510,15 +510,21 @@ class TenderMatchProposal(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-RunKind = Literal["tender_check", "bid_analysis", "tender_recommendation"]
-RUN_KINDS: tuple[RunKind, ...] = ("tender_check", "bid_analysis", "tender_recommendation")
+RunKind = Literal["tender_check", "bid_analysis", "tender_recommendation", "bid_pdf_extract"]
+RUN_KINDS: tuple[RunKind, ...] = (
+    "tender_check",
+    "bid_analysis",
+    "tender_recommendation",
+    "bid_pdf_extract",
+)
 RunStatus = Literal["queued", "running", "done", "failed"]
 RUN_STATUSES: tuple[RunStatus, ...] = ("queued", "running", "done", "failed")
 
 
 class TenderAiRun(Base):
     """One deep-model job on a tender (``app.tenders.ai_jobs``): the job's ``ref_id`` is the
-    run's id. A recommendation keeps its drafts and the figures they came from in ``result``."""
+    run's id. A recommendation keeps its drafts and the figures they came from in ``result``; a
+    PDF extraction names its bidder and the document it reads."""
 
     __tablename__ = "tender_ai_runs"
     __table_args__ = (
@@ -528,6 +534,11 @@ class TenderAiRun(Base):
             ["tenant_id", "tender_id", "bid_id"],
             ["bids.tenant_id", "bids.tender_id", "bids.id"],
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "bidder_id"],
+            ["bidders.tenant_id", "bidders.tender_id", "bidders.id"],
+        ),
+        ForeignKeyConstraint(["tenant_id", "document_id"], ["documents.tenant_id", "documents.id"]),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -536,6 +547,8 @@ class TenderAiRun(Base):
     tenant_id: Mapped[uuid.UUID]
     tender_id: Mapped[uuid.UUID]
     bid_id: Mapped[uuid.UUID | None]
+    bidder_id: Mapped[uuid.UUID | None]
+    document_id: Mapped[uuid.UUID | None]
     kind: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"))
     error_code: Mapped[str | None] = mapped_column(Text)
@@ -547,3 +560,46 @@ class TenderAiRun(Base):
     requested_by: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+DraftStatus = Literal["draft", "confirmed", "discarded"]
+DRAFT_STATUSES: tuple[DraftStatus, ...] = ("draft", "confirmed", "discarded")
+
+
+class BidExtractionDraft(Base):
+    """The rows a PDF extraction read from a bidder's priced BOQ, for a person to review, edit
+    and confirm (``app.tenders.ai_jobs`` writes it, ``app.tenders.api`` edits and confirms it).
+    ``rows`` holds text values as read, each row with its page citation; nothing here is a bid
+    until it is confirmed."""
+
+    __tablename__ = "bid_extraction_drafts"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(["tenant_id", "tender_id"], ["tenders.tenant_id", "tenders.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "bidder_id"],
+            ["bidders.tenant_id", "bidders.tender_id", "bidders.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "run_id"], ["tender_ai_runs.tenant_id", "tender_ai_runs.id"]
+        ),
+        ForeignKeyConstraint(["tenant_id", "document_id"], ["documents.tenant_id", "documents.id"]),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    tender_id: Mapped[uuid.UUID]
+    bidder_id: Mapped[uuid.UUID]
+    run_id: Mapped[uuid.UUID]
+    document_id: Mapped[uuid.UUID]
+    status: Mapped[str] = mapped_column(Text, server_default=text("'draft'"))
+    rows: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_by: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_by: Mapped[str | None] = mapped_column(Text)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    discarded_by: Mapped[str | None] = mapped_column(Text)
+    discarded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

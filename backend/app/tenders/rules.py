@@ -245,6 +245,20 @@ def missing_rates(
     return found
 
 
+def arithmetic_tolerance(amount: Decimal) -> Decimal:
+    """How far a written amount may be from quantity x rate: max(1, 0.5% of the amount)."""
+    return max(ARITHMETIC_MIN, ARITHMETIC_SHARE * abs(amount))
+
+
+def amount_is_off(quantity: Decimal | None, rate: Decimal | None, amount: Decimal | None) -> bool:
+    """quantity x rate differs from the written amount by more than ``arithmetic_tolerance``;
+    False when one of the three is missing. The arithmetic rule's test, also used to flag the
+    rows of an AI extraction draft before a person confirms them."""
+    if quantity is None or rate is None or amount is None:
+        return False
+    return abs(quantity * rate - amount) > arithmetic_tolerance(amount)
+
+
 def arithmetic(items: Sequence[Item], bids: Sequence[BidData]) -> list[RuleFinding]:
     found: list[RuleFinding] = []
     for bid in bids:
@@ -259,12 +273,8 @@ def arithmetic(items: Sequence[Item], bids: Sequence[BidData]) -> list[RuleFindi
                 if expected is not None and price.amount is not None
                 else None
             )
-            tolerance = (
-                max(ARITHMETIC_MIN, ARITHMETIC_SHARE * abs(price.amount))
-                if price.amount is not None
-                else None
-            )
-            wrong = difference is not None and tolerance is not None and abs(difference) > tolerance
+            tolerance = arithmetic_tolerance(price.amount) if price.amount is not None else None
+            wrong = amount_is_off(item.quantity, price.rate, price.amount)
             if not (negative or wrong):
                 continue
             figures: dict[str, object] = {

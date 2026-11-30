@@ -407,6 +407,12 @@ async def test_routes_need_the_tender_module(
             files=upload(bid_file()),
             headers=bearer(pmo_only, "admin"),
         ),
+        client.post(
+            f"/bidders/{uuid.uuid4()}/bid-pdf",
+            files={"file": ("bid.pdf", b"%PDF-1.4", "application/pdf")},
+            headers=bearer(pmo_only, "admin"),
+        ),
+        client.get(f"/extraction-drafts/{uuid.uuid4()}", headers=bearer(pmo_only, "viewer")),
     ):
         denied = await call
         assert denied.status_code == 403, denied.text
@@ -422,10 +428,18 @@ async def test_routes_need_the_tender_module(
         r
         for r in _effective_routes(create_app().routes)
         if r.path.startswith(
-            ("/tenders", "/bidders", "/bids", "/findings", "/plugs", "/envelope-files")
+            (
+                "/tenders",
+                "/bidders",
+                "/bids",
+                "/findings",
+                "/plugs",
+                "/envelope-files",
+                "/extraction-drafts",
+            )
         )
         or r.path.endswith("/tenders")
     ]
-    assert len(tender_routes) == 30
+    assert len(tender_routes) == 36
     for route in tender_routes:
         assert _guard_scopes(route) == ["tender_analysis"], route.path

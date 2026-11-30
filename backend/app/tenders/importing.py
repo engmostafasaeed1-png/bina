@@ -16,8 +16,10 @@ Below the header:
 - every other row with a description is an item.
 
 A priced bid is matched to the tender's items by ``ref`` first, then by normalised description
-(``normalise``). Nothing is computed here: rates and amounts are read as the bidder wrote them,
-and the rules (``app.tenders.rules``) do the arithmetic.
+(``normalise``). Priced rows given as text (an AI extraction draft a person confirmed,
+``read_priced_rows``) go through the same steps from the row reading on. Nothing is computed
+here: rates and amounts are read as the bidder wrote them, and the rules
+(``app.tenders.rules``) do the arithmetic.
 """
 
 import io
@@ -26,7 +28,7 @@ import tempfile
 import unicodedata
 import uuid
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -482,7 +484,37 @@ def read_priced_bid(data: bytes, filename: str, items: list[BoqItem]) -> BidImpo
     exactly one item, else by normalised description (the same section first when the
     description repeats). A second row for an item already matched, and a row matching no item,
     are listed in ``unmatched_rows``. ``stated_total`` is the last total row's amount."""
-    table = _read_lines(data, filename, priced=True)
+    return _priced(_read_lines(data, filename, priced=True), items)
+
+
+# The keys of a priced row given as text (an AI extraction draft, confirmed by a person).
+ROW_KEYS: Final = ("ref", "description", "unit", "qty", "rate", "amount")
+PricedRow = Mapping[str, str | None]
+
+
+def read_priced_rows(rows: Sequence[PricedRow], items: list[BoqItem]) -> BidImport:
+    """Priced rows given as text, one dict per row (``ROW_KEYS``), read and matched exactly as
+    the rows of a priced spreadsheet are (``read_priced_bid``): the same sections, lump sums,
+    totals, number parsing and matching. ``row`` numbers are the rows' positions, from 1."""
+    lines = [
+        _Line(
+            row=number,
+            ref=_text(row.get("ref")),
+            description=_text(row.get("description")),
+            unit=_text(row.get("unit")),
+            quantity=parse_number(row.get("qty")),
+            quantity_text=_text(row.get("qty")),
+            rate=parse_number(row.get("rate")),
+            rate_text=_text(row.get("rate")),
+            amount=parse_number(row.get("amount")),
+        )
+        for number, row in enumerate(rows, start=1)
+    ]
+    return _priced(_Table(lines, header_row=0, header_rows_skipped=0, warnings=[]), items)
+
+
+def _priced(table: _Table, items: list[BoqItem]) -> BidImport:
+    """The table's rows as a priced bid matched to ``items`` (see ``read_priced_bid``)."""
     result = BidImport(warnings=table.warnings)
     rows = _rows(table, result)
 

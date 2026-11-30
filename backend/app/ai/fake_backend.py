@@ -107,6 +107,27 @@ class FakeBackend:
             output_tokens=0,
         )
 
+    @staticmethod
+    def _fake_priced_rows(req: ExtractRequest) -> ExtractResult:
+        """Two priced rows read from page 1 of the PDF (``bid_pdf_extract``)."""
+        if not req.documents:
+            return ExtractResult("done", [], 0, "fake", 0, 0)
+        doc = req.documents[0]
+        rows = (
+            {"ref": "1.1", "description": "Fake item", "unit": "m3", "qty": "10", "rate": "5",
+             "amount": "50"},
+            {"ref": "", "description": "Total", "unit": "", "qty": "", "rate": "", "amount": "50"},
+        )  # fmt: skip
+        citation = Citation(doc.document_id, doc.title, 1, 1, "Fake cited text.")
+        return ExtractResult(
+            status="done",
+            records=[ExtractedRecord(fields=dict(r), citations=[citation]) for r in rows],
+            uncited_count=0,
+            model="fake",
+            input_tokens=0,
+            output_tokens=0,
+        )
+
     async def extract(self, req: ExtractRequest) -> ExtractResult:
         self.extract_requests.append(req)
         scripted = self.extract_script.get(req.task)
@@ -116,6 +137,8 @@ class FakeBackend:
             return self._fake_letter(req)
         if req.task in ("tender_check", "bid_analysis"):
             return self._fake_tender(req)
+        if req.task == "bid_pdf_extract":
+            return self._fake_priced_rows(req)
         citations: list[Citation] = []
         if req.documents:
             doc = req.documents[0]

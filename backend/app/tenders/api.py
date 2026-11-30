@@ -49,6 +49,21 @@ bid's covering letter (409 ``no_letter``), a recommendation a bid (409 ``no_bids
 AR, with the model, the time and the figures they were written from); ``GET
 /tenders/{id}/ai-runs`` the latest run of each kind and bid.
 
+A priced BOQ from a PDF or a scan (``bid_pdf_extract``): ``POST /bidders/{id}/bid-pdf`` (an
+editor, multipart ``file``) files the PDF as a document (``app.documents.intake``) and queues the
+deep-model extraction (202 with the run). A PDF with no text layer is refused with 422
+``no_text_layer``: the documents pipeline has no OCR. 409 ``no_boq`` without a BOQ,
+``draft_open`` while the bidder has an open draft, ``run_in_progress`` while an extraction of the
+bidder runs. The run keeps the rows it read as an extraction draft: ``GET
+/tenders/{id}/extraction-drafts`` and ``GET /extraction-drafts/{id}`` (every reader) show it,
+each row with its page citation and ``check`` (quantity x rate is not the amount, by the rules'
+arithmetic tolerance). An editor edits the rows with ``PATCH /extraction-drafts/{id}`` (the
+draft's own rows only, 422 ``unknown_row``: a new row would have no citation), then ``POST
+/extraction-drafts/{id}/confirm`` imports them through the bid import (the same reading,
+matching and storing as a spreadsheet, ``app.tenders.importing.read_priced_rows``), or ``POST
+/extraction-drafts/{id}/discard`` drops them. A closed draft is 409 ``draft_closed``. No
+extracted number reaches the bid or the rules before the confirmation.
+
 Sealed submission (``app.tenders.submission``, whose public route ``/submit/{token}`` is
 outside this router: no sign-in, no licence guard). An editor sets the deadline with ``PUT
 /tenders/{id}/submission-deadline`` (a time with its zone, in the future: 422
@@ -97,7 +112,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import record_event
 from app.auth import CurrentUser, current_user
 from app.db import tenant_session
-from app.documents.intake import IntakeError, ingest_pdf
+from app.documents.intake import MESSAGES as INTAKE_MESSAGES
+from app.documents.intake import IntakeError, discard_object, ingest_pdf
 from app.documents.models import Document
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
@@ -106,16 +122,19 @@ from app.projects.models import Project
 from app.roles import CAN_DECIDE, CAN_READ, ForbiddenError, forbidden_handler, require_roles
 from app.tenants.settings import get_work_settings
 from app.tenders import submission
-from app.tenders.ai_jobs import RunInProgress, latest_run, request_run, shown
+from app.tenders.ai_jobs import RUNNING, RunInProgress, latest_run, request_run, shown
 from app.tenders.importing import (
     MESSAGES as IMPORT_MESSAGES,
 )
 from app.tenders.importing import (
+    ROW_KEYS,
     BidImport,
     BoqImport,
     TenderImportError,
+    parse_number,
     read_boq,
     read_priced_bid,
+    read_priced_rows,
 )
 from app.tenders.levelling import LevellingView, item_medians, levelling_view, run_rules
 from app.tenders.library import (
@@ -128,6 +147,7 @@ from app.tenders.library import (
 from app.tenders.models import (
     Bid,
     Bidder,
+    BidExtractionDraft,
     BidPlug,
     BidRate,
     BoqItem,
@@ -160,6 +180,8 @@ from app.tenders.plugs import (
     remove_plug,
     remove_priced_plugs,
 )
+from app.tenders.prompts import MAX_EXTRACT_ROWS
+from app.tenders.rules import amount_is_off
 
 MODULE: Final = "tender_analysis"
 # A BOQ or priced bid is a spreadsheet of a few thousand rows; it is read in memory.
@@ -207,6 +229,12 @@ ErrorCode = Literal[
     "envelopes_opened",
     "deadline_past",
     "deadline_locked",
+    "not_pdf",
+    "too_many_pages",
+    "no_text_layer",
+    "draft_open",
+    "draft_closed",
+    "unknown_row",
     PlugErrorCode,
 ]
 MESSAGES: Final[dict[ErrorCode, str]] = {
@@ -242,6 +270,15 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "deadline_locked": (
         "Bidders have already submitted: the deadline can only be extended, not brought forward."
     ),
+    "not_pdf": INTAKE_MESSAGES["not_pdf"],
+    "too_many_pages": INTAKE_MESSAGES["too_many_pages"],
+    "no_text_layer": (
+        "This PDF has no text layer (a scan without text recognition), so it can't be read. "
+        "Upload a PDF with selectable text, or the priced BOQ as Excel or CSV."
+    ),
+    "draft_open": "This bidder has an extraction to review. Confirm or discard it first.",
+    "draft_closed": "This extraction is already confirmed or discarded.",
+    "unknown_row": "Each row must be one of the extraction's own rows, once.",
 }
 MESSAGES.update({code: text for code, text in IMPORT_MESSAGES.items()})
 MESSAGES.update({code: text for code, text in PLUG_MESSAGES.items()})
@@ -278,6 +315,9 @@ _STATUS: Final[dict[ErrorCode, int]] = {
     "scores_missing": 409,
     "envelopes_opened": 409,
     "deadline_locked": 409,
+    "not_pdf": 415,
+    "draft_open": 409,
+    "draft_closed": 409,
     **dict.fromkeys(PLUG_CONFLICTS, 409),
 }
 
@@ -1952,6 +1992,9 @@ class RunView(BaseModel):
     id: uuid.UUID
     tender_id: uuid.UUID
     bid_id: uuid.UUID | None
+    # A PDF extraction's bidder and the document it reads (null for the other kinds).
+    bidder_id: uuid.UUID | None
+    document_id: uuid.UUID | None
     kind: str
     status: str
     error_code: str | None
@@ -1986,6 +2029,8 @@ async def _run_view(session: AsyncSession, run: TenderAiRun) -> RunView:
         id=run.id,
         tender_id=run.tender_id,
         bid_id=run.bid_id,
+        bidder_id=run.bidder_id,
+        document_id=run.document_id,
         kind=run.kind,
         status=status,
         error_code=code,
@@ -2005,9 +2050,14 @@ async def _queue(
     tender: Tender,
     kind: RunKind,
     bid_id: uuid.UUID | None = None,
+    *,
+    bidder_id: uuid.UUID | None = None,
+    document_id: uuid.UUID | None = None,
 ) -> RunView:
     try:
-        run = await request_run(session, user, tender, kind, bid_id)
+        run = await request_run(
+            session, user, tender, kind, bid_id, bidder_id=bidder_id, document_id=document_id
+        )
     except RunInProgress:
         raise TenderError("run_in_progress") from None
     return await _run_view(session, run)
@@ -2090,7 +2140,8 @@ async def get_recommendation(tender_id: uuid.UUID, user: Readers) -> Recommendat
 
 @router.get("/tenders/{tender_id}/ai-runs")
 async def list_ai_runs(tender_id: uuid.UUID, user: Readers) -> list[RunView]:
-    """The latest run of each kind (and, for bid analyses, of each bid), newest first."""
+    """The latest run of each kind (for bid analyses of each bid, for PDF extractions of each
+    bidder), newest first."""
     async with tenant_session(user.tenant_id) as session:
         await _tender_or_404(session, tender_id)
         runs = (
@@ -2100,10 +2151,315 @@ async def list_ai_runs(tender_id: uuid.UUID, user: Readers) -> list[RunView]:
                 .order_by(TenderAiRun.created_at.desc(), TenderAiRun.id.desc())
             )
         ).scalars()
-        latest: dict[tuple[str, uuid.UUID | None], TenderAiRun] = {}
+        latest: dict[tuple[str, uuid.UUID | None, uuid.UUID | None], TenderAiRun] = {}
         for run in runs:
-            latest.setdefault((run.kind, run.bid_id), run)
+            latest.setdefault((run.kind, run.bid_id, run.bidder_id), run)
         return [await _run_view(session, run) for run in latest.values()]
+
+
+# --- priced BOQ from a PDF: the extraction draft -----------------------------------------------
+
+
+class DraftRowView(BaseModel):
+    id: str
+    ref: str | None
+    description: str
+    unit: str | None
+    qty: str | None
+    rate: str | None
+    amount: str | None
+    document_id: uuid.UUID
+    page: int
+    cited_text: str
+    # quantity x rate differs from the amount by more than the rules' arithmetic tolerance.
+    check: bool
+
+
+class ExtractionDraftView(BaseModel):
+    id: uuid.UUID
+    tender_id: uuid.UUID
+    bidder_id: uuid.UUID
+    run_id: uuid.UUID
+    document_id: uuid.UUID
+    document_title: str
+    status: str
+    rows: list[DraftRowView]
+    created_at: datetime
+    updated_by: str | None
+    updated_at: datetime | None
+    confirmed_by: str | None
+    confirmed_at: datetime | None
+    discarded_by: str | None
+    discarded_at: datetime | None
+
+
+Cell = Annotated[str | None, Field(max_length=200)]
+# The documents intake's refusals, as this API's codes ("duplicate" is read, not refused).
+_INTAKE_CODES: Final[dict[str, ErrorCode]] = {
+    "not_pdf": "not_pdf",
+    "too_large": "too_large",
+    "too_many_pages": "too_many_pages",
+    "duplicate": "not_pdf",
+}
+
+
+class DraftRowIn(BaseModel):
+    id: str = Field(max_length=64)
+    ref: Cell = None
+    description: str = Field(min_length=1, max_length=2000)
+    unit: Cell = None
+    qty: Cell = None
+    rate: Cell = None
+    amount: Cell = None
+
+
+class DraftPatch(BaseModel):
+    """The draft's rows as the reviewer left them: every row kept, by its id, in order. A row
+    left out is removed; a row the draft never had is refused (it would have no citation)."""
+
+    rows: list[DraftRowIn] = Field(max_length=MAX_EXTRACT_ROWS)
+
+
+class ExtractionConfirmed(BaseModel):
+    draft: ExtractionDraftView
+    import_: BidImportView = Field(serialization_alias="import")
+
+
+def _row_check(row: dict[str, Any]) -> bool:
+    return amount_is_off(
+        parse_number(row.get("qty")), parse_number(row.get("rate")), parse_number(row.get("amount"))
+    )
+
+
+async def _draft_view(session: AsyncSession, draft: BidExtractionDraft) -> ExtractionDraftView:
+    title = (
+        await session.execute(select(Document.title).where(Document.id == draft.document_id))
+    ).scalar_one()
+    return ExtractionDraftView(
+        id=draft.id,
+        tender_id=draft.tender_id,
+        bidder_id=draft.bidder_id,
+        run_id=draft.run_id,
+        document_id=draft.document_id,
+        document_title=title,
+        status=draft.status,
+        rows=[DraftRowView(**row, check=_row_check(row)) for row in draft.rows],
+        created_at=draft.created_at,
+        updated_by=draft.updated_by,
+        updated_at=draft.updated_at,
+        confirmed_by=draft.confirmed_by,
+        confirmed_at=draft.confirmed_at,
+        discarded_by=draft.discarded_by,
+        discarded_at=draft.discarded_at,
+    )
+
+
+async def _draft_or_404(
+    session: AsyncSession, draft_id: uuid.UUID, *, lock: bool = False
+) -> BidExtractionDraft:
+    statement = select(BidExtractionDraft).where(BidExtractionDraft.id == draft_id)
+    draft = (
+        await session.execute(statement.with_for_update() if lock else statement)
+    ).scalar_one_or_none()
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Extraction not found.")
+    return draft
+
+
+async def _open_draft(session: AsyncSession, draft_id: uuid.UUID) -> BidExtractionDraft:
+    """The draft locked for a change, its tender locked first (the bid import's order); 409
+    ``draft_closed`` once it is confirmed or discarded."""
+    found = await _draft_or_404(session, draft_id)
+    await _tender_or_404(session, found.tender_id, lock=True)
+    draft = await _draft_or_404(session, draft_id, lock=True)
+    if draft.status != "draft":
+        raise TenderError("draft_closed")
+    return draft
+
+
+@upload_router.post("/bidders/{bidder_id}/bid-pdf", status_code=202)
+async def upload_bid_pdf(
+    bidder_id: uuid.UUID,
+    file: Annotated[UploadFile, File()],
+    user: Editors,
+    store: Annotated[ObjectStore, Depends(get_object_store)],
+) -> RunView:
+    """File the bidder's priced BOQ as a PDF document and queue its extraction; the rows come
+    back as a draft for a person to confirm."""
+    data, _ = await _read_upload(file)
+    async with tenant_session(user.tenant_id) as session:
+        bidder = await _bidder_or_404(session, bidder_id)
+        tender = await _tender_or_404(session, bidder.tender_id, lock=True)
+        if not await _boq_items(session, tender.id):
+            raise TenderError("no_boq")
+        open_draft = (
+            await session.execute(
+                select(BidExtractionDraft.id).where(
+                    BidExtractionDraft.bidder_id == bidder_id, BidExtractionDraft.status == "draft"
+                )
+            )
+        ).first()
+        if open_draft is not None:
+            raise TenderError("draft_open")
+        previous = await latest_run(session, tender.id, "bid_pdf_extract", bidder_id=bidder_id)
+        # Checked before the PDF is filed (``request_run`` checks it again).
+        if previous is not None and (await shown(session, previous))[0] in RUNNING:
+            raise TenderError("run_in_progress")
+        title = f"{bidder.name}: priced BOQ ({tender.title})"[:200]
+        filed = True
+        try:
+            async with session.begin_nested():
+                document = await ingest_pdf(session, store, user, title, "tender", data)
+        except IntakeError as exc:
+            if exc.code != "duplicate" or exc.existing_id is None:
+                raise TenderError(_INTAKE_CODES[exc.code]) from None
+            # The same PDF is already filed (as a letter, say): read it from there.
+            filed = False
+            document = (
+                await session.execute(select(Document).where(Document.id == exc.existing_id))
+            ).scalar_one()
+        if not document.has_text_layer:
+            if filed:  # its row and audit roll back with the request; the object goes now
+                await discard_object(store, document.storage_key)
+            raise TenderError("no_text_layer")
+        return await _queue(
+            session, user, tender, "bid_pdf_extract", bidder_id=bidder_id, document_id=document.id
+        )
+
+
+@router.get("/tenders/{tender_id}/extraction-drafts")
+async def list_extraction_drafts(
+    tender_id: uuid.UUID,
+    user: Readers,
+    status: Annotated[Literal["draft", "confirmed", "discarded"] | None, Query()] = None,
+) -> list[ExtractionDraftView]:
+    """The tender's extraction drafts, newest first (``status`` filters)."""
+    async with tenant_session(user.tenant_id) as session:
+        await _tender_or_404(session, tender_id)
+        statement = select(BidExtractionDraft).where(BidExtractionDraft.tender_id == tender_id)
+        if status is not None:
+            statement = statement.where(BidExtractionDraft.status == status)
+        drafts = (
+            await session.execute(
+                statement.order_by(
+                    BidExtractionDraft.created_at.desc(), BidExtractionDraft.id.desc()
+                )
+            )
+        ).scalars()
+        return [await _draft_view(session, d) for d in list(drafts)]
+
+
+@router.get("/extraction-drafts/{draft_id}")
+async def get_extraction_draft(draft_id: uuid.UUID, user: Readers) -> ExtractionDraftView:
+    async with tenant_session(user.tenant_id) as session:
+        return await _draft_view(session, await _draft_or_404(session, draft_id))
+
+
+@router.patch("/extraction-drafts/{draft_id}")
+async def edit_extraction_draft(
+    draft_id: uuid.UUID, body: DraftPatch, user: Editors
+) -> ExtractionDraftView:
+    """Save the reviewer's rows: values edited, rows removed or reordered. Each row keeps its
+    page citation."""
+    async with tenant_session(user.tenant_id) as session:
+        draft = await _open_draft(session, draft_id)
+        stored = {row["id"]: row for row in draft.rows}
+        ids = [row.id for row in body.rows]
+        if len(set(ids)) != len(ids) or not set(ids) <= stored.keys():
+            raise TenderError("unknown_row")
+        rows: list[dict[str, Any]] = []
+        changed = 0
+        for given in body.rows:
+            old = stored[given.id]
+            values = {
+                key: (v.strip() or None) if isinstance(v := getattr(given, key), str) else v
+                for key in ROW_KEYS
+            }
+            if values["description"] is None:
+                values["description"] = old["description"]
+            changed += any(values[key] != old.get(key) for key in ROW_KEYS)
+            rows.append({**old, **values})
+        draft.rows = rows
+        draft.updated_by, draft.updated_at = user.user_id, datetime.now(UTC)
+        await session.flush()
+        await record_event(
+            session,
+            user,
+            "tender.extraction_edited",
+            "extraction_draft",
+            str(draft.id),
+            data={"rows": len(rows), "removed": len(stored) - len(rows), "changed": changed},
+        )
+        return await _draft_view(session, draft)
+
+
+@router.post("/extraction-drafts/{draft_id}/confirm")
+async def confirm_extraction_draft(draft_id: uuid.UUID, user: Editors) -> ExtractionConfirmed:
+    """Import the reviewed rows as the bidder's bid, through the bid import (replacing its
+    earlier bid as a spreadsheet import would). The bid keeps its covering letter and date."""
+    async with tenant_session(user.tenant_id) as session:
+        draft = await _open_draft(session, draft_id)
+        tender = await _tender_or_404(session, draft.tender_id)
+        items = await _boq_items(session, tender.id)
+        if not items:
+            raise TenderError("no_boq")
+        result = read_priced_rows(draft.rows, items)
+        earlier = (
+            await session.execute(select(Bid).where(Bid.bidder_id == draft.bidder_id))
+        ).scalar_one_or_none()
+        title = (
+            await session.execute(select(Document.title).where(Document.id == draft.document_id))
+        ).scalar_one()
+        who = user.email or user.user_id
+        view = await _store_bid(
+            session,
+            user,
+            tender,
+            draft.bidder_id,
+            items,
+            result,
+            filename=f"{title} (AI extraction, confirmed by {who})",
+            letter_document_id=None if earlier is None else earlier.letter_document_id,
+            submitted_on=None if earlier is None else earlier.submitted_on,
+        )
+        draft.status = "confirmed"
+        draft.confirmed_by, draft.confirmed_at = user.user_id, datetime.now(UTC)
+        await session.flush()
+        await record_event(
+            session,
+            user,
+            "tender.extraction_confirmed",
+            "extraction_draft",
+            str(draft.id),
+            data={
+                "bid_id": str(view.bid_id),
+                "bidder_id": str(draft.bidder_id),
+                "run_id": str(draft.run_id),
+                "document_id": str(draft.document_id),
+                "rows": len(draft.rows),
+                "matched": view.matched,
+            },
+        )
+        return ExtractionConfirmed(draft=await _draft_view(session, draft), import_=view)
+
+
+@router.post("/extraction-drafts/{draft_id}/discard")
+async def discard_extraction_draft(draft_id: uuid.UUID, user: Editors) -> ExtractionDraftView:
+    """Drop the extraction: nothing is imported. The PDF stays filed as a document."""
+    async with tenant_session(user.tenant_id) as session:
+        draft = await _open_draft(session, draft_id)
+        draft.status = "discarded"
+        draft.discarded_by, draft.discarded_at = user.user_id, datetime.now(UTC)
+        await session.flush()
+        await record_event(
+            session,
+            user,
+            "tender.extraction_discarded",
+            "extraction_draft",
+            str(draft.id),
+            data={"bidder_id": str(draft.bidder_id), "run_id": str(draft.run_id)},
+        )
+        return await _draft_view(session, draft)
 
 
 router.include_router(upload_router)

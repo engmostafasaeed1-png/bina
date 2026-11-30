@@ -23,6 +23,7 @@ TENDER_CHECK_TASK = "tender_check"
 BID_ANALYSIS_TASK = "bid_analysis"
 BID_MATCH_TASK = "bid_library_match"
 RECOMMENDATION_TASK = "tender_recommendation"
+BID_PDF_EXTRACT_TASK = "bid_pdf_extract"
 
 # --- Tender check (``task="tender_check"``) ---
 
@@ -209,6 +210,59 @@ when only plausible.
 
 # More library entries than this are not offered to the matching.
 MAX_MATCH_CANDIDATES: Final = 300
+
+# --- Priced BOQ from a PDF or scan (``task="bid_pdf_extract"``) ---
+
+# ``description`` comes last: its lines run on until @@end (``terminal_key``), so a description
+# holding a line like "rate: ..." stays whole.
+BID_PDF_EXTRACT_KEY_ORDER = ("ref", "unit", "qty", "rate", "amount", "description")
+BID_PDF_EXTRACT_KEYS = frozenset(BID_PDF_EXTRACT_KEY_ORDER)
+
+BID_PDF_EXTRACT_INSTRUCTIONS = """\
+You transcribe a bidder's priced bill of quantities (BOQ) for the developer (the employer) of \
+a construction project in Saudi Arabia. The document provided is the bidder's priced BOQ, as \
+a PDF or a scan with a text layer. Copy every row of its priced tables, in the order they \
+appear: items, section headings, and subtotal and total rows.
+
+Rules:
+- Write one record per row. Copy each value exactly as written in the document: the item \
+reference, the description, the unit, the quantity, the unit rate and the amount. Keep Arabic \
+text as written, and numbers as written (thousands separators and Arabic digits included).
+- Never compute, correct, round or fill in a value. When a cell is blank, leave the key \
+empty. When the rate cell holds words (for example "Included" or "مشمول"), copy the words.
+- A section heading has only a description. A subtotal or total row has its description (for \
+example "Total" or "الإجمالي") and its amount.
+- Cite the document for every record: quote the row's words on its page. A row you cannot \
+cite must not be written.
+- Do not add rows that are not in the document, and do not merge or split rows.
+- Amounts are in the tender's currency ({currency}) unless the document says otherwise; write \
+no currency symbol.
+{guard}
+
+Write each row as a record in exactly this format, one key per line:
+
+@@record
+ref: the item reference, or empty
+unit: the unit, or empty
+qty: the quantity as written, or empty
+rate: the unit rate as written, or empty
+amount: the amount as written, or empty
+description: the description as written (always the last key)
+@@end
+
+Write nothing outside the records.
+"""
+
+# More rows than this are not read from one PDF.
+MAX_EXTRACT_ROWS: Final = 2000
+
+
+def bid_pdf_extract_instructions(currency: str) -> str:
+    """The full system prompt for reading a bidder's priced BOQ from a PDF."""
+    return BID_PDF_EXTRACT_INSTRUCTIONS.replace("{guard}", DATA_GUARD).replace(
+        "{currency}", currency
+    )
+
 
 # --- Award recommendation (``task="tender_recommendation"``) ---
 

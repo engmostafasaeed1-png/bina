@@ -29,9 +29,16 @@ exceptions or logs; only counts and short codes do.
   natively (no citation is required of it and the router gates only non-Claude providers).
   The drafts are kept on the run with the model, the provider and the figures they were written
   from.
+- ``bid_pdf_extract`` reads a bidder's priced BOQ from a PDF (filed as a document with a text
+  layer; there is no OCR) and keeps the rows it reads, each with its page citation, as a
+  ``bid_extraction_drafts`` row: values as text, exactly as read. A row without a citation to
+  that document, or without a description, is dropped and counted. The draft is never a bid: a
+  person reviews, edits and confirms it (``app.tenders.api``), and only the confirmation imports
+  the rows, through the same reading and matching as a spreadsheet.
 
-No number the model writes goes into a total: findings carry citations, and estimates live only
-in the rate library under their label.
+No number the model writes goes into a total: findings carry citations, estimates live only in
+the rate library under their label, and extracted rates wait in a draft until a person confirms
+them.
 """
 
 import asyncio
@@ -71,6 +78,7 @@ from app.tenders.models import (
     SEVERITIES,
     Bid,
     Bidder,
+    BidExtractionDraft,
     BoqItem,
     RateLibraryItem,
     RunKind,
@@ -85,7 +93,10 @@ from app.tenders.prompts import (
     BID_ANALYSIS_TASK,
     BID_MATCH_INSTRUCTIONS,
     BID_MATCH_TASK,
+    BID_PDF_EXTRACT_KEYS,
+    BID_PDF_EXTRACT_TASK,
     MAX_ESTIMATE_ITEMS,
+    MAX_EXTRACT_ROWS,
     MAX_MATCH_CANDIDATES,
     RECOMMENDATION_TASK,
     TENDER_CHECK_KEYS,
@@ -93,6 +104,7 @@ from app.tenders.prompts import (
     BoqLine,
     Language,
     bid_analysis_instructions,
+    bid_pdf_extract_instructions,
     recommendation_instructions,
     tender_check_instructions,
 )
@@ -139,13 +151,19 @@ async def shown(session: AsyncSession, run: TenderAiRun) -> tuple[str, str | Non
 
 
 async def latest_run(
-    session: AsyncSession, tender_id: uuid.UUID, kind: RunKind, bid_id: uuid.UUID | None = None
+    session: AsyncSession,
+    tender_id: uuid.UUID,
+    kind: RunKind,
+    bid_id: uuid.UUID | None = None,
+    bidder_id: uuid.UUID | None = None,
 ) -> TenderAiRun | None:
     statement = select(TenderAiRun).where(
         TenderAiRun.tender_id == tender_id, TenderAiRun.kind == kind
     )
     if bid_id is not None:
         statement = statement.where(TenderAiRun.bid_id == bid_id)
+    if bidder_id is not None:
+        statement = statement.where(TenderAiRun.bidder_id == bidder_id)
     return (
         await session.execute(
             statement.order_by(TenderAiRun.created_at.desc(), TenderAiRun.id.desc()).limit(1)
@@ -159,10 +177,14 @@ async def request_run(
     tender: Tender,
     kind: RunKind,
     bid_id: uuid.UUID | None = None,
+    *,
+    bidder_id: uuid.UUID | None = None,
+    document_id: uuid.UUID | None = None,
 ) -> TenderAiRun:
     """Queue a run of ``kind`` (the caller holds the tender row locked). Raises
-    ``RunInProgress`` when the latest run of that kind (and bid) has not finished."""
-    previous = await latest_run(session, tender.id, kind, bid_id)
+    ``RunInProgress`` when the latest run of that kind (and bid, or bidder) has not finished.
+    A PDF extraction names its ``bidder_id`` and ``document_id``."""
+    previous = await latest_run(session, tender.id, kind, bid_id, bidder_id)
     if previous is not None and (await shown(session, previous))[0] in RUNNING:
         raise RunInProgress(kind)
     run = TenderAiRun(
@@ -170,6 +192,8 @@ async def request_run(
         tenant_id=tender.tenant_id,
         tender_id=tender.id,
         bid_id=bid_id,
+        bidder_id=bidder_id,
+        document_id=document_id,
         kind=kind,
         status="queued",
         requested_by=user.user_id,
@@ -187,6 +211,8 @@ async def request_run(
             "run_id": str(run.id),
             "kind": kind,
             "bid_id": None if bid_id is None else str(bid_id),
+            **({} if bidder_id is None else {"bidder_id": str(bidder_id)}),
+            **({} if document_id is None else {"document_id": str(document_id)}),
         },
     )
     await session.refresh(run)
@@ -930,6 +956,174 @@ async def _recommend(job: ClaimedJob, ctx: "WorkerContext") -> None:
 async def tender_recommendation(job: ClaimedJob, ctx: "WorkerContext") -> None:
     """Worker handler for ``tender_recommendation`` jobs (``job.ref_id`` is the run id)."""
     await run_ai_job(job, lambda: _recommend(job, ctx), mark_failed)
+
+
+# --- priced BOQ from a PDF -------------------------------------------------------------------
+
+# How long a stored value may be: a description, and every other cell.
+_MAX_DESCRIPTION: Final = 2000
+_MAX_CELL: Final = 200
+_MAX_QUOTE: Final = 500
+
+
+@dataclass
+class _PdfInput:
+    tender_id: uuid.UUID
+    bidder_id: uuid.UUID
+    currency: str
+    document: _Doc
+
+
+async def _load_pdf(job: ClaimedJob) -> _PdfInput | None:
+    async with tenant_session(job.tenant_id) as session:
+        run = await _start(session, job)
+        if run is None:
+            return None
+        found = (
+            await session.execute(
+                select(Document, Tender.currency)
+                .join(Tender, Tender.tenant_id == Document.tenant_id)
+                .where(Document.id == run.document_id, Tender.id == run.tender_id)
+            )
+        ).one_or_none()
+        if found is None or run.bidder_id is None:
+            _fail_now(run, "no_document")
+            return None
+        document, currency = found
+        if not document.has_text_layer:  # no OCR: a scan without text is not read
+            _fail_now(run, "no_text_layer")
+            return None
+        return _PdfInput(
+            tender_id=run.tender_id,
+            bidder_id=run.bidder_id,
+            currency=currency,
+            document=_Doc(document.id, document.title, document.storage_key, "priced_boq"),
+        )
+
+
+def pdf_extract_request(loaded: _PdfInput, pdf: bytes) -> ExtractRequest:
+    return ExtractRequest(
+        task=BID_PDF_EXTRACT_TASK,
+        documents=[SourceDocument(loaded.document.document_id, loaded.document.title, pdf)],
+        instructions=bid_pdf_extract_instructions(loaded.currency),
+        keys=BID_PDF_EXTRACT_KEYS,
+        terminal_key="description",  # a line "rate: ..." inside a description stays in it
+        max_records=MAX_EXTRACT_ROWS,
+    )
+
+
+def _cell(value: str | None, limit: int = _MAX_CELL) -> str | None:
+    """A value as read, trimmed; empty is None. Nothing else is changed: "-", "Included" and
+    numbers with separators stay as written, as a spreadsheet cell would."""
+    if value is None or not value.strip():
+        return None
+    return value.strip()[:limit]
+
+
+def draft_row(record: ExtractedRecord) -> dict[str, Any] | None:
+    """A cited record as a draft row (text values as read, its first cited page and quote), or
+    None without a description."""
+    f = record.fields
+    description = _cell(f.get("description"), _MAX_DESCRIPTION)
+    if description is None:
+        return None
+    first = min(record.citations, key=lambda c: (c.start_page, c.end_page))
+    return {
+        "id": str(uuid.uuid4()),
+        "ref": _cell(f.get("ref")),
+        "description": description,
+        "unit": _cell(f.get("unit")),
+        "qty": _cell(f.get("qty")),
+        "rate": _cell(f.get("rate")),
+        "amount": _cell(f.get("amount")),
+        "document_id": str(first.document_id),
+        "page": first.start_page,
+        "cited_text": first.cited_text.strip()[:_MAX_QUOTE],
+    }
+
+
+async def _extract_pdf(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    loaded = await _load_pdf(job)
+    if loaded is None:
+        return
+    (pdf,) = await _pdfs(ctx, [loaded.document.storage_key])
+    backend: ModelBackend = await ctx.backends.for_tenant(job.tenant_id)
+    result: ExtractResult = await _call(backend.extract(pdf_extract_request(loaded, pdf)))
+    async with tenant_session(job.tenant_id) as session:
+        run = await _finish(job, session)
+        if run is None:
+            return
+        run.model, run.provider = result.model, None
+        if result.status != "done":
+            _fail_now(run, _failure_code(result))
+            logger.info("PDF extraction %s failed: %s", run.id, run.error_code)
+            return
+        rows: list[dict[str, Any]] = []
+        uncited = invalid = 0
+        for record in result.records:
+            cited = _cited(record, {loaded.document.document_id})
+            if cited is None:
+                uncited += 1
+                continue
+            row = draft_row(cited)
+            if row is None:
+                invalid += 1
+            else:
+                rows.append(row)
+        run.provider = result.provider
+        run.uncited_count, run.invalid_count = result.uncited_count + uncited, invalid
+        open_draft = (
+            await session.execute(
+                select(BidExtractionDraft.id).where(
+                    BidExtractionDraft.bidder_id == loaded.bidder_id,
+                    BidExtractionDraft.status == "draft",
+                )
+            )
+        ).first()
+        if not rows or open_draft is not None:
+            _fail_now(run, "no_rows" if not rows else "draft_open")
+            logger.info("PDF extraction %s failed: %s", run.id, run.error_code)
+            return
+        draft = BidExtractionDraft(
+            id=uuid.uuid4(),
+            tenant_id=run.tenant_id,
+            tender_id=loaded.tender_id,
+            bidder_id=loaded.bidder_id,
+            run_id=run.id,
+            document_id=loaded.document.document_id,
+            status="draft",
+            rows=rows,
+        )
+        session.add(draft)
+        run.status, run.error_code, run.finished_at = "done", None, datetime.now(UTC)
+        await session.flush()
+        await record_event(
+            session,
+            _worker(job.tenant_id),
+            "tender.bid_pdf_extracted",
+            "bidder",
+            str(loaded.bidder_id),
+            data={
+                "run_id": str(run.id),
+                "draft_id": str(draft.id),
+                "document_id": str(loaded.document.document_id),
+                "rows": len(rows),
+                "uncited_count": run.uncited_count,
+                "invalid_count": invalid,
+            },
+        )
+        logger.info(
+            "PDF extraction %s: %d rows, %d uncited, %d invalid",
+            run.id,
+            len(rows),
+            run.uncited_count,
+            invalid,
+        )
+
+
+async def bid_pdf_extract(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    """Worker handler for ``bid_pdf_extract`` jobs (``job.ref_id`` is the run id)."""
+    await run_ai_job(job, lambda: _extract_pdf(job, ctx), mark_failed)
 
 
 # --- failures -------------------------------------------------------------------------------
