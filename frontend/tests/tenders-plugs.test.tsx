@@ -153,6 +153,7 @@ function mockApi(view: TenderView = tender(), table: LevellingView = levelling()
   vi.spyOn(tendersApi, "listAiRuns").mockResolvedValue([]);
   vi.spyOn(tendersApi, "getLevelling").mockResolvedValue(table);
   vi.spyOn(tendersApi, "getRecommendation").mockResolvedValue({ run: null, draft: null });
+  vi.spyOn(tendersApi, "listPlugs").mockResolvedValue([]);
 }
 
 const betaCell = async () => {
@@ -251,6 +252,70 @@ describe("plugging a missing rate", () => {
     expect(screen.queryByRole("button", { name: /Remove the plug/ })).toBeNull();
     expect(screen.queryByText(L.plug.action)).toBeNull();
     expect(screen.queryByText(L.plug.remove)).toBeNull();
+  });
+});
+
+describe("plug history and decided tenders", () => {
+  it("lists who plugged and removed what, with both calendars, for every reader", async () => {
+    auth.role = "viewer";
+    mockApi(tender(), plugged);
+    const list = vi.spyOn(tendersApi, "listPlugs").mockResolvedValue([
+      {
+        id: "p0",
+        tender_id: "t1",
+        bid_id: "B",
+        boq_item_id: "i1",
+        rate: "20",
+        basis: "manual",
+        note: "Supplier quote",
+        created_by: "user-1",
+        created_at: "2026-11-29T09:00:00Z",
+        removed_at: "2026-11-30T08:00:00Z",
+        removed_by: "system",
+      },
+      {
+        id: "p1",
+        tender_id: "t1",
+        bid_id: "B",
+        boq_item_id: "i1",
+        rate: "17.5",
+        basis: "median",
+        note: null,
+        created_by: "user-2",
+        created_at: "2026-11-30T09:00:00Z",
+        removed_at: null,
+        removed_by: null,
+      },
+    ]);
+    wrap("tab=levelling");
+    const entries = await screen.findAllByTestId("plug-history-entry");
+    expect(list).toHaveBeenCalledWith("t1");
+    // Newest first.
+    expect(entries[0]).toHaveTextContent(
+      "user-2 plugged Beta Co's rate for item 1.1 at 17.5 (Bidders' median)",
+    );
+    expect(entries[0]).not.toHaveTextContent("Removed by");
+    expect(entries[1]).toHaveTextContent("user-1 plugged Beta Co's rate for item 1.1 at 20");
+    expect(entries[1]).toHaveTextContent("Supplier quote");
+    expect(entries[1]).toHaveTextContent(`Removed by ${L.history.system}`);
+    // Gregorian with the Hijri date beside it.
+    expect(entries[1].textContent).toMatch(/2026/);
+    expect(entries[1].textContent).toMatch(/14\d\d/);
+  });
+
+  it("says when nothing was plugged", async () => {
+    mockApi();
+    wrap("tab=levelling");
+    expect(await screen.findByText(L.history.empty)).toBeVisible();
+  });
+
+  it("an awarded tender offers no plug or remove action", async () => {
+    mockApi(tender({ status: "awarded", awarded_bidder_id: "bA" }), plugged);
+    wrap("tab=levelling");
+    expect(await screen.findByTestId("plugged-rate")).toBeVisible();
+    expect(screen.getByRole("button", { name: L.run })).toBeVisible(); // still an editor
+    expect(screen.queryByRole("button", { name: /Remove the plug/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Plug the missing rate/ })).toBeNull();
   });
 });
 

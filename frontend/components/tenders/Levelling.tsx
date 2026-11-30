@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { DualDate } from "@/components/pmo/DualDate";
 import { Money } from "@/components/pmo/Money";
 import { Notice } from "@/components/pmo/ui";
 import { Button } from "@/components/ui/Button";
@@ -24,6 +25,7 @@ import {
   type LevellingView,
   type PlugBasis,
   type PlugCell,
+  type PlugView,
   type RateCell,
   type Severity,
   type TenderView,
@@ -68,7 +70,9 @@ const counted = (flags: readonly Flag[] | undefined) =>
  *
  * An editor can plug a missing rate (from the item's median, its benchmark, or a typed rate
  * with a note) and remove the plug. A plugged cell shows the plug in italics with a "plugged"
- * marker, never as the bid's rate; the plugs count in the normalised total only.
+ * marker, never as the bid's rate; the plugs count in the normalised total only. Once the
+ * tender is awarded or cancelled its plugs are final (ruling R14). Under the table every reader
+ * sees the plug history: who plugged or removed what, and when.
  */
 export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit: boolean }) {
   const t = useTranslations("tenders.levelling");
@@ -115,8 +119,10 @@ export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit:
     }
   };
 
+  const decided = tender.status === "awarded" || tender.status === "cancelled";
+  const canPlug = canEdit && !decided;
   const actions: PlugActions = {
-    canEdit,
+    canEdit: canPlug,
     busy: plugBusy,
     onPlug: (next) => {
       setError(null);
@@ -162,7 +168,7 @@ export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit:
             <p className="text-sm text-muted" role="status">
               {t("open", { n: String(view.open_findings) })}
             </p>
-            {canEdit && target && (
+            {canPlug && target && (
               <PlugForm
                 key={`${target.item.id}:${target.bid.bid_id}`}
                 target={target}
@@ -181,11 +187,82 @@ export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit:
               />
             )}
             <LevellingTable view={view} actions={actions} />
+            <PlugHistory tenderId={tender.id} view={view} />
           </>
         )}
       </Card>
       {view !== null && view.bids.length > 0 && <LevellingCharts view={view} />}
     </div>
+  );
+}
+
+/**
+ * Every plug of the tender, removed ones too, newest first: who plugged which cell at what
+ * rate, and who removed it ("system" when a bid import priced the cell). Read again whenever
+ * the table changes.
+ */
+function PlugHistory({ tenderId, view }: { tenderId: string; view: LevellingView }) {
+  const t = useTranslations("tenders.levelling.history");
+  const tBasis = useTranslations("tenders.plugBasis");
+  const number = useNumber();
+  const [plugs, setPlugs] = useState<PlugView[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    tendersApi
+      .listPlugs(tenderId)
+      .then((p) => !cancelled && setPlugs(p))
+      .catch(() => !cancelled && setPlugs(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [tenderId, view]);
+
+  if (plugs === null) return null;
+  const names = new Map(view.bids.map((b) => [b.bid_id, b.name]));
+  const items = new Map(view.items.map((i) => [i.id, i.ref ?? number(i.seq)]));
+  const who = (user: string | null) => (user === "system" ? t("system") : (user ?? ""));
+  return (
+    <section aria-labelledby="plug-history-heading" className="space-y-2">
+      <h3 id="plug-history-heading" className="text-sm font-semibold">
+        {t("heading")}
+      </h3>
+      {plugs.length === 0 ? (
+        <p className="text-sm text-muted">{t("empty")}</p>
+      ) : (
+        <ul className="space-y-1 text-sm" data-testid="plug-history">
+          {[...plugs].reverse().map((p) => (
+            <li key={p.id} data-testid="plug-history-entry" className="space-y-0.5">
+              <p>
+                <span dir="auto">
+                  {t("added", {
+                    who: who(p.created_by),
+                    name: names.get(p.bid_id) ?? "",
+                    item: items.get(p.boq_item_id) ?? "",
+                    rate: number(p.rate),
+                    basis: tBasis(p.basis),
+                  })}
+                </span>
+                {" · "}
+                <DualDate value={p.created_at} timestamp />
+              </p>
+              {p.note && (
+                <p dir="auto" className="text-xs text-muted">
+                  {p.note}
+                </p>
+              )}
+              {p.removed_at && (
+                <p className="text-xs text-muted">
+                  {t("removed", { who: who(p.removed_by) })}
+                  {" · "}
+                  <DualDate value={p.removed_at} timestamp />
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

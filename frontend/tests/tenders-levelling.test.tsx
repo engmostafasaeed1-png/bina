@@ -212,6 +212,7 @@ function mockApi(view: TenderView = tender(), table: LevellingView = levelling()
   vi.spyOn(tendersApi, "listAiRuns").mockResolvedValue([]);
   vi.spyOn(tendersApi, "getLevelling").mockResolvedValue(table);
   vi.spyOn(tendersApi, "getRecommendation").mockResolvedValue({ run: null, draft: null });
+  vi.spyOn(tendersApi, "listPlugs").mockResolvedValue([]);
 }
 
 const cells = async () => {

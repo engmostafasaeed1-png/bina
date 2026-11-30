@@ -16,13 +16,16 @@ findings (``app.tenders.levelling``); ``GET /tenders/{id}/levelling`` and ``GET
 /tenders/{id}/findings`` are for every reader; ``PATCH /findings/{id}`` (an editor) accepts,
 dismisses or reopens a finding.
 
-Plugs (``app.tenders.plugs``): ``POST /tenders/{id}/plugs`` (an editor) plugs a bid's missing
+Plugs (``app.tenders.plugs``; ruling R14: refused with 409 ``tender_decided`` once the tender
+is awarded or cancelled, as is a change of ``rank_basis``): ``POST /tenders/{id}/plugs`` (an
+editor) plugs a bid's missing
 rate for an item, from the item's median, its confirmed benchmark or a typed rate with a note;
 ``POST /plugs/{id}/remove`` (an editor) marks a plug removed (it is kept). Each runs the rules
 again, so the missing-rate finding shows the plug, and answers with the levelling table. ``GET
 /tenders/{id}/plugs`` (every reader) lists every plug of the tender, removed ones too: the
 audit trail. ``PATCH /tenders/{id}`` with ``rank_basis`` (``corrected`` or ``normalised``)
-chooses the total the ranking uses.
+chooses the total the ranking uses. Importing a bid again removes (as ``system``, audited)
+the active plugs on cells the new import prices.
 
 Award: ``PATCH /tenders/{id}`` with ``status="awarded"`` and ``awarded_bidder_id`` (a bidder of
 the tender with a bid) sets the award and adds the winning bid's priced items to the rate
@@ -90,7 +93,7 @@ from app.tenders.importing import (
     read_boq,
     read_priced_bid,
 )
-from app.tenders.levelling import LevellingView, levelling_view, run_rules
+from app.tenders.levelling import LevellingView, item_medians, levelling_view, run_rules
 from app.tenders.library import (
     LIBRARY_MESSAGES,
     LibraryImportError,
@@ -121,6 +124,7 @@ from app.tenders.models import (
     TenderStatus,
 )
 from app.tenders.plugs import (
+    DECIDED_STATUSES,
     PLUG_CONFLICTS,
     PLUG_MESSAGES,
     PlugError,
@@ -128,6 +132,7 @@ from app.tenders.plugs import (
     PlugView,
     add_plug,
     remove_plug,
+    remove_priced_plugs,
 )
 
 MODULE: Final = "tender_analysis"
@@ -166,6 +171,7 @@ ErrorCode = Literal[
     "no_documents",
     "no_letter",
     "no_bids",
+    "tender_decided",
     PlugErrorCode,
 ]
 MESSAGES: Final[dict[ErrorCode, str]] = {
@@ -186,6 +192,7 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "no_documents": "Attach the tender documents before running the check.",
     "no_letter": "Upload the bidder's covering letter before analysing the bid.",
     "no_bids": "Import at least one priced bid before drafting a recommendation.",
+    "tender_decided": "This tender is awarded or cancelled: its plugs and ranking basis are final.",
 }
 MESSAGES.update({code: text for code, text in IMPORT_MESSAGES.items()})
 MESSAGES.update({code: text for code, text in PLUG_MESSAGES.items()})
@@ -213,6 +220,7 @@ _STATUS: Final[dict[ErrorCode, int]] = {
     "no_documents": 409,
     "no_letter": 409,
     "no_bids": 409,
+    "tender_decided": 409,
     **dict.fromkeys(PLUG_CONFLICTS, 409),
 }
 
@@ -670,6 +678,12 @@ async def _award(
 async def update_tender(tender_id: uuid.UUID, body: TenderPatch, user: Editors) -> TenderView:
     async with tenant_session(user.tenant_id) as session:
         tender = await _tender_or_404(session, tender_id, lock=True)
+        if (
+            body.rank_basis is not None
+            and body.rank_basis != tender.rank_basis
+            and tender.status in DECIDED_STATUSES
+        ):
+            raise TenderError("tender_decided")
         new_award = _check_status(tender, body.status, body.awarded_bidder_id)
         changes: dict[str, Any] = {
             k: v
@@ -917,6 +931,18 @@ async def import_bid(
             )
             for item in items
         )
+        # Ruling R14: a plug on a cell this import now prices goes (as ``system``, audited).
+        await session.flush()
+        now_priced = {i for i, r in priced.items() if r.rate is not None}
+        for plug in await remove_priced_plugs(session, bid.id, now_priced):
+            await record_event(
+                session,
+                user,
+                "tender.plug_removed",
+                "bid_plug",
+                str(plug.id),
+                data={**_plug_event(plug), "removed_by": plug.removed_by, "reason": "repriced"},
+            )
         unpriced = sum(1 for item in items if item.id not in priced or priced[item.id].rate is None)
         by_ref = sum(1 for rate in result.rates if rate.matched_by == "ref")
         await record_event(
@@ -1114,6 +1140,8 @@ async def create_plug(tender_id: uuid.UUID, body: PlugIn, user: Editors) -> Leve
     with the levelling table."""
     async with tenant_session(user.tenant_id) as session:
         tender = await _tender_or_404(session, tender_id, lock=True)
+        if tender.status in DECIDED_STATUSES:
+            raise TenderError("tender_decided")
         try:
             plug = await add_plug(
                 session,
@@ -1124,6 +1152,7 @@ async def create_plug(tender_id: uuid.UUID, body: PlugIn, user: Editors) -> Leve
                 rate=body.rate,
                 note=body.note,
                 user_id=user.user_id,
+                medians=await item_medians(session, tender),
             )
         except LookupError as exc:
             what = "Bid" if exc.args == ("bid",) else "BOQ item"
@@ -1146,7 +1175,9 @@ async def remove_plug_route(plug_id: uuid.UUID, user: Editors) -> LevellingView:
         if tender_id is None:
             raise HTTPException(status_code=404, detail="Plug not found.")
         # The tender first, as a plug or a rules run takes it, then the plug.
-        await _tender_or_404(session, tender_id, lock=True)
+        tender = await _tender_or_404(session, tender_id, lock=True)
+        if tender.status in DECIDED_STATUSES:
+            raise TenderError("tender_decided")
         plug = (
             await session.execute(select(BidPlug).where(BidPlug.id == plug_id).with_for_update())
         ).scalar_one()

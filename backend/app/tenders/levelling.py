@@ -426,6 +426,13 @@ async def run_rules(session: AsyncSession, tender_id: uuid.UUID) -> LevellingVie
     return await _view(session, loaded)
 
 
+async def item_medians(session: AsyncSession, tender: Tender) -> dict[uuid.UUID, Decimal | None]:
+    """Each item's median, from ``rules.item_medians`` over the prices the table is built from
+    (the one path for a median: a median plug takes its rate from here)."""
+    loaded = await _load(session, tender)
+    return rules.item_medians(loaded.items, loaded.bids)
+
+
 async def levelling_view(session: AsyncSession, tender_id: uuid.UUID) -> LevellingView:
     """The levelling table as of the last run's findings; writes nothing."""
     tender = await _tender(session, tender_id, lock=False)

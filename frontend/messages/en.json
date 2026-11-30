@@ -3144,7 +3144,8 @@
       "no_benchmark": "This item has no confirmed benchmark (history or market).",
       "plug_rate_not_allowed": "The rate of a median or benchmark plug is worked out, not sent.",
       "plug_needs_rate": "Enter the rate for a manual plug.",
-      "plug_needs_note": "Say where a manual rate comes from in the note."
+      "plug_needs_note": "Say where a manual rate comes from in the note.",
+      "tender_decided": "This tender is awarded or cancelled: its plugs and ranking basis are final."
     },
     "benchmark": {
       "history": "History",
@@ -3211,6 +3212,13 @@
         "save": "Plug rate",
         "saving": "Plugging…",
         "cancel": "Cancel"
+      },
+      "history": {
+        "heading": "Plug history",
+        "empty": "No rate has been plugged.",
+        "added": "{who} plugged {name}'s rate for item {item} at {rate} ({basis})",
+        "removed": "Removed by {who}",
+        "system": "the system (the bid now prices this item)"
       }
     },
     "findings": {

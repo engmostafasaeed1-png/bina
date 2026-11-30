@@ -17,7 +17,8 @@ from app.db import tenant_session
 from app.tenders import rules
 from app.tenders.models import RateLibraryItem
 from tests.documents.conftest import oidc_patched, store, tenants
-from tests.tenders.test_api import CM, bearer, client, new_tender, rows
+from tests.tenders.fixtures import priced_bid
+from tests.tenders.test_api import CM, bearer, client, new_tender, rows, upload
 from tests.tenders.test_levelling_api import seed
 
 __all__ = ["client", "oidc_patched", "store", "tenants"]
@@ -319,3 +320,82 @@ async def test_rank_basis_normalised_reorders(
         t=tenant,
     )
     assert event.data == {"rank_basis": "normalised"}
+
+
+async def test_a_decided_tender_refuses_plug_changes(
+    client: httpx.AsyncClient, tender_tenants: list[uuid.UUID]
+) -> None:
+    """Ruling R14: once awarded or cancelled, no new plug, no removal, no rank basis change."""
+    tenant = tender_tenants[0]
+    tid = await new_tender(client, tenant)
+    ids = await seed(tenant, tid)
+    cm = bearer(tenant, CM)
+    added = await plug(client, tid, cm, ids["B"], ids["2.1"], "median")
+    assert added.status_code == 200, added.text
+    plug_id = added.json()["items"][2]["plugs"][str(ids["B"])]["id"]
+
+    awarded = await client.patch(
+        f"/tenders/{tid}",
+        json={"status": "awarded", "awarded_bidder_id": str(ids["bidder A"])},
+        headers=cm,
+    )
+    assert awarded.status_code == 200, awarded.text
+    for status in ("awarded", "cancelled"):
+        if status == "cancelled":
+            cancelled = await client.patch(
+                f"/tenders/{tid}", json={"status": "cancelled"}, headers=cm
+            )
+            assert cancelled.status_code == 200, cancelled.text
+        removed = await client.post(f"/plugs/{plug_id}/remove", headers=cm)
+        assert (removed.status_code, removed.json()["code"]) == (409, "tender_decided")
+        new = await plug(client, tid, cm, ids["B"], ids["2.1"], "manual", rate="1", note="x")
+        assert (new.status_code, new.json()["code"]) == (409, "tender_decided")
+        basis = await client.patch(f"/tenders/{tid}", json={"rank_basis": "normalised"}, headers=cm)
+        assert (basis.status_code, basis.json()["code"]) == (409, "tender_decided")
+        # Sending the basis it already has changes nothing, so it is not refused.
+        same = await client.patch(f"/tenders/{tid}", json={"rank_basis": "corrected"}, headers=cm)
+        assert same.status_code == 200, same.text
+    trail = (await client.get(f"/tenders/{tid}/plugs", headers=cm)).json()
+    assert [p["removed_at"] for p in trail] == [None]
+
+
+async def test_reimport_removes_plugs_on_cells_now_priced(
+    client: httpx.AsyncClient, tender_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    """Ruling R14: a bid imported again that prices a plugged cell removes the plug as system."""
+    tenant = tender_tenants[0]
+    tid = await new_tender(client, tenant)
+    ids = await seed(tenant, tid)
+    cm = bearer(tenant, CM)
+    b = str(ids["B"])
+    added = await plug(client, tid, cm, ids["B"], ids["2.1"], "median")
+    assert added.status_code == 200, added.text
+    plug_id = added.json()["items"][2]["plugs"][b]["id"]
+
+    # B prices 2.1 now (and still leaves nothing else out).
+    file = priced_bid(
+        [
+            ("1.1", "Item 1.1", "m3", 10, 100, 1000),
+            ("1.2", "Item 1.2", "m3", 2, 50, 100),
+            ("2.1", "Item 2.1", "m3", 4, 25, 100),
+        ]
+    )
+    imported = await client.post(f"/bidders/{ids['bidder B']}/bid", files=upload(file), headers=cm)
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["unpriced_items"] == 0
+
+    [row] = await rows(
+        owner_engine, "select removed_at, removed_by from bid_plugs where id = :id", id=plug_id
+    )
+    assert row.removed_at is not None and row.removed_by == "system"
+    view = (await client.get(f"/tenders/{tid}/levelling", headers=cm)).json()
+    assert b not in view["items"][2]["plugs"]
+    assert view["totals"][b]["normalised"] == view["totals"][b]["corrected"] == "1200.0000"
+    [event] = await rows(
+        owner_engine,
+        "select target_id, data from audit_events where tenant_id = :t "
+        "and action = 'tender.plug_removed'",
+        t=tenant,
+    )
+    assert event.target_id == plug_id
+    assert (event.data["removed_by"], event.data["reason"]) == ("system", "repriced")

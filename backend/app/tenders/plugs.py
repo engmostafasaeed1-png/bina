@@ -3,7 +3,8 @@
 A plug goes only where the rules see a missing rate: an item with a quantity above 0 that the
 bid left blank or priced as text ("Included"). Its rate comes from its basis:
 
-- ``median``: the item's median over the bids that priced it (``app.tenders.rules``);
+- ``median``: the item's median over the bids that priced it, from ``rules.item_medians`` over
+  the same loaded prices the levelling table uses (the caller passes them in);
 - ``benchmark``: the item's confirmed benchmark from the rate library
   (``app.tenders.library.benchmark_for``), history or market only: an AI estimate is never one;
 - ``manual``: a rate the reviewer types, with a note saying where it comes from.
@@ -11,11 +12,14 @@ bid left blank or priced as text ("Included"). Its rate comes from its basis:
 The server works out a median or benchmark plug's rate; the client sends a rate only for a
 manual plug. A plug never changes ``bid_rates``: it counts in the normalised total only, and the
 missing-rate finding stays (its figures say ``plugged``). One active plug per bid and item; a
-plug is never deleted, only marked removed (``removed_at``, ``removed_by``). The callers lock
-the tender row first, so plugs and rules runs on one tender happen one after the other.
+plug is never deleted, only marked removed (``removed_at``, ``removed_by``). When a bid is
+imported again and now prices a plugged cell, ``remove_priced_plugs`` removes that plug with
+``removed_by = 'system'``. The callers lock the tender row first, so plugs and rules runs on one
+tender happen one after the other, and refuse plugs on a decided (awarded or cancelled) tender.
 """
 
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Final, Literal
@@ -40,6 +44,8 @@ PlugErrorCode = Literal[
     "plug_needs_rate",
     "plug_needs_note",
 ]
+SYSTEM_USER: Final = "system"
+DECIDED_STATUSES: Final = ("awarded", "cancelled")
 PLUG_MESSAGES: Final[dict[PlugErrorCode, str]] = {
     "rate_given": "This bid priced the item: only a missing rate can be plugged.",
     "no_quantity": "Only an item with a quantity can be plugged.",
@@ -96,19 +102,14 @@ def as_rules(plugs: list[BidPlug]) -> dict[rules.PlugKey, rules.Plug]:
 
 
 async def _rate_for(
-    session: AsyncSession, tender: Tender, item: BoqItem, basis: PlugBasis
+    session: AsyncSession,
+    tender: Tender,
+    item: BoqItem,
+    basis: PlugBasis,
+    medians: Mapping[uuid.UUID, Decimal | None],
 ) -> Decimal:
     if basis == "median":
-        rates = (
-            await session.execute(
-                select(BidRate.rate).where(
-                    BidRate.tender_id == tender.id,
-                    BidRate.boq_item_id == item.id,
-                    BidRate.rate.is_not(None),
-                )
-            )
-        ).scalars()
-        mid = rules.median(r for r in rates if r is not None)
+        mid = medians.get(item.id)
         if mid is None:
             raise PlugError("no_median")
         return rules.money(mid)
@@ -129,9 +130,11 @@ async def add_plug(
     rate: Decimal | None,
     note: str | None,
     user_id: str,
+    medians: Mapping[uuid.UUID, Decimal | None],
 ) -> BidPlug:
-    """Plug the bid's missing rate for the item. Raises ``LookupError`` when the bid or the
-    item is not one of the tender's, ``PlugError`` when the plug is refused."""
+    """Plug the bid's missing rate for the item. ``medians`` are the items' medians from
+    ``rules.item_medians`` (``app.tenders.levelling.item_medians``). Raises ``LookupError`` when
+    the bid or the item is not one of the tender's, ``PlugError`` when the plug is refused."""
     note = note.strip() if note and note.strip() else None
     if basis == "manual":
         if rate is None:
@@ -174,7 +177,7 @@ async def add_plug(
     if active is not None:
         raise PlugError("already_plugged")
 
-    chosen = rate if basis == "manual" else await _rate_for(session, tender, item, basis)
+    chosen = rate if basis == "manual" else await _rate_for(session, tender, item, basis, medians)
     assert chosen is not None
     plug = BidPlug(
         tenant_id=tender.tenant_id,
@@ -195,6 +198,32 @@ async def add_plug(
         raise PlugError("already_plugged") from None
     await session.refresh(plug)
     return plug
+
+
+async def remove_priced_plugs(
+    session: AsyncSession, bid_id: uuid.UUID, priced: set[uuid.UUID]
+) -> list[BidPlug]:
+    """Remove (as ``system``) the bid's active plugs on the items it now prices, after a bid
+    import. Returns the plugs removed, for the caller to audit."""
+    if not priced:
+        return []
+    found = list(
+        (
+            await session.execute(
+                select(BidPlug)
+                .where(
+                    BidPlug.bid_id == bid_id,
+                    BidPlug.boq_item_id.in_(priced),
+                    BidPlug.removed_at.is_(None),
+                )
+                .order_by(BidPlug.created_at, BidPlug.id)
+                .with_for_update()
+            )
+        ).scalars()
+    )
+    for plug in found:
+        await remove_plug(session, plug, user_id=SYSTEM_USER)
+    return found
 
 
 async def remove_plug(session: AsyncSession, plug: BidPlug, *, user_id: str) -> BidPlug:
