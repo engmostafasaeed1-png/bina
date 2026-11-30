@@ -122,9 +122,45 @@ class MatchResult:
     provider: str | None = None  # as on AskResult
 
 
+@dataclass
+class ResearchRequest:
+    task: str  # names the research (for scripting and logs); not sent to the model
+    question: str
+    instructions: str  # must tell the model to write records in the @@record ... @@end format
+    max_searches: int = 8  # web searches the model may run in one call
+
+
+@dataclass
+class WebCitation:
+    url: str
+    title: str  # the page title the search returned; empty when it had none
+    cited_text: str
+
+
+@dataclass
+class ResearchRecord:
+    fields: dict[str, str]
+    citations: list[WebCitation]  # never empty: a record without a web citation is dropped
+
+
+@dataclass
+class ResearchResult:
+    status: Literal["done", "refused", "error"]
+    records: list[ResearchRecord]
+    model: str
+    input_tokens: int
+    output_tokens: int
+    # ``not_supported`` when the provider cannot search the web; otherwise as on AskResult.
+    error_code: str | None = None
+    retryable: bool = False  # as on AskResult
+    provider: str | None = None  # as on AskResult
+
+
 class ModelBackend(Protocol):
     async def ask(self, req: AskRequest) -> AskResult: ...
 
     async def extract(self, req: ExtractRequest) -> ExtractResult: ...
 
     async def match(self, req: MatchRequest) -> MatchResult: ...
+
+    async def research(self, req: ResearchRequest) -> ResearchResult: ...

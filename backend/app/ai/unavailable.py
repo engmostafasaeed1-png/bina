@@ -18,6 +18,8 @@ from app.ai.types import (
     ExtractResult,
     MatchRequest,
     MatchResult,
+    ResearchRequest,
+    ResearchResult,
 )
 
 NO_AI_KEY: Final = "no_ai_key"
@@ -60,3 +62,6 @@ class UnavailableBackend:
 
     async def match(self, req: MatchRequest) -> MatchResult:
         return MatchResult("error", [], MODEL, 0, 0, self.code)
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        return ResearchResult("error", [], MODEL, 0, 0, self.code)

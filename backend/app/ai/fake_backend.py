@@ -8,6 +8,16 @@ from app.ai.types import (
     ExtractResult,
     MatchRequest,
     MatchResult,
+    ResearchRecord,
+    ResearchRequest,
+    ResearchResult,
+    WebCitation,
+)
+
+# The canned web signals every research call gets by default (``example.com`` is reserved).
+FAKE_SIGNALS: tuple[tuple[str, str, str], ...] = (
+    ("Ready-mix concrete C35", "Fake: SAR 260 per m3", "https://example.com/fake/concrete"),
+    ("Rebar 16 mm", "Fake: SAR 2,750 per tonne", "https://example.com/fake/rebar"),
 )
 
 
@@ -19,10 +29,13 @@ class FakeBackend:
         script: dict[str, AskResult] | None = None,
         extract_script: dict[str, ExtractResult] | None = None,
         match_script: dict[str, MatchResult] | None = None,
+        research_script: dict[str, ResearchResult] | None = None,
     ) -> None:
         self.script = script or {}
         self.extract_script = extract_script or {}
         self.match_script = match_script or {}
+        self.research_script = research_script or {}
+        self.research_requests: list[ResearchRequest] = []
         self.extract_requests: list[ExtractRequest] = []
         self.match_requests: list[MatchRequest] = []
         self.requests: list[AskRequest] = []  # every request received, for tests to inspect
@@ -167,3 +180,19 @@ class FakeBackend:
         if scripted is not None:
             return scripted
         return MatchResult(status="done", pairs=[], model="fake", input_tokens=0, output_tokens=0)
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        """The scripted result for ``req.task``; by default the canned ``FAKE_SIGNALS``, each
+        with one web citation."""
+        self.research_requests.append(req)
+        scripted = self.research_script.get(req.task)
+        if scripted is not None:
+            return scripted
+        records = [
+            ResearchRecord(
+                fields={"material": material, "price_text": price},
+                citations=[WebCitation(url=url, title="Fake price list", cited_text=price)],
+            )
+            for material, price, url in FAKE_SIGNALS
+        ]
+        return ResearchResult("done", records, "fake", 0, 0)

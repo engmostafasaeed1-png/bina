@@ -27,6 +27,8 @@ which do not exist when the pack is built (ruling F7):
   ranked bidder gets a fixed draft with no figure. A priced BOQ read from a PDF
   (``bid_pdf_extract``) gets four generic demo rows citing page 1 (a heading, two items, one
   of them with an amount that is not quantity x rate, and a total).
+- web research for market prices (``market_signals``) gets fixed demo signals (``DEMO_SIGNALS``),
+  each citing one demo web page; any other research finds nothing. No search is run.
 """
 
 import json
@@ -47,7 +49,11 @@ from app.ai.types import (
     MatchedPair,
     MatchRequest,
     MatchResult,
+    ResearchRecord,
+    ResearchRequest,
+    ResearchResult,
     SourceDocument,
+    WebCitation,
 )
 from app.demo.pack import (
     CONTRACTOR,
@@ -67,6 +73,7 @@ from app.tenders.prompts import (
     BID_ANALYSIS_TASK,
     BID_MATCH_TASK,
     BID_PDF_EXTRACT_TASK,
+    MARKET_SIGNALS_TASK,
     RECOMMENDATION_TASK,
     TENDER_CHECK_TASK,
 )
@@ -394,6 +401,36 @@ def recommendation_draft(question: str, arabic: bool) -> str | None:
     )
 
 
+# (material, price text, page title, address): the demo's web price signals. ``example.com`` is
+# reserved, so a demo link never points at a real supplier's page.
+DEMO_SIGNALS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "Ready-mix concrete C35",
+        "Demo: SAR 255–275 per m³ delivered, Riyadh",
+        "Demo price list — ready-mix concrete",
+        "https://example.com/demo/ready-mix-concrete",
+    ),
+    (
+        "Reinforcing steel (rebar) 12–32 mm",
+        "Demo: SAR 2,650–2,850 per tonne",
+        "Demo market report — steel",
+        "https://example.com/demo/rebar",
+    ),
+    (
+        "Ordinary Portland cement",
+        "Demo: SAR 14–16 per 50 kg bag",
+        "Demo price list — cement",
+        "https://example.com/demo/cement",
+    ),
+    (
+        "Concrete blocks 20 cm",
+        "Demo: SAR 3.2–3.8 per block",
+        "Demo price list — blockwork",
+        "https://example.com/demo/blocks",
+    ),
+)
+
+
 def _cite(doc: SourceDocument, text: str, page: int = 1) -> Citation:
     return Citation(doc.document_id, doc.title, page, page, text)
 
@@ -607,6 +644,18 @@ class ScriptedDemoBackend:
                     MatchedPair(left.key, right.key, "medium", "Both name the same works.")
                 )
         return MatchResult("done", pairs, MODEL, 0, 0)
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        if req.task != MARKET_SIGNALS_TASK:
+            return ResearchResult("done", [], MODEL, 0, 0)
+        records = [
+            ResearchRecord(
+                fields={"material": material, "price_text": price},
+                citations=[WebCitation(url=url, title=title, cited_text=price)],
+            )
+            for material, price, title, url in DEMO_SIGNALS
+        ]
+        return ResearchResult("done", records, MODEL, 0, 0)
 
 
 @lru_cache(maxsize=8)

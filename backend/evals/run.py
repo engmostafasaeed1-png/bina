@@ -28,6 +28,8 @@ from app.ai.types import (
     ExtractResult,
     MatchRequest,
     MatchResult,
+    ResearchRequest,
+    ResearchResult,
     SourceDocument,
 )
 from app.config import Settings
@@ -138,6 +140,9 @@ class OracleBackend:
 
     async def match(self, req: MatchRequest) -> MatchResult:
         raise NotImplementedError("the Q&A evals never match")
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        raise NotImplementedError("the Q&A evals never research")
 
 
 def _build_backend(name: str, cases: list[Case]) -> ModelBackend:

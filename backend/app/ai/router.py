@@ -40,7 +40,9 @@ name, the model that answered, the tokens, the outcome, and that provider's row 
 tokens were used (a connection error, a 5xx) is still a zero-token ``error`` row. Nothing is
 recorded when the router refused before invoking a connector (switch, cap, unknown task, a
 skipped or unusable provider), when the connector's own checks stopped it before sending
-(``scanned_needs_claude``, ``document_too_large`` with no tokens), or when the connector raised.
+(``scanned_needs_claude``, ``document_too_large`` or ``not_supported``, with no tokens), or when
+the connector raised. ``not_supported`` (web research on a provider without a search tool) is
+final, like a refusal: it never goes to the fallback.
 
 What reaches a result: the provider's display name (``provider``) and ``model``, the
 provider's model name, visible to the company as Claude's model name is today. Nothing else
@@ -64,7 +66,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.addresses import check_address
 from app.ai.claude_backend import UNAVAILABLE_MESSAGE, ClaudeBackend
 from app.ai.jobs import CITED_JOBS, GATE_JOB, QV_PROMPT_VERSION, Job, UnknownTask, job_of
-from app.ai.openai_backend import OpenAICompatibleBackend
+from app.ai.openai_backend import NOT_SUPPORTED, OpenAICompatibleBackend
 from app.ai.types import (
     AskRequest,
     AskResult,
@@ -73,6 +75,8 @@ from app.ai.types import (
     MatchRequest,
     MatchResult,
     ModelBackend,
+    ResearchRequest,
+    ResearchResult,
 )
 from app.ai.unavailable import (
     AI_OFF,
@@ -98,10 +102,10 @@ OPENAI_COMPATIBLE: Final = "openai_compatible"
 SCANNED_NEEDS_CLAUDE: Final = "scanned_needs_claude"
 # Checks the connector makes before it sends anything: such a failure, with no tokens, never
 # reached the provider and is not recorded.
-_BEFORE_SENDING: Final = frozenset({SCANNED_NEEDS_CLAUDE, "document_too_large"})
+_BEFORE_SENDING: Final = frozenset({SCANNED_NEEDS_CLAUDE, "document_too_large", NOT_SUPPORTED})
 
-Result = AskResult | ExtractResult | MatchResult
-R = TypeVar("R", AskResult, ExtractResult, MatchResult)
+Result = AskResult | ExtractResult | MatchResult | ResearchResult
+R = TypeVar("R", AskResult, ExtractResult, MatchResult, ResearchResult)
 
 
 # --- backends per provider -------------------------------------------------------------------
@@ -340,6 +344,10 @@ def _match_error(code: str) -> MatchResult:
     return MatchResult("error", [], MODEL, 0, 0, code)
 
 
+def _research_error(code: str) -> ResearchResult:
+    return ResearchResult("error", [], MODEL, 0, 0, code)
+
+
 def _reached(provider: AiProvider, result: Result) -> bool:
     """Whether the attempt sent anything to the provider (and so is recorded)."""
     return not (
@@ -387,6 +395,12 @@ class RoutingBackend:
             return await backend.match(req)
 
         return await self._run(req.task, call, _match_error)
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        async def call(backend: ModelBackend) -> ResearchResult:
+            return await backend.research(req)
+
+        return await self._run(req.task, call, _research_error)
 
     async def _read(self, task: str) -> Route | str:
         """Everything one call needs, in one short transaction; or the code it fails with."""

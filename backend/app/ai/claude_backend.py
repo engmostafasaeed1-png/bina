@@ -1,6 +1,7 @@
 import base64
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -18,13 +19,23 @@ from app.ai.types import (
     MatchItem,
     MatchRequest,
     MatchResult,
+    ResearchRecord,
+    ResearchRequest,
+    ResearchResult,
     SourceDocument,
+    WebCitation,
 )
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+WEB_SEARCH_TOOL = "web_search_20260209"
+# A turn that runs server tools (web search) may stop with ``pause_turn``; it is continued by
+# sending the content so far back as the assistant turn, at most this many times.
+MAX_PAUSE_CONTINUATIONS = 3
+# Records a research call may return; later ones are ignored.
+RESEARCH_MAX_RECORDS = 100
 PING_TIMEOUT_SECONDS = 15.0
 UNAVAILABLE_MESSAGE = "The AI service is unavailable. Try again in a few minutes."
 TOO_LARGE_MESSAGE = (
@@ -57,6 +68,23 @@ _ERROR_TYPE_BY_STATUS = {
     529: "overloaded_error",
 }
 _RECORD_RE = re.compile(r"@@record[^\n]*\n(.*?)@@end", re.DOTALL)
+
+
+@dataclass
+class _Usage:
+    input_tokens: int
+    output_tokens: int
+
+
+@dataclass
+class _Continued:
+    """A turn that was paused and continued: the content of every part, in order, and the
+    tokens of all the calls. Read like a final message."""
+
+    content: list[Any]
+    stop_reason: str | None
+    model: str
+    usage: _Usage
 
 
 @dataclass
@@ -142,6 +170,47 @@ def _citations(block: Any, documents: list[SourceDocument]) -> list[Citation]:
             )
         )
     return citations
+
+
+def _web_citations(block: Any) -> list[WebCitation]:
+    """The web search citations of a text block. Only http(s) addresses are kept: the URL is
+    shown as a link."""
+    citations: list[WebCitation] = []
+    for cit in block.citations or []:
+        if cit.type != "web_search_result_location":
+            continue
+        url = cit.url or ""
+        if not url.startswith(("https://", "http://")):
+            logger.warning("Web citation without an http(s) address dropped")
+            continue
+        citations.append(WebCitation(url=url, title=cit.title or "", cited_text=cit.cited_text))
+    return citations
+
+
+def _cited_records[C](
+    message: Any,
+    cite: Callable[[Any], list[C]],
+    max_records: int,
+    keys: frozenset[str] | None = None,
+    terminal_key: str | None = None,
+) -> list[tuple[dict[str, str], list[C]]]:
+    """The @@record blocks of the message's text, each with the citations (read by ``cite``)
+    of the text blocks it overlaps; a record may have none."""
+    text = ""
+    spans: list[tuple[int, int, list[C]]] = []
+    for block in message.content:
+        if block.type != "text":
+            continue
+        spans.append((len(text), len(text) + len(block.text), cite(block)))
+        text += block.text
+    found: list[tuple[dict[str, str], list[C]]] = []
+    for fields, (start, end) in parse_records(text, max_records, keys, terminal_key):
+        citations: list[C] = []
+        for block_start, block_end, block_citations in spans:
+            if block_start < end and block_end > start:
+                citations.extend(c for c in block_citations if c not in citations)
+        found.append((fields, citations))
+    return found
 
 
 def _match_text(req: MatchRequest) -> str:
@@ -239,10 +308,19 @@ class ClaudeBackend:
         return None
 
     async def _call(
-        self, system: str, documents: list[SourceDocument], user_text: str
+        self,
+        system: str,
+        documents: list[SourceDocument],
+        user_text: str,
+        tools: list[dict[str, Any]] | None = None,
     ) -> Any | _Failure:
         """The one place that builds the request and maps API errors. Returns the final message
-        when it stopped with end_turn or refusal, otherwise a _Failure."""
+        when it stopped with end_turn or refusal, otherwise a _Failure.
+
+        With ``tools`` (server tools only, such as web search), a turn stopped with
+        ``pause_turn`` is continued, at most ``MAX_PAUSE_CONTINUATIONS`` times, by sending the
+        content so far back as the assistant turn. The result then holds every part's content
+        and the tokens of all the calls; a failure keeps the tokens already spent."""
         content: list[dict[str, Any]] = [
             {
                 "type": "document",
@@ -257,30 +335,58 @@ class ClaudeBackend:
             for doc in documents
         ]
         content.append({"type": "text", "text": user_text})
-        messages: list[Any] = [{"role": "user", "content": content}]
-        try:
-            async with self._client.beta.messages.stream(
-                model=self._model,
-                max_tokens=64000,
-                output_config={"effort": "high"},
-                betas=[FALLBACK_BETA],
-                fallbacks="default",
-                system=system,
-                messages=messages,
-            ) as stream:
-                message = await stream.get_final_message()
-        except anthropic.APIStatusError as exc:
-            # The type and status only: the provider's message may quote the request.
-            logger.error(
-                "Claude request failed with status %s (%s)", exc.status_code, type(exc).__name__
-            )
-            if exc.status_code in _PERMANENT_STATUSES:
-                return _Failure("document_too_large", TOO_LARGE_MESSAGE)
-            retryable = exc.status_code == 429 or exc.status_code >= 500
-            return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE, retryable=retryable)
-        except anthropic.APIConnectionError as exc:  # APITimeoutError included
-            logger.error("Claude request failed: %s", type(exc).__name__)
-            return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE, retryable=True)
+        user: dict[str, Any] = {"role": "user", "content": content}
+        extra: dict[str, Any] = {"tools": tools} if tools else {}
+        paused: list[Any] = []  # the content of the parts answered so far
+        model: str | None = None
+        input_tokens = output_tokens = continuations = 0
+        message: Any  # the provider's final message, or a _Continued one
+        while True:
+            messages: list[Any] = [user]
+            if paused:
+                messages.append({"role": "assistant", "content": list(paused)})
+            try:
+                async with self._client.beta.messages.stream(
+                    model=self._model,
+                    max_tokens=64000,
+                    output_config={"effort": "high"},
+                    betas=[FALLBACK_BETA],
+                    fallbacks="default",
+                    system=system,
+                    messages=messages,
+                    **extra,
+                ) as stream:
+                    message = await stream.get_final_message()
+            except anthropic.APIStatusError as exc:
+                # The type and status only: the provider's message may quote the request.
+                logger.error(
+                    "Claude request failed with status %s (%s)",
+                    exc.status_code,
+                    type(exc).__name__,
+                )
+                spent = (model, input_tokens, output_tokens)
+                if exc.status_code in _PERMANENT_STATUSES:
+                    return _Failure("document_too_large", TOO_LARGE_MESSAGE, *spent)
+                retryable = exc.status_code == 429 or exc.status_code >= 500
+                return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE, *spent, retryable=retryable)
+            except anthropic.APIConnectionError as exc:  # APITimeoutError included
+                logger.error("Claude request failed: %s", type(exc).__name__)
+                spent = (model, input_tokens, output_tokens)
+                return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE, *spent, retryable=True)
+            if not tools:
+                break
+            model = message.model
+            input_tokens += message.usage.input_tokens
+            output_tokens += message.usage.output_tokens
+            paused.extend(message.content)
+            if message.stop_reason == "pause_turn" and continuations < MAX_PAUSE_CONTINUATIONS:
+                continuations += 1
+                continue
+            if continuations:
+                message = _Continued(
+                    paused, message.stop_reason, message.model, _Usage(input_tokens, output_tokens)
+                )
+            break
 
         if message.stop_reason not in ("end_turn", "refusal"):
             # max_tokens, model_context_window_exceeded, ...: never present a partial answer.
@@ -349,23 +455,14 @@ class ClaudeBackend:
         if message.stop_reason == "refusal":
             return ExtractResult("refused", [], 0, message.model, input_tokens, output_tokens)
 
-        text = ""
-        spans: list[tuple[int, int, list[Citation]]] = []
-        for block in message.content:
-            if block.type != "text":
-                continue
-            spans.append((len(text), len(text) + len(block.text), _citations(block, req.documents)))
-            text += block.text
+        def cite(block: Any) -> list[Citation]:
+            return _citations(block, req.documents)
 
         records: list[ExtractedRecord] = []
         uncited = 0
-        for fields, (start, end) in parse_records(
-            text, req.max_records, req.keys, req.terminal_key
+        for fields, citations in _cited_records(
+            message, cite, req.max_records, req.keys, req.terminal_key
         ):
-            citations: list[Citation] = []
-            for block_start, block_end, block_citations in spans:
-                if block_start < end and block_end > start:
-                    citations.extend(c for c in block_citations if c not in citations)
             if citations:
                 records.append(ExtractedRecord(fields=fields, citations=citations))
             else:
@@ -401,3 +498,36 @@ class ClaudeBackend:
         return MatchResult(
             "done", _matched_pairs(text, req), message.model, input_tokens, output_tokens
         )
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        """Answer from the web with the web search server tool (at most ``req.max_searches``
+        searches). Records are written in the @@record format; a record no web citation backs
+        is dropped."""
+        tools = [{"type": WEB_SEARCH_TOOL, "name": "web_search", "max_uses": req.max_searches}]
+        message = await self._call(req.instructions, [], req.question, tools=tools)
+        if isinstance(message, _Failure):
+            return ResearchResult(
+                status="error",
+                records=[],
+                model=message.model or self._model,
+                input_tokens=message.input_tokens,
+                output_tokens=message.output_tokens,
+                error_code=message.code,
+                retryable=message.retryable,
+            )
+        input_tokens = message.usage.input_tokens
+        output_tokens = message.usage.output_tokens
+        if message.stop_reason == "refusal":
+            return ResearchResult("refused", [], message.model, input_tokens, output_tokens)
+        records: list[ResearchRecord] = []
+        uncited = 0
+        for fields, citations in _cited_records(message, _web_citations, RESEARCH_MAX_RECORDS):
+            if citations:
+                records.append(ResearchRecord(fields=fields, citations=citations))
+            else:
+                uncited += 1
+        if uncited:
+            logger.warning(
+                "Research %s: dropped %d records without a web citation", req.task, uncited
+            )
+        return ResearchResult("done", records, message.model, input_tokens, output_tokens)

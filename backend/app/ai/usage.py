@@ -31,6 +31,8 @@ from app.ai.types import (
     MatchRequest,
     MatchResult,
     ModelBackend,
+    ResearchRequest,
+    ResearchResult,
 )
 from app.db import get_engine
 
@@ -62,7 +64,10 @@ async def month_spend_usd(session: AsyncSession) -> Decimal:
     return Decimal(await session.scalar(_MONTH_SPEND) or 0)
 
 
-def outcome_of(result: AskResult | ExtractResult | MatchResult) -> Outcome:
+Result = AskResult | ExtractResult | MatchResult | ResearchResult
+
+
+def outcome_of(result: Result) -> Outcome:
     """How a call ended, for the usage record."""
     if result.status == "refused":
         return "refused"
@@ -108,7 +113,7 @@ async def record_usage(
 async def record_call(
     tenant_id: uuid.UUID,
     task: str,
-    result: AskResult | ExtractResult | MatchResult,
+    result: Result,
     *,
     provider: str,
     price_in: Decimal,
@@ -147,7 +152,7 @@ class UsageRecordingBackend:
     async def aclose(self) -> None:
         """Nothing of its own to release."""
 
-    async def _record(self, task: str, result: AskResult | ExtractResult | MatchResult) -> None:
+    async def _record(self, task: str, result: Result) -> None:
         price_in, price_out = claude_default_prices(result.model)
         await record_call(
             self.tenant_id,
@@ -170,5 +175,10 @@ class UsageRecordingBackend:
 
     async def match(self, req: MatchRequest) -> MatchResult:
         result = replace(await self.inner.match(req), provider=CLAUDE_PROVIDER)
+        await self._record(req.task, result)
+        return result
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        result = replace(await self.inner.research(req), provider=CLAUDE_PROVIDER)
         await self._record(req.task, result)
         return result

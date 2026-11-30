@@ -57,6 +57,8 @@ from app.ai.types import (
     ExtractResult,
     MatchRequest,
     MatchResult,
+    ResearchRequest,
+    ResearchResult,
     SourceDocument,
 )
 from app.ai.verify import find_quote
@@ -64,6 +66,9 @@ from app.ai.verify import find_quote
 __all__ = ["QV_INSTRUCTIONS", "QV_PROMPT_VERSION", "OpenAICompatibleBackend"]
 
 logger = logging.getLogger(__name__)
+
+# The error code of a call this connector cannot make (web research: no search tool).
+NOT_SUPPORTED: Final = "not_supported"
 
 # The quote-and-verify rules appended to the caller's instructions. Changing this text changes
 # what accuracy results mean: bump QV_PROMPT_VERSION in app/ai/jobs.py with it.
@@ -641,3 +646,8 @@ class OpenAICompatibleBackend:
         except Exception as exc:
             logger.error("Provider match failed: %s", type(exc).__name__)
             return MatchResult("error", [], self._model, 0, 0, error_code="ai_unavailable")
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        """Web research needs a provider-side search tool, which this API does not have: fails
+        with ``not_supported`` without sending anything."""
+        return ResearchResult("error", [], self._model, 0, 0, error_code=NOT_SUPPORTED)

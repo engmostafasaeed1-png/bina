@@ -42,6 +42,8 @@ from app.ai.types import (
     ExtractResult,
     MatchRequest,
     MatchResult,
+    ResearchRequest,
+    ResearchResult,
 )
 from app.ai.unavailable import AI_NOT_AVAILABLE_CODES, ROUTING_CODES, UnavailableBackend
 from app.ai.usage import UsageRecordingBackend, month_spend_usd
@@ -157,6 +159,10 @@ class Billed:
     async def match(self, req: MatchRequest) -> MatchResult:
         self.calls.append(req.task)
         return MatchResult("done", [], self.model, self.input_tokens, self.output_tokens)
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        self.calls.append(req.task)
+        return ResearchResult("done", [], self.model, self.input_tokens, self.output_tokens)
 
 
 # --- choosing the backend ------------------------------------------------------------------
