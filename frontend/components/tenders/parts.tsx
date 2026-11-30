@@ -50,18 +50,34 @@ export function useCanEditTenders(): boolean {
   return canDecide(useRoles());
 }
 
+export const SOURCE_TONE: Record<LibrarySource, Tone> = {
+  history: "green",
+  market: "lapis",
+  ai_estimate: "amber",
+};
+
 /**
  * Where a benchmark rate comes from: "History", "Market", or for an AI estimate always the
- * fixed words "AI estimate — not a market price" (never the entry's own reference).
+ * fixed words "AI estimate — not a market price" (never the entry's own reference). `pill`
+ * shows the words as a coloured pill (the rate library's source column), without the date.
  */
 export function BenchmarkSource({
   source,
   asOf = null,
+  pill = false,
 }: {
   source: LibrarySource;
   asOf?: string | null;
+  pill?: boolean;
 }) {
   const t = useTranslations("tenders.benchmark");
+  if (pill) {
+    return (
+      <Pill tone={SOURCE_TONE[source] ?? "grey"} data-testid="benchmark-source">
+        {t(source)}
+      </Pill>
+    );
+  }
   return (
     <span className="text-xs text-muted" data-testid="benchmark-source">
       {t(source)}

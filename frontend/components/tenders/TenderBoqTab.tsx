@@ -9,20 +9,26 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { Field } from "@/components/ui/Field";
+import { Pill } from "@/components/ui/Pill";
 import { Skeleton } from "@/components/ui/Skeleton";
+import type { Tone } from "@/lib/status";
 import {
   tendersApi,
   useTenderError,
   type BoqImportView,
   type BoqItemView,
+  type Confidence,
+  type MatchProposal,
   type TenderView,
 } from "@/lib/tenders-api";
 
-import { useNumber } from "./parts";
+import { BenchmarkSource, useNumber } from "./parts";
 
 /**
  * The tender's BOQ: an editor imports it (again, replacing every item, until a bid is in), the
  * import's report (items, sections, skipped rows, warnings) shows after, and the items under.
+ * The AI's suggested benchmark matches waiting for a person are listed above the items; an
+ * editor accepts or dismisses each, and the items and suggestions are read again after.
  */
 export function TenderBoqTab({
   tender,
@@ -38,6 +44,9 @@ export function TenderBoqTab({
   const toNotice = useTenderError();
   const number = useNumber();
   const [items, setItems] = useState<BoqItemView[] | null>(null);
+  const [proposals, setProposals] = useState<MatchProposal[] | null>(null);
+  const [proposalError, setProposalError] = useState<ErrorNotice | null>(null);
+  const [deciding, setDeciding] = useState<string | null>(null);
   const [report, setReport] = useState<BoqImportView | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [inputKey, setInputKey] = useState(0);
@@ -61,6 +70,33 @@ export function TenderBoqTab({
       cancelled = true;
     };
   }, [tender.id, version, toNotice]);
+
+  useEffect(() => {
+    let cancelled = false;
+    tendersApi
+      .listMatchProposals(tender.id, "proposed")
+      .then((list) => !cancelled && setProposals(list))
+      .catch((err) => !cancelled && setProposalError(toNotice(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, [tender.id, version, toNotice]);
+
+  const decide = async (proposal: MatchProposal, accept: boolean) => {
+    setDeciding(proposal.id);
+    setProposalError(null);
+    try {
+      await (accept
+        ? tendersApi.acceptProposal(proposal.id)
+        : tendersApi.dismissProposal(proposal.id));
+    } catch (err) {
+      setProposalError(toNotice(err));
+    } finally {
+      setDeciding(null);
+      // What is true now, also after a refusal: the items' benchmarks and what still waits.
+      setVersion((v) => v + 1);
+    }
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -141,6 +177,15 @@ export function TenderBoqTab({
         </Card>
       )}
       {report && <BoqReport report={report} />}
+      {(proposalError || (proposals !== null && proposals.length > 0)) && (
+        <SuggestedMatches
+          proposals={proposals ?? []}
+          error={proposalError}
+          canEdit={canEdit}
+          deciding={deciding}
+          onDecide={decide}
+        />
+      )}
       <Card as="section" className="space-y-3 p-5" aria-labelledby="boq-items-heading">
         <h2 id="boq-items-heading" className="font-display text-lg font-semibold">
           {t("itemsHeading")}
@@ -159,6 +204,108 @@ export function TenderBoqTab({
         )}
       </Card>
     </div>
+  );
+}
+
+const CONFIDENCE_TONE: Record<Confidence, Tone> = { high: "green", medium: "amber", low: "grey" };
+
+/** The AI's suggested benchmarks for BOQ items, each waiting for a person to confirm it. */
+function SuggestedMatches({
+  proposals,
+  error,
+  canEdit,
+  deciding,
+  onDecide,
+}: {
+  proposals: MatchProposal[];
+  error: ErrorNotice | null;
+  canEdit: boolean;
+  deciding: string | null;
+  onDecide: (proposal: MatchProposal, accept: boolean) => void;
+}) {
+  const t = useTranslations("tenders.matches");
+  const number = useNumber();
+  return (
+    <Card
+      as="section"
+      className="space-y-3 p-5"
+      aria-labelledby="boq-matches-heading"
+      data-testid="suggested-matches"
+    >
+      <h2 id="boq-matches-heading" className="font-display text-lg font-semibold">
+        {t("heading")}
+      </h2>
+      <p className="max-w-prose text-sm text-muted">{t("intro")}</p>
+      {error && <Notice notice={error} />}
+      <ul className="divide-y divide-line">
+        {proposals.map((p) => {
+          const item = p.boq_item;
+          const entry = p.library_item;
+          return (
+            <li
+              key={p.id}
+              className="flex flex-wrap items-start justify-between gap-3 py-3"
+              data-testid="match-proposal"
+            >
+              <div className="min-w-0 space-y-1 text-sm">
+                <p>
+                  <span className="text-muted">{t("item")} </span>
+                  {item.ref ? <span className="font-medium">{item.ref} · </span> : null}
+                  <span dir="auto">{item.description}</span>
+                  {item.unit ? (
+                    <span dir="auto" className="text-muted">
+                      {" "}
+                      ({item.unit})
+                    </span>
+                  ) : null}
+                </p>
+                <p>
+                  <span className="text-muted">{t("proposed")} </span>
+                  {entry.code ? <span className="font-medium">{entry.code} · </span> : null}
+                  <span dir="auto">{entry.description}</span>
+                  {entry.unit ? (
+                    <span dir="auto" className="text-muted">
+                      {" "}
+                      ({entry.unit})
+                    </span>
+                  ) : null}
+                  <span className="tabular-nums">
+                    {" — "}
+                    {number(entry.rate)} {entry.currency}
+                  </span>
+                </p>
+                <p className="flex flex-wrap items-center gap-2">
+                  <BenchmarkSource source={entry.source} asOf={entry.as_of} />
+                  <Pill tone={CONFIDENCE_TONE[p.confidence] ?? "grey"}>
+                    {t(`confidence.${p.confidence}`)}
+                  </Pill>
+                </p>
+              </div>
+              {canEdit && (
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    kind="brass"
+                    disabled={deciding !== null}
+                    aria-label={t("acceptLabel", { item: item.ref ?? item.description })}
+                    onClick={() => onDecide(p, true)}
+                  >
+                    {t("accept")}
+                  </Button>
+                  <Button
+                    kind="ghost"
+                    disabled={deciding !== null}
+                    aria-label={t("dismissLabel", { item: item.ref ?? item.description })}
+                    onClick={() => onDecide(p, false)}
+                  >
+                    {t("dismiss")}
+                  </Button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
   );
 }
 

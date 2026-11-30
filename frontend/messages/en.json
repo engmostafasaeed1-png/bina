@@ -3128,7 +3128,14 @@
       "award_needs_bidder": "Choose the winning bidder to award the tender.",
       "already_awarded": "This tender is already awarded to another bidder.",
       "award_final": "An awarded tender can only be cancelled.",
-      "tender_cancelled": "A cancelled tender can't be awarded."
+      "tender_cancelled": "A cancelled tender can't be awarded.",
+      "history_kept": "Rates from awarded tenders are kept in the library.",
+      "library_wrong_file_type": "Upload the price list as an Excel workbook (.xlsx) or a CSV file.",
+      "library_not_tabular": "This file can't be read as a table.",
+      "library_no_header": "No header row was found in the first 30 rows (Code, Description, Unit, Rate…).",
+      "library_no_description": "The price list has no Description column.",
+      "library_no_rate": "The price list has no Rate column.",
+      "library_no_rows": "No rates were found in this file."
     },
     "benchmark": {
       "history": "History",
@@ -3286,6 +3293,63 @@
       "done": "Analysed. See the Findings tab.",
       "stalled": "The analysis's progress can't be read right now.",
       "checkAgain": "Check again"
+    },
+    "library": {
+      "title": "Rate library",
+      "intro": "The company's benchmark rates: history from awarded tenders, market price lists and AI estimates.",
+      "lockedTitle": "The rate library isn't in your licence",
+      "lockedBody": "The rate library comes with the Tender analysis module. Ask your administrator.",
+      "loading": "Loading the rate library…",
+      "summaryLabel": "Library entries by source",
+      "find": "Find by code or description",
+      "sourceFilter": "Source",
+      "allSources": "All sources",
+      "empty": "The rate library is empty.",
+      "emptyBody": "Rates are added when a tender is awarded, or when an editor uploads a market price list.",
+      "noMatches": "No entries match these filters.",
+      "caption": "Rate library entries",
+      "limited": "Showing the newest {n} entries. Search to narrow the list.",
+      "columns": {
+        "code": "Code",
+        "description": "Description",
+        "unit": "Unit",
+        "rate": "Rate",
+        "source": "Source",
+        "asOf": "As of",
+        "region": "Region",
+        "detail": "Source detail",
+        "actions": "Actions"
+      },
+      "delete": "Delete",
+      "deleteLabel": "Delete {name}",
+      "confirmDelete": "Delete this rate? This can't be undone.",
+      "confirm": "Delete",
+      "cancel": "Cancel",
+      "uploadHeading": "Upload a market price list",
+      "uploadIntro": "An Excel workbook (.xlsx) or CSV file with Code, Description, Unit and Rate columns (Currency, Date and Region are optional). The file name is kept as the source detail.",
+      "file": "Price list file",
+      "upload": "Upload price list",
+      "uploading": "Uploading…",
+      "reportHeading": "Price list import report",
+      "imported": "{count, plural, one {{n} rate imported} other {{n} rates imported}}",
+      "skipped": "{count, plural, one {{n} row skipped} other {{n} rows skipped}}",
+      "headerRow": "Header found on row {n}.",
+      "warnings": "Warnings"
+    },
+    "matches": {
+      "heading": "Suggested matches",
+      "intro": "The AI suggests a library rate as the benchmark for these BOQ items. A suggestion is used only once a person accepts it.",
+      "item": "BOQ item:",
+      "proposed": "Suggested rate:",
+      "confidence": {
+        "high": "High confidence",
+        "medium": "Medium confidence",
+        "low": "Low confidence"
+      },
+      "accept": "Accept",
+      "dismiss": "Dismiss",
+      "acceptLabel": "Accept the suggested rate for {item}",
+      "dismissLabel": "Dismiss the suggested rate for {item}"
     }
   }
 }

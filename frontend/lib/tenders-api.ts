@@ -179,6 +179,71 @@ export type FindingFilters = { kind?: FindingKind; bid?: string; status?: Findin
 export const LIBRARY_SOURCES = ["history", "market", "ai_estimate"] as const;
 export type LibrarySource = (typeof LIBRARY_SOURCES)[number];
 
+// --- Rate library and match proposals (backend/app/tenders/api.py) ------------------------
+
+/** A company rate library entry; `source_ref` is a detail (a file name), never the label. */
+export type LibraryItemView = {
+  id: string;
+  code: string | null;
+  description: string;
+  unit: string | null;
+  rate: string;
+  currency: string;
+  source: LibrarySource;
+  source_ref: string | null;
+  as_of: string | null;
+  region: string | null;
+  created_at: string;
+};
+
+export type LibraryUploadView = {
+  imported: number;
+  skipped: number;
+  header_row: number | null;
+  /** The importer's own sentences (English). */
+  warnings: string[];
+};
+
+/** At most this many entries come back from `GET /rate-library` (its `limit` ceiling). */
+export const LIBRARY_LIMIT = 1000;
+
+export type ProposalStatus = "proposed" | "accepted" | "dismissed";
+export type Confidence = "high" | "medium" | "low";
+
+export type MatchProposalView = {
+  id: string;
+  tender_id: string;
+  boq_item_id: string;
+  library_item_id: string;
+  confidence: Confidence;
+  status: ProposalStatus;
+  decided_by: string | null;
+  decided_at: string | null;
+  created_at: string;
+};
+
+/** A proposal with the BOQ item it is for and the library entry it proposes. */
+export type MatchProposal = MatchProposalView & {
+  boq_item: {
+    id: string;
+    seq: number;
+    ref: string | null;
+    description: string;
+    unit: string | null;
+  };
+  library_item: {
+    id: string;
+    code: string | null;
+    description: string;
+    unit: string | null;
+    rate: string;
+    currency: string;
+    source: LibrarySource;
+    source_ref: string | null;
+    as_of: string | null;
+  };
+};
+
 // --- Levelling (backend/app/tenders/levelling.py), keyed by bid id ------------------------
 
 /** A finding on a cell (or, under `bid_flags`, on a whole bid). */
@@ -389,6 +454,37 @@ export const tendersApi = {
   getRecommendation(tenderId: string): Promise<RecommendationView> {
     return request(`/tenders/${id(tenderId)}/recommendation`);
   },
+  /** The company's rate library, newest price first (`q` matches the code or description). */
+  listLibrary(
+    options: { q?: string; source?: LibrarySource; limit?: number } = {},
+  ): Promise<LibraryItemView[]> {
+    const query = new URLSearchParams();
+    if (options.q) query.set("q", options.q);
+    if (options.source) query.set("source", options.source);
+    query.set("limit", String(options.limit ?? LIBRARY_LIMIT));
+    return request(`/rate-library?${query.toString()}`);
+  },
+  /** Add a market price list (Excel or CSV); its file name becomes each entry's `source_ref`. */
+  uploadMarketRates(file: File): Promise<LibraryUploadView> {
+    const form = new FormData();
+    form.set("file", file);
+    return request("/rate-library/upload", { method: "POST", body: form });
+  },
+  /** Remove a market or AI-estimate entry (history is kept: 409 `history_kept`). */
+  deleteLibraryItem(itemId: string): Promise<void> {
+    return request(`/rate-library/${id(itemId)}`, { method: "DELETE" });
+  },
+  listMatchProposals(tenderId: string, status?: ProposalStatus): Promise<MatchProposal[]> {
+    const query = status ? `?status=${encodeURIComponent(status)}` : "";
+    return request(`/tenders/${id(tenderId)}/match-proposals${query}`);
+  },
+  /** Confirm the proposed entry as the item's benchmark. */
+  acceptProposal(proposalId: string): Promise<MatchProposalView> {
+    return request(`/match-proposals/${id(proposalId)}/accept`, { method: "POST" });
+  },
+  dismissProposal(proposalId: string): Promise<MatchProposalView> {
+    return request(`/match-proposals/${id(proposalId)}/dismiss`, { method: "POST" });
+  },
 };
 
 // --- The list's filters and cards ---------------------------------------------------------
@@ -421,6 +517,39 @@ export function summariseTenders(tenders: readonly TenderSummary[]): Record<Tend
     number
   >;
   for (const x of tenders) if (x.status in out) out[x.status] += 1;
+  return out;
+}
+
+/** The rate library's filters in the address. */
+export const LIBRARY_FILTERS = {
+  source: { kind: "enum", values: LIBRARY_SOURCES },
+  q: { kind: "text" },
+} as const;
+
+export type LibraryFilters = { source?: string; q?: string };
+
+/** The entries the filters keep (the search looks at the code and description); `skip` leaves
+ * the source filter out (its cards ignore it). */
+export function filterLibrary(
+  items: readonly LibraryItemView[],
+  filters: LibraryFilters,
+  skip?: "source",
+): LibraryItemView[] {
+  const needle = (filters.q ?? "").trim().toLocaleLowerCase();
+  return items.filter((x) => {
+    if (skip !== "source" && filters.source && x.source !== filters.source) return false;
+    if (!needle) return true;
+    return [x.code, x.description].some((w) => (w ?? "").toLocaleLowerCase().includes(needle));
+  });
+}
+
+/** How many entries come from each source. */
+export function summariseLibrary(items: readonly LibraryItemView[]): Record<LibrarySource, number> {
+  const out = Object.fromEntries(LIBRARY_SOURCES.map((s) => [s, 0])) as Record<
+    LibrarySource,
+    number
+  >;
+  for (const x of items) if (x.source in out) out[x.source] += 1;
   return out;
 }
 
@@ -498,6 +627,13 @@ export const TENDER_ERROR_CODES = [
   "already_awarded",
   "award_final",
   "tender_cancelled",
+  "history_kept",
+  "library_wrong_file_type",
+  "library_not_tabular",
+  "library_no_header",
+  "library_no_description",
+  "library_no_rate",
+  "library_no_rows",
 ] as const;
 const TENDER_CODES: readonly string[] = TENDER_ERROR_CODES;
 
