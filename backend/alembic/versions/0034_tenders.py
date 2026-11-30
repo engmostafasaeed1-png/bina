@@ -351,11 +351,14 @@ def upgrade() -> None:
         ),
         # A rule finding carries its figures; an AI finding its citations.
         sa.CheckConstraint(
-            "source <> 'rule' or jsonb_typeof(figures) = 'object'",
+            "source <> 'rule' or coalesce(jsonb_typeof(figures) = 'object', false)",
             name="tender_findings_rule_figures_check",
         ),
         sa.CheckConstraint(
-            "source <> 'ai' or jsonb_array_length(citations) > 0",
+            # CASE fixes the order: the length is taken only of an array (never a DataError).
+            "case when source <> 'ai' then true "
+            "when jsonb_typeof(citations) = 'array' then jsonb_array_length(citations) > 0 "
+            "else false end",
             name="tender_findings_ai_citations_check",
         ),
     )

@@ -4,9 +4,10 @@ import uuid
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import func, null, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -355,3 +356,37 @@ async def test_other_tenant_sees_no_tender_rows(
                 assert (count > 0) is expected_nonzero, (table, tenant == own)
             orm_count = (await session.execute(select(func.count()).select_from(Tender))).scalar()
             assert (orm_count == 1) is expected_nonzero
+
+
+@pytest.mark.parametrize(
+    ("source", "figures", "citations", "constraint"),
+    [
+        # SQL NULL (the case a plain jsonb_typeof check let through) and JSON null.
+        ("rule", null(), [], "tender_findings_rule_figures_check"),
+        ("rule", None, [], "tender_findings_rule_figures_check"),
+        ("ai", None, [], "tender_findings_ai_citations_check"),
+    ],
+)
+async def test_a_finding_carries_its_figures_or_citations(
+    tender_tenants: list[uuid.UUID],
+    source: str,
+    figures: Any,
+    citations: list[dict[str, str]],
+    constraint: str,
+) -> None:
+    tenant = tender_tenants[0]
+    seeded = await seed(tenant)
+    with pytest.raises(IntegrityError, match=constraint):
+        async with tenant_session(tenant) as session:
+            session.add(
+                TenderFinding(
+                    tenant_id=tenant,
+                    tender_id=seeded.tender_id,
+                    kind="missing_rate" if source == "rule" else "gap",
+                    severity="high",
+                    source=source,
+                    title="No support",
+                    figures=figures,
+                    citations=citations,
+                )
+            )

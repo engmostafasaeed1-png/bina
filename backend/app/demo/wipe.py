@@ -91,8 +91,10 @@ async def tenant_tables(conn: AsyncConnection) -> list[str]:
 def delete_order(tables: set[str], edges: list[tuple[str, str]]) -> list[str]:
     """``tables`` with every referencing (child) table before the tables it references.
 
-    Edges to or from other tables and self-references are ignored. A cycle between two tables
-    raises ``ValueError``: no such cycle exists, and one would need deferred constraints.
+    Edges to or from other tables and self-references are ignored. ``tenant_tables`` passes no
+    deferrable key (such keys are checked at commit), so the tables that refer to each other
+    through one (``tenders`` and ``bidders``) form no cycle here. Any other cycle raises
+    ``ValueError``: it would need a deferrable key.
     """
     children: dict[str, set[str]] = defaultdict(set)  # parent -> its child tables
     waiting: dict[str, int] = dict.fromkeys(tables, 0)  # child tables not yet placed
