@@ -202,6 +202,38 @@ export type RunView = {
 
 export type FindingFilters = { kind?: FindingKind; bid?: string; status?: FindingStatus };
 
+// --- The tender assistant: questions in threads ---
+
+export type QuestionLanguage = "en" | "ar";
+
+export type AnswerPart = { text: string; citations: Citation[] };
+
+export type TenderAnswer = {
+  parts: AnswerPart[];
+  message?: string | null;
+  code?: string | null;
+};
+
+export type QuestionView = {
+  id: string;
+  thread_id: string;
+  question: string;
+  /** The answer's language: `ar` when the question has Arabic letters. */
+  language: QuestionLanguage;
+  /** Null until the run has answered (and when it failed: see `run.error_code`). */
+  answer: TenderAnswer | null;
+  run: RunView;
+  asked_by: string;
+  created_at: string;
+};
+
+export type ThreadView = {
+  thread_id: string;
+  first_question: string;
+  count: number;
+  last_at: string;
+};
+
 // --- A priced BOQ read from a PDF: the extraction draft a person confirms ---
 
 export type DraftStatus = "draft" | "confirmed" | "discarded";
@@ -692,6 +724,21 @@ export const tendersApi = {
   /** Queue the explanation of the tender's open outliers (a note on each finding). */
   explainOutliers(tenderId: string): Promise<RunView> {
     return request(`/tenders/${id(tenderId)}/explain-outliers`, { method: "POST" });
+  },
+  /** Ask the tender assistant (every reader); a follow-up names its thread. A thread whose
+   * last question is still being answered refuses another (409 `run_in_progress`). */
+  askQuestion(tenderId: string, question: string, threadId?: string): Promise<QuestionView> {
+    const body = threadId ? { question, thread_id: threadId } : { question };
+    return request(`/tenders/${id(tenderId)}/questions`, json("POST", body));
+  },
+  /** The tender's questions with their answers, oldest first (one thread's with `threadId`). */
+  listQuestions(tenderId: string, threadId?: string): Promise<QuestionView[]> {
+    const query = threadId ? `?thread_id=${id(threadId)}` : "";
+    return request(`/tenders/${id(tenderId)}/questions${query}`);
+  },
+  /** The tender's threads, the most recently asked first. */
+  listThreads(tenderId: string): Promise<ThreadView[]> {
+    return request(`/tenders/${id(tenderId)}/threads`);
   },
   /** Queue the award recommendation drafts, EN and AR (202 with the run). */
   runRecommendation(tenderId: string): Promise<RunView> {

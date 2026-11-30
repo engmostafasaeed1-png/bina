@@ -65,6 +65,14 @@ of the open outliers (findings of kind ``outlier_bidders``, ``outlier_benchmark`
 open. The notes land on the findings as ``ai_note`` with ``ai_note_citations``. Every run shows
 ``unverified_count``: findings the checking pass did not support, which were not stored.
 
+The tender assistant (``tender_question``): ``POST /tenders/{id}/questions`` with ``{question,
+thread_id?}`` (every reader: asking is a read, so a decided tender takes questions too) queues
+the answer and gives 202 with the question and its run; a follow-up in a thread whose last
+question is still being answered is 409 ``run_in_progress`` (other threads may run), and an
+unknown thread 404. ``GET /tenders/{id}/questions?thread_id=`` lists the questions with their
+answers (parts with citations), oldest first; ``GET /tenders/{id}/threads`` the threads, the
+most recently asked first.
+
 A priced BOQ from a PDF or a scan (``bid_pdf_extract``): ``POST /bidders/{id}/bid-pdf`` (an
 editor, multipart ``file``) files the PDF as a document (``app.documents.intake``) and queues the
 deep-model extraction (202 with the run). A PDF with no text layer is refused with 422
@@ -136,11 +144,12 @@ from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
 from app.projects.models import Project
+from app.qa.service import PartView
 from app.roles import CAN_DECIDE, CAN_READ, ForbiddenError, forbidden_handler, require_roles
 from app.tenants.settings import get_work_settings
 from app.tenders import submission
 from app.tenders.ai_jobs import RUNNING, RunInProgress, latest_run, request_run, shown
-from app.tenders.deep_jobs import CONTRACT_ROLES, OUTLIER_KINDS
+from app.tenders.deep_jobs import CONTRACT_ROLES, OUTLIER_KINDS, question_language
 from app.tenders.importing import (
     MESSAGES as IMPORT_MESSAGES,
 )
@@ -164,6 +173,7 @@ from app.tenders.library import (
     read_market_rates,
 )
 from app.tenders.models import (
+    QUESTION_MAX_LENGTH,
     Bid,
     Bidder,
     BidExtractionDraft,
@@ -186,6 +196,7 @@ from app.tenders.models import (
     TenderDocument,
     TenderFinding,
     TenderMatchProposal,
+    TenderQuestion,
     TenderStatus,
 )
 from app.tenders.plugs import (
@@ -2315,6 +2326,165 @@ async def list_ai_runs(tender_id: uuid.UUID, user: Readers) -> list[RunView]:
         for run in runs:
             latest.setdefault((run.kind, run.bid_id, run.bidder_id), run)
         return [await _run_view(session, run) for run in latest.values()]
+
+
+# --- the tender assistant: questions and threads ----------------------------------------------
+
+
+class QuestionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: Annotated[str, Field(min_length=1, max_length=QUESTION_MAX_LENGTH)]
+    # The thread to follow up in; none starts a new thread.
+    thread_id: uuid.UUID | None = None
+
+    @field_validator("question")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("The question is empty.")
+        return value
+
+
+class AnswerView(BaseModel):
+    parts: list[PartView]
+    message: str | None = None
+    code: str | None = None
+
+
+class QuestionView(BaseModel):
+    id: uuid.UUID
+    thread_id: uuid.UUID
+    question: str
+    language: str  # the answer's: "ar" when the question has Arabic letters, else "en"
+    answer: AnswerView | None  # null until the run has answered (or when it failed)
+    run: RunView
+    asked_by: str
+    created_at: datetime
+
+
+class ThreadView(BaseModel):
+    thread_id: uuid.UUID
+    first_question: str
+    count: int
+    last_at: datetime
+
+
+async def _question_view(session: AsyncSession, row: TenderQuestion) -> QuestionView:
+    run = (
+        await session.execute(select(TenderAiRun).where(TenderAiRun.id == row.run_id))
+    ).scalar_one()
+    return QuestionView(
+        id=row.id,
+        thread_id=row.thread_id,
+        question=row.question,
+        language=row.language,
+        answer=None if not isinstance(row.answer, dict) else AnswerView.model_validate(row.answer),
+        run=await _run_view(session, run),
+        asked_by=row.asked_by,
+        created_at=row.created_at,
+    )
+
+
+@router.post("/tenders/{tender_id}/questions", status_code=202)
+async def ask_question(tender_id: uuid.UUID, body: QuestionIn, user: Readers) -> QuestionView:
+    """Ask the tender assistant a question (every reader; asking is a read, so a decided tender
+    takes questions too). A follow-up names its ``thread_id``: 404 when the tender has no such
+    thread, 409 ``run_in_progress`` while the thread's last question is still being answered."""
+    async with tenant_session(user.tenant_id) as session:
+        tender = await _tender_or_404(session, tender_id, lock=True)
+        thread_id = body.thread_id
+        if thread_id is None:
+            thread_id = uuid.uuid4()
+        else:
+            last = (
+                await session.execute(
+                    select(TenderQuestion)
+                    .where(
+                        TenderQuestion.tender_id == tender_id,
+                        TenderQuestion.thread_id == thread_id,
+                    )
+                    .order_by(TenderQuestion.created_at.desc(), TenderQuestion.id.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if last is None:
+                raise HTTPException(status_code=404, detail="Thread not found.")
+            previous = (
+                await session.execute(select(TenderAiRun).where(TenderAiRun.id == last.run_id))
+            ).scalar_one()
+            if (await shown(session, previous))[0] in RUNNING:
+                raise TenderError("run_in_progress")
+        run = await request_run(session, user, tender, "tender_question", check_running=False)
+        row = TenderQuestion(
+            id=uuid.uuid4(),
+            tenant_id=user.tenant_id,
+            tender_id=tender_id,
+            thread_id=thread_id,
+            question=body.question,
+            language=question_language(body.question),
+            run_id=run.id,
+            asked_by=user.user_id,
+        )
+        session.add(row)
+        await session.flush()
+        await session.refresh(row)
+        await record_event(
+            session,
+            user,
+            "tender.question_asked",
+            "tender",
+            str(tender_id),
+            data={
+                "question_id": str(row.id),
+                "thread_id": str(thread_id),
+                "run_id": str(run.id),
+                "language": row.language,
+            },
+        )
+        return await _question_view(session, row)
+
+
+@router.get("/tenders/{tender_id}/questions")
+async def list_questions(
+    tender_id: uuid.UUID, user: Readers, thread_id: uuid.UUID | None = None
+) -> list[QuestionView]:
+    """The tender's questions with their answers, oldest first (one thread's with
+    ``thread_id``)."""
+    async with tenant_session(user.tenant_id) as session:
+        await _tender_or_404(session, tender_id)
+        statement = select(TenderQuestion).where(TenderQuestion.tender_id == tender_id)
+        if thread_id is not None:
+            statement = statement.where(TenderQuestion.thread_id == thread_id)
+        rows = (
+            await session.execute(statement.order_by(TenderQuestion.created_at, TenderQuestion.id))
+        ).scalars()
+        return [await _question_view(session, row) for row in rows]
+
+
+@router.get("/tenders/{tender_id}/threads")
+async def list_threads(tender_id: uuid.UUID, user: Readers) -> list[ThreadView]:
+    """The tender's threads, the most recently asked first: each with its first question,
+    how many questions it has and when the last was asked."""
+    async with tenant_session(user.tenant_id) as session:
+        await _tender_or_404(session, tender_id)
+        rows = await session.execute(
+            select(TenderQuestion.thread_id, TenderQuestion.question, TenderQuestion.created_at)
+            .where(TenderQuestion.tender_id == tender_id)
+            .order_by(TenderQuestion.created_at, TenderQuestion.id)
+        )
+        threads: dict[uuid.UUID, ThreadView] = {}
+        for r in rows:
+            thread = threads.get(r.thread_id)
+            if thread is None:
+                threads[r.thread_id] = ThreadView(
+                    thread_id=r.thread_id, first_question=r.question, count=1, last_at=r.created_at
+                )
+            else:
+                thread.count += 1
+                thread.last_at = r.created_at
+        return sorted(threads.values(), key=lambda t: t.last_at, reverse=True)
 
 
 # --- priced BOQ from a PDF: the extraction draft -----------------------------------------------

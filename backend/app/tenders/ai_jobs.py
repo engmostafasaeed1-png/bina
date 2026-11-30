@@ -216,11 +216,15 @@ async def request_run(
     *,
     bidder_id: uuid.UUID | None = None,
     document_id: uuid.UUID | None = None,
+    check_running: bool = True,
 ) -> TenderAiRun:
     """Queue a run of ``kind`` (the caller holds the tender row locked). Raises
     ``RunInProgress`` when the latest run of that kind (and bid, or bidder) has not finished.
-    A PDF extraction names its ``bidder_id`` and ``document_id``."""
-    previous = await latest_run(session, tender.id, kind, bid_id, bidder_id)
+    A PDF extraction names its ``bidder_id`` and ``document_id``. A tender question checks its
+    own thread instead (``check_running=False``): questions in other threads may run."""
+    previous = (
+        await latest_run(session, tender.id, kind, bid_id, bidder_id) if check_running else None
+    )
     if previous is not None and (await shown(session, previous))[0] in RUNNING:
         raise RunInProgress(kind)
     run = TenderAiRun(

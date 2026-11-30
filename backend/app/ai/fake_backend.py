@@ -53,7 +53,9 @@ class FakeBackend:
 
     async def ask(self, req: AskRequest) -> AskResult:
         self.requests.append(req)
-        scripted = self.script.get(req.question)
+        # Scripted by the exact question, else by the task (a question sent with its thread's
+        # history is scripted by its task).
+        scripted = self.script.get(req.question) or self.script.get(req.task)
         if scripted is not None:
             return scripted
         citations: list[Citation] = []

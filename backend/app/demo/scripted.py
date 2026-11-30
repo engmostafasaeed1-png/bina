@@ -83,6 +83,7 @@ from app.tenders.prompts import (
     OUTLIER_EXPLAIN_TASK,
     RECOMMENDATION_TASK,
     TENDER_CHECK_TASK,
+    TENDER_QUESTION_TASK,
     candidate_ids,
     outlier_ids,
 )
@@ -109,6 +110,15 @@ _EMPLOYER_SIDES = (ROLE_PHRASE["employer"], ROLE_PHRASE["employer_agent"])
 _ARABIC = re.compile(r"[؀-ۿ]")
 
 DEFAULT_ANSWER = "Demo answer: ask about delays, notices or cost."
+TENDER_ANSWER = (
+    "Demo answer: the facts sheet gives each bidder's totals and scores, and the cited "
+    "document page is where the tender sets this out. Ask about a bidder, an outlier or a "
+    "clause."
+)
+TENDER_ANSWER_AR = (
+    "إجابة توضيحية: تعرض ورقة الحقائق إجماليات كل مقدم عطاء ودرجاته، والصفحة المستشهد بها هي "
+    "موضع ذلك في وثائق المناقصة. اسأل عن مقدم عطاء أو قيمة شاذة أو بند."
+)
 DEFAULT_ANSWER_AR = "إجابة توضيحية: اسأل عن التأخير أو الإشعارات أو التكلفة."
 
 # The words a question names a topic by: whole English words (so "late" is not "latest"), or
@@ -494,6 +504,17 @@ class ScriptedDemoBackend:
                 RECOMMENDATION_AR if arabic else RECOMMENDATION_EN
             )
             return AskResult("answered", [AnswerPart(text, [])], MODEL, 0, 0)
+        if req.task == TENDER_QUESTION_TASK:
+            # The answer's language is the instructions' (the message may hold earlier
+            # exchanges in the other language).
+            arabic = "Answer in Arabic only" in req.instructions
+            citations = (
+                [_cite(req.documents[0], "Demo citation: page 1 of the document.")]
+                if req.documents
+                else []
+            )
+            text = TENDER_ANSWER_AR if arabic else TENDER_ANSWER
+            return AskResult("answered", [AnswerPart(text, citations)], MODEL, 0, 0)
         arabic = bool(_ARABIC.search(req.question))
         topic = topic_of(req.question)
         if topic == DELAY:

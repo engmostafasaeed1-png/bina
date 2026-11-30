@@ -18,17 +18,35 @@ call the model with no connection held (``_while_held``), store in a new transac
   finding's ``ai_note``, beside the rule's figures. An unknown or non-outlier id counts as
   invalid, an uncited note as uncited. It creates no findings, so it has no checking pass. A
   rerun replaces the notes; a rule re-run keeps a note on a finding found again.
+- ``tender_question`` (the tender assistant) answers one ``tender_questions`` row (its
+  ``run_id`` is the run): an ``ask`` with the tender's documents and the bid letters (newest
+  first, at most ``MAX_QUESTION_DOCUMENTS``), the facts sheet in the instructions, and the
+  thread's last ``MAX_HISTORY`` answered exchanges inside a delimited block before the new
+  question. The answer is written in the question's language (``ar`` when it has Arabic
+  letters). A citation to a document that was not sent is dropped and counted on the run
+  (``invalid_count``); the answer is stored on the question row as
+  ``{"parts": [{"text", "citations"}], "message", "code"}``, the shape of ``app.qa``.
 """
 
 import logging
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import null, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.types import ExtractRequest, ExtractResult, ModelBackend, SourceDocument
+from app.ai.types import (
+    AnswerPart,
+    AskRequest,
+    AskResult,
+    ExtractRequest,
+    ExtractResult,
+    ModelBackend,
+    SourceDocument,
+)
 from app.audit import record_event
 from app.db import tenant_session
 from app.documents.models import Document
@@ -53,14 +71,17 @@ from app.tenders.ai_jobs import (
     mark_failed,
 )
 from app.tenders.facts import finding_ids, open_findings, tender_facts
-from app.tenders.models import Bid, TenderDocument, TenderFinding
+from app.tenders.models import Bid, QuestionLanguage, TenderDocument, TenderFinding, TenderQuestion
 from app.tenders.prompts import (
     BID_RISK_CHECK_KEYS,
     BID_RISK_CHECK_TASK,
     OUTLIER_EXPLAIN_KEYS,
     OUTLIER_EXPLAIN_TASK,
+    TENDER_QUESTION_TASK,
     bid_risk_check_instructions,
     outlier_explain_instructions,
+    tender_question_instructions,
+    tender_question_message,
 )
 from app.worker.ai_jobs import run_ai_job
 from app.worker.queue import ClaimedJob
@@ -429,3 +450,206 @@ async def _explain(job: ClaimedJob, ctx: "WorkerContext") -> None:
 async def outlier_explain(job: ClaimedJob, ctx: "WorkerContext") -> None:
     """Worker handler for ``outlier_explain`` jobs (``job.ref_id`` is the run id)."""
     await run_ai_job(job, lambda: _unless_reclaimed(job, _explain(job, ctx)), mark_failed)
+
+
+# --- the tender assistant (questions and threads) --------------------------------------------
+
+MAX_QUESTION_DOCUMENTS: Final = 20
+MAX_HISTORY: Final = 6  # earlier exchanges of the thread sent with a question
+_ARABIC: Final = re.compile("[؀-ۿ]")
+
+
+def question_language(question: str) -> QuestionLanguage:
+    """``ar`` when the question has an Arabic letter (U+0600 to U+06FF), else ``en``."""
+    return "ar" if _ARABIC.search(question) else "en"
+
+
+def answer_text(answer: Any) -> str:
+    """The stored answer's text (its parts joined), empty when there is none."""
+    if not isinstance(answer, dict):
+        return ""
+    parts = answer.get("parts") or []
+    return "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict)).strip()
+
+
+@dataclass
+class _QuestionInput:
+    tender_id: uuid.UUID
+    question_id: uuid.UUID
+    question: str
+    language: QuestionLanguage
+    history: list[tuple[str, str]]
+    documents: list[_Doc]
+    facts: str
+
+
+async def question_documents(session: AsyncSession, tender_id: uuid.UUID) -> list[_Doc]:
+    """The tender's documents and its bids' covering letters, newest first, each once, at most
+    ``MAX_QUESTION_DOCUMENTS``."""
+    dated: list[tuple[datetime, _Doc]] = [
+        (r.created_at, _Doc(r.id, r.title, r.storage_key, r.role))
+        for r in await session.execute(
+            select(
+                Document.id,
+                Document.title,
+                Document.storage_key,
+                TenderDocument.role,
+                TenderDocument.created_at,
+            )
+            .join(
+                Document,
+                (Document.tenant_id == TenderDocument.tenant_id)
+                & (Document.id == TenderDocument.document_id),
+            )
+            .where(TenderDocument.tender_id == tender_id)
+        )
+    ]
+    dated += [
+        (r.created_at, _Doc(r.id, r.title, r.storage_key, "letter"))
+        for r in await session.execute(
+            select(Document.id, Document.title, Document.storage_key, Bid.created_at)
+            .join(
+                Bid,
+                (Bid.tenant_id == Document.tenant_id) & (Bid.letter_document_id == Document.id),
+            )
+            .where(Bid.tender_id == tender_id)
+        )
+    ]
+    dated.sort(key=lambda pair: (pair[0], str(pair[1].document_id)), reverse=True)
+    documents: list[_Doc] = []
+    seen: set[uuid.UUID] = set()
+    for _, doc in dated:
+        if doc.document_id not in seen:
+            seen.add(doc.document_id)
+            documents.append(doc)
+    return documents[:MAX_QUESTION_DOCUMENTS]
+
+
+async def thread_history(session: AsyncSession, question: TenderQuestion) -> list[tuple[str, str]]:
+    """The thread's last ``MAX_HISTORY`` answered exchanges before ``question``, oldest first."""
+    earlier = (
+        await session.execute(
+            select(TenderQuestion)
+            .where(
+                TenderQuestion.tender_id == question.tender_id,
+                TenderQuestion.thread_id == question.thread_id,
+                TenderQuestion.created_at < question.created_at,
+                TenderQuestion.answer.is_not(None),
+            )
+            .order_by(TenderQuestion.created_at.desc(), TenderQuestion.id.desc())
+        )
+    ).scalars()
+    history: list[tuple[str, str]] = []
+    for row in earlier:
+        text = answer_text(row.answer)
+        if text:
+            history.append((row.question, text))
+        if len(history) == MAX_HISTORY:
+            break
+    return history[::-1]
+
+
+async def _load_question(job: ClaimedJob) -> _QuestionInput | None:
+    async with tenant_session(job.tenant_id) as session:
+        run = await _start(session, job)
+        if run is None:
+            return None
+        question = (
+            await session.execute(select(TenderQuestion).where(TenderQuestion.run_id == run.id))
+        ).scalar_one_or_none()
+        if question is None:
+            _fail_now(run, "no_question")
+            return None
+        return _QuestionInput(
+            tender_id=run.tender_id,
+            question_id=question.id,
+            question=question.question,
+            language="ar" if question.language == "ar" else "en",
+            history=await thread_history(session, question),
+            documents=await question_documents(session, run.tender_id),
+            facts=await tender_facts(session, run.tender_id),
+        )
+
+
+def question_request(loaded: _QuestionInput, pdfs: list[bytes]) -> AskRequest:
+    return AskRequest(
+        question=tender_question_message(loaded.history, loaded.question),
+        documents=[
+            SourceDocument(d.document_id, d.title, pdf)
+            for d, pdf in zip(loaded.documents, pdfs, strict=True)
+        ],
+        instructions=tender_question_instructions(
+            [(d.title, d.role) for d in loaded.documents], loaded.facts, loaded.language
+        ),
+        task=TENDER_QUESTION_TASK,
+    )
+
+
+def sort_answer(parts: list[AnswerPart], sent: set[uuid.UUID]) -> tuple[list[dict[str, Any]], int]:
+    """The answer's parts as stored, keeping only citations to a document that was sent; and
+    how many citations were dropped."""
+    dropped = 0
+    stored: list[dict[str, Any]] = []
+    for part in parts:
+        kept = [c for c in part.citations if c.document_id in sent]
+        dropped += len(part.citations) - len(kept)
+        stored.append({"text": part.text, "citations": [_citation_json(c) for c in kept]})
+    return stored, dropped
+
+
+async def _answer(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    loaded = await _load_question(job)
+    if loaded is None:
+        return
+    pdfs = await _pdfs(ctx, [d.storage_key for d in loaded.documents])
+    backend: ModelBackend = await ctx.backends.for_tenant(job.tenant_id)
+    request = question_request(loaded, pdfs)
+
+    async def call() -> AskResult:
+        result: AskResult = await _call(backend.ask(request))
+        return result
+
+    result = await _while_held(job, call())
+    async with tenant_session(job.tenant_id) as session:
+        run = await _finish(job, session)
+        if run is None:
+            return
+        run.model, run.provider = result.model, None
+        if result.status != "answered":
+            _fail_now(run, _failure_code(result))
+            logger.info("Tender question %s failed: %s", run.id, run.error_code)
+            return
+        parts, dropped = sort_answer(result.parts, {d.document_id for d in loaded.documents})
+        if not any(p["text"].strip() for p in parts):
+            _fail_now(run, "empty_answer")
+            logger.info("Tender question %s failed: %s", run.id, run.error_code)
+            return
+        await session.execute(
+            update(TenderQuestion)
+            .where(TenderQuestion.id == loaded.question_id)
+            .values(answer={"parts": parts, "message": None, "code": None})
+        )
+        run.status, run.error_code, run.finished_at = "done", None, datetime.now(UTC)
+        run.provider = result.provider
+        run.invalid_count = dropped
+        citations = sum(len(p["citations"]) for p in parts)
+        await record_event(
+            session,
+            _worker(job.tenant_id),
+            "tender.question_answered",
+            "tender",
+            str(loaded.tender_id),
+            data={
+                "run_id": str(run.id),
+                "question_id": str(loaded.question_id),
+                "language": loaded.language,
+                "citations": citations,
+                "dropped_citations": dropped,
+            },
+        )
+        logger.info("Tender question %s: %d citations, %d dropped", run.id, citations, dropped)
+
+
+async def tender_question(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    """Worker handler for ``tender_question`` jobs (``job.ref_id`` is the run id)."""
+    await run_ai_job(job, lambda: _unless_reclaimed(job, _answer(job, ctx)), mark_failed)
