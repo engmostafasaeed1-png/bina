@@ -150,6 +150,8 @@ class TabularFile:
     header_row: int
     rows: PeekableRows
     warnings: list[str] = field(default_factory=list)
+    # With ``keep_blank_headers``, the names given to columns with no header (``column 3``).
+    blank_headers: frozenset[str] = frozenset()
 
     def sample_rows(self, n: int = 5) -> list[dict[str, CellValue]]:
         """The first ``n`` data rows, still available from ``rows`` afterwards."""
@@ -185,16 +187,19 @@ def _guard[T](source: Iterator[T], errors: tuple[type[Exception], ...]) -> Itera
         raise ImportRefused("not_tabular") from None
 
 
-def _clean_headers(cells: list[CellValue]) -> list[tuple[int, str]]:
-    """``(column index, header)`` of every column with a header; duplicates get ``(2)``..."""
+def _clean_headers(cells: list[CellValue], keep_blank: bool = False) -> list[tuple[int, str]]:
+    """``(column index, header)`` of every column with a header; duplicates get ``(2)``...
+
+    With ``keep_blank`` a column with no header is kept too, named ``column <n>`` (1-based).
+    """
     seen: dict[str, int] = {}
     found: list[tuple[int, str]] = []
     for index, cell in enumerate(cells):
-        if cell is None:
-            continue
-        name = " ".join(str(cell).split())
+        name = "" if cell is None else " ".join(str(cell).split())
         if not name:
-            continue
+            if not keep_blank:
+                continue
+            name = f"column {index + 1}"
         seen[name] = seen.get(name, 0) + 1
         found.append((index, name if seen[name] == 1 else f"{name} ({seen[name]})"))
     return found
@@ -226,6 +231,7 @@ def _build(
     warnings: list[str],
     on_long_cell: Callable[[int], None] | None = None,
     header_rows: int = HEADER_SEARCH_ROWS,
+    keep_blank_headers: bool = False,
 ) -> TabularFile:
     known = {normalize_header(h) for h in known_headers}
     raw = _within_excel_limits(raw, on_long_cell)
@@ -241,7 +247,15 @@ def _build(
     if best is None:
         raise ImportRefused("no_header")
     header_number, header_cells = window[best[1]]
-    columns = _clean_headers(header_cells)
+    if keep_blank_headers:
+        # A row ends at its last written cell: a header whose last cells were merged away is
+        # shorter than the rows below it, so it is widened to the widest row searched.
+        width = max(len(cells) for _, cells in window)
+        header_cells = [*header_cells, *([None] * (width - len(header_cells)))]
+    columns = _clean_headers(header_cells, keep_blank_headers)
+    blank = frozenset(
+        name for i, name in columns if i >= len(header_cells) or _is_blank(header_cells[i])
+    )
 
     def data() -> Iterator[Row]:
         for number, cells in chain(window[best[1] + 1 :], raw):
@@ -254,6 +268,7 @@ def _build(
         header_row=header_number,
         rows=PeekableRows(data()),
         warnings=warnings,
+        blank_headers=blank,
     )
 
 
@@ -332,6 +347,7 @@ def _open_csv(
     encoding: str,
     report: ReportBuilder | None,
     header_rows: int = HEADER_SEARCH_ROWS,
+    keep_blank_headers: bool = False,
 ) -> Iterator[TabularFile]:
     name, warnings = _resolve_encoding(path, encoding)
     errors = "replace" if name == "cp1256" else "strict"
@@ -361,6 +377,7 @@ def _open_csv(
             warnings,
             long_cell if report is not None else None,
             header_rows,
+            keep_blank_headers,
         )
 
 
@@ -488,6 +505,7 @@ def _open_xlsx(
     known_headers: set[str],
     sheet_name: str | None,
     header_rows: int = HEADER_SEARCH_ROWS,
+    keep_blank_headers: bool = False,
 ) -> Iterator[TabularFile]:
     _check_zip(path)
     try:
@@ -512,7 +530,13 @@ def _open_xlsx(
             for number, cells in enumerate(sheet.iter_rows(values_only=True), start=1):
                 yield number, [_xlsx_cell(cell) for cell in cells]
 
-        yield _build(_guard(raw(), _READ_ERRORS), known_headers, [], header_rows=header_rows)
+        yield _build(
+            _guard(raw(), _READ_ERRORS),
+            known_headers,
+            [],
+            header_rows=header_rows,
+            keep_blank_headers=keep_blank_headers,
+        )
     finally:
         workbook.close()
 
@@ -537,6 +561,7 @@ def open_tabular(
     encoding: str = "auto",
     report: ReportBuilder | None = None,
     header_rows: int = HEADER_SEARCH_ROWS,
+    keep_blank_headers: bool = False,
 ) -> Iterator[TabularFile]:
     """Open ``path`` as a table. ``known_headers`` are the column names the profile knows; the
     header row is the one of the first ``header_rows`` rows (20 unless given) that matches the
@@ -544,11 +569,14 @@ def open_tabular(
 
     Pass ``report`` to skip, and count as ``cell_too_long``, the CSV rows that have a cell over
     ``MAX_CELL_CHARS``; without it such a file is refused as ``not_tabular``.
+
+    With ``keep_blank_headers`` a column whose header cell is empty (merged away) is kept, named
+    ``column <n>`` and listed in ``blank_headers``, so a caller can name it from the next row.
     """
     opener = (
-        _open_csv(path, known_headers, encoding, report, header_rows)
+        _open_csv(path, known_headers, encoding, report, header_rows, keep_blank_headers)
         if kind == "csv"
-        else _open_xlsx(path, known_headers, sheet_name, header_rows)
+        else _open_xlsx(path, known_headers, sheet_name, header_rows, keep_blank_headers)
     )
     with opener as tab:
         yield tab

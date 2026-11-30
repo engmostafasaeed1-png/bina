@@ -7,7 +7,13 @@ import pytest
 
 from app.tenders.importing import TenderImportError, normalise, read_boq, read_priced_bid
 from app.tenders.models import BoqItem
-from tests.tenders.fixtures import arabic_boq, priced_bid, titled_boq, workbook
+from tests.tenders.fixtures import (
+    arabic_boq,
+    bilingual_merged_boq,
+    priced_bid,
+    titled_boq,
+    workbook,
+)
 
 
 def items_of(data: bytes) -> list[BoqItem]:
@@ -161,3 +167,119 @@ def test_bid_without_rate_or_amount_column_is_refused() -> None:
 
 def arabic_boq_without_prices() -> bytes:
     return workbook([("رقم البند", "الوصف", "الوحدة", "الكمية"), ("1.1", "خرسانة", "م3", 1)])
+
+
+def test_two_row_bilingual_header_with_merged_group() -> None:
+    data = bilingual_merged_boq()
+
+    boq = read_boq(data, "boq.xlsx")
+
+    assert boq.header_row == 1
+    # the English header row is not an item; it and the subtotal are skipped
+    assert [(i.ref, i.description, i.unit, i.quantity) for i in boq.items] == [
+        ("1.1", "خرسانة مسلحة / Reinforced concrete", "م3", Decimal(120)),
+        ("1.2", "حديد التسليح / Rebar", "طن", Decimal(15)),
+    ]
+    assert boq.skipped == 2
+    assert boq.sections == ["أعمال الخرسانة / Concrete works"]
+
+    # the rate and amount sub-columns under the merged group are read
+    bid = read_priced_bid(data, "bid.xlsx", items_of(data))
+    assert [(r.rate, r.amount) for r in bid.rates] == [
+        (Decimal(450), Decimal(54000)),
+        (Decimal(3200), Decimal(48000)),
+    ]
+    assert bid.unmatched_rows == []
+    assert bid.skipped == 2
+
+
+def test_priced_row_without_quantity_or_unit_is_a_lump_sum_item() -> None:
+    boq = read_boq(
+        workbook(
+            [
+                ("Item", "Description", "Unit", "Qty", "Rate", "Amount"),
+                (None, "Preliminaries"),
+                ("P1", "Mobilisation and site setup", None, None, None, 25000),
+                ("P2", "Site offices", "month", 18),
+            ]
+        ),
+        "boq.xlsx",
+    )
+
+    assert [(i.ref, i.section, i.unit, i.quantity, i.amount) for i in boq.items] == [
+        ("P1", "Preliminaries", "LS", Decimal(1), Decimal(25000)),
+        ("P2", "Preliminaries", "month", Decimal(18), None),  # P1 did not start a section
+    ]
+    assert boq.sections == ["Preliminaries"]
+
+
+def test_bid_lump_sum_row_is_priced_not_a_section() -> None:
+    items = items_of(
+        workbook(
+            [
+                ("Item", "Description", "Unit", "Qty"),
+                (None, "Preliminaries"),
+                ("P1", "Mobilisation and site setup", "LS", 1),
+                (None, "Concrete"),
+                ("C1", "Blinding", "m2", 300),
+            ]
+        )
+    )
+    bid = read_priced_bid(
+        workbook(
+            [
+                ("Item", "Description", "Unit", "Qty", "Rate", "Amount"),
+                (None, "Preliminaries"),
+                (None, "Mobilisation and site setup", None, None, None, 25000),
+                (None, "Concrete"),
+                (None, "Blinding", "m2", 300, 18, 5400),
+            ]
+        ),
+        "bid.xlsx",
+        items,
+    )
+
+    by_id = {item.id: item.ref for item in items}
+    assert [(by_id[r.boq_item_id], r.matched_by, r.rate, r.amount) for r in bid.rates] == [
+        ("P1", "description", None, Decimal(25000)),
+        ("C1", "description", Decimal(18), Decimal(5400)),
+    ]
+    assert bid.unmatched_rows == []
+
+
+def test_section_subtotal_at_the_end_is_not_the_stated_total() -> None:
+    items = items_of(arabic_boq())
+    bid = read_priced_bid(
+        priced_bid(
+            [
+                (None, "أعمال الخرسانة"),
+                ("1.1", "خرسانة مسلحة للأساسات", "م3", 120, 450, 54000),
+                ("1.2", "حديد التسليح", "طن", 15, 3200, 48000),
+                (None, "المجموع", None, None, None, 102000),
+                (None, "أعمال المباني"),
+                ("2.1", "بلوك خرساني ٢٠ سم", "م2", 800, 60, 48000),
+                ("2.2", "لياسة داخلية", "م2", 1600, 25, 40000),
+                (None, "المجموع", None, None, None, 88000),  # the last section's subtotal
+            ]
+        ),
+        "bid.xlsx",
+        items,
+    )
+
+    assert bid.stated_total is None
+    assert bid.skipped == 2
+
+    with_grand = read_priced_bid(
+        priced_bid(
+            [
+                ("1.1", "خرسانة مسلحة للأساسات", "م3", 120, 450, 54000),
+                (None, "المجموع", None, None, None, 54000),
+                ("2.1", "بلوك خرساني ٢٠ سم", "م2", 800, 60, 48000),
+                (None, "المجموع", None, None, None, 48000),
+                (None, "الإجمالي العام", None, None, None, 102000),
+            ]
+        ),
+        "bid.xlsx",
+        items,
+    )
+    assert with_grand.stated_total == Decimal(102000)

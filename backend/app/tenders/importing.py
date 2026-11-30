@@ -6,7 +6,10 @@ encoding and delimiter sniffed. The header row is the one of the first ``HEADER_
 names the most known columns, in English or Arabic (``SYNONYMS``).
 
 Below the header:
-- a row with a description but no quantity and no unit starts a section;
+- rows that are more header (a bilingual second header row, the sub-columns under a merged
+  group header) name the columns too, and are skipped and counted;
+- a row with a description and no quantity, unit, rate or amount starts a section;
+- a row with a rate or an amount but no quantity and no unit is a lump-sum item (``LS``, 1);
 - a subtotal or total row (its description starts with one of ``TOTAL_PREFIXES``) is skipped
   and counted in ``skipped``, as is a row with values but no description; blank rows are
   passed over and not counted;
@@ -36,6 +39,8 @@ from app.pmo.uploads import HEAD_BYTES, sniff
 from app.tenders.models import BoqItem
 
 HEADER_ROWS: Final = 30
+# How many rows below the header row may still be header (bilingual or merged headers).
+MAX_HEADER_DEPTH: Final = 3
 # The columns hold numeric(18, 4): a larger number is not a quantity or a price.
 MAX_NUMBER: Final = Decimal(10) ** 14
 Field = Literal["ref", "description", "unit", "quantity", "rate", "amount"]
@@ -120,13 +125,13 @@ TOTAL_PREFIXES: Final = tuple(
         "إجمالي",
     )
 )
-# A total row whose amount is the bid's stated total (not a section subtotal or carry).
-_GRAND_PREFIXES: Final = tuple(
-    normalise(p) for p in ("total", "grand total", "المجموع", "مجموع", "الإجمالي", "إجمالي")
-)
+# Words that make a total row the grand total wherever it stands.
+GRAND_WORDS: Final = tuple(normalise(w) for w in ("grand", "العام", "الكلي"))
+# Rows that are never the grand total.
 _NOT_GRAND: Final = tuple(
     normalise(p) for p in ("total carried", "carried", "subtotal", "sub total")
 )
+LUMP_SUM_UNIT: Final = "LS"
 
 
 class TenderImportError(Exception):
@@ -214,23 +219,50 @@ def _contains(header: str, synonym: str) -> bool:
     return f" {synonym} " in f" {header} "
 
 
-def map_columns(headers: Sequence[str]) -> dict[Field, str]:
-    """Which header names each field: an exact match before a containing one, then the longer
-    synonym, then the leftmost column."""
-    best: dict[Field, tuple[tuple[int, int, int], str]] = {}
-    for position, header in enumerate(headers):
-        name = normalise(header)
-        scored: list[tuple[tuple[int, int, int], Field]] = []
-        for key, synonyms in _SYNONYMS.items():
-            for synonym in synonyms:
-                if name == synonym or _contains(name, synonym):
-                    scored.append(((int(name == synonym), len(synonym), -position), key))
-        if not scored:
+Score = tuple[int, int]  # (exact match, synonym length)
+
+
+def field_of(text: str) -> tuple[Field, Score] | None:
+    """The field a header text names, with how well: an exact synonym before one held as whole
+    words, then the longer synonym. ``None`` when it names none."""
+    name = normalise(text)
+    scored: list[tuple[Score, Field]] = []
+    for key, synonyms in _SYNONYMS.items():
+        for synonym in synonyms:
+            if name == synonym or _contains(name, synonym):
+                scored.append(((int(name == synonym), len(synonym)), key))
+    if not scored:
+        return None
+    score, key = max(scored)
+    return key, score
+
+
+def map_columns(columns: Sequence[Sequence[str]]) -> list[Field | None]:
+    """The field of each column, from its header texts (the header row's, then those of the
+    rows of a multi-row header below it). The lowest header row that names a field wins: a
+    sub-column (``سعر الوحدة`` under a merged ``الأسعار``) is more specific than its group. When
+    two columns name one field, the better match keeps it, then the leftmost."""
+    chosen: list[tuple[Field, Score] | None] = []
+    for texts in columns:
+        named = [found for text in texts if (found := field_of(text)) is not None]
+        chosen.append(named[-1] if named else None)
+    best: dict[Field, tuple[Score, int]] = {}
+    for position, pick in enumerate(chosen):
+        if pick is None:
             continue
-        score, key = max(scored)
+        key, score = pick
         if key not in best or score > best[key][0]:
-            best[key] = (score, header)
-    return {key: header for key, (_, header) in best.items()}
+            best[key] = (score, position)
+    fields: list[Field | None] = [None] * len(columns)
+    for key, (_, position) in best.items():
+        fields[position] = key
+    return fields
+
+
+def _is_header_row(row: dict[str, CellValue]) -> bool:
+    """A row of a multi-row header: at least two filled cells, every one naming a field."""
+    filled = [v for v in row.values() if v is not None]
+    return len(filled) >= 2 and all(isinstance(v, str) and field_of(v) is not None for v in filled)
 
 
 def parse_number(value: CellValue) -> Decimal | None:
@@ -268,12 +300,6 @@ def _is_total(description: str) -> bool:
     return any(name == p or name.startswith(p + " ") for p in TOTAL_PREFIXES)
 
 
-def _is_grand_total(description: str) -> bool:
-    name = normalise(description)
-    starts = any(name == p or name.startswith(p + " ") for p in _GRAND_PREFIXES)
-    return starts and not any(name == p or name.startswith(p + " ") for p in _NOT_GRAND)
-
-
 def _kind(data: bytes, filename: str) -> Literal["csv", "xlsx"]:
     """The content decides (``app.pmo.uploads.sniff``); the name only picks among text formats.
     A zip is an xlsx when its directory holds the workbook part."""
@@ -289,18 +315,53 @@ def _kind(data: bytes, filename: str) -> Literal["csv", "xlsx"]:
     return found
 
 
-def _read_lines(data: bytes, filename: str, *, priced: bool) -> tuple[list[_Line], int, list[str]]:
+@dataclass
+class _Table:
+    lines: list[_Line]
+    header_row: int
+    # Rows of a multi-row header (an English row under the Arabic one, sub-columns under a
+    # merged group): skipped, and counted.
+    header_rows_skipped: int
+    warnings: list[str]
+
+
+def _read_lines(data: bytes, filename: str, *, priced: bool) -> _Table:
     """The data rows of the file, with its header row number and the reader's warnings. A
-    ``priced`` file (a bid) must have a rate or an amount column."""
+    ``priced`` file (a bid) must have a rate or an amount column.
+
+    The rows just below the header whose every cell is a known column name are more header (a
+    bilingual or merged header): they name the columns too, and a column whose header cell was
+    merged away takes its name from them.
+    """
     kind = _kind(data, filename)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / f"upload.{kind}"  # openpyxl opens only a file named .xlsx
         path.write_bytes(data)
         try:
             with open_tabular(
-                path, kind, known_headers=_KNOWN_HEADERS, header_rows=HEADER_ROWS
+                path,
+                kind,
+                known_headers=_KNOWN_HEADERS,
+                header_rows=HEADER_ROWS,
+                keep_blank_headers=True,
             ) as table:
-                columns = map_columns(table.headers)
+                more: list[dict[str, CellValue]] = []
+                for _, row in table.rows.peek(MAX_HEADER_DEPTH):
+                    if not _is_header_row(row):
+                        break
+                    more.append(row)
+                texts = [
+                    [
+                        *([] if name in table.blank_headers else [name]),
+                        *(value for r in more if isinstance(value := r.get(name), str)),
+                    ]
+                    for name in table.headers
+                ]
+                columns: dict[Field, str] = {
+                    key: name
+                    for name, key in zip(table.headers, map_columns(texts), strict=True)
+                    if key is not None
+                }
                 if "description" not in columns:
                     raise TenderImportError("no_description")
                 if priced and "rate" not in columns and "amount" not in columns:
@@ -309,6 +370,7 @@ def _read_lines(data: bytes, filename: str, *, priced: bool) -> tuple[list[_Line
                 def cell(row: dict[str, CellValue], key: Field) -> CellValue:
                     return row.get(columns[key]) if key in columns else None
 
+                rows = list(table.rows)[len(more) :]
                 lines = [
                     _Line(
                         row=number,
@@ -321,22 +383,30 @@ def _read_lines(data: bytes, filename: str, *, priced: bool) -> tuple[list[_Line
                         rate_text=_text(cell(row, "rate")),
                         amount=parse_number(cell(row, "amount")),
                     )
-                    for number, row in table.rows
+                    for number, row in rows
                 ]
                 warnings = list(table.warnings)
                 if "quantity" not in columns:
                     warnings.append("The file has no quantity column.")
-                return lines, table.header_row, warnings
+                return _Table(lines, table.header_row, len(more), warnings)
         except ImportRefused as exc:
             code: ImportCode = "no_header" if exc.code == "no_header" else "not_tabular"
             raise TenderImportError(code) from None
 
 
-def _rows(lines: list[_Line], result: BoqImport | BidImport) -> list[BoqRow]:
-    """Items in order, with their sections; totals and rows with no description skipped."""
+def _rows(table: _Table, result: BoqImport | BidImport) -> list[BoqRow]:
+    """Items in order, with their sections; totals, header rows and rows with no description
+    skipped (and counted).
+
+    A row with a description and no quantity, unit, rate or amount starts a section. A row with
+    a rate or an amount but no quantity and no unit is a lump-sum item: unit ``LS``, quantity 1
+    (ruling R4).
+    """
+    result.skipped += table.header_rows_skipped
     items: list[BoqRow] = []
+    totals: list[tuple[int, _Line]] = []  # (items read before it, the row)
     section: str | None = None
-    for line in lines:
+    for line in table.lines:
         values = (line.ref, line.unit, line.quantity_text, line.rate_text, line.amount)
         if line.description is None:
             if any(v is not None for v in values):
@@ -344,12 +414,11 @@ def _rows(lines: list[_Line], result: BoqImport | BidImport) -> list[BoqRow]:
             continue
         if _is_total(line.description):
             result.skipped += 1
-            if isinstance(result, BidImport) and _is_grand_total(line.description):
-                total = line.amount if line.amount is not None else line.rate
-                if total is not None:
-                    result.stated_total = total  # the last grand total row wins
+            totals.append((len(items), line))
             continue
-        if line.quantity_text is None and line.unit is None:
+        priced = line.rate_text is not None or line.amount is not None
+        no_measure = line.quantity_text is None and line.unit is None
+        if no_measure and not priced:
             section = line.description
             continue
         if line.quantity_text is not None and line.quantity is None:
@@ -362,21 +431,49 @@ def _rows(lines: list[_Line], result: BoqImport | BidImport) -> list[BoqRow]:
                 ref=line.ref,
                 section=section,
                 description=line.description,
-                unit=line.unit,
-                quantity=line.quantity,
+                unit=LUMP_SUM_UNIT if no_measure else line.unit,
+                quantity=Decimal(1) if no_measure else line.quantity,
                 rate=line.rate,
                 amount=line.amount,
                 note=note,
             )
         )
+    if isinstance(result, BidImport):
+        result.stated_total = _stated_total(totals, len(items))
     return items
+
+
+def _stated_total(totals: list[tuple[int, _Line]], item_count: int) -> Decimal | None:
+    """The last grand total row's amount (its rate cell when the amount is empty).
+
+    A total row is the grand total when its text says so (``GRAND_WORDS``), or when it comes
+    after the last item and does not repeat the wording of a subtotal above it: an ``المجموع``
+    closing every section is a section subtotal, the last one too. "Carried" and "subtotal"
+    rows never are.
+    """
+    subtotal_wording = {
+        normalise(line.description or "") for before, line in totals if before < item_count
+    }
+    stated: Decimal | None = None
+    for before, line in totals:
+        name = normalise(line.description or "")
+        if any(name == p or name.startswith(p + " ") for p in _NOT_GRAND):
+            continue
+        says_grand = any(_contains(name, word) for word in GRAND_WORDS)
+        closes = before == item_count and name not in subtotal_wording
+        if not (says_grand or closes):
+            continue
+        total = line.amount if line.amount is not None else line.rate
+        if total is not None:
+            stated = total
+    return stated
 
 
 def read_boq(data: bytes, filename: str) -> BoqImport:
     """The tender's BOQ: its items in order with their sections, and what was skipped."""
-    lines, header_row, warnings = _read_lines(data, filename, priced=False)
-    result = BoqImport(warnings=warnings, header_row=header_row)
-    result.items = _rows(lines, result)
+    table = _read_lines(data, filename, priced=False)
+    result = BoqImport(warnings=table.warnings, header_row=table.header_row)
+    result.items = _rows(table, result)
     return result
 
 
@@ -385,9 +482,9 @@ def read_priced_bid(data: bytes, filename: str, items: list[BoqItem]) -> BidImpo
     exactly one item, else by normalised description (the same section first when the
     description repeats). A second row for an item already matched, and a row matching no item,
     are listed in ``unmatched_rows``. ``stated_total`` is the last total row's amount."""
-    lines, _, warnings = _read_lines(data, filename, priced=True)
-    result = BidImport(warnings=warnings)
-    rows = _rows(lines, result)
+    table = _read_lines(data, filename, priced=True)
+    result = BidImport(warnings=table.warnings)
+    rows = _rows(table, result)
 
     ordered = sorted(items, key=lambda i: i.seq)
     by_ref: dict[str, list[BoqItem]] = {}
