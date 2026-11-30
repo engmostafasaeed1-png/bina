@@ -81,6 +81,8 @@ from app.tenders.ai_jobs import (
     mark_failed,
 )
 from app.tenders.facts import finding_ids, open_findings, tender_facts
+from app.tenders.figures import DIGITS as _DIGITS
+from app.tenders.figures import numbers as _numbers
 from app.tenders.models import Bid, QuestionLanguage, TenderDocument, TenderFinding, TenderQuestion
 from app.tenders.prompts import (
     BID_CLARIFICATIONS_TASK,
@@ -674,22 +676,6 @@ _FINDING_REF = re.compile(r"F(\d+)")  # no word boundary: an id may touch an Ara
 # B1, F3, I1.1, W2: the sheet's own id shapes, not glued to a letter or digit (SAR1250000 stays)
 _ID_TOKEN = re.compile(r"(?<![A-Za-z0-9])[BFIW]\d+(?:\.\d+)*(?!\d|\.\d)")
 _LIST_MARKER = re.compile(r"^\s*\d+\s*[.)\-:]\s*")
-_NUMBER = re.compile(r"\d+(?:\.\d+)?")
-_DIGITS = {ord(c): str(n) for n, c in enumerate("٠١٢٣٤٥٦٧٨٩")} | {
-    ord(c): str(n) for n, c in enumerate("۰۱۲۳۴۵۶۷۸۹")
-}
-
-
-def _numbers(text: str) -> set[str]:
-    """The figures in ``text``: Arabic-Indic digits and thousands separators normalised,
-    trailing decimal zeros dropped."""
-    text = text.translate(_DIGITS)
-    text = re.sub(r"(?<=\d)[,٬](?=\d{3}(?!\d))", "", text)
-    text = text.replace("٫", ".")
-    found = set()
-    for number in _NUMBER.findall(text):
-        found.add(number.rstrip("0").rstrip(".") if "." in number else number)
-    return found
 
 
 def check_draft(text: str, listed: set[str], sheet: set[str]) -> tuple[str, int]:

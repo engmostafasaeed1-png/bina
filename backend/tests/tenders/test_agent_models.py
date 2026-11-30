@@ -379,8 +379,8 @@ async def test_the_placeholder_marks_a_streaming_message_not_built(
     streaming = await _message(tenant, conversation_id, seq=1, status="streaming")
     done = await _message(tenant, conversation_id, seq=2, status="done")
     for message_id in (streaming, done):
-        job = ClaimedJob(uuid.uuid4(), tenant, "agent_turn", message_id, 1)
-        await HANDLERS["agent_turn"](job, None)  # type: ignore[arg-type]
+        job = ClaimedJob(uuid.uuid4(), tenant, "agent_review", message_id, 1)
+        await HANDLERS["agent_review"](job, None)  # type: ignore[arg-type]
     async with tenant_session(tenant) as session:
         first = await session.get(AgentMessage, streaming)
         second = await session.get(AgentMessage, done)

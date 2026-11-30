@@ -24,6 +24,7 @@ from app.pmo import schedule as _schedule  # noqa: F401  (registers the P6 impor
 from app.pmo import unifier as _unifier  # noqa: F401  (registers the Unifier importer)
 from app.pmo.links import propose_links_job, skip_proposals
 from app.pmo.runner import mark_import_failed, run_import
+from app.tenders.agent import after_tender_run, agent_turn, mark_turn_failed
 from app.tenders.agent_models import AgentMessage
 from app.tenders.ai_jobs import (
     bid_analysis,
@@ -91,8 +92,8 @@ HANDLERS: dict[JobKind, Handler] = {
     "tender_question": tender_question,
     "bid_clarifications": bid_clarifications,
     "market_signals": market_signals,
-    # Placeholders: each marks its message ``error`` with ``not_built`` until its task replaces it.
-    "agent_turn": agent_not_built,
+    "agent_turn": agent_turn,
+    # Placeholder: marks its message ``error`` with ``not_built`` until its task replaces it.
     "agent_review": agent_not_built,
 }
 
@@ -114,6 +115,20 @@ ON_SKIP: dict[JobKind, Callable[[ClaimedJob, str], Awaitable[None]]] = {
     "bid_risk_check": mark_tender_run_failed,
     "outlier_explain": mark_tender_run_failed,
     "market_signals": mark_market_run_failed,
-    "agent_turn": mark_agent_message_failed,
+    "agent_turn": mark_turn_failed,
     "agent_review": mark_agent_message_failed,
+}
+
+# Run after a job of these kinds, once its handler returned or raised, or its skip was marked
+# (best effort; never fails the job). A tender run's job lets a confirmed agent action waiting
+# for that run hand its outcome to the agent (``after_tender_run`` checks the run finished).
+AFTER: dict[JobKind, Callable[[ClaimedJob], Awaitable[None]]] = {
+    kind: after_tender_run
+    for kind in (
+        "tender_check",
+        "bid_risk_check",
+        "outlier_explain",
+        "bid_clarifications",
+        "tender_recommendation",
+    )
 }
