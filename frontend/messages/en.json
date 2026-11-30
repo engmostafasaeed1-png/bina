@@ -3152,7 +3152,9 @@
       "already_opened": "These envelopes are already open.",
       "technical_not_opened": "Open the technical envelopes before the commercial ones.",
       "scores_missing": "Enter every bidder's technical score first, or give a reason to open the commercial envelopes now.",
-      "envelopes_opened": "The envelopes are open: the submission deadline can't change."
+      "envelopes_opened": "The envelopes are open: the submission deadline can't change.",
+      "deadline_past": "The submission deadline must be in the future.",
+      "deadline_locked": "Bidders have already submitted: the deadline can only be extended, not brought forward."
     },
     "benchmark": {
       "history": "History",

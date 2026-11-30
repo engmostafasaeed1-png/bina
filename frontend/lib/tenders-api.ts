@@ -465,6 +465,10 @@ export type CommercialImportView = {
   result: BidImportView | null;
   /** Why the import was refused (an import code, or "no_priced_bid"); null when it ran. */
   code: string | null;
+  /** The envelope's PDF, filed as a document and linked as the bid's covering letter. */
+  letter_document_id: string | null;
+  /** Why that PDF could not be filed (a document intake code), else null. */
+  letter_code: string | null;
 };
 
 export type CommercialOpenView = { submissions: SubmissionsView; imports: CommercialImportView[] };
@@ -814,6 +818,8 @@ export const TENDER_ERROR_CODES = [
   "technical_not_opened",
   "scores_missing",
   "envelopes_opened",
+  "deadline_past",
+  "deadline_locked",
 ] as const;
 const TENDER_CODES: readonly string[] = TENDER_ERROR_CODES;
 

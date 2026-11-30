@@ -1,8 +1,9 @@
+import ipaddress
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _REPO_ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
@@ -43,10 +44,16 @@ class Settings(BaseSettings):
     # CLI containers only, never to the api or worker.
     provisioning_client_id: str = "manara-provisioning"
     provisioning_client_secret: SecretStr = SecretStr("")
-    # Reverse proxies (their addresses, comma-separated) whose X-Forwarded-For names the caller:
-    # the public submission route counts requests per caller address (app.tenders.submission).
-    # Empty: the peer address is the caller.
+    # Reverse proxies whose X-Forwarded-For names the caller: comma-separated addresses or
+    # networks (CIDR), e.g. "172.30.241.10" or "10.0.0.0/8". The public submission route counts
+    # requests per caller address (app.tenders.submission). Empty: the peer is the caller, so
+    # behind a proxy every caller shares one count (a warning is logged at startup).
     trusted_proxies: str = ""
+    # Key of the HMAC that turns a caller's address (and a token digest) into a rate-limit key,
+    # so the counters never hold an address in a form that can be reversed by guessing. Any
+    # long random string, e.g. `openssl rand -hex 32`. Empty: a random key per process (counts
+    # then differ between api processes; a warning is logged at startup).
+    submission_rate_key: SecretStr = SecretStr("")
     # Where people open Bina; links in reminder emails point here.
     public_app_url: str = "http://localhost:3000"
     # Reminder emails over SMTP (dev: the Compose Mailpit, no auth, no TLS).
@@ -82,6 +89,19 @@ class Settings(BaseSettings):
         if self.ai_backend == "claude" and not self.anthropic_api_key.get_secret_value().strip():
             raise ValueError("BINA_ANTHROPIC_API_KEY must be set when BINA_AI_BACKEND is 'claude'")
         return self
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def _proxies_are_networks(cls, value: str) -> str:
+        for entry in value.split(","):
+            if entry.strip():
+                try:
+                    ipaddress.ip_network(entry.strip(), strict=False)
+                except ValueError:
+                    raise ValueError(
+                        "BINA_TRUSTED_PROXIES must list IP addresses or networks (CIDR)"
+                    ) from None
+        return value
 
     def require_owner_url(self) -> str:
         """The table owner's database URL, for migrations and operator commands only."""

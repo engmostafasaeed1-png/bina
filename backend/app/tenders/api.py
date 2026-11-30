@@ -51,8 +51,9 @@ AR, with the model, the time and the figures they were written from); ``GET
 
 Sealed submission (``app.tenders.submission``, whose public route ``/submit/{token}`` is
 outside this router: no sign-in, no licence guard). An editor sets the deadline with ``PUT
-/tenders/{id}/submission-deadline`` (a time with its zone; refused with 409
-``envelopes_opened`` once an envelope is opened) and gives a bidder its link with ``POST
+/tenders/{id}/submission-deadline`` (a time with its zone, in the future: 422
+``deadline_past``; once a bidder has uploaded it can only be extended, 409 ``deadline_locked``;
+409 ``envelopes_opened`` once an envelope is opened) and gives a bidder its link with ``POST
 /bidders/{id}/submission-link`` (201 with the token, shown this once; again rotates it; 409
 ``no_deadline`` without a deadline, ``submission_closed`` past it, ``tender_decided`` on an
 awarded or cancelled tender) or revokes it with ``DELETE``. ``GET /tenders/{id}/submissions``
@@ -63,7 +64,8 @@ editor; after the deadline, else 409 ``before_deadline``) opens the technical en
 (409 ``technical_not_opened``) once every bidder who submitted has a technical score (409
 ``scores_missing``), or earlier with an ``override_reason`` (audited as
 ``tender.commercial_override``); it then runs the bid import on each bidder's latest priced BOQ
-(``.xlsx`` or ``.csv``) and answers each import's report or refusal code. Opening twice is 409
+(``.xlsx`` or ``.csv``), files the envelope's latest PDF as a document and links it as the bid's
+covering letter (ruling R16), and answers each import's report or refusal code. Opening twice is 409
 ``already_opened``. ``GET /envelope-files/{id}`` (every reader) gives an opened file, and 404
 while it is sealed. Each of these is audited.
 """
@@ -95,6 +97,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import record_event
 from app.auth import CurrentUser, current_user
 from app.db import tenant_session
+from app.documents.intake import IntakeError, ingest_pdf
 from app.documents.models import Document
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
@@ -202,6 +205,8 @@ ErrorCode = Literal[
     "technical_not_opened",
     "scores_missing",
     "envelopes_opened",
+    "deadline_past",
+    "deadline_locked",
     PlugErrorCode,
 ]
 MESSAGES: Final[dict[ErrorCode, str]] = {
@@ -233,6 +238,10 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
         "envelopes now."
     ),
     "envelopes_opened": "The envelopes are open: the submission deadline can't change.",
+    "deadline_past": "The submission deadline must be in the future.",
+    "deadline_locked": (
+        "Bidders have already submitted: the deadline can only be extended, not brought forward."
+    ),
 }
 MESSAGES.update({code: text for code, text in IMPORT_MESSAGES.items()})
 MESSAGES.update({code: text for code, text in PLUG_MESSAGES.items()})
@@ -268,6 +277,7 @@ _STATUS: Final[dict[ErrorCode, int]] = {
     "technical_not_opened": 409,
     "scores_missing": 409,
     "envelopes_opened": 409,
+    "deadline_locked": 409,
     **dict.fromkeys(PLUG_CONFLICTS, 409),
 }
 
@@ -1103,6 +1113,10 @@ class CommercialImportView(BaseModel):
     filename: str | None
     result: BidImportView | None
     code: str | None
+    # The newest PDF of the envelope, filed as a document and linked as the bid's covering
+    # letter (null when there was none); ``letter_code`` when it could not be filed.
+    letter_document_id: uuid.UUID | None = None
+    letter_code: str | None = None
 
 
 class CommercialOpenView(BaseModel):
@@ -1119,6 +1133,19 @@ async def set_submission_deadline(
         if tender.technical_opened_at is not None:
             raise TenderError("envelopes_opened")
         deadline = body.deadline.astimezone(UTC) if body.deadline is not None else None
+        current = tender.submission_deadline
+        if deadline is not None and deadline != current and deadline <= submission.now():
+            raise TenderError("deadline_past")
+        if deadline != current and current is not None:
+            received = (
+                await session.execute(
+                    select(EnvelopeFile.id).where(EnvelopeFile.tender_id == tender_id).limit(1)
+                )
+            ).first()
+            # Once a file is in, the deadline can only move later: an earlier one (or none)
+            # would let the envelopes be opened before the time the bidders were given.
+            if received is not None and (deadline is None or deadline < current):
+                raise TenderError("deadline_locked")
         if deadline != tender.submission_deadline:
             previous = tender.submission_deadline
             tender.submission_deadline = deadline
@@ -1247,9 +1274,10 @@ async def open_commercial(
         if missing and body.override_reason is None:
             raise TenderError("scores_missing")
         priced: dict[uuid.UUID, EnvelopeFile] = {}
-        for f in files:  # oldest first: the latest priced BOQ of each bidder wins
-            if f.kind == "commercial" and f.content_type != "application/pdf":
-                priced[f.bidder_id] = f
+        letters: dict[uuid.UUID, EnvelopeFile] = {}
+        for f in files:  # oldest first: the latest priced BOQ (and PDF) of each bidder wins
+            if f.kind == "commercial":
+                (letters if f.content_type == "application/pdf" else priced)[f.bidder_id] = f
         items = await _boq_items(session, tender_id)
         if priced and not items:
             raise TenderError("no_boq")
@@ -1299,6 +1327,15 @@ async def open_commercial(
                     )
                 )
                 continue
+            letter_id, letter_code = await _file_letter(
+                session, store, user, tender, bidders[bidder_id], letters.get(bidder_id)
+            )
+            if letter_id is None:  # a letter already linked to the bidder's bid stays linked
+                letter_id = (
+                    await session.execute(
+                        select(Bid.letter_document_id).where(Bid.bidder_id == bidder_id)
+                    )
+                ).scalar_one_or_none()
             view = await _store_bid(
                 session,
                 user,
@@ -1307,23 +1344,56 @@ async def open_commercial(
                 items,
                 result,
                 filename=priced_file.filename,
-                # A letter already linked to the bidder's bid stays linked.
-                letter_document_id=(
-                    await session.execute(
-                        select(Bid.letter_document_id).where(Bid.bidder_id == bidder_id)
-                    )
-                ).scalar_one_or_none(),
+                letter_document_id=letter_id,
                 submitted_on=priced_file.received_at.astimezone(zone).date(),
             )
             imports.append(
                 CommercialImportView(
-                    bidder_id=bidder_id, filename=priced_file.filename, result=view, code=None
+                    bidder_id=bidder_id,
+                    filename=priced_file.filename,
+                    result=view,
+                    code=None,
+                    letter_document_id=letter_id,
+                    letter_code=letter_code,
                 )
             )
         await session.refresh(tender)
         return CommercialOpenView(
             submissions=await submission.submissions_view(session, tender), imports=imports
         )
+
+
+async def _file_letter(
+    session: AsyncSession,
+    store: ObjectStore,
+    user: CurrentUser,
+    tender: Tender,
+    bidder: Bidder,
+    letter: EnvelopeFile | None,
+) -> tuple[uuid.UUID | None, str | None]:
+    """File the envelope's PDF as a company document (the covering letter the bid analysis
+    reads): (document id, None), the id of the same file already stored, or (None, the intake
+    code) when it cannot be filed. (None, None) without a PDF."""
+    if letter is None:
+        return None, None
+    data = await store.get(letter.storage_key)
+    title = f"{bidder.name}: covering letter ({tender.title})"[:200]
+    try:
+        async with session.begin_nested():
+            document = await ingest_pdf(session, store, user, title, "tender", data)
+    except IntakeError as exc:
+        if exc.code == "duplicate" and exc.existing_id is not None:
+            return exc.existing_id, None
+        return None, exc.code
+    await record_event(
+        session,
+        user,
+        "tender.letter_filed",
+        "document",
+        str(document.id),
+        data={"bidder_id": str(bidder.id), "envelope_file_id": str(letter.id)},
+    )
+    return document.id, None
 
 
 @router.get("/envelope-files/{file_id}")

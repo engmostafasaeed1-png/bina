@@ -2,6 +2,8 @@
 envelopes and their opening (``app.tenders.submission`` and the tender API)."""
 
 import hashlib
+import ipaddress
+import logging
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
@@ -14,7 +16,9 @@ import pytest_asyncio
 from httpx import ASGITransport
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.requests import Request
 
+from app.config import Settings, get_settings
 from app.db import tenant_session
 from app.documents.router import get_object_store
 from app.documents.storage import ObjectStore
@@ -22,6 +26,7 @@ from app.licensing import state
 from app.main import create_app
 from app.tenders import submission
 from tests.documents.conftest import oidc_patched, store
+from tests.documents.test_intake import blank_pdf
 from tests.tenders.fixtures import arabic_boq, priced_bid
 from tests.tenders.test_api import CM, bearer, new_tender, rows, upload
 
@@ -82,6 +87,9 @@ async def clean(
         for key in await store.keys(f"{tenant}/"):
             await store.delete(key)
     async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("delete from jobs where tenant_id = any(:ids)"), {"ids": tender_tenants}
+        )
         await conn.execute(text("delete from submission_rate_counters"))
 
 
@@ -476,15 +484,26 @@ async def test_wrong_or_reused_token_reveals_nothing(
         "a" * 43,
         "%00",
         "z" * 300,
+        "a/b",
+        "a/b/c",
+        "",
     ]
     answers = set()
     for candidate in bad:
         for response in (
             await client.get(f"/submit/{candidate}"),
             await submit(client, candidate, "technical", pdf_file()),
+            await client.get("/submit", headers={"X-Submission-Token": candidate}),
+            await client.post(
+                "/submit",
+                data={"envelope": "technical"},
+                files=pdf_file(),
+                headers={"X-Submission-Token": candidate},
+            ),
         ):
             assert response.status_code == 404, (candidate, response.text)
             answers.add(response.text)
+    assert (await client.get("/submit")).text in answers  # no token at all
     assert answers == {'{"detail":"This submission link is not valid.","code":"not_found"}'}
 
 
@@ -521,7 +540,9 @@ async def test_rate_limit(
     assert (await client.get(f"/submit/{token}")).status_code == 200
 
     # Behind a trusted proxy, the address is the one the proxy saw.
-    monkeypatch.setattr(submission, "trusted_proxies", lambda: frozenset({"127.0.0.1"}))
+    monkeypatch.setattr(
+        submission, "trusted_proxies", lambda: (ipaddress.ip_network("127.0.0.0/8"),)
+    )
     for i in range(6):
         r = await client.get(f"/submit/guess{i}", headers={"X-Forwarded-For": "203.0.113.9"})
         assert r.status_code == 404
@@ -646,8 +667,10 @@ async def test_public_route_needs_no_jwt_and_other_tender_routes_do(
     routes = _effective_routes(app.routes)
     public = [r for r in routes if r.path.startswith("/submit")]
     assert sorted((sorted(r.methods), r.path) for r in public) == [
-        (["GET"], "/submit/{token}"),
-        (["POST"], "/submit/{token}"),
+        (["GET"], "/submit"),
+        (["GET"], "/submit/{token:path}"),
+        (["POST"], "/submit"),
+        (["POST"], "/submit/{token:path}"),
     ]
 
     def needs_user(dependant: Any) -> bool:
@@ -655,7 +678,7 @@ async def test_public_route_needs_no_jwt_and_other_tender_routes_do(
             needs_user(d) for d in dependant.dependencies
         )
 
-    open_paths = {"/health", "/submit/{token}"}
+    open_paths = {"/health", "/submit", "/submit/{token:path}"}
     unguarded = sorted(
         r.path for r in routes if r.path not in open_paths and not needs_user(r.dependant)
     )
@@ -752,3 +775,248 @@ async def test_a_company_without_the_module_gets_the_same_404(
             "detail": "This submission link is not valid.",
             "code": "not_found",
         }
+
+
+# --- review round: proxies, the rate key, the token in logs, the deadline, the letter -----
+
+
+def _request(peer: str, forwarded: str | None = None) -> Request:
+    headers = [(b"x-forwarded-for", forwarded.encode())] if forwarded is not None else []
+    return Request({"type": "http", "client": (peer, 1234), "headers": headers})
+
+
+@pytest.fixture
+def proxies(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    """Set BINA_TRUSTED_PROXIES (and the rate key) for one test, through the real settings."""
+
+    def set_to(value: str, rate_key: str = "") -> None:
+        monkeypatch.setenv("BINA_TRUSTED_PROXIES", value)
+        monkeypatch.setenv("BINA_SUBMISSION_RATE_KEY", rate_key)
+        get_settings.cache_clear()
+
+    yield set_to
+    get_settings.cache_clear()
+
+
+def test_trusted_proxies_match_addresses_and_networks(proxies: Any) -> None:
+    proxies("172.30.241.10, 10.0.0.0/8, fd00:1::/48")
+    # A trusted peer: the last X-Forwarded-For entry (the one the proxy added) is the caller.
+    assert submission.client_ip(_request("172.30.241.10", "6.6.6.6, 203.0.113.7")) == (
+        "203.0.113.7"
+    )
+    assert submission.client_ip(_request("10.9.8.7", "198.51.100.4")) == "198.51.100.4"
+    assert submission.client_ip(_request("fd00:1::5", "2001:db8::1")) == "2001:db8::1"
+    # An untrusted peer is keyed by its own address, whatever it claims.
+    assert submission.client_ip(_request("172.30.241.11", "198.51.100.4")) == "172.30.241.11"
+    assert submission.client_ip(_request("192.0.2.1", "198.51.100.4")) == "192.0.2.1"
+    # A trusted peer with no usable header: the peer.
+    assert submission.client_ip(_request("10.0.0.1", "not-an-ip")) == "10.0.0.1"
+    assert submission.client_ip(_request("10.0.0.1")) == "10.0.0.1"
+    # IPv6 callers count per /64.
+    assert submission.address_bucket("2001:db8:1:2:aaaa::1") == "2001:db8:1:2::/64"
+    assert submission.address_bucket("2001:db8:1:2:ffff::9") == "2001:db8:1:2::/64"
+    assert submission.address_bucket("::ffff:192.0.2.1") == "192.0.2.1"
+    assert submission.address_bucket("192.0.2.1") == "192.0.2.1"
+
+    with pytest.raises(ValueError, match="BINA_TRUSTED_PROXIES"):
+        Settings(trusted_proxies="caddy")  # type: ignore[call-arg]
+
+
+def test_startup_warns_when_the_route_is_unprotected(
+    proxies: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    proxies("", "")
+    with caplog.at_level(logging.WARNING, logger="app.tenders.submission"):
+        warnings = submission.warn_if_unconfigured()
+    assert len(warnings) == 2
+    assert "BINA_TRUSTED_PROXIES is empty" in caplog.text
+    assert "BINA_SUBMISSION_RATE_KEY is empty" in caplog.text
+    caplog.clear()
+    proxies("172.30.241.10", "a-long-random-rate-key-value")
+    with caplog.at_level(logging.WARNING, logger="app.tenders.submission"):
+        assert submission.warn_if_unconfigured() == []
+    assert "a-long-random-rate-key-value" not in caplog.text
+
+
+def test_rate_keys_are_an_hmac_under_the_server_key(proxies: Any) -> None:
+    proxies("", "first-key")
+    first = submission._hashed("ip", b"203.0.113.7")
+    assert first == submission._hashed("ip", b"203.0.113.7")
+    assert hashlib.sha256(b"203.0.113.7").hexdigest() not in first
+    proxies("", "second-key")
+    assert submission._hashed("ip", b"203.0.113.7") != first
+
+
+async def test_a_trusted_proxy_gives_each_caller_its_own_count(
+    client: httpx.AsyncClient,
+    clean: list[uuid.UUID],
+    clock: Clock,
+    proxies: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    proxies("127.0.0.0/8")  # the test client's peer is 127.0.0.1: the proxy
+    monkeypatch.setattr(submission, "IP_LIMIT", 2)
+    first = {"X-Forwarded-For": "203.0.113.1"}
+    second = {"X-Forwarded-For": "203.0.113.2"}
+    assert [(await client.get("/submit/x", headers=first)).status_code for _ in range(3)] == [
+        404,
+        404,
+        429,
+    ]
+    # Another caller behind the same proxy is not locked out.
+    assert (await client.get("/submit/x", headers=second)).status_code == 404
+    # IPv6 callers in one /64 share a count.
+    a = {"X-Forwarded-For": "2001:db8:5:6::1"}
+    b = {"X-Forwarded-For": "2001:db8:5:6:ffff::2"}
+    assert (await client.get("/submit/x", headers=a)).status_code == 404
+    assert (await client.get("/submit/x", headers=b)).status_code == 404
+    assert (await client.get("/submit/x", headers=a)).status_code == 429
+
+
+async def test_the_token_reaches_no_log_record(
+    client: httpx.AsyncClient,
+    clean: list[uuid.UUID],
+    clock: Clock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    tenant = clean[0]
+    _, [bidder] = await tender_with_bidders(client, tenant)
+    token = await new_link(client, tenant, bidder)
+
+    with caplog.at_level(logging.DEBUG):
+        # The page sends the token in a header: no path carries it.
+        page = await client.get("/submit", headers={"X-Submission-Token": token})
+        assert page.status_code == 200
+        assert page.json()["title"] == "Main works"
+        sent = await client.post(
+            "/submit",
+            data={"envelope": "technical"},
+            files=pdf_file(),
+            headers={"X-Submission-Token": token},
+        )
+        assert sent.status_code == 201, sent.text
+        assert (await client.get(f"/submit/{token}")).status_code == 200  # the path still works
+        # What uvicorn logs for a request, through its own logger and the app's filter.
+        create_app()
+        logging.getLogger("uvicorn.access").info(
+            '%s - "%s %s HTTP/%s" %d', "203.0.113.7:5000", "GET", f"/submit/{token}", "1.1", 200
+        )
+        logging.getLogger("uvicorn.access").info(
+            '%s - "%s %s HTTP/%s" %d', "203.0.113.7:5000", "GET", f"/submit/{token}?x=1", "1.1", 404
+        )
+    # The test client's own request log (logger "httpx") is the caller's side, not the server's.
+    messages = [r.getMessage() for r in caplog.records if r.name != "httpx"]
+    assert [r for r in caplog.records if r.name.startswith(("app", "uvicorn", "sqlalchemy"))]
+    assert not [m for m in messages if token in m]
+    assert sum('"GET /submit/*** HTTP/1.1"' in m for m in messages) == 1
+    assert sum('"GET /submit/***?x=1 HTTP/1.1"' in m for m in messages) == 1
+
+
+async def test_the_deadline_cannot_be_brought_forward_once_bids_are_in(
+    client: httpx.AsyncClient,
+    clean: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    clock: Clock,
+) -> None:
+    tenant = clean[0]
+    tid, [bidder] = await tender_with_bidders(client, tenant)
+    url = f"/tenders/{tid}/submission-deadline"
+
+    def put(deadline: datetime | None) -> Any:
+        body = {"deadline": deadline.isoformat() if deadline else None}
+        return client.put(url, json=body, headers=bearer(tenant, CM))
+
+    for past in (NOW, NOW - timedelta(days=1)):
+        r = await put(past)
+        assert (r.status_code, r.json()["code"]) == (422, "deadline_past")
+    # Before any upload, the editor may still bring it forward or clear it.
+    assert (await put(DEADLINE - timedelta(days=1))).status_code == 200
+    assert (await put(DEADLINE)).status_code == 200
+
+    token = await new_link(client, tenant, bidder)
+    assert (await submit(client, token, "technical", pdf_file())).status_code == 201
+    for earlier in (DEADLINE - timedelta(hours=1), None):
+        r = await put(earlier)
+        assert (r.status_code, r.json()["code"]) == (409, "deadline_locked"), earlier
+    later = DEADLINE + timedelta(days=2)
+    r = await put(later)
+    assert r.status_code == 200
+    assert datetime.fromisoformat(r.json()["submission_deadline"]) == later
+    events = await audit(owner_engine, tenant, "tender.submission_deadline_set")
+    assert (events[-1].data["previous"], events[-1].data["deadline"]) == (
+        DEADLINE.isoformat(),
+        later.isoformat(),
+    )
+    # So the envelopes still cannot be opened early.
+    clock.value = DEADLINE + timedelta(hours=1)
+    early = await client.post(
+        f"/tenders/{tid}/envelopes/technical/open", headers=bearer(tenant, CM)
+    )
+    assert early.json()["code"] == "before_deadline"
+
+
+async def test_opening_the_commercial_envelope_files_its_letter(
+    client: httpx.AsyncClient,
+    clean: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    clock: Clock,
+) -> None:
+    tenant = clean[0]
+    tid, [first, second, third] = await tender_with_bidders(
+        client, tenant, "First Co", "Second Co", "Third Co"
+    )
+    letter = blank_pdf(2)
+    for bidder, pdf in ((first, letter), (second, letter), (third, PDF)):
+        token = await new_link(client, tenant, bidder)
+        r = await submit(client, token, "commercial", {"file": ("bid.xlsx", bid_xlsx(), XLSX)})
+        assert r.status_code == 201
+        r = await submit(client, token, "commercial", pdf_file("letter.pdf", pdf))
+        assert r.status_code == 201
+        r = await client.patch(
+            f"/bidders/{bidder}", json={"technical_score": "70"}, headers=bearer(tenant, CM)
+        )
+        assert r.status_code == 200
+    clock.value = DEADLINE + timedelta(hours=1)
+    r = await client.post(f"/tenders/{tid}/envelopes/technical/open", headers=bearer(tenant, CM))
+    assert r.status_code == 200
+    r = await client.post(
+        f"/tenders/{tid}/envelopes/commercial/open", json={}, headers=bearer(tenant, CM)
+    )
+    assert r.status_code == 200, r.text
+    imports = {i["bidder_id"]: i for i in r.json()["imports"]}
+
+    filed = imports[first]["letter_document_id"]
+    assert filed is not None and imports[first]["letter_code"] is None
+    # The same file from another bidder is the same document; an unreadable PDF is not filed.
+    assert imports[second]["letter_document_id"] == filed
+    assert (imports[third]["letter_document_id"], imports[third]["letter_code"]) == (
+        None,
+        "not_pdf",
+    )
+    assert all(i["result"]["matched"] == 2 for i in imports.values())
+    documents = await rows(
+        owner_engine, "select id, kind, title from documents where tenant_id = :t", t=tenant
+    )
+    assert [(str(d.id), d.kind, d.title) for d in documents] == [
+        (filed, "tender", "First Co: covering letter (Main works)")
+    ]
+    bids = await rows(
+        owner_engine,
+        "select bidder_id, letter_document_id from bids where tenant_id = :t",
+        t=tenant,
+    )
+    assert {str(b.bidder_id): b.letter_document_id and str(b.letter_document_id) for b in bids} == {
+        first: filed,
+        second: filed,
+        third: None,
+    }
+    # "Analyse bid" now has its letter.
+    [bid_id] = [
+        b.id
+        for b in await rows(
+            owner_engine, "select id from bids where bidder_id = :b", b=uuid.UUID(first)
+        )
+    ]
+    analyse = await client.post(f"/bids/{bid_id}/analyse", headers=bearer(tenant, CM))
+    assert analyse.status_code == 202, analyse.text
+    assert len(await audit(owner_engine, tenant, "tender.letter_filed")) == 1

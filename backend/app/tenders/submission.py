@@ -6,15 +6,18 @@ token is ``secrets.token_urlsafe(32)`` (32 random bytes); only its SHA-256 is st
 rotates it (the old link stops working); ``DELETE`` revokes it. A rotated or revoked token is
 answered exactly like one that never existed.
 
-**The public route** (``GET`` and ``POST /submit/{token}``) needs no sign-in: it is the only
-route with neither a user nor the licence guard (``SubmissionRoute``). Before the body is read,
-in this order:
+**The public route** (``GET`` and ``POST /submit``) needs no sign-in: it is the only route
+with neither a user nor the licence guard (``SubmissionRoute``). The token comes in the
+``X-Submission-Token`` header, so it is in no access log; ``/submit/{token}`` (any path shape)
+is still read, and ``RedactSubmissionTokens`` masks such paths in ``uvicorn.access``. Before
+the body is read, in this order:
 
-1. the caller's address is counted (``IP_LIMIT`` requests per ``WINDOW_SECONDS``), then the
-   token's digest (``TOKEN_LIMIT``); past either, 429 ``rate_limited`` with ``Retry-After``.
-   The counts live in ``submission_rate_counters`` (fixed windows, keyed by hashes only). The
-   address is the peer's, or the last ``X-Forwarded-For`` entry when the peer is one of
-   ``BINA_TRUSTED_PROXIES``;
+1. the caller's address is counted (``IP_LIMIT`` requests per ``WINDOW_SECONDS``; IPv6 per
+   /64), then the token's digest (``TOKEN_LIMIT``); past either, 429 ``rate_limited`` with
+   ``Retry-After``. The counts live in ``submission_rate_counters`` (fixed windows), keyed by an
+   HMAC under ``BINA_SUBMISSION_RATE_KEY``. The address is the peer's, or the last
+   ``X-Forwarded-For`` entry when the peer is in ``BINA_TRUSTED_PROXIES`` (addresses or CIDR
+   networks; the laptop stack trusts its Caddy). Startup warns when either setting is empty;
 2. the token's digest is looked up by ``submission_token_lookup`` (migration 0034), the one
    path that crosses tenants: a SECURITY DEFINER function, owned by a role that may read only
    the token's tenant, bidder and tender and the tender's deadline and status. The stored digest
@@ -47,6 +50,9 @@ size, type and SHA-256, and the file itself. Opening is ``CAN_DECIDE``'s (``app.
 import hashlib
 import hmac
 import io
+import ipaddress
+import logging
+import re
 import secrets
 import unicodedata
 import uuid
@@ -79,6 +85,8 @@ from app.tenders.models import (
     SubmissionToken,
     Tender,
 )
+
+logger = logging.getLogger(__name__)
 
 MODULE: Final = "tender_analysis"
 MAX_FILE_BYTES: Final = 20 * 1024 * 1024
@@ -143,9 +151,49 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
-def trusted_proxies() -> frozenset[str]:
-    """Peers whose ``X-Forwarded-For`` is believed (``BINA_TRUSTED_PROXIES``, comma-separated)."""
-    return frozenset(p.strip() for p in get_settings().trusted_proxies.split(",") if p.strip())
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def trusted_proxies() -> tuple[Network, ...]:
+    """Peers whose ``X-Forwarded-For`` is believed: ``BINA_TRUSTED_PROXIES``, comma-separated
+    addresses or networks (CIDR); the setting is validated at startup."""
+    return tuple(
+        ipaddress.ip_network(p.strip(), strict=False)
+        for p in get_settings().trusted_proxies.split(",")
+        if p.strip()
+    )
+
+
+# The HMAC key of the rate-limit counters when BINA_SUBMISSION_RATE_KEY is empty: random, per
+# process, never written anywhere.
+_PROCESS_RATE_KEY: Final = secrets.token_bytes(32)
+
+
+def _rate_key() -> bytes:
+    configured = get_settings().submission_rate_key.get_secret_value()
+    return configured.encode() if configured else _PROCESS_RATE_KEY
+
+
+def warn_if_unconfigured() -> list[str]:
+    """Log (loudly) what weakens the public route's rate limits; returns the warnings. Called
+    at startup. Never logs a setting's value."""
+    settings = get_settings()
+    warnings = []
+    if not settings.trusted_proxies.strip():
+        warnings.append(
+            "BINA_TRUSTED_PROXIES is empty: the public submission route (/submit) counts "
+            "requests per peer address. Behind a reverse proxy every bidder then shares one "
+            "count, and one caller can lock all of them out. Set it to the proxy's address or "
+            "network."
+        )
+    if not settings.submission_rate_key.get_secret_value():
+        warnings.append(
+            "BINA_SUBMISSION_RATE_KEY is empty: the submission rate limits use a random key per "
+            "process, so each api process counts on its own. Set a long random value."
+        )
+    for message in warnings:
+        logger.warning(message)
+    return warnings
 
 
 def public_error(code: PublicCode, headers: dict[str, str] | None = None) -> JSONResponse:
@@ -269,7 +317,9 @@ _PRUNE: Final = text("delete from submission_rate_counters where window_start < 
 
 
 def _hashed(kind: str, value: bytes) -> str:
-    return f"{kind}:{hashlib.sha256(b'submission-rate:' + value).hexdigest()}"
+    """The counter key: an HMAC under the server's key, so a stored key reveals no address."""
+    mac = hmac.new(_rate_key(), kind.encode() + b":" + value, hashlib.sha256).hexdigest()
+    return f"{kind}:{mac}"
 
 
 async def over_limit(key: str, limit: int, *, prune: bool = False) -> int | None:
@@ -289,15 +339,73 @@ async def over_limit(key: str, limit: int, *, prune: bool = False) -> int | None
     return max(1, start + WINDOW_SECONDS - int(at.timestamp()))
 
 
+def _address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(value.strip())
+    except ValueError:
+        return None
+
+
 def client_ip(request: Request) -> str:
-    """The caller's address: the peer's, or what a trusted proxy says it saw (the last entry
-    of ``X-Forwarded-For``, the one that proxy added)."""
+    """The caller's address: the peer's, or, when the peer is a trusted proxy, what it says it
+    saw (the last entry of ``X-Forwarded-For``, the one that proxy added). An entry that is not
+    an address is ignored (the peer is used)."""
     peer = request.client.host if request.client is not None else ""
-    if peer in trusted_proxies():
-        forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
-        if forwarded:
-            return forwarded
+    peer_address = _address(peer)
+    if peer_address is not None and any(peer_address in net for net in trusted_proxies()):
+        forwarded = _address(request.headers.get("x-forwarded-for", "").split(",")[-1])
+        if forwarded is not None:
+            return str(forwarded)
     return peer
+
+
+def address_bucket(address: str) -> str:
+    """What one caller's count is kept under: the address, or its /64 for IPv6 (a single
+    host usually holds a whole /64, so per-address counts would be trivial to escape)."""
+    parsed = _address(address)
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is None:
+        return str(ipaddress.ip_network(f"{parsed}/64", strict=False))
+    if isinstance(parsed, ipaddress.IPv6Address) and parsed.ipv4_mapped is not None:
+        return str(parsed.ipv4_mapped)
+    return address
+
+
+TOKEN_HEADER: Final = "x-submission-token"
+
+
+def request_token(request: Request) -> str:
+    """The token of the request: the ``X-Submission-Token`` header (what the page sends, so the
+    token is in no access log), else the path after ``/submit/``. Anything else is no token."""
+    header = request.headers.get(TOKEN_HEADER)
+    if header is not None:
+        return header
+    return str(request.path_params.get("token", ""))
+
+
+_SUBMIT_PATH: Final = re.compile(r"/submit/[^\s\"?#]*")
+
+
+def redact(text_: str) -> str:
+    """``/submit/<token>`` as ``/submit/***``."""
+    return _SUBMIT_PATH.sub("/submit/***", text_)
+
+
+class RedactSubmissionTokens(logging.Filter):
+    """A backstop on ``uvicorn.access``: a token that came in the path never reaches the log."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = redact(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(redact(a) if isinstance(a, str) else a for a in record.args)
+        return True
+
+
+def install_log_redaction() -> None:
+    """Add the filter to ``uvicorn.access`` once (safe to call for every app created)."""
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, RedactSubmissionTokens) for f in access.filters):
+        access.addFilter(RedactSubmissionTokens())
 
 
 # --- the public route -----------------------------------------------------------------------
@@ -312,8 +420,10 @@ class SubmissionRoute(APIRoute):
 
         async def handler(request: Request) -> Response:
             address = client_ip(request)
-            token_digest = digest(str(request.path_params.get("token", "")))
-            retry = await over_limit(_hashed("ip", address.encode()), IP_LIMIT, prune=True)
+            token_digest = digest(request_token(request))
+            retry = await over_limit(
+                _hashed("ip", address_bucket(address).encode()), IP_LIMIT, prune=True
+            )
             if retry is None:
                 retry = await over_limit(_hashed("token", token_digest), TOKEN_LIMIT)
             if retry is not None:
@@ -443,8 +553,12 @@ async def _open_tender(session: AsyncSession, grant: Grant, *, lock: bool) -> Te
     return (await session.execute(statement)).scalar_one_or_none()
 
 
-@public_router.get("/submit/{token}")
-async def submission_page(token: str, request: Request) -> Response:
+# The token comes in the X-Submission-Token header (``/submit``) or, for older links and
+# scripts, in the path; ``{token:path}`` takes any shape there, so ``/submit/a/b`` is the same
+# uniform 404 as any other bad token.
+@public_router.get("/submit")
+@public_router.get("/submit/{token:path}")
+async def submission_page(request: Request) -> Response:
     grant = _grant(request)
     async with tenant_session(grant.tenant_id) as session:
         tender = await _open_tender(session, grant, lock=False)
@@ -471,9 +585,9 @@ async def submission_page(token: str, request: Request) -> Response:
     return JSONResponse(page.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
 
 
-@public_router.post("/submit/{token}", status_code=201)
+@public_router.post("/submit", status_code=201)
+@public_router.post("/submit/{token:path}", status_code=201)
 async def submit_file(
-    token: str,
     request: Request,
     envelope: Annotated[EnvelopeKind, Form()],
     file: Annotated[UploadFile, File()],

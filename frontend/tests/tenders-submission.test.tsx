@@ -89,7 +89,9 @@ describe("the public submission page", () => {
     expect(screen.getByText(S.open)).toBeInTheDocument();
     expect(screen.getByText(S.receipts.none)).toBeInTheDocument();
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe(`/api/submit/${TOKEN}`);
+    // The token goes in a header, never in the API path (so no access log holds it).
+    expect(url).toBe("/api/submit");
+    expect(new Headers(init.headers).get("X-Submission-Token")).toBe(TOKEN);
     expect(init.credentials).toBe("omit"); // never the session
     expect(new Headers(init.headers).get("Authorization")).toBeNull();
 
@@ -105,7 +107,8 @@ describe("the public submission page", () => {
 
     expect(await within(technical).findByRole("status")).toHaveTextContent(SHA);
     const [postUrl, post] = fetchMock.mock.calls[1] as [string, RequestInit];
-    expect(postUrl).toBe(`/api/submit/${TOKEN}`);
+    expect(postUrl).toBe("/api/submit");
+    expect(new Headers(post.headers).get("X-Submission-Token")).toBe(TOKEN);
     expect(post.method).toBe("POST");
     const form = post.body as FormData;
     expect(form.get("envelope")).toBe("technical");
@@ -141,6 +144,12 @@ describe("the public submission page", () => {
     for (const button of screen.getAllByRole("button", { name: S.upload })) {
       expect(button).toBeDisabled();
     }
+  });
+
+  it("treats a token of the wrong shape as not valid, without a request", async () => {
+    wrap(<SubmissionScreen token={"bad token/é"} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(S.errors.not_found);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("shows the same sentence for any bad link, and nothing else", async () => {
@@ -274,6 +283,8 @@ describe("the sealed submission panel", () => {
           bidder_id: "b1",
           filename: "bid.xlsx",
           code: null,
+          letter_document_id: "d1",
+          letter_code: null,
           result: {
             bid_id: "bid1",
             matched: 2,

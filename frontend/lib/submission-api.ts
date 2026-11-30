@@ -1,6 +1,7 @@
 /**
  * The public sealed-submission route (backend/app/tenders/submission.py): no sign-in, the
- * secret token in the path is the only key. Never sends the session token or cookies.
+ * secret token is the only key. It goes in the X-Submission-Token header, never in the API
+ * path, so no access log or proxy log holds it. Never sends the session token or cookies.
  */
 
 export type EnvelopeKind = "technical" | "commercial";
@@ -58,11 +59,17 @@ const BY_STATUS: Record<number, SubmissionErrorCode> = {
   429: "rate_limited",
 };
 
-async function send<T>(path: string, init: RequestInit = {}): Promise<T> {
+// What `secrets.token_urlsafe` makes. Anything else cannot be a link (and might not even be a
+// valid header value), so it is the same "not valid" as an unknown token, without a request.
+const TOKEN_SHAPE = /^[A-Za-z0-9_-]{1,256}$/;
+
+async function send<T>(token: string, init: RequestInit = {}): Promise<T> {
+  if (!TOKEN_SHAPE.test(token)) throw new SubmissionError(404, "not_found");
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, {
+    res = await fetch("/api/submit", {
       ...init,
+      headers: { "X-Submission-Token": token },
       cache: "no-store",
       credentials: "omit",
       referrerPolicy: "no-referrer",
@@ -83,12 +90,12 @@ async function send<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const submissionApi = {
   page(token: string): Promise<SubmissionPage> {
-    return send(`/submit/${encodeURIComponent(token)}`);
+    return send(token);
   },
   upload(token: string, envelope: EnvelopeKind, file: File): Promise<UploadReceipt> {
     const form = new FormData();
     form.set("envelope", envelope);
     form.set("file", file);
-    return send(`/submit/${encodeURIComponent(token)}`, { method: "POST", body: form });
+    return send(token, { method: "POST", body: form });
   },
 };
