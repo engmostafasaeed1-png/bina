@@ -1118,6 +1118,8 @@ export const RUN_FAILURE_CODES = [
   "no_contract_documents",
   "no_outliers",
   "verify_failed",
+  "draft_rejected",
+  "not_supported",
   "no_tender",
   "no_bids",
   "empty_answer",

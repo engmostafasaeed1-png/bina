@@ -27,6 +27,7 @@ import {
   type TenderView,
 } from "@/lib/tenders-api";
 
+import { Estimate, useAiEstimate } from "./ai-parts";
 import { useNumber, useRankingCheckText } from "./parts";
 import { useAiRuns } from "./useAiRuns";
 
@@ -372,6 +373,7 @@ function DraftCard({ tender, canEdit }: { tender: TenderView; canEdit: boolean }
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = useTenderError();
   const { runs, put, refresh, stalled, resume } = useAiRuns(tender.id, KINDS);
+  const usd = useAiEstimate(tender.id);
   const [draft, setDraft] = useState<RecommendationDraft | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [lang, setLang] = useState<"en" | "ar">(locale);
@@ -444,9 +446,12 @@ function DraftCard({ tender, canEdit }: { tender: TenderView; canEdit: boolean }
           <p className="text-sm text-muted">{t("draftIntro")}</p>
         </div>
         {canEdit && (
-          <Button kind="brass" onClick={start} disabled={running || starting}>
-            {t("draft")}
-          </Button>
+          <span className="flex flex-wrap items-center gap-2">
+            <Button kind="brass" onClick={start} disabled={running || starting}>
+              {t("draft")}
+            </Button>
+            <Estimate usd={usd.tender_recommendation} />
+          </span>
         )}
       </div>
       <div role="status" className="text-sm">

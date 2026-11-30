@@ -23,17 +23,14 @@ import {
   type ThreadView,
 } from "@/lib/tenders-api";
 
+import { estimateUsd } from "./ai-parts";
+
 const FAILURE_CODES: readonly string[] = RUN_FAILURE_CODES;
 export const SUGGESTIONS = ["excluded", "lowest", "outliers", "ranking", "missing"] as const;
 
 const isRunning = (q: QuestionView) => RUN_RUNNING.includes(q.run.status);
 
-/** "0.4012" → "0.40"; null when there is no price (the estimate is then hidden). */
-export function estimateUsd(usd: string | null | undefined): string | null {
-  if (usd == null) return null;
-  const n = Number(usd);
-  return Number.isFinite(n) ? n.toFixed(2) : null;
-}
+export { estimateUsd };
 
 /**
  * The tender assistant: questions about the tender in Arabic or English, answered by the deep
