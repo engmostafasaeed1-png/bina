@@ -17,6 +17,7 @@ from typing import Any, Literal
 from sqlalchemy import (
     DateTime,
     ForeignKeyConstraint,
+    Index,
     Numeric,
     Text,
     UniqueConstraint,
@@ -302,7 +303,33 @@ class RateLibraryItem(Base):
     estimates (never a benchmark for a flag)."""
 
     __tablename__ = "rate_library_items"
-    __table_args__ = (UniqueConstraint("tenant_id", "id"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "tender_id"],
+            ["tenders.tenant_id", "tenders.id"],
+            ondelete="set null (tender_id)",
+        ),
+        # BOQ items point back at the library (their confirmed benchmark): added after both
+        # tables exist (use_alter), and deferrable, as in migration 0034.
+        ForeignKeyConstraint(
+            ["tenant_id", "boq_item_id"],
+            ["boq_items.tenant_id", "boq_items.id"],
+            ondelete="set null (boq_item_id)",
+            use_alter=True,
+            deferrable=True,
+            initially="IMMEDIATE",
+            name="rate_library_items_tenant_boq_item_fkey",
+        ),
+        # One history entry per awarded BOQ item: what makes the award's history idempotent.
+        Index(
+            "rate_library_items_history_item_key",
+            "tenant_id",
+            "boq_item_id",
+            unique=True,
+            postgresql_where=text("source = 'history'"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         primary_key=True, server_default=text("gen_random_uuid()")
@@ -317,6 +344,9 @@ class RateLibraryItem(Base):
     source_ref: Mapped[str | None] = mapped_column(Text)
     as_of: Mapped[date | None]
     region: Mapped[str | None] = mapped_column(Text)
+    # The award a history entry came from; null for market and AI entries.
+    tender_id: Mapped[uuid.UUID | None]
+    boq_item_id: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

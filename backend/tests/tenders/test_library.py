@@ -12,11 +12,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db import tenant_session
-from app.tenders.library import benchmark_for
-from app.tenders.models import BoqItem, RateLibraryItem, TenderMatchProposal
+from app.tenders.library import add_history, benchmark_for
+from app.tenders.models import BoqItem, RateLibraryItem, Tender, TenderMatchProposal
 from tests.documents.conftest import oidc_patched, store, tenants
 from tests.tenders.fixtures import workbook
-from tests.tenders.test_api import CM, bearer, client, new_tender, rows, upload
+from tests.tenders.test_api import CM, bearer, client, new_tender, rows, seed_project, upload
 from tests.tenders.test_levelling_api import seed
 
 __all__ = ["client", "oidc_patched", "store", "tenants"]
@@ -43,6 +43,7 @@ async def test_market_upload_and_search(
             ("C-03", "بند بلا سعر", "م2", None, "SAR", "2026-10-01", None),
             ("C-04", "بند بعملة غير صحيحة", "م2", 12, "riyals", "2026-10-01", None),
             ("C-05", "بند بتاريخ غير صحيح", "م2", 12, "SAR", "next week", None),
+            ("C-06", "بند بسعر سالب", "م2", -5, "SAR", "2026-10-01", None),
         ]
     )
     refused = await client.post(
@@ -56,9 +57,14 @@ async def test_market_upload_and_search(
     assert uploaded.status_code == 200, uploaded.text
     result = uploaded.json()
     assert result["imported"] == 2
-    assert result["skipped"] == 3
+    assert result["skipped"] == 4
     assert result["header_row"] == 2
-    assert len(result["warnings"]) == 3
+    assert result["warnings"] == [
+        "Row 5: the rate is not a number.",
+        "Row 6: the currency is not a three-letter code.",
+        "Row 7: the date can't be read.",
+        "Row 8: the rate is negative.",
+    ]
 
     csv = (
         b"code,description,unit,rate,currency,as_of,region\n"
@@ -277,7 +283,18 @@ async def test_benchmark_prefers_confirmed_then_code_then_description(
             library_item_id=plaster.id,
             confidence="low",
         )
-        session.add_all([accept_me, dismiss_me])
+        # Accepted before; accepting another proposal for the item dismisses it.
+        earlier = TenderMatchProposal(
+            id=uuid.uuid4(),
+            tenant_id=tenant,
+            tender_id=tid,
+            boq_item_id=excavation.id,
+            library_item_id=by_description.id,
+            confidence="high",
+            status="accepted",
+            decided_by="someone",
+        )
+        session.add_all([accept_me, dismiss_me, earlier])
 
     async def benchmarks() -> dict[uuid.UUID, D | None]:
         async with tenant_session(tenant) as session:
@@ -309,6 +326,11 @@ async def test_benchmark_prefers_confirmed_then_code_then_description(
     assert body["decided_at"] is not None
     # The confirmed item beats the code match, though older.
     assert (await benchmarks())[excavation.id] == D(30)
+    async with tenant_session(tenant) as session:
+        replaced = await session.get(TenderMatchProposal, earlier.id)
+        assert replaced is not None
+        assert (replaced.status, replaced.decided_by) == ("dismissed", "user-1")
+        assert replaced.decided_at is not None
 
     dismissed = await client.post(f"/match-proposals/{dismiss_me.id}/dismiss", headers=cm)
     assert dismissed.status_code == 200, dismissed.text
@@ -389,3 +411,60 @@ async def test_history_items_cannot_be_deleted(
     assert (
         await client.delete(f"/rate-library/{made['history']}", headers=other)
     ).status_code == 404
+
+
+async def test_same_titled_tenders_awarded_the_same_day_keep_their_history(
+    client: httpx.AsyncClient, tender_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = tender_tenants[0]
+    cm = bearer(tenant, CM)
+    project = await seed_project(tenant)
+    tenders: list[str] = []
+    for _ in range(2):
+        created = await client.post(
+            f"/projects/{project}/tenders", json={"title": "Main works"}, headers=cm
+        )
+        assert created.status_code == 201, created.text
+        tid = created.json()["id"]
+        ids = await seed(tenant, tid)
+        award = {"status": "awarded", "awarded_bidder_id": str(ids["bidder B"])}
+        awarded = await client.patch(f"/tenders/{tid}", json=award, headers=cm)
+        assert awarded.status_code == 200, awarded.text
+        tenders.append(tid)
+
+    history = await rows(
+        owner_engine,
+        "select tender_id, boq_item_id, code, source_ref, as_of from rate_library_items"
+        " where tenant_id = :t and source = 'history' order by code",
+        t=tenant,
+    )
+    # Same title, project and day: each tender keeps its two priced items.
+    assert len(history) == 4
+    assert {str(r.tender_id) for r in history} == set(tenders)
+    assert len({r.boq_item_id for r in history}) == 4
+    assert {(r.source_ref, r.as_of) for r in history} == {("Main works · Tower", riyadh_today())}
+
+
+async def test_add_history_twice_adds_nothing(
+    client: httpx.AsyncClient, tender_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = tender_tenants[0]
+    tid = await new_tender(client, tenant)
+    ids = await seed(tenant, tid)
+    async with tenant_session(tenant) as session:
+        tender = await session.get(Tender, uuid.UUID(tid))
+        assert tender is not None
+        first = await add_history(
+            session, tender, ids["A"], project_name="Tower", as_of=date(2026, 11, 1)
+        )
+        # Even on another day, an awarded item gets one history entry.
+        second = await add_history(
+            session, tender, ids["A"], project_name="Tower", as_of=date(2026, 11, 2)
+        )
+    assert (first, second) == (3, 0)
+    history = await rows(
+        owner_engine,
+        "select boq_item_id from rate_library_items where tenant_id = :t and source = 'history'",
+        t=tenant,
+    )
+    assert {r.boq_item_id for r in history} == {ids["1.1"], ids["1.2"], ids["2.1"]}

@@ -16,18 +16,17 @@ The library is filled in two ways:
 - ``read_market_rates`` reads a market price list (Excel or CSV) with the BOQ reader's limits
   (``app.tenders.importing``), headers in English or Arabic (``LIBRARY_SYNONYMS``). A missing
   currency is SAR and a missing date is today. A row with no description, no numeric rate, a
-  currency that is not a three-letter code, or a date that can't be read is skipped with a
-  warning.
+  negative rate, a currency that is not a three-letter code, or a date that can't be read is
+  skipped with a warning.
 - ``add_history`` writes, on award, one ``history`` entry per priced item of the winning bid
-  (spec 5.4). It is idempotent: an entry with the same ``source_ref``, code, description, unit
-  and ``as_of`` is not written again.
+  (spec 5.4), naming its tender and BOQ item. It is idempotent: the unique index on
+  ``(tenant_id, boq_item_id)`` for history keeps one entry per awarded item.
 """
 
 import re
 import tempfile
 import unicodedata
 import uuid
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -35,7 +34,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Final, Literal
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.pmo.runner import ImportRefused
@@ -264,8 +264,10 @@ def _problem(
 ) -> str | None:
     if description is None:
         return "there is no description"
-    if rate is None or rate < 0:
+    if rate is None:
         return "the rate is not a number"
+    if rate < 0:
+        return "the rate is negative"
     if currency is None:
         return "the currency is not a three-letter code"
     if as_of is None:
@@ -334,6 +336,9 @@ def read_market_rates(data: bytes, filename: str, *, today: date) -> MarketImpor
 # --- history on award -----------------------------------------------------------------------
 
 
+_HISTORY_BATCH: Final = 1000
+
+
 def history_source_ref(tender_title: str, project_name: str) -> str:
     return f"{tender_title} · {project_name}"
 
@@ -348,47 +353,51 @@ async def add_history(
 ) -> int:
     """Add the winning bid's priced items to the library as ``history``; how many were added.
 
-    Called under the tender's row lock. An entry already there with the same tender reference,
-    code, description, unit and date is not added again, so a repeated award adds nothing.
+    Each entry names its tender and BOQ item. An item that already has a history entry is not
+    added again (``on conflict do nothing`` on the unique index
+    ``rate_library_items_history_item_key``), so a repeated award adds nothing, and two tenders
+    with the same title each keep their own entries.
     """
     source_ref = history_source_ref(tender.title, project_name)
-    priced = await session.execute(
-        select(BoqItem, BidRate.rate)
-        .join(
-            BidRate,
-            (BidRate.tenant_id == BoqItem.tenant_id) & (BidRate.boq_item_id == BoqItem.id),
-        )
-        .where(BidRate.bid_id == bid_id, BidRate.rate.is_not(None))
-        .order_by(BoqItem.seq)
-    )
-    existing = await session.execute(
-        select(RateLibraryItem.code, RateLibraryItem.description, RateLibraryItem.unit).where(
-            RateLibraryItem.source == "history",
-            RateLibraryItem.source_ref == source_ref,
-            RateLibraryItem.as_of == as_of,
-        )
-    )
-    # Counted, so two items with the same code, description and unit are both kept.
-    already = Counter((c, d, u) for c, d, u in existing)
-    added: list[RateLibraryItem] = []
-    for item, rate in priced:
-        key = (item.ref, item.description, item.unit)
-        if already[key] > 0:
-            already[key] -= 1
-            continue
-        added.append(
-            RateLibraryItem(
-                tenant_id=tender.tenant_id,
-                code=item.ref,
-                description=item.description,
-                unit=item.unit,
-                rate=rate,
-                currency=tender.currency,
-                source="history",
-                source_ref=source_ref,
-                as_of=as_of,
+    priced = list(
+        await session.execute(
+            select(BoqItem, BidRate.rate)
+            .join(
+                BidRate,
+                (BidRate.tenant_id == BoqItem.tenant_id) & (BidRate.boq_item_id == BoqItem.id),
             )
+            .where(BidRate.bid_id == bid_id, BidRate.rate.is_not(None))
+            .order_by(BoqItem.seq)
         )
-    session.add_all(added)
-    await session.flush()
-    return len(added)
+    )
+    added = 0
+    # In batches: one statement may bind at most 32767 parameters (11 per row here).
+    for start in range(0, len(priced), _HISTORY_BATCH):
+        statement = (
+            insert(RateLibraryItem)
+            .values(
+                [
+                    {
+                        "tenant_id": tender.tenant_id,
+                        "code": item.ref,
+                        "description": item.description,
+                        "unit": item.unit,
+                        "rate": rate,
+                        "currency": tender.currency,
+                        "source": "history",
+                        "source_ref": source_ref,
+                        "as_of": as_of,
+                        "tender_id": tender.id,
+                        "boq_item_id": item.id,
+                    }
+                    for item, rate in priced[start : start + _HISTORY_BATCH]
+                ]
+            )
+            .on_conflict_do_nothing(
+                index_elements=["tenant_id", "boq_item_id"],
+                index_where=text("source = 'history'"),
+            )
+            .returning(RateLibraryItem.id)
+        )
+        added += len((await session.execute(statement)).all())
+    return added

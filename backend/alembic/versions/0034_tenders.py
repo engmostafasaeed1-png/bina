@@ -21,6 +21,12 @@ document removes its tender link and clears a bid's letter; deleting a library i
 benchmark it was for (``set null`` of that column only) and drops its proposals. A bidder that
 won the award cannot be deleted while the tender names it.
 
+A ``history`` library entry names the tender and BOQ item it was awarded on (``tender_id``,
+``boq_item_id``, each ``set null`` when that row goes); a partial unique index on
+``(tenant_id, boq_item_id)`` for history makes the award's history idempotent. Library items and
+BOQ items refer to each other, so the BOQ item key is added after ``boq_items`` exists and is
+DEFERRABLE (initially immediate), like the award key.
+
 Numbers are ``numeric(18,4)``. Value sets are check constraints, as in spec 5.1. The runtime
 role gets select, insert, update and delete from the default privileges of 0001; every table is
 tenant-isolated by row-level security. The downgrade drops the tables.
@@ -182,8 +188,17 @@ def upgrade() -> None:
         sa.Column("source_ref", sa.Text(), nullable=True),
         sa.Column("as_of", sa.Date(), nullable=True),
         sa.Column("region", sa.Text(), nullable=True),
+        # The award a history entry came from (null for market and AI entries).
+        sa.Column("tender_id", sa.Uuid(), nullable=True),
+        sa.Column("boq_item_id", sa.Uuid(), nullable=True),
         _created_at(),
         sa.UniqueConstraint("tenant_id", "id", name="rate_library_items_tenant_id_id_key"),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "tender_id"],
+            ["tenders.tenant_id", "tenders.id"],
+            name="rate_library_items_tenant_tender_fkey",
+            ondelete="set null (tender_id)",
+        ),
         sa.CheckConstraint(_in("source", LIBRARY_SOURCES), name="rate_library_items_source_check"),
         sa.CheckConstraint(
             "length(btrim(description)) > 0", name="rate_library_items_description_check"
@@ -194,6 +209,13 @@ def upgrade() -> None:
         "rate_library_items",
         ["tenant_id", "code"],
         postgresql_where=sa.text("code is not null"),
+    )
+    op.create_index(
+        "rate_library_items_history_item_key",
+        "rate_library_items",
+        ["tenant_id", "boq_item_id"],
+        unique=True,
+        postgresql_where=sa.text("source = 'history'"),
     )
 
     op.create_table(
@@ -221,6 +243,18 @@ def upgrade() -> None:
         sa.CheckConstraint("length(btrim(description)) > 0", name="boq_items_description_check"),
     )
     op.create_index("boq_items_library_item_idx", "boq_items", ["tenant_id", "library_item_id"])
+
+    # Added now that boq_items exists; deferrable because the two tables refer to each other.
+    op.create_foreign_key(
+        "rate_library_items_tenant_boq_item_fkey",
+        "rate_library_items",
+        "boq_items",
+        ["tenant_id", "boq_item_id"],
+        ["tenant_id", "id"],
+        ondelete="set null (boq_item_id)",
+        deferrable=True,
+        initially="IMMEDIATE",
+    )
 
     op.create_table(
         "bidders",
@@ -412,5 +446,10 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_constraint("tenders_tenant_awarded_bidder_fkey", "tenders", type_="foreignkey")
+    # "if exists": a database migrated before this key was added to 0034 lacks it.
+    op.execute(
+        "alter table rate_library_items drop constraint if exists"
+        " rate_library_items_tenant_boq_item_fkey"
+    )
     for table in reversed(TABLES):
         op.drop_table(table)

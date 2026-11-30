@@ -1186,8 +1186,8 @@ async def delete_library_item(item_id: uuid.UUID, user: Editors) -> None:
 async def _decide_proposal(
     proposal_id: uuid.UUID, user: CurrentUser, status: Literal["accepted", "dismissed"]
 ) -> MatchProposalView:
-    """Accepting confirms the library item as the BOQ item's benchmark; dismissing an accepted
-    proposal removes that link again."""
+    """Accepting confirms the library item as the BOQ item's benchmark and dismisses any other
+    accepted proposal for that item; dismissing an accepted proposal removes the link again."""
     async with tenant_session(user.tenant_id) as session:
         proposal = (
             await session.execute(
@@ -1204,13 +1204,24 @@ async def _decide_proposal(
             )
         ).scalar_one()
         previous = proposal.status
+        decided_at = datetime.now(UTC)
         if status == "accepted":
             item.library_item_id = proposal.library_item_id
+            # One accepted proposal per item: the one it replaces is dismissed.
+            await session.execute(
+                update(TenderMatchProposal)
+                .where(
+                    TenderMatchProposal.boq_item_id == proposal.boq_item_id,
+                    TenderMatchProposal.id != proposal.id,
+                    TenderMatchProposal.status == "accepted",
+                )
+                .values(status="dismissed", decided_by=user.user_id, decided_at=decided_at)
+            )
         elif previous == "accepted" and item.library_item_id == proposal.library_item_id:
             item.library_item_id = None
         proposal.status = status
         proposal.decided_by = user.user_id
-        proposal.decided_at = datetime.now(UTC)
+        proposal.decided_at = decided_at
         await session.flush()
         await session.refresh(proposal)
         await record_event(
