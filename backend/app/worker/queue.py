@@ -28,6 +28,11 @@ JobKind = Literal[
     "bid_analysis",
     "tender_recommendation",
     "bid_pdf_extract",
+    "tender_question",
+    "bid_clarifications",
+    "bid_risk_check",
+    "outlier_explain",
+    "market_signals",
 ]
 
 MAX_ATTEMPTS = 5  # also hard-coded in claim_next_job for expired leases

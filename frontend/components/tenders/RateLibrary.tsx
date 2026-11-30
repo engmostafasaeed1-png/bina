@@ -35,6 +35,7 @@ import {
   useCanEditTenders,
   useNumber,
 } from "./parts";
+import { WebSignals } from "./WebSignals";
 
 /**
  * The company's rate library: cards by source (a card filters the table), a search, a source
@@ -234,6 +235,7 @@ export function RateLibrary() {
           )}
         </>
       )}
+      <WebSignals canEdit={canEdit} />
     </div>
   );
 }

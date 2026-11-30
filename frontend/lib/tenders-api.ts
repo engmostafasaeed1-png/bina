@@ -31,6 +31,7 @@ export const FINDING_KINDS = [
   "unbalanced",
   "deviation",
   "qualification",
+  "exposure",
 ] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
 /** The kinds the tender check (`POST /tenders/{id}/check`) finds. */
@@ -157,9 +158,21 @@ export type FindingView = {
   decided_by: string | null;
   decided_at: string | null;
   created_at: string;
+  /** The model's explanation of an outlier, beside the rule's figures. */
+  ai_note: string | null;
+  ai_note_citations: Citation[] | null;
+  ai_note_at: string | null;
 };
 
-export type RunKind = "tender_check" | "bid_analysis" | "tender_recommendation" | "bid_pdf_extract";
+export type RunKind =
+  | "tender_check"
+  | "bid_analysis"
+  | "tender_recommendation"
+  | "bid_pdf_extract"
+  | "tender_question"
+  | "bid_clarifications"
+  | "bid_risk_check"
+  | "outlier_explain";
 export type RunStatus = "queued" | "running" | "done" | "failed";
 /** A run in these statuses has not finished: poll it. */
 export const RUN_RUNNING: readonly RunStatus[] = ["queued", "running"];
@@ -180,12 +193,59 @@ export type RunView = {
   provider: string | null;
   uncited_count: number;
   invalid_count: number;
+  /** Findings the checking pass did not support (not stored). */
+  unverified_count: number;
   requested_by: string;
   created_at: string;
   finished_at: string | null;
 };
 
+/** What one AI button would cost: tokens, USD (null with no price; see `reason`) and model. */
+export type KindEstimate = {
+  input_tokens: number;
+  output_tokens: number;
+  usd: string | null;
+  model: string | null;
+  reason?: string | null;
+};
+export type AiEstimate = { kinds: Record<string, KindEstimate>; label: "estimate" };
+
 export type FindingFilters = { kind?: FindingKind; bid?: string; status?: FindingStatus };
+
+// --- The tender assistant: questions in threads ---
+
+export type QuestionLanguage = "en" | "ar";
+
+/** The longest question the API takes (`QUESTION_MAX_LENGTH` in `app/tenders/models.py`). */
+export const QUESTION_MAX_LENGTH = 2000;
+
+export type AnswerPart = { text: string; citations: Citation[] };
+
+export type TenderAnswer = {
+  parts: AnswerPart[];
+  message?: string | null;
+  code?: string | null;
+};
+
+export type QuestionView = {
+  id: string;
+  thread_id: string;
+  question: string;
+  /** The answer's language: `ar` when the question has Arabic letters. */
+  language: QuestionLanguage;
+  /** Null until the run has answered (and when it failed: see `run.error_code`). */
+  answer: TenderAnswer | null;
+  run: RunView;
+  asked_by: string;
+  created_at: string;
+};
+
+export type ThreadView = {
+  thread_id: string;
+  first_question: string;
+  count: number;
+  last_at: string;
+};
 
 // --- A priced BOQ read from a PDF: the extraction draft a person confirms ---
 
@@ -262,6 +322,39 @@ export type LibraryUploadView = {
 
 /** At most this many entries come back from `GET /rate-library` (its `limit` ceiling). */
 export const LIBRARY_LIMIT = 1000;
+
+/** A company-level web research run for current Saudi material prices (no tender). */
+export type MarketRunView = {
+  id: string;
+  status: RunStatus;
+  /** `not_supported` when the analysis provider can't search the web (worded in `tenders.failed`). */
+  error_code: string | null;
+  /** The materials asked about: from a tender's BOQ, or the default list. */
+  materials: string[];
+  model: string | null;
+  provider: string | null;
+  uncited_count: number;
+  invalid_count: number;
+  requested_by: string;
+  created_at: string;
+  finished_at: string | null;
+};
+
+/** A price found on the web, with its source. Shown labelled "web source"; never a benchmark. */
+export type MarketSignalView = {
+  id: string;
+  material: string;
+  price_text: string;
+  url: string;
+  title: string | null;
+  cited_text: string | null;
+  retrieved_at: string;
+  run_id: string;
+  source: "web source";
+};
+
+/** The signals of the latest finished run (newest first) and the latest run (any status). */
+export type MarketSignals = { signals: MarketSignalView[]; run: MarketRunView | null };
 
 export type ProposalStatus = "proposed" | "accepted" | "dismissed";
 export type Confidence = "high" | "medium" | "low";
@@ -469,6 +562,22 @@ export type RecommendationView = {
   draft: RecommendationDraft | null;
 };
 
+/** One bid's clarification questions and negotiation brief (``/bids/{id}/clarifications``). */
+export type ClarificationDraft = {
+  run_id: string;
+  en: string;
+  ar: string;
+  model: string | null;
+  drafted_at: string | null;
+};
+
+export type ClarificationView = {
+  /** The latest run for the bid, whatever its status. */
+  run: RunView | null;
+  /** The latest finished draft for the bid. */
+  draft: ClarificationDraft | null;
+};
+
 export type TenderPatch = {
   title?: string;
   status?: TenderStatus;
@@ -634,6 +743,11 @@ export const tendersApi = {
   listAiRuns(tenderId: string): Promise<RunView[]> {
     return request(`/tenders/${id(tenderId)}/ai-runs`);
   },
+  /** The estimated cost of each AI button; the bid kinds only with `bidId`. */
+  getAiEstimate(tenderId: string, bidId?: string): Promise<AiEstimate> {
+    const query = bidId ? `?bid_id=${id(bidId)}` : "";
+    return request(`/tenders/${id(tenderId)}/ai-estimate${query}`);
+  },
   /** Change the tender; `status: "awarded"` with `awarded_bidder_id` awards it (final). */
   updateTender(tenderId: string, body: TenderPatch): Promise<TenderView> {
     return request(`/tenders/${id(tenderId)}`, json("PATCH", body));
@@ -669,12 +783,43 @@ export const tendersApi = {
   analyseBid(bidId: string): Promise<RunView> {
     return request(`/bids/${id(bidId)}/analyse`, { method: "POST" });
   },
+
+  /** Queue the risk vs. exclusion cross-check of the contract against the bid's letter. */
+  riskCheck(bidId: string): Promise<RunView> {
+    return request(`/bids/${id(bidId)}/risk-check`, { method: "POST" });
+  },
+  /** Queue the explanation of the tender's open outliers (a note on each finding). */
+  explainOutliers(tenderId: string): Promise<RunView> {
+    return request(`/tenders/${id(tenderId)}/explain-outliers`, { method: "POST" });
+  },
+  /** Ask the tender assistant (every reader); a follow-up names its thread. A thread whose
+   * last question is still being answered refuses another (409 `run_in_progress`). */
+  askQuestion(tenderId: string, question: string, threadId?: string): Promise<QuestionView> {
+    const body = threadId ? { question, thread_id: threadId } : { question };
+    return request(`/tenders/${id(tenderId)}/questions`, json("POST", body));
+  },
+  /** The tender's questions with their answers, oldest first (one thread's with `threadId`). */
+  listQuestions(tenderId: string, threadId?: string): Promise<QuestionView[]> {
+    const query = threadId ? `?thread_id=${id(threadId)}` : "";
+    return request(`/tenders/${id(tenderId)}/questions${query}`);
+  },
+  /** The tender's threads, the most recently asked first. */
+  listThreads(tenderId: string): Promise<ThreadView[]> {
+    return request(`/tenders/${id(tenderId)}/threads`);
+  },
   /** Queue the award recommendation drafts, EN and AR (202 with the run). */
   runRecommendation(tenderId: string): Promise<RunView> {
     return request(`/tenders/${id(tenderId)}/recommendation`, { method: "POST" });
   },
   getRecommendation(tenderId: string): Promise<RecommendationView> {
     return request(`/tenders/${id(tenderId)}/recommendation`);
+  },
+  /** Queue a bid's clarification questions and negotiation brief, EN and AR (202 with the run). */
+  runClarifications(bidId: string): Promise<RunView> {
+    return request(`/bids/${id(bidId)}/clarifications`, { method: "POST" });
+  },
+  getClarifications(bidId: string): Promise<ClarificationView> {
+    return request(`/bids/${id(bidId)}/clarifications`);
   },
   /** The company's rate library, newest price first (`q` matches the code or description). */
   listLibrary(
@@ -691,6 +836,20 @@ export const tendersApi = {
     const form = new FormData();
     form.set("file", file);
     return request("/rate-library/upload", { method: "POST", body: form });
+  },
+  /** Queue a web research run for current Saudi material prices (editors): the materials come
+   * from the tender's BOQ when one is named. One run per company at a time (409
+   * `run_in_progress`). */
+  refreshMarketSignals(tenderId?: string): Promise<MarketRunView> {
+    const body = tenderId ? { tender_id: tenderId } : {};
+    return request("/rate-library/market-signals/refresh", json("POST", body));
+  },
+  /** What "Refresh from web" would cost (the same for every tender, so none is named). */
+  getMarketSignalsEstimate(): Promise<AiEstimate> {
+    return request("/rate-library/market-signals/estimate");
+  },
+  listMarketSignals(): Promise<MarketSignals> {
+    return request("/rate-library/market-signals");
   },
   /** Remove a market or AI-estimate entry (history is kept: 409 `history_kept`). */
   deleteLibraryItem(itemId: string): Promise<void> {
@@ -893,6 +1052,8 @@ export const TENDER_ERROR_CODES = [
   "run_in_progress",
   "no_documents",
   "no_letter",
+  "no_contract_documents",
+  "no_outliers",
   "no_bids",
   "no_bid",
   "award_needs_bidder",
@@ -958,6 +1119,11 @@ export const RUN_FAILURE_CODES = [
   "no_document",
   "no_bid",
   "no_letter",
+  "no_contract_documents",
+  "no_outliers",
+  "verify_failed",
+  "draft_rejected",
+  "not_supported",
   "no_tender",
   "no_bids",
   "empty_answer",

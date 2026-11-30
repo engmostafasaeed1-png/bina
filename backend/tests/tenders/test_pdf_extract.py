@@ -401,7 +401,20 @@ async def test_non_editor_cannot_upload_patch_confirm_or_discard(
     assert again.status_code == 202, again.text
 
 
-async def test_a_scan_without_text_is_refused(
+async def _scanned_run(
+    client: httpx.AsyncClient,
+    tenant: uuid.UUID,
+    bidder_id: str,
+) -> dict[str, Any]:
+    queued = await client.post(
+        f"/bidders/{bidder_id}/bid-pdf", files=pdf_upload(SCANNED_PDF), headers=bearer(tenant, CM)
+    )
+    assert queued.status_code == 202, queued.text  # a scan is accepted at upload
+    run: dict[str, Any] = queued.json()
+    return run
+
+
+async def test_a_scan_without_text_is_accepted_and_read_natively(
     client: httpx.AsyncClient,
     ai_tenants: list[uuid.UUID],
     owner_engine: AsyncEngine,
@@ -409,22 +422,71 @@ async def test_a_scan_without_text_is_refused(
 ) -> None:
     tenant = ai_tenants[0]
     tid, bidder_id = await tender_with_bidder(client, tenant)
-    refused = await client.post(
-        f"/bidders/{bidder_id}/bid-pdf", files=pdf_upload(SCANNED_PDF), headers=bearer(tenant, CM)
-    )
-    assert (refused.status_code, refused.json()["code"]) == (422, "no_text_layer")
-    assert await rows(owner_engine, "select id from documents where tenant_id = :t", t=tenant) == []
+    run = await _scanned_run(client, tenant, bidder_id)
     assert (
-        await rows(owner_engine, "select id from tender_ai_runs where tender_id = :t", t=tid) == []
+        len(await rows(owner_engine, "select id from documents where tenant_id = :t", t=tenant))
+        == 1
     )
-    assert [k for k in await store.keys(f"{tenant}/") if k.endswith(".pdf")] == []
+    native = done(*bid_records(uuid.UUID(run["document_id"])))
+    native.verification = "native"
+    await run_queued(
+        owner_engine, store, run["id"], FakeBackend(extract_script={BID_PDF_EXTRACT_TASK: native})
+    )
+    assert (await run_row(owner_engine, run["id"])).status == "done"
+    drafts = await client.get(f"/tenders/{tid}/extraction-drafts", headers=bearer(tenant, CM))
+    assert len(drafts.json()) == 1
 
-    not_pdf = await client.post(
-        f"/bidders/{bidder_id}/bid-pdf",
-        files={"file": ("bid.pdf", b"not a pdf", "application/pdf")},
-        headers=bearer(tenant, CM),
+
+async def test_a_scan_with_a_quotes_provider_fails_no_text_layer(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    tid, bidder_id = await tender_with_bidder(client, tenant)
+    run = await _scanned_run(client, tenant, bidder_id)
+    quotes = done(*bid_records(uuid.UUID(run["document_id"])))
+    quotes.verification = "quotes"
+    await run_queued(
+        owner_engine, store, run["id"], FakeBackend(extract_script={BID_PDF_EXTRACT_TASK: quotes})
     )
-    assert (not_pdf.status_code, not_pdf.json()["code"]) == (415, "not_pdf")
+    failed = await run_row(owner_engine, run["id"])
+    assert (failed.status, failed.error_code) == ("failed", "no_text_layer")
+    drafts = await client.get(f"/tenders/{tid}/extraction-drafts", headers=bearer(tenant, CM))
+    assert drafts.json() == []
+
+
+async def test_a_text_pdf_with_a_quotes_provider_still_completes(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    tid, bidder_id = await tender_with_bidder(client, tenant)
+    queued = (
+        await client.post(
+            f"/bidders/{bidder_id}/bid-pdf", files=pdf_upload(), headers=bearer(tenant, CM)
+        )
+    ).json()
+    quotes = done(*bid_records(uuid.UUID(queued["document_id"])))
+    quotes.verification = "quotes"
+    await run_queued(
+        owner_engine,
+        store,
+        queued["id"],
+        FakeBackend(extract_script={BID_PDF_EXTRACT_TASK: quotes}),
+    )
+    assert (await run_row(owner_engine, queued["id"])).status == "done"
+    assert (
+        len(
+            (
+                await client.get(f"/tenders/{tid}/extraction-drafts", headers=bearer(tenant, CM))
+            ).json()
+        )
+        == 1
+    )
 
 
 async def test_scripted_demo_backend_answers_the_extraction() -> None:

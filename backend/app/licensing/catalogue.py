@@ -26,4 +26,9 @@ JOB_MODULES: "dict[JobKind, ModuleKey]" = {
     "bid_analysis": "tender_analysis",
     "tender_recommendation": "tender_analysis",
     "bid_pdf_extract": "tender_analysis",
+    "tender_question": "tender_analysis",
+    "bid_clarifications": "tender_analysis",
+    "bid_risk_check": "tender_analysis",
+    "outlier_explain": "tender_analysis",
+    "market_signals": "tender_analysis",
 }

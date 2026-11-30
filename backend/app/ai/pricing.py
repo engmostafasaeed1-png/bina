@@ -28,6 +28,8 @@ _HIGHEST: Final = (max(p[0] for p in PRICES.values()), max(p[1] for p in PRICES.
 # "scripted-demo" is the demo company's backend (app.demo.scripted): it calls no model.
 _FREE_MODELS: Final = frozenset({"fake", "scripted", "scripted-demo", "unavailable"})
 _FREE: Final = (Decimal(0), Decimal(0))
+# Claude's web search fee: USD 10 per 1,000 searches, billed on top of the call's tokens.
+WEB_SEARCH_USD: Final = Decimal("0.01")
 
 
 def claude_default_prices(model: str) -> tuple[Decimal, Decimal]:
@@ -41,6 +43,9 @@ def claude_default_prices(model: str) -> tuple[Decimal, Decimal]:
     return _HIGHEST if family is None else PRICES[family]
 
 
-def estimate_usd(price_in: Decimal, price_out: Decimal, in_tokens: int, out_tokens: int) -> Decimal:
-    """The estimated cost of one call at the given prices (USD per million tokens)."""
-    return (price_in * in_tokens + price_out * out_tokens) / _MILLION
+def estimate_usd(
+    price_in: Decimal, price_out: Decimal, in_tokens: int, out_tokens: int, searches: int = 0
+) -> Decimal:
+    """The estimated cost of one call at the given prices (USD per million tokens), plus
+    ``WEB_SEARCH_USD`` for each web search it ran."""
+    return (price_in * in_tokens + price_out * out_tokens) / _MILLION + WEB_SEARCH_USD * searches

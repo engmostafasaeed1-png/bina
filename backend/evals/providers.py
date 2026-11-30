@@ -53,6 +53,8 @@ from app.ai.types import (
     MatchRequest,
     MatchResult,
     ModelBackend,
+    ResearchRequest,
+    ResearchResult,
 )
 from app.db import get_engine
 from app.platform.models import AiEvalResult, AiProvider
@@ -110,7 +112,7 @@ def not_recorded_custom_set(passed: bool) -> int:
     return 0 if passed else 1
 
 
-R = TypeVar("R", AskResult, ExtractResult, MatchResult)
+R = TypeVar("R", AskResult, ExtractResult, MatchResult, ResearchResult)
 
 
 class ProviderRunError(Exception):
@@ -193,6 +195,9 @@ class MeteredBackend:
 
     async def match(self, req: MatchRequest) -> MatchResult:
         return await self._call(self.inner.match(req))
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        return await self._call(self.inner.research(req))
 
     async def aclose(self) -> None:
         await close_backend(self.inner)

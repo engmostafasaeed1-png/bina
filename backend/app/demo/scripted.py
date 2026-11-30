@@ -27,6 +27,14 @@ which do not exist when the pack is built (ruling F7):
   ranked bidder gets a fixed draft with no figure. A priced BOQ read from a PDF
   (``bid_pdf_extract``) gets four generic demo rows citing page 1 (a heading, two items, one
   of them with an amount that is not quantity x rate, and a total).
+- the checking pass (``finding_verify``) says every candidate it is given is supported; the
+  risk vs. exclusion cross-check (``bid_risk_check``) gets the demo bid's planted exposure (the
+  front-loaded bidder's VAT exclusion against the conditions' clause 5), else one generic demo
+  exposure citing page 1 of the first contract document and of the bid letter; the outlier
+  explanations (``outlier_explain``) get one demo note per outlier listed, citing page 1 of
+  the first document.
+- web research for market prices (``market_signals``) gets fixed demo signals (``DEMO_SIGNALS``),
+  each citing one demo web page; any other research finds nothing. No search is run.
 """
 
 import json
@@ -47,7 +55,11 @@ from app.ai.types import (
     MatchedPair,
     MatchRequest,
     MatchResult,
+    ResearchRecord,
+    ResearchRequest,
+    ResearchResult,
     SourceDocument,
+    WebCitation,
 )
 from app.demo.pack import (
     CONTRACTOR,
@@ -65,17 +77,52 @@ from app.notices.sides import ROLE_PHRASE
 from app.pmo.prompts import LINK_MATCH_TASK
 from app.tenders.prompts import (
     BID_ANALYSIS_TASK,
+    BID_CLARIFICATIONS_TASK,
     BID_MATCH_TASK,
     BID_PDF_EXTRACT_TASK,
+    BID_RISK_CHECK_TASK,
+    CLARIFICATION_HEADINGS,
+    FINDING_VERIFY_TASK,
+    MARKET_SIGNALS_TASK,
+    OUTLIER_EXPLAIN_TASK,
     RECOMMENDATION_TASK,
     TENDER_CHECK_TASK,
+    TENDER_QUESTION_TASK,
+    candidate_ids,
+    outlier_ids,
 )
 
 MODEL = "scripted-demo"
+DEMO_SUPPORTED = "Demo check: the cited passage says what the finding claims."
+DEMO_OUTLIER_NOTE = (
+    "Demo note: the documents add scope here that the other bidders' prices may not cover. "
+    "Ask the bidder to confirm what its price includes."
+)
+DEMO_EXPOSURE = {
+    "kind": "exposure",
+    "severity": "high",
+    "title": "Ground conditions risk excluded by the bidder",
+    "clause": "Clause 4.12 Unforeseeable physical conditions",
+    "exclusion": "The price excludes unforeseen ground conditions.",
+    "detail": (
+        "The contract puts the risk of ground conditions on the contractor; the bidder's letter "
+        "excludes it, so it would return to the developer. Ask the bidder to withdraw the "
+        "exclusion or price it."
+    ),
+}
 _EMPLOYER_SIDES = (ROLE_PHRASE["employer"], ROLE_PHRASE["employer_agent"])
 _ARABIC = re.compile(r"[؀-ۿ]")
 
 DEFAULT_ANSWER = "Demo answer: ask about delays, notices or cost."
+TENDER_ANSWER = (
+    "Demo answer: the facts sheet gives each bidder's totals and scores, and the cited "
+    "document page is where the tender sets this out. Ask about a bidder, an outlier or a "
+    "clause."
+)
+TENDER_ANSWER_AR = (
+    "إجابة توضيحية: تعرض ورقة الحقائق إجماليات كل مقدم عطاء ودرجاته، والصفحة المستشهد بها هي "
+    "موضع ذلك في وثائق المناقصة. اسأل عن مقدم عطاء أو قيمة شاذة أو بند."
+)
 DEFAULT_ANSWER_AR = "إجابة توضيحية: اسأل عن التأخير أو الإشعارات أو التكلفة."
 
 # The words a question names a topic by: whole English words (so "late" is not "latest"), or
@@ -233,6 +280,20 @@ RECOMMENDATION_EN = (
     "results, the reasons from the scores and the corrected totals, and the open high "
     "findings to resolve before an award.\n\nThis is a draft. The decision is the tender "
     "committee's."
+)
+CLARIFICATIONS_EN = (
+    f"{CLARIFICATION_HEADINGS['en'][0]}\n1. Demo question written by the demo company's "
+    "scripted assistant, not by an AI model: it shows where the questions on a bid's open "
+    "findings (each naming its finding id) appear.\n\n"
+    f"{CLARIFICATION_HEADINGS['en'][1]}\nDemo brief: what to press on and what to confirm "
+    "in writing before an award. This is a draft. The decision is the tender committee's."
+)
+CLARIFICATIONS_AR = (
+    f"{CLARIFICATION_HEADINGS['ar'][0]}\n1. سؤال توضيحي كتبه المساعد المبرمج للشركة "
+    "التجريبية، وليس من نموذج ذكاء اصطناعي: يبيّن أين تظهر أسئلة الملاحظات المفتوحة على "
+    "العرض (كل سؤال يذكر رقم ملاحظته).\n\n"
+    f"{CLARIFICATION_HEADINGS['ar'][1]}\nموجز توضيحي: ما يجب الضغط عليه وما يجب تأكيده "
+    "كتابةً قبل الترسية. هذه مسودة، والقرار للجنة المناقصات."
 )
 RECOMMENDATION_AR = (
     "مسودة توضيحية كتبها المساعد المبرمج للشركة التجريبية، وليست من نموذج ذكاء اصطناعي. "
@@ -394,6 +455,36 @@ def recommendation_draft(question: str, arabic: bool) -> str | None:
     )
 
 
+# (material, price text, page title, address): the demo's web price signals. ``example.com`` is
+# reserved, so a demo link never points at a real supplier's page.
+DEMO_SIGNALS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "Ready-mix concrete C35",
+        "Demo: SAR 255–275 per m³ delivered, Riyadh",
+        "Demo price list — ready-mix concrete",
+        "https://example.com/demo/ready-mix-concrete",
+    ),
+    (
+        "Reinforcing steel (rebar) 12–32 mm",
+        "Demo: SAR 2,650–2,850 per tonne",
+        "Demo market report — steel",
+        "https://example.com/demo/rebar",
+    ),
+    (
+        "Ordinary Portland cement",
+        "Demo: SAR 14–16 per 50 kg bag",
+        "Demo price list — cement",
+        "https://example.com/demo/cement",
+    ),
+    (
+        "Concrete blocks 20 cm",
+        "Demo: SAR 3.2–3.8 per block",
+        "Demo price list — blockwork",
+        "https://example.com/demo/blocks",
+    ),
+)
+
+
 def _cite(doc: SourceDocument, text: str, page: int = 1) -> Citation:
     return Citation(doc.document_id, doc.title, page, page, text)
 
@@ -431,6 +522,21 @@ class ScriptedDemoBackend:
                 RECOMMENDATION_AR if arabic else RECOMMENDATION_EN
             )
             return AskResult("answered", [AnswerPart(text, [])], MODEL, 0, 0)
+        if req.task == BID_CLARIFICATIONS_TASK:
+            arabic = "Write Arabic only" in req.instructions
+            text = CLARIFICATIONS_AR if arabic else CLARIFICATIONS_EN
+            return AskResult("answered", [AnswerPart(text, [])], MODEL, 0, 0)
+        if req.task == TENDER_QUESTION_TASK:
+            # The answer's language is the instructions' (the message may hold earlier
+            # exchanges in the other language).
+            arabic = "Answer in Arabic only" in req.instructions
+            citations = (
+                [_cite(req.documents[0], "Demo citation: page 1 of the document.")]
+                if req.documents
+                else []
+            )
+            text = TENDER_ANSWER_AR if arabic else TENDER_ANSWER
+            return AskResult("answered", [AnswerPart(text, citations)], MODEL, 0, 0)
         arabic = bool(_ARABIC.search(req.question))
         topic = topic_of(req.question)
         if topic == DELAY:
@@ -463,7 +569,77 @@ class ScriptedDemoBackend:
             )
         if req.task == BID_PDF_EXTRACT_TASK:
             return self._findings(req, PRICED_ROWS, "Demo priced BOQ, page 1.")
+        if req.task == FINDING_VERIFY_TASK:
+            return self._verify(req)
+        if req.task == BID_RISK_CHECK_TASK:
+            return self._exposure(req)
+        if req.task == OUTLIER_EXPLAIN_TASK:
+            return self._explanations(req)
         return _done([])
+
+    @staticmethod
+    def _explanations(req: ExtractRequest) -> ExtractResult:
+        """The outlier explanations: each outlier listed gets one demo note citing page 1 of the
+        first document sent."""
+        if not req.documents:
+            return _done([])
+        cite = _cite(req.documents[0], "Demo document: the scope that explains the price.")
+        return _done(
+            [
+                ExtractedRecord(
+                    fields={"finding": key, "explanation": DEMO_OUTLIER_NOTE},
+                    citations=[cite],
+                )
+                for key in outlier_ids(req.instructions)
+            ]
+        )
+
+    @staticmethod
+    def _verify(req: ExtractRequest) -> ExtractResult:
+        """The checking pass: every candidate listed is supported."""
+        if not req.documents:
+            return _done([])
+        cite = _cite(req.documents[0], "Demo citation: the finding's own passage.")
+        return _done(
+            [
+                ExtractedRecord(
+                    fields={"finding": key, "verdict": "supported", "reason": DEMO_SUPPORTED},
+                    citations=[cite],
+                )
+                for key in candidate_ids(req.instructions)
+            ]
+        )
+
+    def _exposure(self, req: ExtractRequest) -> ExtractResult:
+        """The cross-check: the demo bid's planted exposure when its letter (sent last) is
+        known, else one generic demo exposure citing page 1 of the first contract document and
+        of the letter."""
+        if len(req.documents) < 2:
+            return _done([])
+        contract, letter = req.documents[0], req.documents[-1]
+        tender = self.truth.tender
+        planted = None if tender is None else tender.exposures.get(letter.title)
+        if planted is not None:
+            doc = next((d for d in req.documents[:-1] if d.title == planted.contract_title), None)
+            if doc is not None:
+                fields = {
+                    "kind": "exposure",
+                    "severity": "high",
+                    "title": planted.title,
+                    "clause": planted.clause,
+                    "exclusion": planted.exclusion,
+                    "detail": planted.detail,
+                }
+                citations = [
+                    _cite(doc, planted.contract_quote, planted.contract_page),
+                    _cite(letter, planted.letter_quote, planted.letter_page),
+                ]
+                return _done([ExtractedRecord(fields=fields, citations=citations)])
+        citations = [
+            _cite(contract, "Demo contract: the contractor bears the risk of ground conditions."),
+            _cite(letter, "Demo letter: our price excludes unforeseen ground conditions."),
+        ]
+        return _done([ExtractedRecord(fields=dict(DEMO_EXPOSURE), citations=citations)])
 
     def _tender_check(self, req: ExtractRequest) -> ExtractResult | None:
         """The demo tender's planted findings, when its documents are among those sent."""
@@ -607,6 +783,18 @@ class ScriptedDemoBackend:
                     MatchedPair(left.key, right.key, "medium", "Both name the same works.")
                 )
         return MatchResult("done", pairs, MODEL, 0, 0)
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        if req.task != MARKET_SIGNALS_TASK:
+            return ResearchResult("done", [], MODEL, 0, 0)
+        records = [
+            ResearchRecord(
+                fields={"material": material, "price_text": price},
+                citations=[WebCitation(url=url, title=title, cited_text=price)],
+            )
+            for material, price, title, url in DEMO_SIGNALS
+        ]
+        return ResearchResult("done", records, MODEL, 0, 0)
 
 
 @lru_cache(maxsize=8)

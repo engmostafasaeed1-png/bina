@@ -41,6 +41,8 @@ from app.ai.types import (
     MatchRequest,
     MatchResult,
     ModelBackend,
+    ResearchRequest,
+    ResearchResult,
     SourceDocument,
 )
 from app.ai.usage import UsageRecordingBackend, month_spend_usd
@@ -269,6 +271,7 @@ class Stub:
     ask_result: AskResult | None = None
     extract_result: ExtractResult | None = None
     match_result: MatchResult | None = None
+    research_result: ResearchResult | None = None
     calls: list[str] = field(default_factory=list)
     closed: int = 0
 
@@ -288,6 +291,10 @@ class Stub:
     async def match(self, req: MatchRequest) -> MatchResult:
         self.calls.append(req.task)
         return self.match_result or MatchResult("done", [], self.model, 100, 20)
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        self.calls.append(req.task)
+        return self.research_result or ResearchResult("done", [], self.model, 100, 20)
 
 
 class Stubs:
@@ -543,6 +550,9 @@ class Raising(Stub):
         raise RuntimeError(f"bug {KEY}")
 
     async def match(self, req: MatchRequest) -> MatchResult:
+        raise RuntimeError(f"bug {KEY}")
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
         raise RuntimeError(f"bug {KEY}")
 
 

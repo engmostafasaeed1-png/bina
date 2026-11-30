@@ -31,6 +31,13 @@ from app.tenders.ai_jobs import (
     tender_recommendation,
 )
 from app.tenders.ai_jobs import mark_failed as mark_tender_run_failed
+from app.tenders.deep_jobs import (
+    bid_clarifications,
+    bid_risk_check,
+    outlier_explain,
+    tender_question,
+)
+from app.tenders.market import mark_market_run_failed, market_signals
 from app.worker.queue import ClaimedJob, JobKind
 
 
@@ -47,6 +54,7 @@ class WorkerContext:
 
 Handler = Callable[[ClaimedJob, WorkerContext], Awaitable[None]]
 
+
 # Later tasks register their handlers here; the worker only claims kinds that have one.
 HANDLERS: dict[JobKind, Handler] = {
     "extract_register": extract_register,
@@ -58,6 +66,11 @@ HANDLERS: dict[JobKind, Handler] = {
     "bid_analysis": bid_analysis,
     "tender_recommendation": tender_recommendation,
     "bid_pdf_extract": bid_pdf_extract,
+    "bid_risk_check": bid_risk_check,
+    "outlier_explain": outlier_explain,
+    "tender_question": tender_question,
+    "bid_clarifications": bid_clarifications,
+    "market_signals": market_signals,
 }
 
 # Marks a job's subject row failed (``error_code`` = the licence reason) when the worker skips the
@@ -73,4 +86,9 @@ ON_SKIP: dict[JobKind, Callable[[ClaimedJob, str], Awaitable[None]]] = {
     "bid_analysis": mark_tender_run_failed,
     "tender_recommendation": mark_tender_run_failed,
     "bid_pdf_extract": mark_tender_run_failed,
+    "tender_question": mark_tender_run_failed,
+    "bid_clarifications": mark_tender_run_failed,
+    "bid_risk_check": mark_tender_run_failed,
+    "outlier_explain": mark_tender_run_failed,
+    "market_signals": mark_market_run_failed,
 }

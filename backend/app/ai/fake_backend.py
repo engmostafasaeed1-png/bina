@@ -1,3 +1,5 @@
+import re
+
 from app.ai.types import (
     AnswerPart,
     AskRequest,
@@ -8,7 +10,23 @@ from app.ai.types import (
     ExtractResult,
     MatchRequest,
     MatchResult,
+    ResearchRecord,
+    ResearchRequest,
+    ResearchResult,
+    WebCitation,
 )
+
+# The canned web signals every research call gets by default (``example.com`` is reserved).
+FAKE_SIGNALS: tuple[tuple[str, str, str], ...] = (
+    ("Ready-mix concrete C35", "Fake: SAR 260 per m3", "https://example.com/fake/concrete"),
+    ("Rebar 16 mm", "Fake: SAR 2,750 per tonne", "https://example.com/fake/rebar"),
+)
+
+
+# A candidate's id line in a checking pass prompt (``app.tenders.prompts.CANDIDATE_ID_LINE``).
+_CANDIDATE_ID = re.compile(r"^- id: (C\d+) \|", re.MULTILINE)
+# The outlier ids line of an outlier explanation prompt (``outlier_ids`` in the same module).
+_OUTLIER_IDS = re.compile(r"^The outliers to explain: (.+)$", re.MULTILINE)
 
 
 class FakeBackend:
@@ -19,10 +37,13 @@ class FakeBackend:
         script: dict[str, AskResult] | None = None,
         extract_script: dict[str, ExtractResult] | None = None,
         match_script: dict[str, MatchResult] | None = None,
+        research_script: dict[str, ResearchResult] | None = None,
     ) -> None:
         self.script = script or {}
         self.extract_script = extract_script or {}
         self.match_script = match_script or {}
+        self.research_script = research_script or {}
+        self.research_requests: list[ResearchRequest] = []
         self.extract_requests: list[ExtractRequest] = []
         self.match_requests: list[MatchRequest] = []
         self.requests: list[AskRequest] = []  # every request received, for tests to inspect
@@ -32,7 +53,9 @@ class FakeBackend:
 
     async def ask(self, req: AskRequest) -> AskResult:
         self.requests.append(req)
-        scripted = self.script.get(req.question)
+        # Scripted by the exact question, else by the task (a question sent with its thread's
+        # history is scripted by its task).
+        scripted = self.script.get(req.question) or self.script.get(req.task)
         if scripted is not None:
             return scripted
         citations: list[Citation] = []
@@ -108,6 +131,67 @@ class FakeBackend:
         )
 
     @staticmethod
+    def _fake_verify(req: ExtractRequest) -> ExtractResult:
+        """The checking pass (``finding_verify``): every candidate listed is supported, citing
+        page 1 of the first document sent."""
+        if not req.documents:
+            return ExtractResult("done", [], 0, "fake", 0, 0)
+        doc = req.documents[0]
+        citation = Citation(doc.document_id, doc.title, 1, 1, "Fake cited text.")
+        records = [
+            ExtractedRecord(
+                fields={"finding": key, "verdict": "supported", "reason": "Fake: supported."},
+                citations=[citation],
+            )
+            for key in _CANDIDATE_ID.findall(req.instructions)
+        ]
+        return ExtractResult("done", records, 0, "fake", 0, 0)
+
+    @staticmethod
+    def _fake_exposure(req: ExtractRequest) -> ExtractResult:
+        """The cross-check (``bid_risk_check``): one exposure citing page 1 of the first
+        document (a contract document) and of the last (the bid letter)."""
+        if len(req.documents) < 2:
+            return ExtractResult("done", [], 0, "fake", 0, 0)
+        contract, letter = req.documents[0], req.documents[-1]
+        fields = {
+            "kind": "exposure",
+            "severity": "high",
+            "title": "Fake exposure",
+            "clause": "Fake clause 17.1",
+            "exclusion": "Fake exclusion in the letter",
+            "detail": "A fake exposure for tests.",
+        }
+        citations = [
+            Citation(contract.document_id, contract.title, 1, 1, "Fake clause text."),
+            Citation(letter.document_id, letter.title, 1, 1, "Fake exclusion text."),
+        ]
+        return ExtractResult(
+            "done", [ExtractedRecord(fields=fields, citations=citations)], 0, "fake", 0, 0
+        )
+
+    @staticmethod
+    def _fake_explanations(req: ExtractRequest) -> ExtractResult:
+        """``outlier_explain``: one explanation per outlier listed, citing page 1 of the first
+        document sent."""
+        match = _OUTLIER_IDS.search(req.instructions)
+        if not req.documents or match is None:
+            return ExtractResult("done", [], 0, "fake", 0, 0)
+        doc = req.documents[0]
+        citation = Citation(doc.document_id, doc.title, 1, 1, "Fake explanation text.")
+        records = [
+            ExtractedRecord(
+                fields={
+                    "finding": key.strip(),
+                    "explanation": f"Fake explanation of {key.strip()}.",
+                },
+                citations=[citation],
+            )
+            for key in match.group(1).split(",")
+        ]
+        return ExtractResult("done", records, 0, "fake", 0, 0)
+
+    @staticmethod
     def _fake_priced_rows(req: ExtractRequest) -> ExtractResult:
         """Two priced rows read from page 1 of the PDF (``bid_pdf_extract``)."""
         if not req.documents:
@@ -139,6 +223,12 @@ class FakeBackend:
             return self._fake_tender(req)
         if req.task == "bid_pdf_extract":
             return self._fake_priced_rows(req)
+        if req.task == "finding_verify":
+            return self._fake_verify(req)
+        if req.task == "bid_risk_check":
+            return self._fake_exposure(req)
+        if req.task == "outlier_explain":
+            return self._fake_explanations(req)
         citations: list[Citation] = []
         if req.documents:
             doc = req.documents[0]
@@ -167,3 +257,19 @@ class FakeBackend:
         if scripted is not None:
             return scripted
         return MatchResult(status="done", pairs=[], model="fake", input_tokens=0, output_tokens=0)
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        """The scripted result for ``req.task``; by default the canned ``FAKE_SIGNALS``, each
+        with one web citation."""
+        self.research_requests.append(req)
+        scripted = self.research_script.get(req.task)
+        if scripted is not None:
+            return scripted
+        records = [
+            ResearchRecord(
+                fields={"material": material, "price_text": price},
+                citations=[WebCitation(url=url, title="Fake price list", cited_text=price)],
+            )
+            for material, price, url in FAKE_SIGNALS
+        ]
+        return ResearchResult("done", records, "fake", 0, 0)

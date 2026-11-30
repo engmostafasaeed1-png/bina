@@ -55,14 +55,32 @@ editor) queue a run and answer 202 with it; a run of the same kind (and bid) sti
 bid's covering letter (409 ``no_letter``), a recommendation a bid (409 ``no_bids``). ``GET
 /tenders/{id}/recommendation`` gives the latest recommendation run and the latest drafts (EN and
 AR, with the model, the time and the figures they were written from); ``GET
-/tenders/{id}/ai-runs`` the latest run of each kind and bid.
+/tenders/{id}/ai-estimate?bid_id=`` the estimated cost of each AI button (tokens, USD, model);
+``GET /tenders/{id}/ai-runs`` the latest run of each kind and bid. ``POST
+/bids/{id}/risk-check`` (an editor, ``app.tenders.deep_jobs``) queues the risk vs. exclusion
+cross-check of the bid: 409
+``tender_decided`` on a decided tender, 409 ``no_letter`` without the bid's letter, 422
+``no_contract_documents`` without a tender document in the role ``contract`` or
+``specification``. ``POST /tenders/{id}/explain-outliers`` (an editor) queues the explanation
+of the open outliers (findings of kind ``outlier_bidders``, ``outlier_benchmark`` or
+``unbalanced``): 409 ``tender_decided`` on a decided tender, 422 ``no_outliers`` when none is
+open. The notes land on the findings as ``ai_note`` with ``ai_note_citations``. Every run shows
+``unverified_count``: findings the checking pass did not support, which were not stored.
+
+The tender assistant (``tender_question``): ``POST /tenders/{id}/questions`` with ``{question,
+thread_id?}`` (every reader: asking is a read, so a decided tender takes questions too) queues
+the answer and gives 202 with the question and its run; a follow-up in a thread whose last
+question is still being answered is 409 ``run_in_progress`` (other threads may run), and an
+unknown thread 404. ``GET /tenders/{id}/questions?thread_id=`` lists the questions with their
+answers (parts with citations), oldest first; ``GET /tenders/{id}/threads`` the threads, the
+most recently asked first.
 
 A priced BOQ from a PDF or a scan (``bid_pdf_extract``): ``POST /bidders/{id}/bid-pdf`` (an
 editor, multipart ``file``) files the PDF as a document (``app.documents.intake``) and queues the
-deep-model extraction (202 with the run). A PDF with no text layer is refused with 422
-``no_text_layer``: the documents pipeline has no OCR. 409 ``no_boq`` without a BOQ,
-``draft_open`` while the bidder has an open draft, ``run_in_progress`` while an extraction of the
-bidder runs. The run keeps the rows it read as an extraction draft: ``GET
+deep-model extraction (202 with the run). A scan with no text layer is accepted: the run reads
+it when the model reads page images, and fails ``no_text_layer`` when it would need text. 409
+``no_boq`` without a BOQ, ``draft_open`` while the bidder has an open draft, ``run_in_progress``
+while an extraction of the bidder runs. The run keeps the rows it read as an extraction draft: ``GET
 /tenders/{id}/extraction-drafts`` and ``GET /extraction-drafts/{id}`` (every reader) show it,
 each row with its page citation and ``check`` (quantity x rate is not the amount, by the rules'
 arithmetic tolerance). An editor edits the rows with ``PATCH /extraction-drafts/{id}`` (the
@@ -122,16 +140,19 @@ from app.audit import record_event
 from app.auth import CurrentUser, current_user
 from app.db import tenant_session
 from app.documents.intake import MESSAGES as INTAKE_MESSAGES
-from app.documents.intake import IntakeError, discard_object, ingest_pdf
+from app.documents.intake import IntakeError, ingest_pdf
 from app.documents.models import Document
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
 from app.projects.models import Project
+from app.qa.service import PartView
 from app.roles import CAN_DECIDE, CAN_READ, ForbiddenError, forbidden_handler, require_roles
 from app.tenants.settings import get_work_settings
 from app.tenders import submission
 from app.tenders.ai_jobs import RUNNING, RunInProgress, latest_run, request_run, shown
+from app.tenders.deep_jobs import CONTRACT_ROLES, OUTLIER_KINDS, question_language
+from app.tenders.estimate import EstimateView, tender_estimate
 from app.tenders.importing import (
     MESSAGES as IMPORT_MESSAGES,
 )
@@ -155,6 +176,7 @@ from app.tenders.library import (
     read_market_rates,
 )
 from app.tenders.models import (
+    QUESTION_MAX_LENGTH,
     Bid,
     Bidder,
     BidExtractionDraft,
@@ -177,6 +199,7 @@ from app.tenders.models import (
     TenderDocument,
     TenderFinding,
     TenderMatchProposal,
+    TenderQuestion,
     TenderStatus,
 )
 from app.tenders.plugs import (
@@ -228,6 +251,8 @@ ErrorCode = Literal[
     "run_in_progress",
     "no_documents",
     "no_letter",
+    "no_contract_documents",
+    "no_outliers",
     "no_bids",
     "tender_decided",
     "bad_transition",
@@ -267,6 +292,10 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "run_in_progress": "This analysis is already running. Wait for it to finish.",
     "no_documents": "Attach the tender documents before running the check.",
     "no_letter": "Upload the bidder's covering letter before analysing the bid.",
+    "no_contract_documents": (
+        "Attach the contract or the specification to the tender before the risk check."
+    ),
+    "no_outliers": "No outliers are open. Run the levelling rules first.",
     "no_bids": "Import at least one priced bid before drafting a recommendation.",
     "tender_decided": "This tender has been decided, so it can no longer be changed.",
     "bad_transition": (
@@ -1583,6 +1612,11 @@ class FindingView(BaseModel):
     decided_by: str | None
     decided_at: datetime | None
     created_at: datetime
+    # The model's explanation of an outlier, beside the rule's figures (``POST
+    # /tenders/{id}/explain-outliers``); None until one is made.
+    ai_note: str | None
+    ai_note_citations: list[dict[str, Any]] | None
+    ai_note_at: datetime | None
 
 
 class FindingPatch(BaseModel):
@@ -2094,6 +2128,8 @@ class RunView(BaseModel):
     provider: str | None
     uncited_count: int
     invalid_count: int
+    # Findings the checking pass did not support (not stored).
+    unverified_count: int
     requested_by: str
     created_at: datetime
     finished_at: datetime | None
@@ -2130,6 +2166,7 @@ async def _run_view(session: AsyncSession, run: TenderAiRun) -> RunView:
         provider=run.provider,
         uncited_count=run.uncited_count,
         invalid_count=run.invalid_count,
+        unverified_count=run.unverified_count,
         requested_by=run.requested_by,
         created_at=run.created_at,
         finished_at=run.finished_at,
@@ -2181,6 +2218,51 @@ async def run_bid_analysis(bid_id: uuid.UUID, user: Editors) -> RunView:
         return await _queue(session, user, tender, "bid_analysis", bid.id)
 
 
+@router.post("/bids/{bid_id}/risk-check", status_code=202)
+async def run_bid_risk_check(bid_id: uuid.UUID, user: Editors) -> RunView:
+    """Queue the cross-check of the tender's contract documents against the bid's letter."""
+    async with tenant_session(user.tenant_id) as session:
+        bid = (await session.execute(select(Bid).where(Bid.id == bid_id))).scalar_one_or_none()
+        if bid is None:
+            raise HTTPException(status_code=404, detail="Bid not found.")
+        tender = await _tender_or_404(session, bid.tender_id, lock=True)
+        _refuse_if_decided(tender)
+        if bid.letter_document_id is None:
+            raise TenderError("no_letter")
+        contract = (
+            await session.execute(
+                select(func.count()).where(
+                    TenderDocument.tender_id == tender.id,
+                    TenderDocument.role.in_(CONTRACT_ROLES),
+                    TenderDocument.document_id != bid.letter_document_id,
+                )
+            )
+        ).scalar_one()
+        if contract == 0:
+            raise TenderError("no_contract_documents")
+        return await _queue(session, user, tender, "bid_risk_check", bid.id)
+
+
+@router.post("/tenders/{tender_id}/explain-outliers", status_code=202)
+async def run_explain_outliers(tender_id: uuid.UUID, user: Editors) -> RunView:
+    """Queue the model's explanation of the tender's open outliers (a note on each finding)."""
+    async with tenant_session(user.tenant_id) as session:
+        tender = await _tender_or_404(session, tender_id, lock=True)
+        _refuse_if_decided(tender)
+        outliers = (
+            await session.execute(
+                select(func.count()).where(
+                    TenderFinding.tender_id == tender_id,
+                    TenderFinding.status == "open",
+                    TenderFinding.kind.in_(OUTLIER_KINDS),
+                )
+            )
+        ).scalar_one()
+        if outliers == 0:
+            raise TenderError("no_outliers")
+        return await _queue(session, user, tender, "outlier_explain")
+
+
 @router.post("/tenders/{tender_id}/recommendation", status_code=202)
 async def run_recommendation(tender_id: uuid.UUID, user: Editors) -> RunView:
     """Queue the award recommendation draft (EN and AR) from the stored figures."""
@@ -2230,6 +2312,86 @@ async def get_recommendation(tender_id: uuid.UUID, user: Readers) -> Recommendat
         )
 
 
+class ClarificationDraft(BaseModel):
+    run_id: uuid.UUID
+    en: str
+    ar: str
+    model: str | None
+    drafted_at: datetime | None
+
+
+class ClarificationView(BaseModel):
+    run: RunView | None  # the latest run for the bid, whatever its status
+    draft: ClarificationDraft | None  # the latest finished draft for the bid
+
+
+@router.post("/bids/{bid_id}/clarifications", status_code=202)
+async def run_clarifications(bid_id: uuid.UUID, user: Editors) -> RunView:
+    """Queue the clarification questions and negotiation brief (EN and AR) for one bid."""
+    async with tenant_session(user.tenant_id) as session:
+        bid = (await session.execute(select(Bid).where(Bid.id == bid_id))).scalar_one_or_none()
+        if bid is None:
+            raise HTTPException(status_code=404, detail="Bid not found.")
+        tender = await _tender_or_404(session, bid.tender_id, lock=True)
+        _refuse_if_decided(tender)
+        return await _queue(session, user, tender, "bid_clarifications", bid.id)
+
+
+@router.get("/bids/{bid_id}/clarifications")
+async def get_clarifications(bid_id: uuid.UUID, user: Readers) -> ClarificationView:
+    async with tenant_session(user.tenant_id) as session:
+        bid = (await session.execute(select(Bid).where(Bid.id == bid_id))).scalar_one_or_none()
+        if bid is None:
+            raise HTTPException(status_code=404, detail="Bid not found.")
+        latest = await latest_run(session, bid.tender_id, "bid_clarifications", bid.id)
+        done = (
+            await session.execute(
+                select(TenderAiRun)
+                .where(
+                    TenderAiRun.bid_id == bid.id,
+                    TenderAiRun.kind == "bid_clarifications",
+                    TenderAiRun.status == "done",
+                    TenderAiRun.result.is_not(None),
+                )
+                .order_by(TenderAiRun.created_at.desc(), TenderAiRun.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        draft = None
+        if done is not None and done.result is not None:
+            result = done.result
+            drafted = result.get("drafted_at")
+            draft = ClarificationDraft(
+                run_id=done.id,
+                en=result.get("en", ""),
+                ar=result.get("ar", ""),
+                model=result.get("model"),
+                drafted_at=None if drafted is None else datetime.fromisoformat(drafted),
+            )
+        return ClarificationView(
+            run=None if latest is None else await _run_view(session, latest), draft=draft
+        )
+
+
+@router.get("/tenders/{tender_id}/ai-estimate")
+async def get_ai_estimate(
+    tender_id: uuid.UUID, user: Readers, bid_id: uuid.UUID | None = None
+) -> EstimateView:
+    """What each AI button would cost, labelled "estimate" (``app.tenders.estimate``); the bid
+    kinds only with ``bid_id``."""
+    async with tenant_session(user.tenant_id) as session:
+        await _tender_or_404(session, tender_id)
+        if bid_id is not None:
+            bid = (
+                await session.execute(
+                    select(Bid).where(Bid.id == bid_id, Bid.tender_id == tender_id)
+                )
+            ).scalar_one_or_none()
+            if bid is None:
+                raise HTTPException(status_code=404, detail="Bid not found.")
+        return await tender_estimate(session, user.tenant_id, tender_id, bid_id)
+
+
 @router.get("/tenders/{tender_id}/ai-runs")
 async def list_ai_runs(tender_id: uuid.UUID, user: Readers) -> list[RunView]:
     """The latest run of each kind (for bid analyses of each bid, for PDF extractions of each
@@ -2247,6 +2409,182 @@ async def list_ai_runs(tender_id: uuid.UUID, user: Readers) -> list[RunView]:
         for run in runs:
             latest.setdefault((run.kind, run.bid_id, run.bidder_id), run)
         return [await _run_view(session, run) for run in latest.values()]
+
+
+# --- the tender assistant: questions and threads ----------------------------------------------
+
+
+class QuestionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: Annotated[str, Field(min_length=1, max_length=QUESTION_MAX_LENGTH)]
+    # The thread to follow up in; none starts a new thread.
+    thread_id: uuid.UUID | None = None
+
+    @field_validator("question")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("The question is empty.")
+        return value
+
+
+class AnswerView(BaseModel):
+    parts: list[PartView]
+    message: str | None = None
+    code: str | None = None
+
+
+class QuestionView(BaseModel):
+    id: uuid.UUID
+    thread_id: uuid.UUID
+    question: str
+    language: str  # the answer's: "ar" when the question has Arabic letters, else "en"
+    answer: AnswerView | None  # null until the run has answered (or when it failed)
+    run: RunView
+    asked_by: str
+    created_at: datetime
+
+
+class ThreadView(BaseModel):
+    thread_id: uuid.UUID
+    first_question: str
+    count: int
+    last_at: datetime
+
+
+async def _question_view(session: AsyncSession, row: TenderQuestion) -> QuestionView:
+    run = (
+        await session.execute(select(TenderAiRun).where(TenderAiRun.id == row.run_id))
+    ).scalar_one()
+    return QuestionView(
+        id=row.id,
+        thread_id=row.thread_id,
+        question=row.question,
+        language=row.language,
+        answer=None if not isinstance(row.answer, dict) else AnswerView.model_validate(row.answer),
+        run=await _run_view(session, run),
+        asked_by=row.asked_by,
+        created_at=row.created_at,
+    )
+
+
+MAX_RUNNING_QUESTIONS: Final = 3  # paid answers running at once on one tender
+
+
+@router.post("/tenders/{tender_id}/questions", status_code=202)
+async def ask_question(tender_id: uuid.UUID, body: QuestionIn, user: Readers) -> QuestionView:
+    """Ask the tender assistant a question (every reader; asking is a read, so a decided tender
+    takes questions too). A follow-up names its ``thread_id``: 404 when the tender has no such
+    thread, 409 ``run_in_progress`` while the thread's last question is still being answered."""
+    async with tenant_session(user.tenant_id) as session:
+        tender = await _tender_or_404(session, tender_id, lock=True)
+        thread_id = body.thread_id
+        if thread_id is None:
+            thread_id = uuid.uuid4()
+        else:
+            last = (
+                await session.execute(
+                    select(TenderQuestion)
+                    .where(
+                        TenderQuestion.tender_id == tender_id,
+                        TenderQuestion.thread_id == thread_id,
+                    )
+                    .order_by(TenderQuestion.created_at.desc(), TenderQuestion.id.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if last is None:
+                raise HTTPException(status_code=404, detail="Thread not found.")
+            previous = (
+                await session.execute(select(TenderAiRun).where(TenderAiRun.id == last.run_id))
+            ).scalar_one()
+            if (await shown(session, previous))[0] in RUNNING:
+                raise TenderError("run_in_progress")
+        running = 0
+        for other in (
+            await session.execute(
+                select(TenderAiRun).where(
+                    TenderAiRun.tender_id == tender_id,
+                    TenderAiRun.kind == "tender_question",
+                    TenderAiRun.status.in_(RUNNING),
+                )
+            )
+        ).scalars():
+            if (await shown(session, other))[0] in RUNNING:
+                running += 1
+        if running >= MAX_RUNNING_QUESTIONS:  # a reader cannot queue unlimited paid answers
+            raise TenderError("run_in_progress")
+        run = await request_run(session, user, tender, "tender_question", check_running=False)
+        row = TenderQuestion(
+            id=uuid.uuid4(),
+            tenant_id=user.tenant_id,
+            tender_id=tender_id,
+            thread_id=thread_id,
+            question=body.question,
+            language=question_language(body.question),
+            run_id=run.id,
+            asked_by=user.user_id,
+        )
+        session.add(row)
+        await session.flush()
+        await session.refresh(row)
+        await record_event(
+            session,
+            user,
+            "tender.question_asked",
+            "tender",
+            str(tender_id),
+            data={
+                "question_id": str(row.id),
+                "thread_id": str(thread_id),
+                "run_id": str(run.id),
+                "language": row.language,
+            },
+        )
+        return await _question_view(session, row)
+
+
+@router.get("/tenders/{tender_id}/questions")
+async def list_questions(
+    tender_id: uuid.UUID, user: Readers, thread_id: uuid.UUID | None = None
+) -> list[QuestionView]:
+    """The tender's questions with their answers, oldest first (one thread's with
+    ``thread_id``)."""
+    async with tenant_session(user.tenant_id) as session:
+        await _tender_or_404(session, tender_id)
+        statement = select(TenderQuestion).where(TenderQuestion.tender_id == tender_id)
+        if thread_id is not None:
+            statement = statement.where(TenderQuestion.thread_id == thread_id)
+        rows = (
+            await session.execute(statement.order_by(TenderQuestion.created_at, TenderQuestion.id))
+        ).scalars()
+        return [await _question_view(session, row) for row in rows]
+
+
+@router.get("/tenders/{tender_id}/threads")
+async def list_threads(tender_id: uuid.UUID, user: Readers) -> list[ThreadView]:
+    """The tender's threads, the most recently asked first: each with its first question,
+    how many questions it has and when the last was asked."""
+    async with tenant_session(user.tenant_id) as session:
+        await _tender_or_404(session, tender_id)
+        rows = await session.execute(
+            select(TenderQuestion.thread_id, TenderQuestion.question, TenderQuestion.created_at)
+            .where(TenderQuestion.tender_id == tender_id)
+            .order_by(TenderQuestion.created_at, TenderQuestion.id)
+        )
+        threads: dict[uuid.UUID, ThreadView] = {}
+        for r in rows:
+            thread = threads.get(r.thread_id)
+            if thread is None:
+                threads[r.thread_id] = ThreadView(
+                    thread_id=r.thread_id, first_question=r.question, count=1, last_at=r.created_at
+                )
+            else:
+                thread.count += 1
+                thread.last_at = r.created_at
+        return sorted(threads.values(), key=lambda t: t.last_at, reverse=True)
 
 
 # --- priced BOQ from a PDF: the extraction draft -----------------------------------------------
@@ -2399,7 +2737,6 @@ async def upload_bid_pdf(
         if previous is not None and (await shown(session, previous))[0] in RUNNING:
             raise TenderError("run_in_progress")
         title = f"{bidder.name}: priced BOQ ({tender.title})"[:200]
-        filed = True
         try:
             async with session.begin_nested():
                 document = await ingest_pdf(session, store, user, title, "tender", data)
@@ -2407,14 +2744,11 @@ async def upload_bid_pdf(
             if exc.code != "duplicate" or exc.existing_id is None:
                 raise TenderError(_INTAKE_CODES[exc.code]) from None
             # The same PDF is already filed (as a letter, say): read it from there.
-            filed = False
             document = (
                 await session.execute(select(Document).where(Document.id == exc.existing_id))
             ).scalar_one()
-        if not document.has_text_layer:
-            if filed:  # its row and audit roll back with the request; the object goes now
-                await discard_object(store, document.storage_key)
-            raise TenderError("no_text_layer")
+        # A scan without text is accepted: a model that reads page images (verification
+        # "native") can read it; the job fails ``no_text_layer`` when the model needs text.
         return await _queue(
             session, user, tender, "bid_pdf_extract", bidder_id=bidder_id, document_id=document.id
         )

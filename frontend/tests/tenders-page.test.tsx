@@ -95,6 +95,7 @@ const run = (over: Partial<RunView> = {}): RunView => ({
   provider: null,
   uncited_count: 0,
   invalid_count: 0,
+  unverified_count: 0,
   requested_by: "u1",
   created_at: "2026-11-30T08:00:00Z",
   finished_at: null,
@@ -125,6 +126,9 @@ const finding = (over: Partial<FindingView> = {}): FindingView => ({
   decided_by: null,
   decided_at: null,
   created_at: "2026-11-30T08:01:00Z",
+  ai_note: null,
+  ai_note_citations: null,
+  ai_note_at: null,
   ...over,
 });
 
@@ -265,7 +269,7 @@ describe("the tenders pitch", () => {
 });
 
 describe("the tender page", () => {
-  it("has the six tabs", async () => {
+  it("has the seven tabs", async () => {
     mockTender(tender());
     wrap(<TenderPage params={params({ id: "p1", tenderId: "t1" })} />, "tab=levelling");
     const nav = await screen.findByRole("navigation", { name: en.tenders.page.tabsLabel });
@@ -274,7 +278,7 @@ describe("the tender page", () => {
         .getAllByRole("link")
         .map((a) => a.getAttribute("href")),
     ).toEqual(
-      ["documents", "boq", "bids", "levelling", "findings", "recommendation"].map(
+      ["documents", "boq", "bids", "levelling", "findings", "recommendation", "assistant"].map(
         (k) => `/projects/p1/tenders/t1?tab=${k}`,
       ),
     );

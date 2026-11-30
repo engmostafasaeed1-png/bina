@@ -2971,7 +2971,8 @@
       "bids": "Bids",
       "levelling": "Levelling",
       "findings": "Findings",
-      "recommendation": "Recommendation"
+      "recommendation": "Recommendation",
+      "assistant": "Assistant"
     },
     "roles": {
       "contract": "Contract",
@@ -3025,17 +3026,22 @@
       "document_unreadable": "A document could not be read.",
       "storage_unavailable": "The documents could not be fetched from storage. Try again.",
       "internal_error": "Something went wrong during the check. Try again.",
-      "no_text_layer": "The PDF has no text layer, so it can't be read. Upload a PDF with text.",
+      "no_text_layer": "This PDF is a scan without a text layer, and the AI provider set for this task can't read scanned pages. Route the task to a provider that reads PDFs (Claude), or upload a PDF with selectable text.",
       "no_rows": "No cited rows could be read from the PDF.",
       "draft_open": "This bidder already had an extraction to review.",
       "no_document": "The uploaded PDF could no longer be found. Upload it again.",
       "no_bid": "The bid was removed before the analysis ran.",
       "no_letter": "The bid had no covering letter when the analysis ran. Upload the letter, then analyse again.",
+      "no_contract_documents": "The tender had no contract or specification document when the risk check ran.",
+      "no_outliers": "No outliers were open when the explanation ran.",
+      "verify_failed": "The AI check of the findings could not be completed, so no finding was kept. Try again.",
+      "draft_rejected": "The draft quoted figures that aren't in the tender's figures, so it was not kept. Try again.",
       "no_tender": "The tender could no longer be found.",
       "no_bids": "The tender had no priced bids when the recommendation was drafted.",
       "empty_answer": "The AI gave an empty answer. Try again.",
       "answer_not_verified": "The AI's answer could not be checked against the figures, so it was not kept. Try again, or use a provider that supports this task.",
       "answer_cut_off": "The AI's answer was cut off before the end. Try again.",
+      "not_supported": "The AI provider set for analysis can't search the web. Route analysis to Claude to refresh market prices.",
       "module_not_licensed": "Tender analysis is not in this company's licence, so the run was skipped.",
       "licence_expired_read_only": "The licence has expired and the company is read-only, so the run was skipped."
     },
@@ -3049,7 +3055,8 @@
       "outlier_benchmark": "Outlier against benchmark",
       "unbalanced": "Unbalanced rate",
       "deviation": "Deviation",
-      "qualification": "Qualification"
+      "qualification": "Qualification",
+      "exposure": "Exposure"
     },
     "severity": {
       "high": "High",
@@ -3152,6 +3159,8 @@
       "run_in_progress": "This analysis is already running. Wait for it to finish.",
       "no_documents": "Attach the tender documents before running the check.",
       "no_letter": "Upload the bidder's covering letter before analysing the bid.",
+      "no_contract_documents": "Attach the contract or the specification to the tender before the risk check.",
+      "no_outliers": "No outliers are open. Run the levelling rules first.",
       "no_bids": "Import at least one priced bid before drafting a recommendation.",
       "no_bid": "The winning bidder has no imported bid.",
       "award_needs_bidder": "Choose the winning bidder to award the tender.",
@@ -3186,7 +3195,7 @@
       "deadline_locked": "Bidders have already submitted: the deadline can only be extended, not brought forward.",
       "not_pdf": "This file isn't a PDF. Upload a PDF document.",
       "too_many_pages": "This file has more than 600 pages. Split it into smaller PDFs.",
-      "no_text_layer": "This PDF has no text layer (a scan without text recognition), so it can't be read. Upload a PDF with selectable text, or the priced BOQ as Excel or CSV.",
+      "no_text_layer": "This PDF is a scan without a text layer, and the current AI provider can't read scanned pages. Route the task to a provider that reads PDFs (Claude), or upload a PDF with selectable text, or the priced BOQ as Excel or CSV.",
       "draft_open": "This bidder has an extraction to review. Confirm or discard it first.",
       "draft_closed": "This extraction is already confirmed or discarded.",
       "unknown_row": "Each row must be one of the extraction's own rows, once.",
@@ -3390,6 +3399,33 @@
         "hint": "The normalised total adds the rates plugged into missing rates.",
         "shown": "Ranked on: {basis}"
       }
+    },
+    "assistant": {
+      "heading": "Tender assistant",
+      "intro": "Ask about this tender in Arabic or English. The AI answers from the tender documents, the bid letters and the figures the rules worked out, with the pages it relied on. A follow-up in the same thread sees the earlier questions and answers.",
+      "threads": "Threads",
+      "newThread": "New thread",
+      "noThreads": "No questions yet. Ask the first one.",
+      "threadCount": "{count, plural, one {# question} other {# questions}}",
+      "label": "Your question",
+      "followUp": "Follow-up question",
+      "placeholder": "For example: which bidders excluded items from their price?",
+      "suggested": "Suggested questions",
+      "suggestions": {
+        "excluded": "Which bidders excluded items or added qualifications?",
+        "lowest": "Why is the lowest bid the lowest?",
+        "outliers": "Which rates are the biggest outliers, and in which bids?",
+        "ranking": "What could change the ranking?",
+        "missing": "Which bids have missing rates, and how much do they matter?"
+      },
+      "ask": "Ask",
+      "estimate": "≈ ${usd}",
+      "waitForAnswer": "Wait for the answer before asking again.",
+      "queued": "Waiting to start…",
+      "running": "Writing the answer…",
+      "stalled": "We could not check on the answer. Check your connection.",
+      "checkAgain": "Check again",
+      "aiAnswer": "AI answer — check the cited pages"
     },
     "rankingCheck": {
       "heading": "Ranking check",
@@ -3604,6 +3640,64 @@
       "rate_negative": "Row {row}: the rate is negative.",
       "currency_not_code": "Row {row}: the currency is not a three-letter code.",
       "date_unreadable": "Row {row}: the date can't be read."
+    },
+    "deep": {
+      "estimate": "≈ ${usd}",
+      "estimateHint": "Estimated cost of one run at the AI provider's prices",
+      "unverified": "{n, plural, one {# finding} other {# findings}} dropped by the checking pass",
+      "risk": {
+        "run": "Check exclusions against the contract",
+        "needsLetter": "Upload the covering letter with the bid to check its exclusions.",
+        "never": "Exclusions not checked yet.",
+        "queued": "Risk check waiting to start…",
+        "running": "Checking the letter against the contract…",
+        "done": "Exclusions checked. Any exposure is on the Findings tab."
+      },
+      "clarifications": {
+        "run": "Draft clarifications",
+        "never": "No clarifications drafted yet.",
+        "queued": "Clarifications waiting to start…",
+        "running": "Drafting the clarifications…",
+        "done": "Clarifications drafted.",
+        "aiDraft": "AI draft of the clarification questions and negotiation brief — check it before sending",
+        "showArabic": "Show Arabic",
+        "showEnglish": "Show English",
+        "copy": "Copy",
+        "copied": "Copied.",
+        "copyUnavailable": "Copying isn't available here. Select the text and copy it.",
+        "loadFailed": "The clarifications draft could not be loaded."
+      },
+      "outliers": {
+        "heading": "Outlier explanations",
+        "intro": "The AI reads the specification and the bid letters to suggest why each open outlier may be priced as it is. The figures stay the rules' own; each note sits under its finding on the Findings tab.",
+        "run": "Explain outliers",
+        "never": "No outliers explained yet.",
+        "queued": "Waiting to start…",
+        "running": "Explaining the outliers…",
+        "done": "Explained {when}. The notes are under each outlier on the Findings tab.",
+        "stalled": "The explanation's progress can't be read right now.",
+        "checkAgain": "Check again",
+        "noteLabel": "AI explanation — not a fact"
+      },
+      "web": {
+        "heading": "Web price signals",
+        "intro": "Current Saudi material prices the AI found on the web, each with its source page and the day it was read. They are for reference only: a web price never becomes a benchmark or raises a flag.",
+        "label": "web source — not a benchmark",
+        "refresh": "Refresh from web",
+        "queued": "Waiting to start…",
+        "running": "Searching the web for prices…",
+        "done": "Last refreshed {when}.",
+        "none": "No web prices yet.",
+        "caption": "Material prices found on the web",
+        "columns": {
+          "material": "Material",
+          "price": "Price",
+          "source": "Source",
+          "retrieved": "Retrieved"
+        },
+        "stalled": "The refresh's progress can't be read right now.",
+        "checkAgain": "Check again"
+      }
     }
   },
   "submission": {

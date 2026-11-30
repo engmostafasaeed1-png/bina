@@ -31,6 +31,8 @@ from app.ai.types import (
     MatchRequest,
     MatchResult,
     ModelBackend,
+    ResearchRequest,
+    ResearchResult,
 )
 from app.config import get_settings
 from app.documents.router import get_object_store
@@ -157,6 +159,9 @@ class NativeClaude:
     async def match(self, req: MatchRequest) -> MatchResult:
         raise NotImplementedError
 
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        raise NotImplementedError
+
 
 def _client(store: ObjectStore, backend: ModelBackend) -> httpx.AsyncClient:
     app = create_app()
@@ -265,6 +270,9 @@ class UncitedClaude:
         raise NotImplementedError
 
     async def match(self, req: MatchRequest) -> MatchResult:
+        raise NotImplementedError
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
         raise NotImplementedError
 
 

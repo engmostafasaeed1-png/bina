@@ -21,7 +21,13 @@ async def tender_tenants(
     ids = [uuid.uuid4(), uuid.uuid4()]
     yield ids
     async with owner_engine.begin() as conn:
-        for table in ("projects", "rate_library_items", "documents", "audit_events"):
+        for table in (
+            "projects",
+            "rate_library_items",
+            "market_signal_runs",  # cascades to its signals
+            "documents",
+            "audit_events",
+        ):
             await conn.execute(
                 text(f"delete from {table} where tenant_id = any(:ids)"), {"ids": ids}
             )

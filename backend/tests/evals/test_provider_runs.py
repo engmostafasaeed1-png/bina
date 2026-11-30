@@ -35,6 +35,8 @@ from app.ai.types import (
     MatchRequest,
     MatchResult,
     ModelBackend,
+    ResearchRequest,
+    ResearchResult,
 )
 from app.config import get_settings
 from app.db import get_engine
@@ -158,6 +160,10 @@ class Stub:
     async def match(self, req: MatchRequest) -> MatchResult:
         self.calls += 1
         return self._tok(await self.inner.match(req))  # type: ignore[no-any-return]
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        self.calls += 1
+        return self._tok(await self.inner.research(req))  # type: ignore[no-any-return]
 
     async def aclose(self) -> None:
         self.closed = True
@@ -579,6 +585,9 @@ class SetOracle:
     async def match(self, req: MatchRequest) -> MatchResult:
         raise NotImplementedError
 
+    async def research(self, req: ResearchRequest) -> ResearchResult:
+        raise NotImplementedError
+
 
 class RegisterOracle:
     """Answers the register with the case's duties, plus ``extra`` invented ones."""
@@ -613,6 +622,9 @@ class RegisterOracle:
         raise NotImplementedError
 
     async def match(self, req: MatchRequest) -> MatchResult:
+        raise NotImplementedError
+
+    async def research(self, req: ResearchRequest) -> ResearchResult:
         raise NotImplementedError
 
 

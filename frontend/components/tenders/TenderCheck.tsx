@@ -22,6 +22,7 @@ import {
   type RunView,
 } from "@/lib/tenders-api";
 
+import { Estimate, Unverified, useAiEstimate } from "./ai-parts";
 import { SeverityPill, useNumber } from "./parts";
 
 const FAILURE_CODES: readonly string[] = RUN_FAILURE_CODES;
@@ -49,6 +50,7 @@ export function TenderCheck({
   const locale = useLocale() === "ar" ? "ar" : "en";
   const number = useNumber();
   const toNotice = useTenderError();
+  const usd = useAiEstimate(canEdit ? tenderId : null);
   const [run, setRun] = useState<RunView | null>(null);
   const [findings, setFindings] = useState<FindingView[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
@@ -133,9 +135,12 @@ export function TenderCheck({
           <p className="text-sm text-muted">{t("intro")}</p>
         </div>
         {canEdit && (
-          <Button kind="brass" onClick={start} disabled={!hasDocuments || running || starting}>
-            {t("run")}
-          </Button>
+          <span className="flex flex-wrap items-center gap-2">
+            <Button kind="brass" onClick={start} disabled={!hasDocuments || running || starting}>
+              {t("run")}
+            </Button>
+            <Estimate usd={usd.tender_check} />
+          </span>
         )}
       </div>
       {!hasDocuments && <p className="text-sm text-muted">{t("needsDocuments")}</p>}
@@ -150,6 +155,7 @@ export function TenderCheck({
         {run?.status === "done" && run.uncited_count > 0 && (
           <p className="text-muted">{t("uncited", { n: number(run.uncited_count) })}</p>
         )}
+        <Unverified run={run} />
       </div>
       {error && <Notice notice={error} />}
       {findings !== null && (

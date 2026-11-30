@@ -8,6 +8,7 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal as D
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
@@ -222,7 +223,8 @@ async def test_check_saves_cited_findings_and_rerun_keeps_decided(
     )  # fmt: skip
     await run_queued(owner_engine, store, run["id"], first)
 
-    (request,) = first.extract_requests
+    request, verify = first.extract_requests  # the check, then the checking pass
+    assert verify.task == "finding_verify"
     assert request.task == "tender_check"
     assert {d.document_id for d in request.documents} == {conditions, spec}
     assert all(d.pdf_bytes == PDF for d in request.documents)
@@ -314,6 +316,56 @@ async def test_check_failure_marks_the_run_and_stores_nothing(
     assert (await client.get(f"/tenders/{tid}/findings", headers=cm)).json() == []
 
 
+async def _scanned_check(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    store: ObjectStore,
+    verification: str,
+) -> tuple[str, dict[str, Any], FakeBackend]:
+    tenant = ai_tenants[0]
+    tid = await new_tender(client, tenant)
+    cm = bearer(tenant, CM)
+    doc = await seed_document(tenant, "Scanned conditions")
+    scanned = (
+        Path(__file__).resolve().parent.parent / "fixtures/contract_ar_scanned.pdf"
+    ).read_bytes()
+    await store.put(f"{tenant}/{doc}.pdf", scanned, "application/pdf")
+    await client.post(
+        f"/tenders/{tid}/documents", json={"document_id": str(doc), "role": "contract"}, headers=cm
+    )
+    queued = (await client.post(f"/tenders/{tid}/check", headers=cm)).json()
+    result = done(record(doc, kind="gap", severity="high", title="No cap"))
+    result.verification = verification  # type: ignore[assignment]
+    return tid, queued, FakeBackend(extract_script={"tender_check": result})
+
+
+async def test_check_of_a_scan_with_a_quotes_provider_fails_no_text_layer(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tid, queued, backend = await _scanned_check(client, ai_tenants, store, "quotes")
+    await run_queued(owner_engine, store, queued["id"], backend)
+    failed = await run_row(owner_engine, queued["id"])
+    assert (failed.status, failed.error_code) == ("failed", "no_text_layer")
+    cm = bearer(ai_tenants[0], CM)
+    assert (await client.get(f"/tenders/{tid}/findings", headers=cm)).json() == []
+
+
+async def test_check_of_a_scan_with_a_native_provider_completes(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tid, queued, backend = await _scanned_check(client, ai_tenants, store, "native")
+    await run_queued(owner_engine, store, queued["id"], backend)
+    assert (await run_row(owner_engine, queued["id"])).status == "done"
+    cm = bearer(ai_tenants[0], CM)
+    assert len((await client.get(f"/tenders/{tid}/findings", headers=cm)).json()) == 1
+
+
 # --- the bid analysis -----------------------------------------------------------------------
 
 
@@ -398,7 +450,8 @@ async def test_bid_analysis_saves_deviations_proposals_and_labelled_estimates(
     backend = bid_script(letter, ids, blockwork)
     await run_queued(owner_engine, store, queued.json()["id"], backend)
 
-    (request,) = backend.extract_requests
+    request, verify = backend.extract_requests  # the analysis, then the checking pass
+    assert verify.task == "finding_verify"
     assert request.task == "bid_analysis"
     assert [d.document_id for d in request.documents] == [letter]
     # 1.1 has only an AI estimate and 2.1 nothing: both are without a benchmark; 1.2 has one

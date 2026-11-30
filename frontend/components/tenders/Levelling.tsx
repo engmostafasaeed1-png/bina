@@ -32,6 +32,7 @@ import {
   type TenderView,
 } from "@/lib/tenders-api";
 
+import { ExplainOutliers } from "./ExplainOutliers";
 import { BenchmarkSource, SeverityPill, useNumber, useRankingCheckText } from "./parts";
 
 /** A cell's tone from its worst flag: high red, medium amber, low a subtle tint. */
@@ -203,6 +204,9 @@ export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit:
           </>
         )}
       </Card>
+      {view !== null && view.bids.length > 0 && (
+        <ExplainOutliers tender={tender} canEdit={canEdit} />
+      )}
       {view !== null && view.bids.length > 0 && <LevellingCharts view={view} />}
     </div>
   );

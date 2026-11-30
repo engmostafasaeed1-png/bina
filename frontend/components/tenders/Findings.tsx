@@ -29,6 +29,7 @@ import {
 } from "@/lib/tenders-api";
 import { useListFilters } from "@/lib/useListFilters";
 
+import { ExplainOutliers } from "./ExplainOutliers";
 import { BenchmarkSource, SeverityPill, useNumber } from "./parts";
 
 const FINDING_STATUSES = ["open", "accepted", "dismissed"] as const;
@@ -60,6 +61,8 @@ export function FindingsTab({ tender, canEdit }: { tender: TenderView; canEdit: 
   const [items, setItems] = useState<BoqItemView[]>([]);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // Bumped when an outlier explanation finishes: the findings are read again with their notes.
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,6 +70,13 @@ export function FindingsTab({ tender, canEdit }: { tender: TenderView; canEdit: 
       .listFindings(tender.id)
       .then((list) => !cancelled && setFindings(list))
       .catch((err) => !cancelled && setError(toNotice(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, [tender.id, toNotice, version]);
+
+  useEffect(() => {
+    let cancelled = false;
     // Only to name the item a finding is on; the findings show without it.
     tendersApi
       .getBoq(tender.id)
@@ -75,7 +85,7 @@ export function FindingsTab({ tender, canEdit }: { tender: TenderView; canEdit: 
     return () => {
       cancelled = true;
     };
-  }, [tender.id, toNotice]);
+  }, [tender.id]);
 
   const bidders = useMemo(
     () =>
@@ -183,100 +193,103 @@ export function FindingsTab({ tender, canEdit }: { tender: TenderView; canEdit: 
   }
 
   return (
-    <Card as="section" className="space-y-4 p-5" aria-labelledby="findings-heading">
-      <div className="max-w-prose space-y-1">
-        <h2 id="findings-heading" className="font-display text-lg font-semibold">
-          {t("heading")}
-        </h2>
-        <p className="text-sm text-muted">{t("intro")}</p>
-      </div>
-      <FilterBar
-        active={active}
-        onClear={clear}
-        views={{ screen: "tender-findings", keys: [...Object.keys(FINDING_FILTERS), SORT_PARAM] }}
-      >
-        <Field
-          as="select"
-          label={t("filters.kind")}
-          value={filters.kind ?? ""}
-          onChange={(e) => set({ kind: e.target.value || null })}
-          wrapperClassName="min-w-48"
+    <div className="space-y-4">
+      <ExplainOutliers tender={tender} canEdit={canEdit} onDone={() => setVersion((v) => v + 1)} />
+      <Card as="section" className="space-y-4 p-5" aria-labelledby="findings-heading">
+        <div className="max-w-prose space-y-1">
+          <h2 id="findings-heading" className="font-display text-lg font-semibold">
+            {t("heading")}
+          </h2>
+          <p className="text-sm text-muted">{t("intro")}</p>
+        </div>
+        <FilterBar
+          active={active}
+          onClear={clear}
+          views={{ screen: "tender-findings", keys: [...Object.keys(FINDING_FILTERS), SORT_PARAM] }}
         >
-          <option value="">{t("filters.all")}</option>
-          {FINDING_KINDS.map((k) => (
-            <option key={k} value={k}>
-              {tKinds(k)}
-            </option>
+          <Field
+            as="select"
+            label={t("filters.kind")}
+            value={filters.kind ?? ""}
+            onChange={(e) => set({ kind: e.target.value || null })}
+            wrapperClassName="min-w-48"
+          >
+            <option value="">{t("filters.all")}</option>
+            {FINDING_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {tKinds(k)}
+              </option>
+            ))}
+          </Field>
+          <Field
+            as="select"
+            label={t("filters.bidder")}
+            value={filters.bid ?? ""}
+            onChange={(e) => set({ bid: e.target.value || null })}
+            wrapperClassName="min-w-48"
+          >
+            <option value="">{t("filters.all")}</option>
+            {[...bidders].map(([bidId, name]) => (
+              <option key={bidId} value={bidId}>
+                {name}
+              </option>
+            ))}
+          </Field>
+          <Field
+            as="select"
+            label={t("filters.status")}
+            value={filters.status ?? ""}
+            onChange={(e) => set({ status: e.target.value || null })}
+            wrapperClassName="min-w-40"
+          >
+            <option value="">{t("filters.all")}</option>
+            {FINDING_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {tStatus(s)}
+              </option>
+            ))}
+          </Field>
+          <Field
+            as="select"
+            label={t("filters.source")}
+            value={filters.source ?? ""}
+            onChange={(e) => set({ source: e.target.value || null })}
+            wrapperClassName="min-w-40"
+          >
+            <option value="">{t("filters.all")}</option>
+            {FINDING_SOURCES.map((s) => (
+              <option key={s} value={s}>
+                {t(`sources.${s}`)}
+              </option>
+            ))}
+          </Field>
+        </FilterBar>
+        {error && <Notice notice={error} />}
+        {findings === null && !error && (
+          <>
+            <p role="status" className="sr-only">
+              {t("loading")}
+            </p>
+            <SkeletonCards />
+          </>
+        )}
+        {findings !== null &&
+          (findings.length === 0 ? (
+            <p className="text-sm text-muted">{t("none")}</p>
+          ) : shown.length === 0 ? (
+            <p className="text-sm text-muted">{t("noMatches")}</p>
+          ) : (
+            <DataTable
+              caption={t("caption")}
+              columns={columns}
+              rows={shown}
+              rowKey={(f) => f.id}
+              rowTestId="finding-row"
+              sortParam={SORT_PARAM}
+            />
           ))}
-        </Field>
-        <Field
-          as="select"
-          label={t("filters.bidder")}
-          value={filters.bid ?? ""}
-          onChange={(e) => set({ bid: e.target.value || null })}
-          wrapperClassName="min-w-48"
-        >
-          <option value="">{t("filters.all")}</option>
-          {[...bidders].map(([bidId, name]) => (
-            <option key={bidId} value={bidId}>
-              {name}
-            </option>
-          ))}
-        </Field>
-        <Field
-          as="select"
-          label={t("filters.status")}
-          value={filters.status ?? ""}
-          onChange={(e) => set({ status: e.target.value || null })}
-          wrapperClassName="min-w-40"
-        >
-          <option value="">{t("filters.all")}</option>
-          {FINDING_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {tStatus(s)}
-            </option>
-          ))}
-        </Field>
-        <Field
-          as="select"
-          label={t("filters.source")}
-          value={filters.source ?? ""}
-          onChange={(e) => set({ source: e.target.value || null })}
-          wrapperClassName="min-w-40"
-        >
-          <option value="">{t("filters.all")}</option>
-          {FINDING_SOURCES.map((s) => (
-            <option key={s} value={s}>
-              {t(`sources.${s}`)}
-            </option>
-          ))}
-        </Field>
-      </FilterBar>
-      {error && <Notice notice={error} />}
-      {findings === null && !error && (
-        <>
-          <p role="status" className="sr-only">
-            {t("loading")}
-          </p>
-          <SkeletonCards />
-        </>
-      )}
-      {findings !== null &&
-        (findings.length === 0 ? (
-          <p className="text-sm text-muted">{t("none")}</p>
-        ) : shown.length === 0 ? (
-          <p className="text-sm text-muted">{t("noMatches")}</p>
-        ) : (
-          <DataTable
-            caption={t("caption")}
-            columns={columns}
-            rows={shown}
-            rowKey={(f) => f.id}
-            rowTestId="finding-row"
-            sortParam={SORT_PARAM}
-          />
-        ))}
-    </Card>
+      </Card>
+    </div>
   );
 }
 
@@ -368,6 +381,34 @@ function FindingBody({
             <CitationList citations={finding.citations} openAtPage />
           ) : null}
         </>
+      )}
+      {finding.ai_note && <AiNote finding={finding} />}
+    </div>
+  );
+}
+
+/** The model's explanation of an outlier: beside the rule's figures, never one of them. */
+function AiNote({ finding }: { finding: FindingView }) {
+  const t = useTranslations("tenders.deep.outliers");
+  return (
+    <div
+      className="space-y-1 rounded-[var(--radius-ctl)] border border-line p-3"
+      data-testid="ai-note"
+    >
+      <p className="text-xs text-muted">
+        {t("noteLabel")}
+        {finding.ai_note_at && (
+          <>
+            {" · "}
+            <DualDate value={finding.ai_note_at} timestamp />
+          </>
+        )}
+      </p>
+      <p dir="auto" className="text-sm whitespace-pre-line">
+        {finding.ai_note}
+      </p>
+      {finding.ai_note_citations && finding.ai_note_citations.length > 0 && (
+        <CitationList citations={finding.ai_note_citations} openAtPage />
       )}
     </div>
   );

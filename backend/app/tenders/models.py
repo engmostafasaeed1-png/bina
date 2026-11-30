@@ -59,6 +59,7 @@ FindingKind = Literal[
     "unbalanced",
     "deviation",
     "qualification",
+    "exposure",
 ]
 FINDING_KINDS: tuple[FindingKind, ...] = (
     "gap",
@@ -71,6 +72,7 @@ FINDING_KINDS: tuple[FindingKind, ...] = (
     "unbalanced",
     "deviation",
     "qualification",
+    "exposure",
 )
 Severity = Literal["high", "medium", "low"]
 SEVERITIES: tuple[Severity, ...] = ("high", "medium", "low")
@@ -425,6 +427,10 @@ class TenderFinding(Base):
     decided_by: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # The model's explanation of an outlier, beside the rule's figures (never in place of them).
+    ai_note: Mapped[str | None] = mapped_column(Text)
+    ai_note_citations: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    ai_note_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RateLibraryItem(Base):
@@ -510,13 +516,29 @@ class TenderMatchProposal(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-RunKind = Literal["tender_check", "bid_analysis", "tender_recommendation", "bid_pdf_extract"]
+RunKind = Literal[
+    "tender_check",
+    "bid_analysis",
+    "tender_recommendation",
+    "bid_pdf_extract",
+    "tender_question",
+    "bid_clarifications",
+    "bid_risk_check",
+    "outlier_explain",
+]
 RUN_KINDS: tuple[RunKind, ...] = (
     "tender_check",
     "bid_analysis",
     "tender_recommendation",
     "bid_pdf_extract",
+    "tender_question",
+    "bid_clarifications",
+    "bid_risk_check",
+    "outlier_explain",
 )
+QuestionLanguage = Literal["en", "ar"]
+QUESTION_LANGUAGES: tuple[QuestionLanguage, ...] = ("en", "ar")
+QUESTION_MAX_LENGTH = 2000
 RunStatus = Literal["queued", "running", "done", "failed"]
 RUN_STATUSES: tuple[RunStatus, ...] = ("queued", "running", "done", "failed")
 
@@ -556,10 +578,89 @@ class TenderAiRun(Base):
     provider: Mapped[str | None] = mapped_column(Text)
     uncited_count: Mapped[int] = mapped_column(server_default=text("0"))
     invalid_count: Mapped[int] = mapped_column(server_default=text("0"))
+    # Findings the checking pass did not support (not stored).
+    unverified_count: Mapped[int] = mapped_column(server_default=text("0"))
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     requested_by: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TenderQuestion(Base):
+    """A question asked of a tender's documents and its answer (``thread_id`` groups a
+    conversation). ``run_id`` is the run that answers it; ``language`` is the answer's."""
+
+    __tablename__ = "tender_questions"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(["tenant_id", "tender_id"], ["tenders.tenant_id", "tenders.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "run_id"], ["tender_ai_runs.tenant_id", "tender_ai_runs.id"]
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    tender_id: Mapped[uuid.UUID]
+    thread_id: Mapped[uuid.UUID]
+    question: Mapped[str] = mapped_column(Text)
+    language: Mapped[str] = mapped_column(Text)
+    # The answer's parts, each with its citations; null until the run has answered.
+    answer: Mapped[dict[str, Any] | list[Any] | None] = mapped_column(JSONB)
+    run_id: Mapped[uuid.UUID]
+    asked_by: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MarketSignalRun(Base):
+    """One web research job for a company (no tender): its status and the signals it found."""
+
+    __tablename__ = "market_signal_runs"
+    __table_args__ = (UniqueConstraint("tenant_id", "id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    status: Mapped[str] = mapped_column(Text, server_default=text("'queued'"))
+    error_code: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    provider: Mapped[str | None] = mapped_column(Text)
+    requested_by: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invalid_count: Mapped[int] = mapped_column(server_default=text("0"))
+    uncited_count: Mapped[int] = mapped_column(server_default=text("0"))
+    # The materials the run asks about (from a tender's BOQ, or the default list).
+    materials: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+
+
+class MarketSignal(Base):
+    """A material price the web research found, with its source (company level)."""
+
+    __tablename__ = "market_signals"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "run_id"],
+            ["market_signal_runs.tenant_id", "market_signal_runs.id"],
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    material: Mapped[str] = mapped_column(Text)
+    price_text: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text)
+    title: Mapped[str | None] = mapped_column(Text)
+    cited_text: Mapped[str | None] = mapped_column(Text)
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    run_id: Mapped[uuid.UUID]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 DraftStatus = Literal["draft", "confirmed", "discarded"]

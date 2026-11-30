@@ -382,6 +382,9 @@ describe("the missing-rate finding", () => {
         decided_by: null,
         decided_at: null,
         created_at: "2026-11-30T08:01:00Z",
+        ai_note: null,
+        ai_note_citations: null,
+        ai_note_at: null,
       },
     ]);
     wrap("tab=findings");
