@@ -158,6 +158,10 @@ export type FindingView = {
   decided_by: string | null;
   decided_at: string | null;
   created_at: string;
+  /** The model's explanation of an outlier, beside the rule's figures. */
+  ai_note: string | null;
+  ai_note_citations: Citation[] | null;
+  ai_note_at: string | null;
 };
 
 export type RunKind =
@@ -685,6 +689,10 @@ export const tendersApi = {
   riskCheck(bidId: string): Promise<RunView> {
     return request(`/bids/${id(bidId)}/risk-check`, { method: "POST" });
   },
+  /** Queue the explanation of the tender's open outliers (a note on each finding). */
+  explainOutliers(tenderId: string): Promise<RunView> {
+    return request(`/tenders/${id(tenderId)}/explain-outliers`, { method: "POST" });
+  },
   /** Queue the award recommendation drafts, EN and AR (202 with the run). */
   runRecommendation(tenderId: string): Promise<RunView> {
     return request(`/tenders/${id(tenderId)}/recommendation`, { method: "POST" });
@@ -910,6 +918,7 @@ export const TENDER_ERROR_CODES = [
   "no_documents",
   "no_letter",
   "no_contract_documents",
+  "no_outliers",
   "no_bids",
   "no_bid",
   "award_needs_bidder",
@@ -976,6 +985,7 @@ export const RUN_FAILURE_CODES = [
   "no_bid",
   "no_letter",
   "no_contract_documents",
+  "no_outliers",
   "verify_failed",
   "no_tender",
   "no_bids",

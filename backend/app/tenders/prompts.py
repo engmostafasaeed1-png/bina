@@ -472,3 +472,70 @@ def bid_risk_check_instructions(documents: Sequence[DocumentLine], letter: str) 
         f"The bidder's covering letter: {letter}",
     ]
     return "\n\n".join(parts) + "\n"
+
+
+# --- Outlier explanations (``task="outlier_explain"``) ---
+
+# ``explanation`` comes last: its lines run on until @@end (``terminal_key``).
+OUTLIER_EXPLAIN_KEY_ORDER = ("finding", "explanation")
+OUTLIER_EXPLAIN_KEYS = frozenset(OUTLIER_EXPLAIN_KEY_ORDER)
+
+OUTLIER_EXPLAIN_INSTRUCTIONS = """\
+You are a senior quantity surveyor working for the developer (the employer) of a construction \
+project in Saudi Arabia. The rules have flagged some bids and some BOQ items as outliers: a \
+bid far from the others, a rate far from the benchmark, or an unbalanced price. The facts \
+sheet below lists them, each with an id (F1, F2, ...), and every figure about them. The \
+documents provided are the tender's specification and the bidders' covering letters.
+
+For each flagged outlier, say what in the documents could explain it: a scope item the \
+specification adds or leaves out, a qualification, exclusion or assumption in a bidder's \
+letter, or a condition that raises or lowers the cost.
+
+Rules:
+- Write one record per outlier that the documents can explain. Skip an outlier the documents \
+do not explain: never guess.
+- finding: the id from the facts sheet, exactly as written (for example F2). Use only the ids \
+listed as the outliers to explain.
+- Cite at least one of the documents provided for every record: quote the words that explain \
+it. A record that cites nothing must not be written.
+- explanation: two or three plain sentences. Say what the document says and why it may move \
+the price. Do not state or compute any total, rate, percentage or difference: the figures \
+are the rules' and stay in the facts sheet.
+- Write in English.
+{guard}
+
+Write each explanation as a record in exactly this format, one key per line:
+
+@@record
+finding: the outlier id
+explanation: two or three sentences (always the last key)
+@@end
+
+Write nothing outside the records.
+"""
+
+OUTLIER_IDS_LINE: Final = re.compile(r"^The outliers to explain: (.+)$", re.MULTILINE)
+
+
+def outlier_explain_instructions(
+    documents: Sequence[DocumentLine], facts: str, outliers: Sequence[str]
+) -> str:
+    """The full system prompt: the documents sent (title and role), the ids of the outliers to
+    explain, and the facts sheet, whose bidder-written text stays inside its own delimited
+    block."""
+    roles = "\n".join(f"- {title} ({role})" for title, role in documents)
+    parts = [
+        OUTLIER_EXPLAIN_INSTRUCTIONS.replace("{guard}", DATA_GUARD),
+        "The documents provided, with their role in the tender:",
+        roles,
+        "The outliers to explain: " + ", ".join(outliers),
+        "The facts sheet:",
+        facts.rstrip("\n"),
+    ]
+    return "\n\n".join(parts) + "\n"
+
+
+def outlier_ids(instructions: str) -> list[str]:
+    """The outlier ids an explanation prompt lists, in order."""
+    match = OUTLIER_IDS_LINE.search(instructions)
+    return [] if match is None else [p.strip() for p in match.group(1).split(",")]

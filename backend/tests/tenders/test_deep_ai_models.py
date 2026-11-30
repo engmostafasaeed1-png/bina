@@ -45,7 +45,7 @@ TENDER_RUN_KINDS = ("tender_question", "outlier_explain")
 BID_RUN_KINDS = ("bid_clarifications", "bid_risk_check")
 NEW_JOB_KINDS = (*TENDER_RUN_KINDS, *BID_RUN_KINDS, "market_signals")
 # Kinds whose real handler has replaced the placeholder.
-BUILT_KINDS = ("bid_risk_check",)
+BUILT_KINDS = ("bid_risk_check", "outlier_explain")
 NEW_TASKS = (
     TENDER_QUESTION_TASK,
     BID_CLARIFICATIONS_TASK,

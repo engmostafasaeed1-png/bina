@@ -29,7 +29,8 @@ which do not exist when the pack is built (ruling F7):
   of them with an amount that is not quantity x rate, and a total).
 - the checking pass (``finding_verify``) says every candidate it is given is supported; the
   risk vs. exclusion cross-check (``bid_risk_check``) gets one demo exposure citing page 1 of
-  the first contract document and of the bid letter.
+  the first contract document and of the bid letter; the outlier explanations
+  (``outlier_explain``) get one demo note per outlier listed, citing page 1 of the first document.
 - web research for market prices (``market_signals``) gets fixed demo signals (``DEMO_SIGNALS``),
   each citing one demo web page; any other research finds nothing. No search is run.
 """
@@ -79,13 +80,19 @@ from app.tenders.prompts import (
     BID_RISK_CHECK_TASK,
     FINDING_VERIFY_TASK,
     MARKET_SIGNALS_TASK,
+    OUTLIER_EXPLAIN_TASK,
     RECOMMENDATION_TASK,
     TENDER_CHECK_TASK,
     candidate_ids,
+    outlier_ids,
 )
 
 MODEL = "scripted-demo"
 DEMO_SUPPORTED = "Demo check: the cited passage says what the finding claims."
+DEMO_OUTLIER_NOTE = (
+    "Demo note: the documents add scope here that the other bidders' prices may not cover. "
+    "Ask the bidder to confirm what its price includes."
+)
 DEMO_EXPOSURE = {
     "kind": "exposure",
     "severity": "high",
@@ -523,7 +530,26 @@ class ScriptedDemoBackend:
             return self._verify(req)
         if req.task == BID_RISK_CHECK_TASK:
             return self._exposure(req)
+        if req.task == OUTLIER_EXPLAIN_TASK:
+            return self._explanations(req)
         return _done([])
+
+    @staticmethod
+    def _explanations(req: ExtractRequest) -> ExtractResult:
+        """The outlier explanations: each outlier listed gets one demo note citing page 1 of the
+        first document sent."""
+        if not req.documents:
+            return _done([])
+        cite = _cite(req.documents[0], "Demo document: the scope that explains the price.")
+        return _done(
+            [
+                ExtractedRecord(
+                    fields={"finding": key, "explanation": DEMO_OUTLIER_NOTE},
+                    citations=[cite],
+                )
+                for key in outlier_ids(req.instructions)
+            ]
+        )
 
     @staticmethod
     def _verify(req: ExtractRequest) -> ExtractResult:

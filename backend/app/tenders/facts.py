@@ -216,11 +216,18 @@ async def open_findings(session: AsyncSession, tender_id: uuid.UUID) -> list[Fac
 
 
 async def tender_facts(
-    session: AsyncSession, tender_id: uuid.UUID, *, bid_id: uuid.UUID | None = None
+    session: AsyncSession,
+    tender_id: uuid.UUID,
+    *,
+    bid_id: uuid.UUID | None = None,
+    findings: list[FactFinding] | None = None,
 ) -> str:
-    """Load the tender's view, open findings and market signals, and render the sheet."""
+    """Load the tender's view, open findings and market signals, and render the sheet. A caller
+    that maps the sheet's ``F<n>`` ids back (``finding_ids``) passes the ``findings`` it
+    mapped, so the sheet and the map are one list."""
     view = await levelling_view(session, tender_id)
-    findings = await open_findings(session, tender_id)
+    if findings is None:
+        findings = await open_findings(session, tender_id)
     rows = await session.execute(
         select(MarketSignal)
         .order_by(MarketSignal.retrieved_at.desc(), MarketSignal.id)

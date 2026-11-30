@@ -25,6 +25,8 @@ FAKE_SIGNALS: tuple[tuple[str, str, str], ...] = (
 
 # A candidate's id line in a checking pass prompt (``app.tenders.prompts.CANDIDATE_ID_LINE``).
 _CANDIDATE_ID = re.compile(r"^- id: (C\d+) \|", re.MULTILINE)
+# The outlier ids line of an outlier explanation prompt (``outlier_ids`` in the same module).
+_OUTLIER_IDS = re.compile(r"^The outliers to explain: (.+)$", re.MULTILINE)
 
 
 class FakeBackend:
@@ -167,6 +169,27 @@ class FakeBackend:
         )
 
     @staticmethod
+    def _fake_explanations(req: ExtractRequest) -> ExtractResult:
+        """``outlier_explain``: one explanation per outlier listed, citing page 1 of the first
+        document sent."""
+        match = _OUTLIER_IDS.search(req.instructions)
+        if not req.documents or match is None:
+            return ExtractResult("done", [], 0, "fake", 0, 0)
+        doc = req.documents[0]
+        citation = Citation(doc.document_id, doc.title, 1, 1, "Fake explanation text.")
+        records = [
+            ExtractedRecord(
+                fields={
+                    "finding": key.strip(),
+                    "explanation": f"Fake explanation of {key.strip()}.",
+                },
+                citations=[citation],
+            )
+            for key in match.group(1).split(",")
+        ]
+        return ExtractResult("done", records, 0, "fake", 0, 0)
+
+    @staticmethod
     def _fake_priced_rows(req: ExtractRequest) -> ExtractResult:
         """Two priced rows read from page 1 of the PDF (``bid_pdf_extract``)."""
         if not req.documents:
@@ -202,6 +225,8 @@ class FakeBackend:
             return self._fake_verify(req)
         if req.task == "bid_risk_check":
             return self._fake_exposure(req)
+        if req.task == "outlier_explain":
+            return self._fake_explanations(req)
         citations: list[Citation] = []
         if req.documents:
             doc = req.documents[0]

@@ -59,8 +59,11 @@ AR, with the model, the time and the figures they were written from); ``GET
 editor, ``app.tenders.deep_jobs``) queues the risk vs. exclusion cross-check of the bid: 409
 ``tender_decided`` on a decided tender, 409 ``no_letter`` without the bid's letter, 422
 ``no_contract_documents`` without a tender document in the role ``contract`` or
-``specification``. Every run shows ``unverified_count``: findings the checking pass did not
-support, which were not stored.
+``specification``. ``POST /tenders/{id}/explain-outliers`` (an editor) queues the explanation
+of the open outliers (findings of kind ``outlier_bidders``, ``outlier_benchmark`` or
+``unbalanced``): 409 ``tender_decided`` on a decided tender, 422 ``no_outliers`` when none is
+open. The notes land on the findings as ``ai_note`` with ``ai_note_citations``. Every run shows
+``unverified_count``: findings the checking pass did not support, which were not stored.
 
 A priced BOQ from a PDF or a scan (``bid_pdf_extract``): ``POST /bidders/{id}/bid-pdf`` (an
 editor, multipart ``file``) files the PDF as a document (``app.documents.intake``) and queues the
@@ -137,7 +140,7 @@ from app.roles import CAN_DECIDE, CAN_READ, ForbiddenError, forbidden_handler, r
 from app.tenants.settings import get_work_settings
 from app.tenders import submission
 from app.tenders.ai_jobs import RUNNING, RunInProgress, latest_run, request_run, shown
-from app.tenders.deep_jobs import CONTRACT_ROLES
+from app.tenders.deep_jobs import CONTRACT_ROLES, OUTLIER_KINDS
 from app.tenders.importing import (
     MESSAGES as IMPORT_MESSAGES,
 )
@@ -235,6 +238,7 @@ ErrorCode = Literal[
     "no_documents",
     "no_letter",
     "no_contract_documents",
+    "no_outliers",
     "no_bids",
     "tender_decided",
     "bad_transition",
@@ -277,6 +281,7 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "no_contract_documents": (
         "Attach the contract or the specification to the tender before the risk check."
     ),
+    "no_outliers": "No outliers are open. Run the levelling rules first.",
     "no_bids": "Import at least one priced bid before drafting a recommendation.",
     "tender_decided": "This tender has been decided, so it can no longer be changed.",
     "bad_transition": (
@@ -1593,6 +1598,11 @@ class FindingView(BaseModel):
     decided_by: str | None
     decided_at: datetime | None
     created_at: datetime
+    # The model's explanation of an outlier, beside the rule's figures (``POST
+    # /tenders/{id}/explain-outliers``); None until one is made.
+    ai_note: str | None
+    ai_note_citations: list[dict[str, Any]] | None
+    ai_note_at: datetime | None
 
 
 class FindingPatch(BaseModel):
@@ -2217,6 +2227,26 @@ async def run_bid_risk_check(bid_id: uuid.UUID, user: Editors) -> RunView:
         if contract == 0:
             raise TenderError("no_contract_documents")
         return await _queue(session, user, tender, "bid_risk_check", bid.id)
+
+
+@router.post("/tenders/{tender_id}/explain-outliers", status_code=202)
+async def run_explain_outliers(tender_id: uuid.UUID, user: Editors) -> RunView:
+    """Queue the model's explanation of the tender's open outliers (a note on each finding)."""
+    async with tenant_session(user.tenant_id) as session:
+        tender = await _tender_or_404(session, tender_id, lock=True)
+        _refuse_if_decided(tender)
+        outliers = (
+            await session.execute(
+                select(func.count()).where(
+                    TenderFinding.tender_id == tender_id,
+                    TenderFinding.status == "open",
+                    TenderFinding.kind.in_(OUTLIER_KINDS),
+                )
+            )
+        ).scalar_one()
+        if outliers == 0:
+            raise TenderError("no_outliers")
+        return await _queue(session, user, tender, "outlier_explain")
 
 
 @router.post("/tenders/{tender_id}/recommendation", status_code=202)

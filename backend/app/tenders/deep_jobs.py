@@ -11,15 +11,22 @@ call the model with no connection held (``_while_held``), store in a new transac
   go through the checking pass (``verify_findings``): only the supported ones are stored, the
   others are counted on the run (``unverified_count``). A rerun replaces the bid's open
   exposures; decided ones stay.
+- ``outlier_explain`` reads the tender's specification (or the contract when there is none)
+  and the bid letters, with the facts sheet (``app.tenders.facts``) listing the open outliers
+  (kinds ``outlier_bidders``, ``outlier_benchmark``, ``unbalanced``) by their ``F<n>`` ids. Each
+  explanation names an outlier by id and must cite a document sent; it is stored as the
+  finding's ``ai_note``, beside the rule's figures. An unknown or non-outlier id counts as
+  invalid, an uncited note as uncited. It creates no findings, so it has no checking pass. A
+  rerun replaces the notes; a rule re-run keeps a note on a finding found again.
 """
 
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import select
+from sqlalchemy import null, select, update
 
 from app.ai.types import ExtractRequest, ExtractResult, ModelBackend, SourceDocument
 from app.audit import record_event
@@ -29,6 +36,7 @@ from app.tenders.ai_jobs import (
     _blank,
     _call,
     _checked,
+    _citation_json,
     _cited,
     _Doc,
     _fail_now,
@@ -44,11 +52,15 @@ from app.tenders.ai_jobs import (
     _worker,
     mark_failed,
 )
-from app.tenders.models import Bid, TenderDocument
+from app.tenders.facts import finding_ids, open_findings, tender_facts
+from app.tenders.models import Bid, TenderDocument, TenderFinding
 from app.tenders.prompts import (
     BID_RISK_CHECK_KEYS,
     BID_RISK_CHECK_TASK,
+    OUTLIER_EXPLAIN_KEYS,
+    OUTLIER_EXPLAIN_TASK,
     bid_risk_check_instructions,
+    outlier_explain_instructions,
 )
 from app.worker.ai_jobs import run_ai_job
 from app.worker.queue import ClaimedJob
@@ -61,6 +73,9 @@ logger = logging.getLogger(__name__)
 # The tender documents the cross-check reads as the contract.
 CONTRACT_ROLES: Final = ("contract", "specification")
 EXPOSURE_KINDS: Final = ("exposure",)
+OUTLIER_KINDS: Final = ("outlier_bidders", "outlier_benchmark", "unbalanced")
+MAX_EXPLAIN_DOCUMENTS: Final = 20
+_MAX_NOTE: Final = 2000
 _MAX_DETAIL: Final = 4000
 
 
@@ -234,3 +249,183 @@ async def _risk_check(job: ClaimedJob, ctx: "WorkerContext") -> None:
 async def bid_risk_check(job: ClaimedJob, ctx: "WorkerContext") -> None:
     """Worker handler for ``bid_risk_check`` jobs (``job.ref_id`` is the run id)."""
     await run_ai_job(job, lambda: _unless_reclaimed(job, _risk_check(job, ctx)), mark_failed)
+
+
+# --- outlier explanations --------------------------------------------------------------------
+
+
+@dataclass
+class _ExplainInput:
+    tender_id: uuid.UUID
+    documents: list[_Doc]
+    facts: str
+    outliers: dict[str, uuid.UUID]  # the sheet's F<n> id of each open outlier -> its finding id
+
+
+async def _load_explain(job: ClaimedJob) -> _ExplainInput | None:
+    async with tenant_session(job.tenant_id) as session:
+        run = await _start(session, job)
+        if run is None:
+            return None
+        findings = await open_findings(session, run.tender_id)
+        ids = finding_ids(findings)
+        outliers = {
+            fid: f.id for fid, f in zip(ids, findings, strict=True) if f.kind in OUTLIER_KINDS
+        }
+        if not outliers:
+            _fail_now(run, "no_outliers")
+            return None
+        rows = [
+            _Doc(r.id, r.title, r.storage_key, r.role)
+            for r in await session.execute(
+                select(Document.id, Document.title, Document.storage_key, TenderDocument.role)
+                .join(
+                    Document,
+                    (Document.tenant_id == TenderDocument.tenant_id)
+                    & (Document.id == TenderDocument.document_id),
+                )
+                .where(
+                    TenderDocument.tender_id == run.tender_id,
+                    TenderDocument.role.in_(CONTRACT_ROLES),
+                )
+                .order_by(TenderDocument.created_at, TenderDocument.document_id)
+            )
+        ]
+        # The specification; the contract only when there is none.
+        documents = [d for d in rows if d.role == "specification"] or [
+            d for d in rows if d.role == "contract"
+        ]
+        letters = await session.execute(
+            select(Document.id, Document.title, Document.storage_key)
+            .join(Bid, Bid.letter_document_id == Document.id)
+            .where(Bid.tender_id == run.tender_id)
+            .order_by(Bid.created_at, Bid.id)
+        )
+        sent = {d.document_id for d in documents}
+        for r in letters:
+            if r.id not in sent:
+                sent.add(r.id)
+                documents.append(_Doc(r.id, r.title, r.storage_key, "letter"))
+        documents = documents[:MAX_EXPLAIN_DOCUMENTS]
+        if not documents:
+            _fail_now(run, "no_documents")
+            return None
+        facts = await tender_facts(session, run.tender_id, findings=findings)
+        return _ExplainInput(run.tender_id, documents, facts, outliers)
+
+
+def explain_request(loaded: _ExplainInput, pdfs: list[bytes]) -> ExtractRequest:
+    return ExtractRequest(
+        task=OUTLIER_EXPLAIN_TASK,
+        documents=[
+            SourceDocument(d.document_id, d.title, pdf)
+            for d, pdf in zip(loaded.documents, pdfs, strict=True)
+        ],
+        instructions=outlier_explain_instructions(
+            [(d.title, d.role) for d in loaded.documents], loaded.facts, list(loaded.outliers)
+        ),
+        keys=OUTLIER_EXPLAIN_KEYS,
+        terminal_key="explanation",  # a key-like line inside the explanation never cuts it short
+    )
+
+
+@dataclass
+class _Notes:
+    notes: dict[uuid.UUID, tuple[str, list[dict[str, Any]]]] = field(default_factory=dict)
+    uncited: int = 0
+    invalid: int = 0
+
+
+def sort_explanations(result: ExtractResult, loaded: _ExplainInput) -> _Notes:
+    """The cited explanations by finding id. A record naming an id that is not an outlier on the
+    sheet (or one already explained), or with no explanation, is invalid; one citing no document
+    sent is uncited."""
+    sent = {d.document_id for d in loaded.documents}
+    sorted_ = _Notes()
+    for record in result.records:
+        cited = _cited(record, sent)
+        if cited is None:
+            sorted_.uncited += 1
+            continue
+        key = (_blank(cited.fields.get("finding")) or "").upper()
+        note = _blank(cited.fields.get("explanation"))
+        finding_id = loaded.outliers.get(key)
+        if finding_id is None or note is None or finding_id in sorted_.notes:
+            sorted_.invalid += 1
+            continue
+        sorted_.notes[finding_id] = (
+            note[:_MAX_NOTE],
+            [_citation_json(c) for c in cited.citations],
+        )
+    return sorted_
+
+
+async def _explain(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    loaded = await _load_explain(job)
+    if loaded is None:
+        return
+    pdfs = await _pdfs(ctx, [d.storage_key for d in loaded.documents])
+    backend: ModelBackend = await ctx.backends.for_tenant(job.tenant_id)
+    request = explain_request(loaded, pdfs)
+
+    async def call() -> ExtractResult:
+        result: ExtractResult = await _call(backend.extract(request))
+        return result
+
+    result = await _while_held(job, call())
+    async with tenant_session(job.tenant_id) as session:
+        run = await _finish(job, session)
+        if run is None:
+            return
+        run.model, run.provider = result.model, None
+        if result.status != "done":
+            _fail_now(run, _failure_code(result))
+            logger.info("Outlier explanation %s failed: %s", run.id, run.error_code)
+            return
+        sorted_ = sort_explanations(result, loaded)
+        now = datetime.now(UTC)
+        # The notes are replaced: every open outlier loses its old one, then gets a new one.
+        await session.execute(
+            update(TenderFinding)
+            .where(
+                TenderFinding.tender_id == loaded.tender_id,
+                TenderFinding.kind.in_(OUTLIER_KINDS),
+                TenderFinding.status == "open",
+            )
+            .values(ai_note=None, ai_note_citations=null(), ai_note_at=None)
+        )
+        for finding_id, (note, citations) in sorted_.notes.items():
+            await session.execute(
+                update(TenderFinding)
+                .where(TenderFinding.id == finding_id, TenderFinding.status == "open")
+                .values(ai_note=note, ai_note_citations=citations, ai_note_at=now)
+            )
+        run.status, run.error_code, run.finished_at = "done", None, now
+        run.provider = result.provider
+        run.uncited_count = result.uncited_count + sorted_.uncited
+        run.invalid_count = sorted_.invalid
+        await record_event(
+            session,
+            _worker(job.tenant_id),
+            "tender.outliers_explained",
+            "tender",
+            str(loaded.tender_id),
+            data={
+                "run_id": str(run.id),
+                "finding_ids": [str(f) for f in sorted_.notes],
+                "uncited_count": run.uncited_count,
+                "invalid_count": run.invalid_count,
+            },
+        )
+        logger.info(
+            "Outlier explanation %s: %d notes, %d uncited, %d invalid",
+            run.id,
+            len(sorted_.notes),
+            run.uncited_count,
+            run.invalid_count,
+        )
+
+
+async def outlier_explain(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    """Worker handler for ``outlier_explain`` jobs (``job.ref_id`` is the run id)."""
+    await run_ai_job(job, lambda: _unless_reclaimed(job, _explain(job, ctx)), mark_failed)
