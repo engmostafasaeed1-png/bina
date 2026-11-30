@@ -88,8 +88,10 @@ async def record_usage(
     outcome: str,
     price_in: Decimal,
     price_out: Decimal,
+    searches: int = 0,
 ) -> None:
-    """Append one call to ``ai_usage``, every column set (the column defaults are never used)."""
+    """Append one call to ``ai_usage``, every column set (the column defaults are never used).
+    A research call's web searches are added to its estimate (``app.ai.pricing``)."""
     try:
         job: str = job_of(task)
     except UnknownTask:
@@ -104,7 +106,7 @@ async def record_usage(
             "m": model,
             "i": in_tokens,
             "o": out_tokens,
-            "usd": estimate_usd(price_in, price_out, in_tokens, out_tokens),
+            "usd": estimate_usd(price_in, price_out, in_tokens, out_tokens, searches),
             "outcome": outcome,
         },
     )
@@ -135,6 +137,7 @@ async def record_call(
                 outcome=outcome_of(result),
                 price_in=price_in,
                 price_out=price_out,
+                searches=result.searches if isinstance(result, ResearchResult) else 0,
             )
     except Exception as exc:
         logger.warning("Could not record AI usage for %s: %s", task, type(exc).__name__)

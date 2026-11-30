@@ -186,6 +186,13 @@ def upgrade() -> None:
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("invalid_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("uncited_count", sa.Integer(), nullable=False, server_default="0"),
+        # the materials the run asked about (from a tender's BOQ, or the default list)
+        sa.Column(
+            "materials",
+            postgresql.JSONB(),
+            nullable=False,
+            server_default=sa.text("'[]'::jsonb"),
+        ),
         sa.UniqueConstraint("tenant_id", "id", name="market_signal_runs_tenant_id_id_key"),
         sa.CheckConstraint(_in("status", RUN_STATUSES), name="market_signal_runs_status_check"),
     )

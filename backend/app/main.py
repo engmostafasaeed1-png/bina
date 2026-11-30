@@ -38,6 +38,7 @@ from app.roles import ForbiddenError, forbidden_handler
 from app.tenants.router import router as settings_router
 from app.tenders.api import TenderError, tender_error_handler
 from app.tenders.api import router as tenders_router
+from app.tenders.market import router as market_signals_router
 from app.tenders.submission import install_log_redaction, warn_if_unconfigured
 from app.tenders.submission import public_router as submission_public_router
 
@@ -141,6 +142,7 @@ def create_app() -> FastAPI:
     app.include_router(qa_router)
     app.include_router(settings_router)
     app.include_router(tenders_router)
+    app.include_router(market_signals_router)  # under module_guard("tender_analysis")
     # The one public route (no sign-in, no licence guard): a bidder's sealed submission link.
     app.include_router(submission_public_router)
 

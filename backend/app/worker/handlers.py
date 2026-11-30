@@ -7,10 +7,8 @@ no connection held, store results in a new transaction), as ``app.qa.service`` d
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 
 from app.ai.gateway import BackendResolver
-from app.db import tenant_session
 from app.directory import Directory
 from app.documents.storage import ObjectStore
 from app.mail import Mailer
@@ -26,7 +24,6 @@ from app.pmo import schedule as _schedule  # noqa: F401  (registers the P6 impor
 from app.pmo import unifier as _unifier  # noqa: F401  (registers the Unifier importer)
 from app.pmo.links import propose_links_job, skip_proposals
 from app.pmo.runner import mark_import_failed, run_import
-from app.tenders.ai_jobs import RUNNING as RUN_RUNNING
 from app.tenders.ai_jobs import (
     bid_analysis,
     bid_pdf_extract,
@@ -40,8 +37,7 @@ from app.tenders.deep_jobs import (
     outlier_explain,
     tender_question,
 )
-from app.tenders.models import MarketSignalRun
-from app.worker.ai_jobs import mark_row_failed
+from app.tenders.market import mark_market_run_failed, market_signals
 from app.worker.queue import ClaimedJob, JobKind
 
 
@@ -57,27 +53,6 @@ class WorkerContext:
 
 
 Handler = Callable[[ClaimedJob, WorkerContext], Awaitable[None]]
-
-NOT_BUILT = "not_built"
-
-
-async def mark_market_run_failed(job: ClaimedJob, code: str) -> None:
-    """Mark the job's market signal run failed (the final attempt, or a skipped job)."""
-    await mark_row_failed(job, MarketSignalRun.status, RUN_RUNNING, code)
-    async with tenant_session(job.tenant_id) as session:
-        run = await session.get(MarketSignalRun, job.ref_id)
-        if run is not None and run.status == "failed" and run.finished_at is None:
-            run.finished_at = datetime.now(UTC)
-
-
-async def tender_run_not_built(job: ClaimedJob, ctx: WorkerContext) -> None:
-    """A tender AI job whose handler is not built yet: its run fails with ``not_built``."""
-    await mark_tender_run_failed(job, NOT_BUILT)
-
-
-async def market_run_not_built(job: ClaimedJob, ctx: WorkerContext) -> None:
-    """The market signals job before its handler is built: its run fails with ``not_built``."""
-    await mark_market_run_failed(job, NOT_BUILT)
 
 
 # Later tasks register their handlers here; the worker only claims kinds that have one.
@@ -95,8 +70,7 @@ HANDLERS: dict[JobKind, Handler] = {
     "outlier_explain": outlier_explain,
     "tender_question": tender_question,
     "bid_clarifications": bid_clarifications,
-    # Placeholders: each fails its run with ``not_built`` until its task replaces it.
-    "market_signals": market_run_not_built,
+    "market_signals": market_signals,
 }
 
 # Marks a job's subject row failed (``error_code`` = the licence reason) when the worker skips the

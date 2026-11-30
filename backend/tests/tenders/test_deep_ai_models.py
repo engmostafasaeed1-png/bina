@@ -35,7 +35,7 @@ from app.tenders.prompts import (
     OUTLIER_EXPLAIN_TASK,
     TENDER_QUESTION_TASK,
 )
-from app.worker.handlers import HANDLERS, ON_SKIP, WorkerContext
+from app.worker.handlers import HANDLERS, ON_SKIP
 from app.worker.queue import ClaimedJob, JobKind, enqueue
 from tests.tenders.test_models import Seeded, seed
 
@@ -45,7 +45,13 @@ TENDER_RUN_KINDS = ("tender_question", "outlier_explain")
 BID_RUN_KINDS = ("bid_clarifications", "bid_risk_check")
 NEW_JOB_KINDS = (*TENDER_RUN_KINDS, *BID_RUN_KINDS, "market_signals")
 # Kinds whose real handler has replaced the placeholder.
-BUILT_KINDS = ("bid_risk_check", "outlier_explain", "tender_question", "bid_clarifications")
+BUILT_KINDS = (
+    "bid_risk_check",
+    "outlier_explain",
+    "tender_question",
+    "bid_clarifications",
+    "market_signals",
+)
 NEW_TASKS = (
     TENDER_QUESTION_TASK,
     BID_CLARIFICATIONS_TASK,
@@ -412,39 +418,10 @@ def test_every_new_kind_is_registered_everywhere() -> None:
     assert set(HANDLERS) == job_kinds == set(ON_SKIP) == set(JOB_MODULES)
 
 
-@pytest.mark.parametrize("kind", [k for k in NEW_JOB_KINDS if k not in BUILT_KINDS])
-async def test_a_placeholder_handler_fails_its_run_as_not_built(
-    tenants: list[uuid.UUID], kind: str
-) -> None:
-    tenant = tenants[0]
-    seeded = await seed(tenant)
-    run_id = uuid.uuid4()
-    async with tenant_session(tenant) as session:
-        if kind == "market_signals":
-            session.add(MarketSignalRun(id=run_id, tenant_id=tenant, requested_by="u"))
-        else:
-            session.add(
-                TenderAiRun(
-                    id=run_id,
-                    tenant_id=tenant,
-                    tender_id=seeded.tender_id,
-                    bid_id=seeded.bids[0] if kind in BID_RUN_KINDS else None,
-                    kind=kind,
-                    requested_by="u",
-                )
-            )
-    job = ClaimedJob(uuid.uuid4(), tenant, kind, run_id, 1)  # type: ignore[arg-type]
-    ctx = WorkerContext(store=None, backends=None, directory=None, mailer=None)  # type: ignore[arg-type]
-    await HANDLERS[job.kind](job, ctx)
-    async with tenant_session(tenant) as session:
-        run: MarketSignalRun | TenderAiRun | None
-        if kind == "market_signals":
-            run = await session.get(MarketSignalRun, run_id)
-        else:
-            run = await session.get(TenderAiRun, run_id)
-        assert run is not None
-        assert (run.status, run.error_code) == ("failed", "not_built")
-        assert run.finished_at is not None
+def test_no_placeholder_handler_remains() -> None:
+    assert set(BUILT_KINDS) == set(NEW_JOB_KINDS)
+    for kind in NEW_JOB_KINDS:
+        assert "not_built" not in HANDLERS[kind].__name__, kind  # type: ignore[index]
 
 
 async def test_a_skipped_market_job_fails_its_run_with_the_licence_reason(
@@ -458,3 +435,4 @@ async def test_a_skipped_market_job_fails_its_run_with_the_licence_reason(
         run = await session.get(MarketSignalRun, run_id)
         assert run is not None
         assert (run.status, run.error_code) == ("failed", "module_not_licensed")
+        assert run.finished_at is not None

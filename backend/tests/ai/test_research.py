@@ -6,6 +6,7 @@ Claude's client is a stub (no network); routing uses this package's router stubs
 
 import uuid
 from datetime import date
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
@@ -18,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.ai.claude_backend import MAX_PAUSE_CONTINUATIONS, WEB_SEARCH_TOOL, ClaudeBackend
 from app.ai.fake_backend import FakeBackend
 from app.ai.openai_backend import OpenAICompatibleBackend
-from app.ai.pricing import claude_default_prices, estimate_usd
+from app.ai.pricing import WEB_SEARCH_USD, claude_default_prices, estimate_usd
 from app.ai.types import AskRequest, ResearchRequest, ResearchResult, WebCitation
 from app.ai.unavailable import AI_OFF, UnavailableBackend
 from app.ai.usage import UsageRecordingBackend
@@ -380,3 +381,71 @@ async def test_claude_mode_records_research(owner_engine: AsyncEngine, tenant: u
             "answered",
         )
     ]
+
+
+# --- web search fees -------------------------------------------------------------------------
+
+
+async def test_claude_reports_its_web_searches_and_uncited_records(
+    stub: type[_StubClient],
+) -> None:
+    cite = _web("https://example.com/rebar", "Steel", "rebar SAR 2,700")
+    reported = _message(
+        [
+            *_search_blocks(),
+            _text("@@record\nmaterial: Rebar\nprice_text: SAR 2,700\n@@end", [cite]),
+            _text("@@record\nmaterial: Cement\nprice_text: SAR 15\n@@end"),
+        ]
+    )
+    # the API's own count wins over the blocks when it is reported
+    reported.usage.server_tool_use = SimpleNamespace(web_search_requests=3, web_fetch_requests=0)
+    stub.replies = [reported]
+    result = await ClaudeBackend(api_key="k").research(_request())
+    assert (result.searches, result.uncited_count, len(result.records)) == (3, 1, 1)
+
+    # without it, the web_search blocks are counted, over every part of a continued turn
+    stub.replies = [
+        _message([*_search_blocks(), *_search_blocks()], "pause_turn"),
+        _message([*_search_blocks(), _text("Nothing found.")]),
+    ]
+    result = await ClaudeBackend(api_key="k").research(_request())
+    assert (result.status, result.searches, result.uncited_count) == ("done", 3, 0)
+
+    # a failure after searches keeps them (they are billed)
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    stub.replies = [
+        _message([*_search_blocks()], "pause_turn"),
+        anthropic.APIConnectionError(request=request),
+    ]
+    result = await ClaudeBackend(api_key="k").research(_request())
+    assert (result.status, result.searches) == ("error", 1)
+
+
+def test_web_searches_are_priced_on_top_of_tokens() -> None:
+    assert WEB_SEARCH_USD == Decimal("0.01")
+    tokens = estimate_usd(Decimal(4), Decimal(20), 1_000_000, 0)
+    assert estimate_usd(Decimal(4), Decimal(20), 1_000_000, 0, 5) == tokens + Decimal("0.05")
+    assert estimate_usd(Decimal(0), Decimal(0), 0, 0, 3) == Decimal("0.03")  # even a free model
+
+
+@pytest.mark.usefixtures("app_engine_reset", "secrets_key", "platform_row", "routing")
+async def test_web_searches_count_toward_the_spend(
+    owner_engine: AsyncEngine, tenant: uuid.UUID
+) -> None:
+    searched = ResearchResult("done", [], "claude-sonnet-5-5", 100, 20, searches=4)
+
+    await UsageRecordingBackend(Stub(research_result=searched), tenant).research(_request())
+
+    price_in, price_out = claude_default_prices("claude-sonnet-5-5")
+    ((*_, usd, _outcome),) = await _usage(owner_engine, tenant)
+    assert usd == estimate_usd(price_in, price_out, 100, 20) + 4 * WEB_SEARCH_USD
+
+    claude = await _provider(owner_engine, kind="claude", model="claude-opus-5-5")
+    await _route(owner_engine, "analysis", claude)
+    stubs = Stubs()
+    stubs.add(claude, Stub(research_result=searched))
+    await _router(tenant, stubs).research(_request())
+    routed = (await _usage(owner_engine, tenant))[-1]
+    assert routed.usd_estimate == (
+        estimate_usd(Decimal(1), Decimal(2), 100, 20) + 4 * WEB_SEARCH_USD  # its row's prices
+    )

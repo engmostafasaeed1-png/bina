@@ -310,6 +310,39 @@ export type LibraryUploadView = {
 /** At most this many entries come back from `GET /rate-library` (its `limit` ceiling). */
 export const LIBRARY_LIMIT = 1000;
 
+/** A company-level web research run for current Saudi material prices (no tender). */
+export type MarketRunView = {
+  id: string;
+  status: RunStatus;
+  /** `not_supported` when the analysis provider can't search the web (worded in `tenders.failed`). */
+  error_code: string | null;
+  /** The materials asked about: from a tender's BOQ, or the default list. */
+  materials: string[];
+  model: string | null;
+  provider: string | null;
+  uncited_count: number;
+  invalid_count: number;
+  requested_by: string;
+  created_at: string;
+  finished_at: string | null;
+};
+
+/** A price found on the web, with its source. Shown labelled "web source"; never a benchmark. */
+export type MarketSignalView = {
+  id: string;
+  material: string;
+  price_text: string;
+  url: string;
+  title: string | null;
+  cited_text: string | null;
+  retrieved_at: string;
+  run_id: string;
+  source: "web source";
+};
+
+/** The signals of the latest finished run (newest first) and the latest run (any status). */
+export type MarketSignals = { signals: MarketSignalView[]; run: MarketRunView | null };
+
 export type ProposalStatus = "proposed" | "accepted" | "dismissed";
 export type Confidence = "high" | "medium" | "low";
 
@@ -785,6 +818,16 @@ export const tendersApi = {
     const form = new FormData();
     form.set("file", file);
     return request("/rate-library/upload", { method: "POST", body: form });
+  },
+  /** Queue a web research run for current Saudi material prices (editors): the materials come
+   * from the tender's BOQ when one is named. One run per company at a time (409
+   * `run_in_progress`). */
+  refreshMarketSignals(tenderId?: string): Promise<MarketRunView> {
+    const body = tenderId ? { tender_id: tenderId } : {};
+    return request("/rate-library/market-signals/refresh", json("POST", body));
+  },
+  listMarketSignals(): Promise<MarketSignals> {
+    return request("/rate-library/market-signals");
   },
   /** Remove a market or AI-estimate entry (history is kept: 409 `history_kept`). */
   deleteLibraryItem(itemId: string): Promise<void> {

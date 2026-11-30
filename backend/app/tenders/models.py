@@ -633,6 +633,8 @@ class MarketSignalRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     invalid_count: Mapped[int] = mapped_column(server_default=text("0"))
     uncited_count: Mapped[int] = mapped_column(server_default=text("0"))
+    # The materials the run asks about (from a tender's BOQ, or the default list).
+    materials: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
 
 
 class MarketSignal(Base):

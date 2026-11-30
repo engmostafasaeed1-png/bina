@@ -74,6 +74,7 @@ _RECORD_RE = re.compile(r"@@record[^\n]*\n(.*?)@@end", re.DOTALL)
 class _Usage:
     input_tokens: int
     output_tokens: int
+    web_searches: int = 0  # the web searches of all the calls (a continued turn's total)
 
 
 @dataclass
@@ -98,6 +99,24 @@ class _Failure:
     output_tokens: int = 0
     # A transient fault (connection, timeout, 429, 5xx) another provider may be tried for.
     retryable: bool = False
+    web_searches: int = 0  # searches already run (and billed) before the call failed
+
+
+def _web_searches(message: Any) -> int:
+    """The web searches one message ran: the SDK's ``usage.server_tool_use.web_search_requests``
+    when the API reported it, else its ``server_tool_use`` blocks named ``web_search``. A
+    continued turn carries its total in its own ``_Usage``."""
+    if isinstance(message.usage, _Usage):
+        return message.usage.web_searches
+    server = getattr(message.usage, "server_tool_use", None)
+    reported = getattr(server, "web_search_requests", None)
+    if isinstance(reported, int):
+        return reported
+    return sum(
+        1
+        for block in message.content
+        if block.type == "server_tool_use" and getattr(block, "name", None) == "web_search"
+    )
 
 
 def parse_records(
@@ -339,7 +358,7 @@ class ClaudeBackend:
         extra: dict[str, Any] = {"tools": tools} if tools else {}
         paused: list[Any] = []  # the content of the parts answered so far
         model: str | None = None
-        input_tokens = output_tokens = continuations = 0
+        input_tokens = output_tokens = continuations = searches = 0
         message: Any  # the provider's final message, or a _Continued one
         while True:
             messages: list[Any] = [user]
@@ -366,25 +385,43 @@ class ClaudeBackend:
                 )
                 spent = (model, input_tokens, output_tokens)
                 if exc.status_code in _PERMANENT_STATUSES:
-                    return _Failure("document_too_large", TOO_LARGE_MESSAGE, *spent)
+                    return _Failure(
+                        "document_too_large", TOO_LARGE_MESSAGE, *spent, web_searches=searches
+                    )
                 retryable = exc.status_code == 429 or exc.status_code >= 500
-                return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE, *spent, retryable=retryable)
+                return _Failure(
+                    "ai_unavailable",
+                    UNAVAILABLE_MESSAGE,
+                    *spent,
+                    retryable=retryable,
+                    web_searches=searches,
+                )
             except anthropic.APIConnectionError as exc:  # APITimeoutError included
                 logger.error("Claude request failed: %s", type(exc).__name__)
                 spent = (model, input_tokens, output_tokens)
-                return _Failure("ai_unavailable", UNAVAILABLE_MESSAGE, *spent, retryable=True)
+                return _Failure(
+                    "ai_unavailable",
+                    UNAVAILABLE_MESSAGE,
+                    *spent,
+                    retryable=True,
+                    web_searches=searches,
+                )
             if not tools:
                 break
             model = message.model
             input_tokens += message.usage.input_tokens
             output_tokens += message.usage.output_tokens
+            searches += _web_searches(message)
             paused.extend(message.content)
             if message.stop_reason == "pause_turn" and continuations < MAX_PAUSE_CONTINUATIONS:
                 continuations += 1
                 continue
             if continuations:
                 message = _Continued(
-                    paused, message.stop_reason, message.model, _Usage(input_tokens, output_tokens)
+                    paused,
+                    message.stop_reason,
+                    message.model,
+                    _Usage(input_tokens, output_tokens, searches),
                 )
             break
 
@@ -397,6 +434,7 @@ class ClaudeBackend:
                 model=message.model,
                 input_tokens=message.usage.input_tokens,
                 output_tokens=message.usage.output_tokens,
+                web_searches=_web_searches(message),
             )
         return message
 
@@ -514,11 +552,15 @@ class ClaudeBackend:
                 output_tokens=message.output_tokens,
                 error_code=message.code,
                 retryable=message.retryable,
+                searches=message.web_searches,
             )
         input_tokens = message.usage.input_tokens
         output_tokens = message.usage.output_tokens
+        searches = _web_searches(message)
         if message.stop_reason == "refusal":
-            return ResearchResult("refused", [], message.model, input_tokens, output_tokens)
+            return ResearchResult(
+                "refused", [], message.model, input_tokens, output_tokens, searches=searches
+            )
         records: list[ResearchRecord] = []
         uncited = 0
         for fields, citations in _cited_records(message, _web_citations, RESEARCH_MAX_RECORDS):
@@ -530,4 +572,12 @@ class ClaudeBackend:
             logger.warning(
                 "Research %s: dropped %d records without a web citation", req.task, uncited
             )
-        return ResearchResult("done", records, message.model, input_tokens, output_tokens)
+        return ResearchResult(
+            "done",
+            records,
+            message.model,
+            input_tokens,
+            output_tokens,
+            uncited_count=uncited,
+            searches=searches,
+        )

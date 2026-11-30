@@ -154,6 +154,9 @@ class ResearchResult:
     error_code: str | None = None
     retryable: bool = False  # as on AskResult
     provider: str | None = None  # as on AskResult
+    uncited_count: int = 0  # records the model wrote without a web citation (not returned)
+    # Web searches the provider ran (billed per search on top of tokens; see app.ai.pricing).
+    searches: int = 0
 
 
 class ModelBackend(Protocol):
