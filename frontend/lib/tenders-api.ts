@@ -200,6 +200,16 @@ export type RunView = {
   finished_at: string | null;
 };
 
+/** What one AI button would cost: tokens, USD (null with no price; see `reason`) and model. */
+export type KindEstimate = {
+  input_tokens: number;
+  output_tokens: number;
+  usd: string | null;
+  model: string | null;
+  reason?: string | null;
+};
+export type AiEstimate = { kinds: Record<string, KindEstimate>; label: "estimate" };
+
 export type FindingFilters = { kind?: FindingKind; bid?: string; status?: FindingStatus };
 
 // --- The tender assistant: questions in threads ---
@@ -729,6 +739,11 @@ export const tendersApi = {
   /** The latest run of each kind (and bid), newest first. */
   listAiRuns(tenderId: string): Promise<RunView[]> {
     return request(`/tenders/${id(tenderId)}/ai-runs`);
+  },
+  /** The estimated cost of each AI button; the bid kinds only with `bidId`. */
+  getAiEstimate(tenderId: string, bidId?: string): Promise<AiEstimate> {
+    const query = bidId ? `?bid_id=${id(bidId)}` : "";
+    return request(`/tenders/${id(tenderId)}/ai-estimate${query}`);
   },
   /** Change the tender; `status: "awarded"` with `awarded_bidder_id` awards it (final). */
   updateTender(tenderId: string, body: TenderPatch): Promise<TenderView> {

@@ -55,8 +55,10 @@ editor) queue a run and answer 202 with it; a run of the same kind (and bid) sti
 bid's covering letter (409 ``no_letter``), a recommendation a bid (409 ``no_bids``). ``GET
 /tenders/{id}/recommendation`` gives the latest recommendation run and the latest drafts (EN and
 AR, with the model, the time and the figures they were written from); ``GET
-/tenders/{id}/ai-runs`` the latest run of each kind and bid. ``POST /bids/{id}/risk-check`` (an
-editor, ``app.tenders.deep_jobs``) queues the risk vs. exclusion cross-check of the bid: 409
+/tenders/{id}/ai-estimate?bid_id=`` the estimated cost of each AI button (tokens, USD, model);
+``GET /tenders/{id}/ai-runs`` the latest run of each kind and bid. ``POST
+/bids/{id}/risk-check`` (an editor, ``app.tenders.deep_jobs``) queues the risk vs. exclusion
+cross-check of the bid: 409
 ``tender_decided`` on a decided tender, 409 ``no_letter`` without the bid's letter, 422
 ``no_contract_documents`` without a tender document in the role ``contract`` or
 ``specification``. ``POST /tenders/{id}/explain-outliers`` (an editor) queues the explanation
@@ -150,6 +152,7 @@ from app.tenants.settings import get_work_settings
 from app.tenders import submission
 from app.tenders.ai_jobs import RUNNING, RunInProgress, latest_run, request_run, shown
 from app.tenders.deep_jobs import CONTRACT_ROLES, OUTLIER_KINDS, question_language
+from app.tenders.estimate import EstimateView, tender_estimate
 from app.tenders.importing import (
     MESSAGES as IMPORT_MESSAGES,
 )
@@ -2368,6 +2371,25 @@ async def get_clarifications(bid_id: uuid.UUID, user: Readers) -> ClarificationV
         return ClarificationView(
             run=None if latest is None else await _run_view(session, latest), draft=draft
         )
+
+
+@router.get("/tenders/{tender_id}/ai-estimate")
+async def get_ai_estimate(
+    tender_id: uuid.UUID, user: Readers, bid_id: uuid.UUID | None = None
+) -> EstimateView:
+    """What each AI button would cost, labelled "estimate" (``app.tenders.estimate``); the bid
+    kinds only with ``bid_id``."""
+    async with tenant_session(user.tenant_id) as session:
+        await _tender_or_404(session, tender_id)
+        if bid_id is not None:
+            bid = (
+                await session.execute(
+                    select(Bid).where(Bid.id == bid_id, Bid.tender_id == tender_id)
+                )
+            ).scalar_one_or_none()
+            if bid is None:
+                raise HTTPException(status_code=404, detail="Bid not found.")
+        return await tender_estimate(session, user.tenant_id, tender_id, bid_id)
 
 
 @router.get("/tenders/{tender_id}/ai-runs")

@@ -441,6 +441,6 @@ async def test_routes_need_the_tender_module(
         )
         or r.path.endswith("/tenders")
     ]
-    assert len(tender_routes) == 43  # + the assistant: ask, questions, threads; + clarifications
+    assert len(tender_routes) == 44  # + the assistant, clarifications, ai-estimate
     for route in tender_routes:
         assert _guard_scopes(route) == ["tender_analysis"], route.path
