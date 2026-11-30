@@ -187,11 +187,12 @@ async def test_wipe_order_respects_foreign_keys(owner_engine: AsyncEngine) -> No
                 text(
                     "select conrelid::regclass::text, confrelid::regclass::text "
                     "from pg_constraint where contype = 'f' "
-                    "and connamespace = 'public'::regnamespace"
+                    "and connamespace = 'public'::regnamespace and not condeferrable"
                 )
             )
         ).all()
     assert "ai_usage" not in order and "tenants" not in order
+    assert {"tenders", "bidders"} <= set(order)  # they refer to each other (deferrable key)
     assert {"projects", "clocks", "cost_lines", "audit_events", "jobs"} <= set(order)
     position = {table: n for n, table in enumerate(order)}
     checked = 0
