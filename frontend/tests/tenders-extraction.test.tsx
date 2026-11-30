@@ -230,6 +230,7 @@ describe("BidPdfExtraction", () => {
     provider: null,
     uncited_count: 0,
     invalid_count: 0,
+    unverified_count: 0,
     requested_by: "user-1",
     created_at: "2026-11-30T09:00:00Z",
     finished_at: null,

@@ -55,7 +55,12 @@ editor) queue a run and answer 202 with it; a run of the same kind (and bid) sti
 bid's covering letter (409 ``no_letter``), a recommendation a bid (409 ``no_bids``). ``GET
 /tenders/{id}/recommendation`` gives the latest recommendation run and the latest drafts (EN and
 AR, with the model, the time and the figures they were written from); ``GET
-/tenders/{id}/ai-runs`` the latest run of each kind and bid.
+/tenders/{id}/ai-runs`` the latest run of each kind and bid. ``POST /bids/{id}/risk-check`` (an
+editor, ``app.tenders.deep_jobs``) queues the risk vs. exclusion cross-check of the bid: 409
+``tender_decided`` on a decided tender, 409 ``no_letter`` without the bid's letter, 422
+``no_contract_documents`` without a tender document in the role ``contract`` or
+``specification``. Every run shows ``unverified_count``: findings the checking pass did not
+support, which were not stored.
 
 A priced BOQ from a PDF or a scan (``bid_pdf_extract``): ``POST /bidders/{id}/bid-pdf`` (an
 editor, multipart ``file``) files the PDF as a document (``app.documents.intake``) and queues the
@@ -132,6 +137,7 @@ from app.roles import CAN_DECIDE, CAN_READ, ForbiddenError, forbidden_handler, r
 from app.tenants.settings import get_work_settings
 from app.tenders import submission
 from app.tenders.ai_jobs import RUNNING, RunInProgress, latest_run, request_run, shown
+from app.tenders.deep_jobs import CONTRACT_ROLES
 from app.tenders.importing import (
     MESSAGES as IMPORT_MESSAGES,
 )
@@ -228,6 +234,7 @@ ErrorCode = Literal[
     "run_in_progress",
     "no_documents",
     "no_letter",
+    "no_contract_documents",
     "no_bids",
     "tender_decided",
     "bad_transition",
@@ -267,6 +274,9 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "run_in_progress": "This analysis is already running. Wait for it to finish.",
     "no_documents": "Attach the tender documents before running the check.",
     "no_letter": "Upload the bidder's covering letter before analysing the bid.",
+    "no_contract_documents": (
+        "Attach the contract or the specification to the tender before the risk check."
+    ),
     "no_bids": "Import at least one priced bid before drafting a recommendation.",
     "tender_decided": "This tender has been decided, so it can no longer be changed.",
     "bad_transition": (
@@ -2094,6 +2104,8 @@ class RunView(BaseModel):
     provider: str | None
     uncited_count: int
     invalid_count: int
+    # Findings the checking pass did not support (not stored).
+    unverified_count: int
     requested_by: str
     created_at: datetime
     finished_at: datetime | None
@@ -2130,6 +2142,7 @@ async def _run_view(session: AsyncSession, run: TenderAiRun) -> RunView:
         provider=run.provider,
         uncited_count=run.uncited_count,
         invalid_count=run.invalid_count,
+        unverified_count=run.unverified_count,
         requested_by=run.requested_by,
         created_at=run.created_at,
         finished_at=run.finished_at,
@@ -2179,6 +2192,31 @@ async def run_bid_analysis(bid_id: uuid.UUID, user: Editors) -> RunView:
         if bid.letter_document_id is None:
             raise TenderError("no_letter")
         return await _queue(session, user, tender, "bid_analysis", bid.id)
+
+
+@router.post("/bids/{bid_id}/risk-check", status_code=202)
+async def run_bid_risk_check(bid_id: uuid.UUID, user: Editors) -> RunView:
+    """Queue the cross-check of the tender's contract documents against the bid's letter."""
+    async with tenant_session(user.tenant_id) as session:
+        bid = (await session.execute(select(Bid).where(Bid.id == bid_id))).scalar_one_or_none()
+        if bid is None:
+            raise HTTPException(status_code=404, detail="Bid not found.")
+        tender = await _tender_or_404(session, bid.tender_id, lock=True)
+        _refuse_if_decided(tender)
+        if bid.letter_document_id is None:
+            raise TenderError("no_letter")
+        contract = (
+            await session.execute(
+                select(func.count()).where(
+                    TenderDocument.tender_id == tender.id,
+                    TenderDocument.role.in_(CONTRACT_ROLES),
+                    TenderDocument.document_id != bid.letter_document_id,
+                )
+            )
+        ).scalar_one()
+        if contract == 0:
+            raise TenderError("no_contract_documents")
+        return await _queue(session, user, tender, "bid_risk_check", bid.id)
 
 
 @router.post("/tenders/{tender_id}/recommendation", status_code=202)

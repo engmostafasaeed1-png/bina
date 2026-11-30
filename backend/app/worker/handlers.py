@@ -34,6 +34,7 @@ from app.tenders.ai_jobs import (
     tender_recommendation,
 )
 from app.tenders.ai_jobs import mark_failed as mark_tender_run_failed
+from app.tenders.deep_jobs import bid_risk_check
 from app.tenders.models import MarketSignalRun
 from app.worker.ai_jobs import mark_row_failed
 from app.worker.queue import ClaimedJob, JobKind
@@ -85,10 +86,10 @@ HANDLERS: dict[JobKind, Handler] = {
     "bid_analysis": bid_analysis,
     "tender_recommendation": tender_recommendation,
     "bid_pdf_extract": bid_pdf_extract,
+    "bid_risk_check": bid_risk_check,
     # Placeholders: each fails its run with ``not_built`` until its task replaces it.
     "tender_question": tender_run_not_built,
     "bid_clarifications": tender_run_not_built,
-    "bid_risk_check": tender_run_not_built,
     "outlier_explain": tender_run_not_built,
     "market_signals": market_run_not_built,
 }

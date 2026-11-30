@@ -27,6 +27,9 @@ which do not exist when the pack is built (ruling F7):
   ranked bidder gets a fixed draft with no figure. A priced BOQ read from a PDF
   (``bid_pdf_extract``) gets four generic demo rows citing page 1 (a heading, two items, one
   of them with an amount that is not quantity x rate, and a total).
+- the checking pass (``finding_verify``) says every candidate it is given is supported; the
+  risk vs. exclusion cross-check (``bid_risk_check``) gets one demo exposure citing page 1 of
+  the first contract document and of the bid letter.
 - web research for market prices (``market_signals``) gets fixed demo signals (``DEMO_SIGNALS``),
   each citing one demo web page; any other research finds nothing. No search is run.
 """
@@ -73,12 +76,28 @@ from app.tenders.prompts import (
     BID_ANALYSIS_TASK,
     BID_MATCH_TASK,
     BID_PDF_EXTRACT_TASK,
+    BID_RISK_CHECK_TASK,
+    FINDING_VERIFY_TASK,
     MARKET_SIGNALS_TASK,
     RECOMMENDATION_TASK,
     TENDER_CHECK_TASK,
+    candidate_ids,
 )
 
 MODEL = "scripted-demo"
+DEMO_SUPPORTED = "Demo check: the cited passage says what the finding claims."
+DEMO_EXPOSURE = {
+    "kind": "exposure",
+    "severity": "high",
+    "title": "Ground conditions risk excluded by the bidder",
+    "clause": "Clause 4.12 Unforeseeable physical conditions",
+    "exclusion": "The price excludes unforeseen ground conditions.",
+    "detail": (
+        "The contract puts the risk of ground conditions on the contractor; the bidder's letter "
+        "excludes it, so it would return to the developer. Ask the bidder to withdraw the "
+        "exclusion or price it."
+    ),
+}
 _EMPLOYER_SIDES = (ROLE_PHRASE["employer"], ROLE_PHRASE["employer_agent"])
 _ARABIC = re.compile(r"[؀-ۿ]")
 
@@ -500,7 +519,40 @@ class ScriptedDemoBackend:
             )
         if req.task == BID_PDF_EXTRACT_TASK:
             return self._findings(req, PRICED_ROWS, "Demo priced BOQ, page 1.")
+        if req.task == FINDING_VERIFY_TASK:
+            return self._verify(req)
+        if req.task == BID_RISK_CHECK_TASK:
+            return self._exposure(req)
         return _done([])
+
+    @staticmethod
+    def _verify(req: ExtractRequest) -> ExtractResult:
+        """The checking pass: every candidate listed is supported."""
+        if not req.documents:
+            return _done([])
+        cite = _cite(req.documents[0], "Demo citation: the finding's own passage.")
+        return _done(
+            [
+                ExtractedRecord(
+                    fields={"finding": key, "verdict": "supported", "reason": DEMO_SUPPORTED},
+                    citations=[cite],
+                )
+                for key in candidate_ids(req.instructions)
+            ]
+        )
+
+    @staticmethod
+    def _exposure(req: ExtractRequest) -> ExtractResult:
+        """The cross-check: one demo exposure citing page 1 of the first contract document and
+        of the bid letter (sent last)."""
+        if len(req.documents) < 2:
+            return _done([])
+        contract, letter = req.documents[0], req.documents[-1]
+        citations = [
+            _cite(contract, "Demo contract: the contractor bears the risk of ground conditions."),
+            _cite(letter, "Demo letter: our price excludes unforeseen ground conditions."),
+        ]
+        return _done([ExtractedRecord(fields=dict(DEMO_EXPOSURE), citations=citations)])
 
     def _tender_check(self, req: ExtractRequest) -> ExtractResult | None:
         """The demo tender's planted findings, when its documents are among those sent."""

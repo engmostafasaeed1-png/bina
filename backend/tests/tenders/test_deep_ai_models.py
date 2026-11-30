@@ -44,6 +44,8 @@ NEW_TABLES = ("tender_questions", "market_signal_runs", "market_signals")
 TENDER_RUN_KINDS = ("tender_question", "outlier_explain")
 BID_RUN_KINDS = ("bid_clarifications", "bid_risk_check")
 NEW_JOB_KINDS = (*TENDER_RUN_KINDS, *BID_RUN_KINDS, "market_signals")
+# Kinds whose real handler has replaced the placeholder.
+BUILT_KINDS = ("bid_risk_check",)
 NEW_TASKS = (
     TENDER_QUESTION_TASK,
     BID_CLARIFICATIONS_TASK,
@@ -410,7 +412,7 @@ def test_every_new_kind_is_registered_everywhere() -> None:
     assert set(HANDLERS) == job_kinds == set(ON_SKIP) == set(JOB_MODULES)
 
 
-@pytest.mark.parametrize("kind", NEW_JOB_KINDS)
+@pytest.mark.parametrize("kind", [k for k in NEW_JOB_KINDS if k not in BUILT_KINDS])
 async def test_a_placeholder_handler_fails_its_run_as_not_built(
     tenants: list[uuid.UUID], kind: str
 ) -> None:

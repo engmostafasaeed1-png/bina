@@ -1,3 +1,5 @@
+import re
+
 from app.ai.types import (
     AnswerPart,
     AskRequest,
@@ -19,6 +21,10 @@ FAKE_SIGNALS: tuple[tuple[str, str, str], ...] = (
     ("Ready-mix concrete C35", "Fake: SAR 260 per m3", "https://example.com/fake/concrete"),
     ("Rebar 16 mm", "Fake: SAR 2,750 per tonne", "https://example.com/fake/rebar"),
 )
+
+
+# A candidate's id line in a checking pass prompt (``app.tenders.prompts.CANDIDATE_ID_LINE``).
+_CANDIDATE_ID = re.compile(r"^- id: (C\d+) \|", re.MULTILINE)
 
 
 class FakeBackend:
@@ -121,6 +127,46 @@ class FakeBackend:
         )
 
     @staticmethod
+    def _fake_verify(req: ExtractRequest) -> ExtractResult:
+        """The checking pass (``finding_verify``): every candidate listed is supported, citing
+        page 1 of the first document sent."""
+        if not req.documents:
+            return ExtractResult("done", [], 0, "fake", 0, 0)
+        doc = req.documents[0]
+        citation = Citation(doc.document_id, doc.title, 1, 1, "Fake cited text.")
+        records = [
+            ExtractedRecord(
+                fields={"finding": key, "verdict": "supported", "reason": "Fake: supported."},
+                citations=[citation],
+            )
+            for key in _CANDIDATE_ID.findall(req.instructions)
+        ]
+        return ExtractResult("done", records, 0, "fake", 0, 0)
+
+    @staticmethod
+    def _fake_exposure(req: ExtractRequest) -> ExtractResult:
+        """The cross-check (``bid_risk_check``): one exposure citing page 1 of the first
+        document (a contract document) and of the last (the bid letter)."""
+        if len(req.documents) < 2:
+            return ExtractResult("done", [], 0, "fake", 0, 0)
+        contract, letter = req.documents[0], req.documents[-1]
+        fields = {
+            "kind": "exposure",
+            "severity": "high",
+            "title": "Fake exposure",
+            "clause": "Fake clause 17.1",
+            "exclusion": "Fake exclusion in the letter",
+            "detail": "A fake exposure for tests.",
+        }
+        citations = [
+            Citation(contract.document_id, contract.title, 1, 1, "Fake clause text."),
+            Citation(letter.document_id, letter.title, 1, 1, "Fake exclusion text."),
+        ]
+        return ExtractResult(
+            "done", [ExtractedRecord(fields=fields, citations=citations)], 0, "fake", 0, 0
+        )
+
+    @staticmethod
     def _fake_priced_rows(req: ExtractRequest) -> ExtractResult:
         """Two priced rows read from page 1 of the PDF (``bid_pdf_extract``)."""
         if not req.documents:
@@ -152,6 +198,10 @@ class FakeBackend:
             return self._fake_tender(req)
         if req.task == "bid_pdf_extract":
             return self._fake_priced_rows(req)
+        if req.task == "finding_verify":
+            return self._fake_verify(req)
+        if req.task == "bid_risk_check":
+            return self._fake_exposure(req)
         citations: list[Citation] = []
         if req.documents:
             doc = req.documents[0]

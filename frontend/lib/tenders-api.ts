@@ -189,6 +189,8 @@ export type RunView = {
   provider: string | null;
   uncited_count: number;
   invalid_count: number;
+  /** Findings the checking pass did not support (not stored). */
+  unverified_count: number;
   requested_by: string;
   created_at: string;
   finished_at: string | null;
@@ -678,6 +680,11 @@ export const tendersApi = {
   analyseBid(bidId: string): Promise<RunView> {
     return request(`/bids/${id(bidId)}/analyse`, { method: "POST" });
   },
+
+  /** Queue the risk vs. exclusion cross-check of the contract against the bid's letter. */
+  riskCheck(bidId: string): Promise<RunView> {
+    return request(`/bids/${id(bidId)}/risk-check`, { method: "POST" });
+  },
   /** Queue the award recommendation drafts, EN and AR (202 with the run). */
   runRecommendation(tenderId: string): Promise<RunView> {
     return request(`/tenders/${id(tenderId)}/recommendation`, { method: "POST" });
@@ -902,6 +909,7 @@ export const TENDER_ERROR_CODES = [
   "run_in_progress",
   "no_documents",
   "no_letter",
+  "no_contract_documents",
   "no_bids",
   "no_bid",
   "award_needs_bidder",
@@ -967,6 +975,8 @@ export const RUN_FAILURE_CODES = [
   "no_document",
   "no_bid",
   "no_letter",
+  "no_contract_documents",
+  "verify_failed",
   "no_tender",
   "no_bids",
   "empty_answer",

@@ -222,7 +222,8 @@ async def test_check_saves_cited_findings_and_rerun_keeps_decided(
     )  # fmt: skip
     await run_queued(owner_engine, store, run["id"], first)
 
-    (request,) = first.extract_requests
+    request, verify = first.extract_requests  # the check, then the checking pass
+    assert verify.task == "finding_verify"
     assert request.task == "tender_check"
     assert {d.document_id for d in request.documents} == {conditions, spec}
     assert all(d.pdf_bytes == PDF for d in request.documents)
@@ -398,7 +399,8 @@ async def test_bid_analysis_saves_deviations_proposals_and_labelled_estimates(
     backend = bid_script(letter, ids, blockwork)
     await run_queued(owner_engine, store, queued.json()["id"], backend)
 
-    (request,) = backend.extract_requests
+    request, verify = backend.extract_requests  # the analysis, then the checking pass
+    assert verify.task == "finding_verify"
     assert request.task == "bid_analysis"
     assert [d.document_id for d in request.documents] == [letter]
     # 1.1 has only an AI estimate and 2.1 nothing: both are without a benchmark; 1.2 has one

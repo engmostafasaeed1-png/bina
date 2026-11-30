@@ -95,6 +95,7 @@ const run = (over: Partial<RunView> = {}): RunView => ({
   provider: null,
   uncited_count: 0,
   invalid_count: 0,
+  unverified_count: 0,
   requested_by: "u1",
   created_at: "2026-11-30T08:00:00Z",
   finished_at: null,

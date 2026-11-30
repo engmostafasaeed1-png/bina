@@ -39,6 +39,14 @@ exceptions or logs; only counts and short codes do.
   (``app.tenders.api``), and only the confirmation imports the rows, through the same reading
   and matching as a spreadsheet.
 
+**The checking pass** (``verify_findings``, spec 5.4). Before the tender check, the bid analysis
+(and the cross-check of ``app.tenders.deep_jobs``) store their findings, one more ``extract``
+call (task ``finding_verify``) gets the candidates as C1..Cn with only the documents they cite,
+and answers ``supported`` or ``unsupported`` for each. Only supported findings are stored; the
+others (a missing verdict included) are counted on the run as ``unverified_count``. If that
+call fails, the run fails ``verify_failed`` and nothing is stored. Estimates are not findings
+and are not checked.
+
 **The lease** (ruling R19). A job's lease is 15 minutes and one model call may take up to
 ``MODEL_TIMEOUT_SECONDS``; the bid analysis and the recommendation make two calls in a row and
 a PDF extraction several. So the model work runs under ``_while_held``: the lease is renewed
@@ -112,6 +120,8 @@ from app.tenders.prompts import (
     BID_MATCH_TASK,
     BID_PDF_EXTRACT_KEYS,
     BID_PDF_EXTRACT_TASK,
+    FINDING_VERIFY_KEYS,
+    FINDING_VERIFY_TASK,
     MAX_ESTIMATE_ITEMS,
     MAX_EXTRACT_ROWS,
     MAX_MATCH_CANDIDATES,
@@ -122,10 +132,17 @@ from app.tenders.prompts import (
     Language,
     bid_analysis_instructions,
     bid_pdf_extract_instructions,
+    finding_verify_instructions,
     recommendation_instructions,
     tender_check_instructions,
 )
-from app.worker.ai_jobs import JobStepError, mark_row_failed, run_ai_job, shown_status
+from app.worker.ai_jobs import (
+    JobEndedError,
+    JobStepError,
+    mark_row_failed,
+    run_ai_job,
+    shown_status,
+)
 from app.worker.queue import ClaimedJob, JobKind, enqueue, heartbeat
 
 if TYPE_CHECKING:  # app.worker.handlers imports this module to register the handlers
@@ -363,7 +380,7 @@ def _worker(tenant_id: uuid.UUID) -> CurrentUser:
 
 
 @dataclass
-class _Finding:
+class CandidateFinding:
     kind: str
     severity: str
     title: str
@@ -374,7 +391,7 @@ class _Finding:
 
 def _finding(
     record: ExtractedRecord, kinds: tuple[str, ...], aliases: dict[str, uuid.UUID]
-) -> _Finding | None:
+) -> CandidateFinding | None:
     """A cited record as a finding, or None when a value is unusable."""
     f = record.fields
     kind = (_blank(f.get("kind")) or "").lower()
@@ -384,7 +401,7 @@ def _finding(
         return None
     detail = _blank(f.get("detail"))
     item = _blank(f.get("item"))
-    return _Finding(
+    return CandidateFinding(
         kind=kind,
         severity=severity,
         title=title[:_MAX_TITLE],
@@ -406,7 +423,7 @@ async def _replace_findings(
     tenant_id: uuid.UUID,
     bid_id: uuid.UUID | None,
     kinds: tuple[str, ...],
-    found: list[_Finding],
+    found: list[CandidateFinding],
 ) -> list[TenderFinding]:
     """Replace the open AI findings of ``kinds`` on the tender (bid_id None) or on one bid; a
     decided finding stays, and one found again (same kind and title) is not added twice."""
@@ -448,6 +465,127 @@ async def _replace_findings(
     session.add_all(rows)
     await session.flush()
     return rows
+
+
+# --- the checking pass (spec 5.4) -----------------------------------------------------------
+
+VERIFY_FAILED: Final = "verify_failed"
+
+
+def finding_verify_request(
+    candidates: dict[str, CandidateFinding], documents: list[SourceDocument]
+) -> ExtractRequest:
+    titles = {str(d.document_id): d.title for d in documents}
+    return ExtractRequest(
+        task=FINDING_VERIFY_TASK,
+        documents=documents,
+        instructions=finding_verify_instructions(
+            [
+                (
+                    key,
+                    c.kind,
+                    c.severity,
+                    c.title,
+                    c.detail,
+                    [
+                        (
+                            titles.get(str(cite["document_id"]), str(cite["document_title"])),
+                            int(cite["start_page"]),
+                            int(cite["end_page"]),
+                            str(cite["cited_text"]),
+                        )
+                        for cite in c.citations
+                    ],
+                )
+                for key, c in candidates.items()
+            ]
+        ),
+        keys=FINDING_VERIFY_KEYS,
+        terminal_key="reason",
+    )
+
+
+async def verify_findings(
+    backend: ModelBackend,
+    candidates: list[CandidateFinding],
+    documents: list[SourceDocument],
+) -> tuple[list[CandidateFinding], int]:
+    """The checking pass: one ``finding_verify`` call is given the candidates (as C1..Cn) and
+    only the documents they cite, and answers ``supported`` or ``unsupported`` for each. Returns
+    the supported candidates and the count of the others (not stored). A missing verdict, a
+    verdict for an id that was not listed, or a record citing no document sent, supports
+    nothing. A failed call raises ``AnalysisError("verify_failed")`` (retried), or, when the
+    backend says a retry will not help, ``JobEndedError("verify_failed")``: either way nothing
+    is stored unchecked. No candidates: no call."""
+    if not candidates:
+        return [], 0
+    listed = {f"C{n}": c for n, c in enumerate(candidates, start=1)}
+    cited = {str(cite["document_id"]) for c in candidates for cite in c.citations}
+    sent = [d for d in documents if str(d.document_id) in cited]
+    try:
+        result: ExtractResult = await _call(backend.extract(finding_verify_request(listed, sent)))
+    except AnalysisError as exc:
+        raise AnalysisError(VERIFY_FAILED) from exc
+    if result.status != "done":
+        if result.retryable:
+            raise AnalysisError(VERIFY_FAILED)
+        raise JobEndedError(VERIFY_FAILED)
+    sent_ids = {d.document_id for d in sent}
+    verdicts: dict[str, bool] = {}
+    for record in result.records:
+        if _cited(record, sent_ids) is None:
+            continue
+        key = (_blank(record.fields.get("finding")) or "").upper()
+        if key not in listed:
+            continue
+        supported = (_blank(record.fields.get("verdict")) or "").lower() == "supported"
+        verdicts[key] = verdicts.get(key, True) and supported  # any "unsupported" wins
+    kept = [c for key, c in listed.items() if verdicts.get(key, False)]
+    return kept, len(candidates) - len(kept)
+
+
+@dataclass
+class _Sorted:
+    """A run's records sorted: the usable findings, and the counts of those left out."""
+
+    found: list[CandidateFinding] = field(default_factory=list)
+    uncited: int = 0
+    invalid: int = 0
+    unverified: int = 0
+
+
+def sort_findings(
+    records: list[ExtractedRecord],
+    sent: set[uuid.UUID],
+    kinds: tuple[str, ...],
+    aliases: dict[str, uuid.UUID] | None = None,
+) -> _Sorted:
+    """Records citing a document sent, as findings of ``kinds``; the others counted uncited
+    (no citation to a document sent) or invalid (an unusable value)."""
+    sorted_ = _Sorted()
+    for record in records:
+        cited = _cited(record, sent)
+        if cited is None:
+            sorted_.uncited += 1
+            continue
+        finding = _finding(cited, kinds, aliases or {})
+        if finding is None:
+            sorted_.invalid += 1
+        else:
+            sorted_.found.append(finding)
+    return sorted_
+
+
+async def _checked(
+    job: ClaimedJob,
+    backend: ModelBackend,
+    found: list[CandidateFinding],
+    documents: list[SourceDocument],
+) -> tuple[list[CandidateFinding], int]:
+    """The checking pass of a run's findings, with a fresh lease for its call."""
+    if found:
+        await _keep_lease(job)
+    return await verify_findings(backend, found, documents)
 
 
 # --- tender check ---------------------------------------------------------------------------
@@ -527,9 +665,20 @@ async def _check(job: ClaimedJob, ctx: "WorkerContext") -> None:
         return
     pdfs = await _pdfs(ctx, [d.storage_key for d in loaded.documents])
     backend = await ctx.backends.for_tenant(job.tenant_id)
-    result: ExtractResult = await _while_held(
-        job, _call(backend.extract(check_request(loaded, pdfs)))
-    )
+    request = check_request(loaded, pdfs)
+    sent = {d.document_id for d in loaded.documents}
+
+    async def calls() -> tuple[ExtractResult, _Sorted]:
+        result: ExtractResult = await _call(backend.extract(request))
+        if result.status != "done":
+            return result, _Sorted()
+        sorted_ = sort_findings(result.records, sent, CHECK_KINDS)
+        sorted_.found, sorted_.unverified = await _checked(
+            job, backend, sorted_.found, request.documents
+        )
+        return result, sorted_
+
+    result, sorted_ = await _while_held(job, calls())
     async with tenant_session(job.tenant_id) as session:
         run = await _finish(job, session)
         if run is None:
@@ -539,25 +688,14 @@ async def _check(job: ClaimedJob, ctx: "WorkerContext") -> None:
             _fail_now(run, _failure_code(result))
             logger.info("Tender check %s failed: %s", run.id, run.error_code)
             return
-        sent = {d.document_id for d in loaded.documents}
-        found: list[_Finding] = []
-        uncited = invalid = 0
-        for record in result.records:
-            cited = _cited(record, sent)
-            if cited is None:
-                uncited += 1
-                continue
-            finding = _finding(cited, CHECK_KINDS, {})
-            if finding is None:
-                invalid += 1
-            else:
-                found.append(finding)
+        found, uncited, invalid = sorted_.found, sorted_.uncited, sorted_.invalid
         rows = await _replace_findings(
             session, run.tender_id, run.tenant_id, None, CHECK_KINDS, found
         )
         run.status, run.error_code, run.finished_at = "done", None, datetime.now(UTC)
         run.provider = result.provider
         run.uncited_count, run.invalid_count = result.uncited_count + uncited, invalid
+        run.unverified_count = sorted_.unverified
         await record_event(
             session,
             _worker(job.tenant_id),
@@ -569,14 +707,16 @@ async def _check(job: ClaimedJob, ctx: "WorkerContext") -> None:
                 "finding_ids": [str(r.id) for r in rows],
                 "uncited_count": run.uncited_count,
                 "invalid_count": invalid,
+                "unverified_count": run.unverified_count,
             },
         )
         logger.info(
-            "Tender check %s: %d findings, %d uncited, %d invalid",
+            "Tender check %s: %d findings, %d uncited, %d invalid, %d unverified",
             run.id,
             len(rows),
             run.uncited_count,
             invalid,
+            run.unverified_count,
         )
 
 
@@ -725,22 +865,61 @@ class _Estimate:
     rate: Decimal
 
 
+def _sort_bid(
+    records: list[ExtractedRecord], loaded: _BidInput
+) -> tuple[_Sorted, dict[uuid.UUID, _Estimate]]:
+    """A bid analysis's records: its findings and counts, and its estimates by item."""
+    aliases = {i.alias: i.id for i in loaded.unmatched}
+    by_alias = {i.alias: i for i in loaded.unmatched}
+    sorted_ = _Sorted()
+    estimates: dict[uuid.UUID, _Estimate] = {}
+    for record in records:
+        cited = _cited(record, {loaded.letter.document_id})
+        if cited is None:
+            sorted_.uncited += 1
+            continue
+        kind = (_blank(cited.fields.get("kind")) or "").lower()
+        if kind == ESTIMATE:
+            item = by_alias.get((_blank(cited.fields.get("item")) or "").upper())
+            rate = _rate(cited.fields.get("rate"))
+            if item is None or rate is None:
+                sorted_.invalid += 1
+            else:
+                estimates[item.id] = _Estimate(item, rate)  # the last one for an item wins
+            continue
+        finding = _finding(cited, BID_KINDS, aliases)
+        if finding is None:
+            sorted_.invalid += 1
+        else:
+            sorted_.found.append(finding)
+    return sorted_, estimates
+
+
 async def _analyse(job: ClaimedJob, ctx: "WorkerContext") -> None:
     loaded = await _load_bid(job)
     if loaded is None:
         return
     (pdf,) = await _pdfs(ctx, [loaded.letter.storage_key])
     backend: ModelBackend = await ctx.backends.for_tenant(job.tenant_id)
+    request = bid_request(loaded, pdf)
 
-    async def calls() -> tuple[ExtractResult, MatchResult | None]:
-        result: ExtractResult = await _call(backend.extract(bid_request(loaded, pdf)))
+    async def calls() -> tuple[
+        ExtractResult, MatchResult | None, _Sorted, dict[uuid.UUID, _Estimate]
+    ]:
+        result: ExtractResult = await _call(backend.extract(request))
+        if result.status != "done":
+            return result, None, _Sorted(), {}
+        sorted_, estimates = _sort_bid(result.records, loaded)
+        sorted_.found, sorted_.unverified = await _checked(
+            job, backend, sorted_.found, request.documents
+        )
         matched: MatchResult | None = None
-        if result.status == "done" and loaded.unmatched and loaded.candidates:
-            await _keep_lease(job)  # a second call: a fresh lease for it
+        if loaded.unmatched and loaded.candidates:
+            await _keep_lease(job)  # another call: a fresh lease for it
             matched = await _call(backend.match(match_request(loaded)))
-        return result, matched
+        return result, matched, sorted_, estimates
 
-    result, matched = await _while_held(job, calls())
+    result, matched, sorted_, estimates = await _while_held(job, calls())
     async with tenant_session(job.tenant_id) as session:
         run = await _finish(job, session)
         if run is None:
@@ -751,30 +930,7 @@ async def _analyse(job: ClaimedJob, ctx: "WorkerContext") -> None:
             _fail_now(run, _failure_code(failed))
             logger.info("Bid analysis %s failed: %s", run.id, run.error_code)
             return
-        aliases = {i.alias: i.id for i in loaded.unmatched}
-        by_alias = {i.alias: i for i in loaded.unmatched}
-        found: list[_Finding] = []
-        estimates: dict[uuid.UUID, _Estimate] = {}
-        uncited = invalid = 0
-        for record in result.records:
-            cited = _cited(record, {loaded.letter.document_id})
-            if cited is None:
-                uncited += 1
-                continue
-            kind = (_blank(cited.fields.get("kind")) or "").lower()
-            if kind == ESTIMATE:
-                item = by_alias.get((_blank(cited.fields.get("item")) or "").upper())
-                rate = _rate(cited.fields.get("rate"))
-                if item is None or rate is None:
-                    invalid += 1
-                else:
-                    estimates[item.id] = _Estimate(item, rate)  # the last one for an item wins
-                continue
-            finding = _finding(cited, BID_KINDS, aliases)
-            if finding is None:
-                invalid += 1
-            else:
-                found.append(finding)
+        found, uncited, invalid = sorted_.found, sorted_.uncited, sorted_.invalid
         rows = await _replace_findings(
             session, loaded.tender_id, run.tenant_id, loaded.bid_id, BID_KINDS, found
         )
@@ -783,6 +939,7 @@ async def _analyse(job: ClaimedJob, ctx: "WorkerContext") -> None:
         run.status, run.error_code, run.finished_at = "done", None, datetime.now(UTC)
         run.provider = result.provider
         run.uncited_count, run.invalid_count = result.uncited_count + uncited, invalid
+        run.unverified_count = sorted_.unverified
         await record_event(
             session,
             _worker(job.tenant_id),
@@ -796,6 +953,7 @@ async def _analyse(job: ClaimedJob, ctx: "WorkerContext") -> None:
                 "proposal_ids": [str(i) for i in proposal_ids],
                 "uncited_count": run.uncited_count,
                 "invalid_count": invalid,
+                "unverified_count": run.unverified_count,
             },
         )
         logger.info(
