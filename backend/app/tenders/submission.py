@@ -1,0 +1,717 @@
+"""Sealed bid submission: each bidder's secret link, the public upload route and the envelopes.
+
+**The link.** An editor gives a bidder a link (``POST /bidders/{id}/submission-link``). Its
+token is ``secrets.token_urlsafe(32)`` (32 random bytes); only its SHA-256 is stored
+(``bidder_submission_tokens``), and the token is in that one response only. Asking again
+rotates it (the old link stops working); ``DELETE`` revokes it. A rotated or revoked token is
+answered exactly like one that never existed.
+
+**The public route** (``GET`` and ``POST /submit/{token}``) needs no sign-in: it is the only
+route with neither a user nor the licence guard (``SubmissionRoute``). Before the body is read,
+in this order:
+
+1. the caller's address is counted (``IP_LIMIT`` requests per ``WINDOW_SECONDS``), then the
+   token's digest (``TOKEN_LIMIT``); past either, 429 ``rate_limited`` with ``Retry-After``.
+   The counts live in ``submission_rate_counters`` (fixed windows, keyed by hashes only). The
+   address is the peer's, or the last ``X-Forwarded-For`` entry when the peer is one of
+   ``BINA_TRUSTED_PROXIES``;
+2. the token's digest is looked up by ``submission_token_lookup`` (migration 0034), the one
+   path that crosses tenants: a SECURITY DEFINER function, owned by a role that may read only
+   the token's tenant, bidder and tender and the tender's deadline and status. The stored digest
+   is compared with ``hmac.compare_digest`` (against a dummy when nothing matched, so a miss
+   does the same work). Any bad token, whatever its shape, is the same 404 body;
+3. an upload must declare its length (411), at most ``MAX_FILE_BYTES`` plus the multipart
+   overhead (413).
+
+Everything after the lookup runs in ``tenant_session`` of the token's tenant, so row-level
+security still applies, and only for the token's own bidder and tender. A company whose licence
+does not cover ``tender_analysis`` (or is read-only) gets the same 404. The page answers the
+tender's title and deadline, the server's time, whether uploads are open, and the bidder's own
+receipts; nothing else of the company.
+
+**Uploads** go into the ``technical`` envelope (PDF only) or the ``commercial`` one (the priced
+BOQ as .xlsx or .csv, and PDFs such as the letter), at most ``MAX_FILE_BYTES`` each and
+``MAX_FILES`` per envelope. The content decides the type (``sniff``): ``%PDF``; a zip holding
+``[Content_Types].xml`` and the workbook part; UTF-8 text without NUL bytes named ``.csv``. A
+file is accepted while the server's clock (UTC) is before the deadline and the tender is not
+awarded or cancelled; after it, 410 ``submission_closed``. The file is stored under
+``{tenant}/tenders/{tender}/envelopes/{id}`` and its receipt is the server's time and the
+file's SHA-256. Every upload and every refused upload of a valid link is audited, as the actor
+``bidder:{bidder_id}``.
+
+**Sealed until opened.** The tender API shows, per bidder and envelope, only how many files
+were received and when the last one came, until that kind is opened; then each file's name,
+size, type and SHA-256, and the file itself. Opening is ``CAN_DECIDE``'s (``app.tenders.api``).
+"""
+
+import hashlib
+import hmac
+import io
+import secrets
+import unicodedata
+import uuid
+import zipfile
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Annotated, Final, Literal
+
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from pydantic import BaseModel
+from sqlalchemy import func, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.audit import record_event
+from app.auth import CurrentUser
+from app.config import get_settings
+from app.db import get_engine, tenant_session
+from app.documents.router import get_object_store
+from app.documents.storage import ObjectStore
+from app.licensing import state
+from app.tenders.models import (
+    Bidder,
+    EnvelopeFile,
+    EnvelopeKind,
+    RevokeReason,
+    SubmissionToken,
+    Tender,
+)
+
+MODULE: Final = "tender_analysis"
+MAX_FILE_BYTES: Final = 20 * 1024 * 1024
+MAX_FILES: Final = 20
+# Room for the multipart boundaries and part headers around the file.
+_MULTIPART_OVERHEAD: Final = 64 * 1024
+_CHUNK: Final = 1024 * 1024
+# Requests per address and per token, per fixed window. Module attributes, so tests lower them.
+WINDOW_SECONDS = 600
+IP_LIMIT = 60
+TOKEN_LIMIT = 30
+# Counter rows older than this many windows are deleted as new ones come.
+_KEEP_WINDOWS: Final = 6
+# Tender statuses that close the uploads whatever the deadline says.
+_CLOSED_STATUSES: Final = frozenset({"awarded", "cancelled"})
+XLSX_TYPE: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+FileKind = Literal["pdf", "xlsx", "csv"]
+CONTENT_TYPES: Final[dict[FileKind, str]] = {
+    "pdf": "application/pdf",
+    "xlsx": XLSX_TYPE,
+    "csv": "text/csv",
+}
+ALLOWED: Final[dict[EnvelopeKind, frozenset[FileKind]]] = {
+    "technical": frozenset({"pdf"}),
+    "commercial": frozenset({"pdf", "xlsx", "csv"}),
+}
+
+PublicCode = Literal[
+    "not_found",
+    "rate_limited",
+    "length_required",
+    "too_large",
+    "wrong_file_type",
+    "too_many_files",
+    "submission_closed",
+]
+PUBLIC_MESSAGES: Final[dict[PublicCode, str]] = {
+    "not_found": "This submission link is not valid.",
+    "rate_limited": "Too many requests. Try again in a few minutes.",
+    "length_required": "The upload must declare its size.",
+    "too_large": "This file is over 20 MB.",
+    "wrong_file_type": (
+        "Upload a PDF to the technical envelope; a PDF, an Excel workbook (.xlsx) or a CSV "
+        "file to the commercial one."
+    ),
+    "too_many_files": "This envelope already holds 20 files.",
+    "submission_closed": "Submissions for this tender are closed.",
+}
+_PUBLIC_STATUS: Final[dict[PublicCode, int]] = {
+    "not_found": 404,
+    "rate_limited": 429,
+    "length_required": 411,
+    "too_large": 413,
+    "wrong_file_type": 415,
+    "too_many_files": 409,
+    "submission_closed": 410,
+}
+
+
+def now() -> datetime:
+    """The server's clock, in UTC: every deadline comparison reads it (tests replace it)."""
+    return datetime.now(UTC)
+
+
+def trusted_proxies() -> frozenset[str]:
+    """Peers whose ``X-Forwarded-For`` is believed (``BINA_TRUSTED_PROXIES``, comma-separated)."""
+    return frozenset(p.strip() for p in get_settings().trusted_proxies.split(",") if p.strip())
+
+
+def public_error(code: PublicCode, headers: dict[str, str] | None = None) -> JSONResponse:
+    return JSONResponse(
+        status_code=_PUBLIC_STATUS[code],
+        content={"detail": PUBLIC_MESSAGES[code], "code": code},
+        headers=headers,
+    )
+
+
+# --- tokens ---------------------------------------------------------------------------------
+
+
+def digest(token: str) -> bytes:
+    """The SHA-256 of a token: what is stored and looked up, never the token itself."""
+    return hashlib.sha256(token.encode("utf-8", "replace")).digest()
+
+
+def new_token() -> tuple[str, bytes]:
+    token = secrets.token_urlsafe(32)
+    return token, digest(token)
+
+
+@dataclass(frozen=True)
+class Grant:
+    """What a valid token gives: one bidder of one tender, in one tenant. Nothing more."""
+
+    tenant_id: uuid.UUID
+    bidder_id: uuid.UUID
+    tender_id: uuid.UUID
+    deadline: datetime | None
+    status: str
+
+
+# Compared against when no token matched, so a miss does the same work as a hit.
+_NO_MATCH: Final = hashlib.sha256(b"no submission token matched").digest()
+_LOOKUP: Final = text(
+    "select token_hash, tenant_id, bidder_id, tender_id, deadline, status "
+    "from submission_token_lookup(:digest)"
+)
+
+
+async def lookup(token_digest: bytes) -> Grant | None:
+    """The grant of an active token's digest, or None (unknown, rotated or revoked alike).
+
+    The only query that crosses tenants: ``submission_token_lookup`` runs as its owner
+    ``bina_submission`` (migration 0034), not under the caller's tenant scope. No tenant is set
+    on this connection.
+    """
+    async with AsyncSession(get_engine()) as session, session.begin():
+        row = (await session.execute(_LOOKUP, {"digest": token_digest})).first()
+    stored = bytes(row.token_hash) if row is not None else _NO_MATCH
+    matched = hmac.compare_digest(stored, token_digest)
+    if row is None or not matched:
+        return None
+    return Grant(
+        tenant_id=row.tenant_id,
+        bidder_id=row.bidder_id,
+        tender_id=row.tender_id,
+        deadline=row.deadline,
+        status=row.status,
+    )
+
+
+async def active_link(session: AsyncSession, bidder_id: uuid.UUID) -> SubmissionToken | None:
+    return (
+        await session.execute(
+            select(SubmissionToken).where(
+                SubmissionToken.bidder_id == bidder_id, SubmissionToken.revoked_at.is_(None)
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def _revoke(
+    session: AsyncSession, user: CurrentUser, link: SubmissionToken, reason: RevokeReason
+) -> None:
+    link.revoked_at = now()
+    link.revoked_by = user.user_id
+    link.revoke_reason = reason
+    await session.flush()
+
+
+async def issue_link(session: AsyncSession, user: CurrentUser, bidder: Bidder) -> tuple[str, bool]:
+    """A new link for the bidder, rotating its active one: (token, rotated). The token is in
+    the caller's response only; the row keeps its digest."""
+    old = await active_link(session, bidder.id)
+    if old is not None:
+        await _revoke(session, user, old, "rotated")
+    token, token_digest = new_token()
+    session.add(
+        SubmissionToken(
+            tenant_id=bidder.tenant_id,
+            tender_id=bidder.tender_id,
+            bidder_id=bidder.id,
+            token_hash=token_digest,
+            created_by=user.user_id,
+        )
+    )
+    await session.flush()
+    return token, old is not None
+
+
+async def revoke_link(session: AsyncSession, user: CurrentUser, bidder: Bidder) -> bool:
+    """Revoke the bidder's active link; False when it had none."""
+    link = await active_link(session, bidder.id)
+    if link is None:
+        return False
+    await _revoke(session, user, link, "revoked")
+    return True
+
+
+# --- rate limits ----------------------------------------------------------------------------
+
+_HIT: Final = text(
+    "insert into submission_rate_counters (key, window_start) values (:key, :window) "
+    "on conflict (key, window_start) "
+    "do update set hits = submission_rate_counters.hits + 1 returning hits"
+)
+_PRUNE: Final = text("delete from submission_rate_counters where window_start < :before")
+
+
+def _hashed(kind: str, value: bytes) -> str:
+    return f"{kind}:{hashlib.sha256(b'submission-rate:' + value).hexdigest()}"
+
+
+async def over_limit(key: str, limit: int, *, prune: bool = False) -> int | None:
+    """Count one request for ``key`` in the current window: None while within ``limit``,
+    else the seconds until the window ends (``Retry-After``)."""
+    at = now()
+    start = int(at.timestamp()) // WINDOW_SECONDS * WINDOW_SECONDS
+    window = datetime.fromtimestamp(start, UTC)
+    async with AsyncSession(get_engine()) as session, session.begin():
+        if prune:
+            await session.execute(
+                _PRUNE, {"before": window - timedelta(seconds=WINDOW_SECONDS * _KEEP_WINDOWS)}
+            )
+        hits = (await session.execute(_HIT, {"key": key, "window": window})).scalar_one()
+    if hits <= limit:
+        return None
+    return max(1, start + WINDOW_SECONDS - int(at.timestamp()))
+
+
+def client_ip(request: Request) -> str:
+    """The caller's address: the peer's, or what a trusted proxy says it saw (the last entry
+    of ``X-Forwarded-For``, the one that proxy added)."""
+    peer = request.client.host if request.client is not None else ""
+    if peer in trusted_proxies():
+        forwarded = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+        if forwarded:
+            return forwarded
+    return peer
+
+
+# --- the public route -----------------------------------------------------------------------
+
+
+class SubmissionRoute(APIRoute):
+    """The public route's checks, before the body is parsed: rate limits, the token, and the
+    upload's declared size. The endpoint gets the grant in ``request.state.grant``."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[None, None, Response]]:
+        original = super().get_route_handler()
+
+        async def handler(request: Request) -> Response:
+            address = client_ip(request)
+            token_digest = digest(str(request.path_params.get("token", "")))
+            retry = await over_limit(_hashed("ip", address.encode()), IP_LIMIT, prune=True)
+            if retry is None:
+                retry = await over_limit(_hashed("token", token_digest), TOKEN_LIMIT)
+            if retry is not None:
+                return public_error("rate_limited", {"Retry-After": str(retry)})
+            grant = await lookup(token_digest)
+            if grant is None:
+                return public_error("not_found")
+            if request.method == "POST":
+                declared = request.headers.get("content-length", "")
+                if not declared.isdigit():
+                    return public_error("length_required")
+                if int(declared) > MAX_FILE_BYTES + _MULTIPART_OVERHEAD:
+                    return public_error("too_large")
+            request.state.grant = grant
+            request.state.address = address
+            return await original(request)
+
+        return handler
+
+
+public_router = APIRouter(tags=["submission"], route_class=SubmissionRoute)
+
+
+class Receipt(BaseModel):
+    """A bidder's proof of one upload: the server's time it was received and its SHA-256."""
+
+    id: uuid.UUID
+    envelope: str
+    filename: str
+    size_bytes: int
+    sha256: str
+    received_at: datetime
+
+
+class UploadReceipt(Receipt):
+    server_time: datetime
+
+
+class SubmissionPage(BaseModel):
+    """All the public page gets: the tender's title and deadline, and the bidder's receipts."""
+
+    title: str
+    deadline: datetime | None
+    server_time: datetime
+    open: bool
+    receipts: list[Receipt]
+
+
+def is_open(deadline: datetime | None, status: str, at: datetime) -> bool:
+    return deadline is not None and at < deadline and status not in _CLOSED_STATUSES
+
+
+def _actor(grant: Grant) -> CurrentUser:
+    """The bidder as the audit actor of what its link does."""
+    return CurrentUser(
+        user_id=f"bidder:{grant.bidder_id}",
+        tenant_id=grant.tenant_id,
+        email="",
+        roles=frozenset(),
+    )
+
+
+async def _licensed(session: AsyncSession, tenant_id: uuid.UUID) -> bool:
+    entitlements = await state.load_entitlements(session, tenant_id)
+    return MODULE in entitlements.licensed and not entitlements.read_only
+
+
+def _receipt(row: EnvelopeFile) -> Receipt:
+    return Receipt(
+        id=row.id,
+        envelope=row.kind,
+        filename=row.filename,
+        size_bytes=row.size_bytes,
+        sha256=row.sha256,
+        received_at=row.received_at,
+    )
+
+
+def clean_filename(name: str | None) -> str:
+    """The last path part of the uploaded name, without control or format characters."""
+    base = (name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    base = "".join(c for c in base if unicodedata.category(c) not in ("Cc", "Cf"))
+    return " ".join(base.split())[:255] or "upload"
+
+
+def sniff(data: bytes, filename: str) -> FileKind | None:
+    """What the content is: a PDF, an xlsx workbook or a UTF-8 CSV; None for anything else."""
+    if data.startswith(b"%PDF"):
+        return "pdf"
+    if data.startswith(b"PK"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                names = set(archive.NameToInfo)
+        except (zipfile.BadZipFile, OSError):
+            return None
+        return "xlsx" if {"[Content_Types].xml", "xl/workbook.xml"} <= names else None
+    if filename.lower().endswith(".csv") and data and b"\x00" not in data:
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        return "csv"
+    return None
+
+
+async def _read_bounded(upload: UploadFile) -> bytes | None:
+    """The file, or None once it passes ``MAX_FILE_BYTES`` (whatever Content-Length said)."""
+    chunks: list[bytes] = []
+    size = 0
+    while chunk := await upload.read(_CHUNK):
+        size += len(chunk)
+        if size > MAX_FILE_BYTES:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _grant(request: Request) -> Grant:
+    grant: Grant = request.state.grant
+    return grant
+
+
+async def _open_tender(session: AsyncSession, grant: Grant, *, lock: bool) -> Tender | None:
+    statement = select(Tender).where(Tender.id == grant.tender_id)
+    if lock:  # orders an upload against opening the envelopes and moving the deadline
+        statement = statement.with_for_update(read=True)
+    return (await session.execute(statement)).scalar_one_or_none()
+
+
+@public_router.get("/submit/{token}")
+async def submission_page(token: str, request: Request) -> Response:
+    grant = _grant(request)
+    async with tenant_session(grant.tenant_id) as session:
+        tender = await _open_tender(session, grant, lock=False)
+        if tender is None or not await _licensed(session, grant.tenant_id):
+            return public_error("not_found")
+        files = (
+            await session.execute(
+                select(EnvelopeFile)
+                .where(
+                    EnvelopeFile.tender_id == grant.tender_id,
+                    EnvelopeFile.bidder_id == grant.bidder_id,
+                )
+                .order_by(EnvelopeFile.received_at, EnvelopeFile.id)
+            )
+        ).scalars()
+        at = now()
+        page = SubmissionPage(
+            title=tender.title,
+            deadline=tender.submission_deadline,
+            server_time=at,
+            open=is_open(tender.submission_deadline, tender.status, at),
+            receipts=[_receipt(f) for f in files],
+        )
+    return JSONResponse(page.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+
+
+@public_router.post("/submit/{token}", status_code=201)
+async def submit_file(
+    token: str,
+    request: Request,
+    envelope: Annotated[EnvelopeKind, Form()],
+    file: Annotated[UploadFile, File()],
+    store: Annotated[ObjectStore, Depends(get_object_store)],
+) -> Response:
+    grant = _grant(request)
+    data = await _read_bounded(file)
+    filename = clean_filename(file.filename)
+    kind = sniff(data, filename) if data is not None else None
+    actor = _actor(grant)
+    async with tenant_session(grant.tenant_id) as session:
+        tender = await _open_tender(session, grant, lock=True)
+        if tender is None or not await _licensed(session, grant.tenant_id):
+            return public_error("not_found")
+        at = now()
+        code: PublicCode | None = None
+        if not is_open(tender.submission_deadline, tender.status, at):
+            code = "submission_closed"
+        elif data is None:
+            code = "too_large"
+        elif kind is None or kind not in ALLOWED[envelope]:
+            code = "wrong_file_type"
+        else:
+            held = (
+                await session.execute(
+                    select(func.count()).where(
+                        EnvelopeFile.bidder_id == grant.bidder_id, EnvelopeFile.kind == envelope
+                    )
+                )
+            ).scalar_one()
+            if held >= MAX_FILES:
+                code = "too_many_files"
+        if code is not None or data is None or kind is None:
+            refused: PublicCode = code or "wrong_file_type"
+            await record_event(
+                session,
+                actor,
+                "tender.envelope_refused",
+                "bidder",
+                str(grant.bidder_id),
+                outcome="refused",
+                data={"code": refused, "envelope": envelope, "address": request.state.address},
+            )
+            return public_error(refused)
+
+        file_id = uuid.uuid4()
+        key = f"{grant.tenant_id}/tenders/{grant.tender_id}/envelopes/{file_id}"
+        row = EnvelopeFile(
+            id=file_id,
+            tenant_id=grant.tenant_id,
+            tender_id=grant.tender_id,
+            bidder_id=grant.bidder_id,
+            kind=envelope,
+            filename=filename,
+            content_type=CONTENT_TYPES[kind],
+            size_bytes=len(data),
+            sha256=hashlib.sha256(data).hexdigest(),
+            storage_key=key,
+            received_at=at,
+        )
+        await store.put(key, data, CONTENT_TYPES[kind])
+        try:
+            session.add(row)
+            await session.flush()
+            # No name, size or hash here: the envelope is sealed, and so is its audit trail.
+            await record_event(
+                session,
+                actor,
+                "tender.envelope_received",
+                "envelope_file",
+                str(file_id),
+                data={"envelope": envelope, "address": request.state.address},
+            )
+        except Exception:
+            await store.delete(key)
+            raise
+        receipt = UploadReceipt(**_receipt(row).model_dump(), server_time=at)
+    return JSONResponse(
+        receipt.model_dump(mode="json"), status_code=201, headers={"Cache-Control": "no-store"}
+    )
+
+
+# --- the sealed view (authenticated, app.tenders.api) ---------------------------------------
+
+
+class EnvelopeFileView(BaseModel):
+    id: uuid.UUID
+    filename: str
+    content_type: str
+    size_bytes: int
+    sha256: str
+    received_at: datetime
+
+
+class EnvelopeView(BaseModel):
+    """One bidder's envelope of one kind. ``files`` is null until that kind is opened."""
+
+    count: int
+    last_received_at: datetime | None
+    opened_at: datetime | None
+    files: list[EnvelopeFileView] | None
+
+
+class LinkView(BaseModel):
+    active: bool
+    created_at: datetime | None
+
+
+class BidderSubmissionView(BaseModel):
+    bidder_id: uuid.UUID
+    name: str
+    technical_score: Decimal | None
+    link: LinkView
+    technical: EnvelopeView
+    commercial: EnvelopeView
+
+
+class SubmissionsView(BaseModel):
+    tender_id: uuid.UUID
+    deadline: datetime | None
+    server_time: datetime
+    open: bool
+    technical_opened_at: datetime | None
+    technical_opened_by: str | None
+    commercial_opened_at: datetime | None
+    commercial_opened_by: str | None
+    commercial_override_reason: str | None
+    bidders: list[BidderSubmissionView]
+
+
+def _envelope(files: list[EnvelopeFile], opened_at: datetime | None) -> EnvelopeView:
+    return EnvelopeView(
+        count=len(files),
+        last_received_at=max((f.received_at for f in files), default=None),
+        opened_at=opened_at,
+        files=None
+        if opened_at is None
+        else [
+            EnvelopeFileView(
+                id=f.id,
+                filename=f.filename,
+                content_type=f.content_type,
+                size_bytes=f.size_bytes,
+                sha256=f.sha256,
+                received_at=f.received_at,
+            )
+            for f in files
+        ],
+    )
+
+
+async def envelope_files(
+    session: AsyncSession, tender_id: uuid.UUID, kind: EnvelopeKind | None = None
+) -> list[EnvelopeFile]:
+    statement = select(EnvelopeFile).where(EnvelopeFile.tender_id == tender_id)
+    if kind is not None:
+        statement = statement.where(EnvelopeFile.kind == kind)
+    return list(
+        (
+            await session.execute(statement.order_by(EnvelopeFile.received_at, EnvelopeFile.id))
+        ).scalars()
+    )
+
+
+async def submissions_view(session: AsyncSession, tender: Tender) -> SubmissionsView:
+    bidders = list(
+        (
+            await session.execute(
+                select(Bidder)
+                .where(Bidder.tender_id == tender.id)
+                .order_by(Bidder.created_at, Bidder.id)
+            )
+        ).scalars()
+    )
+    links = {
+        link.bidder_id: link
+        for link in (
+            await session.execute(
+                select(SubmissionToken).where(
+                    SubmissionToken.tender_id == tender.id, SubmissionToken.revoked_at.is_(None)
+                )
+            )
+        ).scalars()
+    }
+    files = await envelope_files(session, tender.id)
+    at = now()
+    rows = []
+    for bidder in bidders:
+        own = [f for f in files if f.bidder_id == bidder.id]
+        link = links.get(bidder.id)
+        rows.append(
+            BidderSubmissionView(
+                bidder_id=bidder.id,
+                name=bidder.name,
+                technical_score=bidder.technical_score,
+                link=LinkView(
+                    active=link is not None, created_at=link.created_at if link else None
+                ),
+                technical=_envelope(
+                    [f for f in own if f.kind == "technical"], tender.technical_opened_at
+                ),
+                commercial=_envelope(
+                    [f for f in own if f.kind == "commercial"], tender.commercial_opened_at
+                ),
+            )
+        )
+    return SubmissionsView(
+        tender_id=tender.id,
+        deadline=tender.submission_deadline,
+        server_time=at,
+        open=is_open(tender.submission_deadline, tender.status, at),
+        technical_opened_at=tender.technical_opened_at,
+        technical_opened_by=tender.technical_opened_by,
+        commercial_opened_at=tender.commercial_opened_at,
+        commercial_opened_by=tender.commercial_opened_by,
+        commercial_override_reason=tender.commercial_override_reason,
+        bidders=rows,
+    )
+
+
+async def mark_opened(
+    session: AsyncSession, user: CurrentUser, tender: Tender, kind: EnvelopeKind, at: datetime
+) -> int:
+    """Open every envelope of ``kind``: the tender's and each file's opened time and opener.
+    Returns how many files it opened."""
+    if kind == "technical":
+        tender.technical_opened_at, tender.technical_opened_by = at, user.user_id
+    else:
+        tender.commercial_opened_at, tender.commercial_opened_by = at, user.user_id
+    result = await session.execute(
+        update(EnvelopeFile)
+        .where(
+            EnvelopeFile.tender_id == tender.id,
+            EnvelopeFile.kind == kind,
+            EnvelopeFile.opened_at.is_(None),
+        )
+        .values(opened_at=at, opened_by=user.user_id)
+        .execution_options(synchronize_session=False)
+    )
+    await session.flush()
+    return int(getattr(result, "rowcount", 0) or 0)

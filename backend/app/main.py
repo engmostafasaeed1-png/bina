@@ -38,6 +38,7 @@ from app.roles import ForbiddenError, forbidden_handler
 from app.tenants.router import router as settings_router
 from app.tenders.api import TenderError, tender_error_handler
 from app.tenders.api import router as tenders_router
+from app.tenders.submission import public_router as submission_public_router
 
 
 @asynccontextmanager
@@ -137,6 +138,8 @@ def create_app() -> FastAPI:
     app.include_router(qa_router)
     app.include_router(settings_router)
     app.include_router(tenders_router)
+    # The one public route (no sign-in, no licence guard): a bidder's sealed submission link.
+    app.include_router(submission_public_router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

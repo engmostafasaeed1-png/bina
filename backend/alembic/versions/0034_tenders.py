@@ -41,6 +41,25 @@ plugged it and when. A plug is never deleted: removing it sets ``removed_at`` an
 the bid and the item of its own tender through the composite keys. ``tenders.rank_basis``
 (``corrected`` or ``normalised``, default ``corrected``) is the total the ranking uses.
 
+Sealed submission (``app.tenders.submission``): ``tenders.submission_deadline`` (timestamptz)
+closes the uploads; ``technical_opened_*`` and ``commercial_opened_*`` record who opened each
+envelope kind and when (the commercial one only after the technical one), and
+``commercial_override_reason`` the reason given when the commercial envelopes were opened before
+every technical score was entered. ``bidder_submission_tokens`` holds the SHA-256 of each
+bidder's secret link (never the token): one active link per bidder (partial unique index); a
+rotated or revoked link keeps its row with ``revoked_at``. ``bid_envelope_files`` holds each
+uploaded file (its kind, name, type, size, SHA-256, storage key, when it was received and when
+it was opened). ``submission_rate_counters`` (no tenant: its keys are hashes of an address or a
+token) counts the public route's requests per fixed window.
+
+The public route has no user, so it finds the tenant through ``submission_token_lookup(digest)``
+alone: a SECURITY DEFINER function owned by the NOLOGIN role ``bina_submission`` (as
+``bina_queue`` owns the job claim, 0007), which may only select a few columns of the token table
+and of ``tenders``, through permissive ``submission_lookup`` policies of its own. For an active
+token's digest it answers the digest, tenant, bidder, tender, deadline and status, and nothing
+else. ``bina_app`` may execute it and is not a member of the role, so its own access stays
+tenant-scoped. Everything after the lookup runs in ``tenant_session(tenant_id)``.
+
 Numbers are ``numeric(18,4)``. Value sets are check constraints, as in spec 5.1. The runtime
 role gets select, insert, update and delete from the default privileges of 0001; every table is
 tenant-isolated by row-level security. The downgrade drops the tables.
@@ -84,6 +103,10 @@ RUN_KINDS = ("tender_check", "bid_analysis", "tender_recommendation")
 RUN_STATUSES = ("queued", "running", "done", "failed")
 RANK_BASES = ("corrected", "normalised")
 PLUG_BASES = ("median", "benchmark", "manual")
+ENVELOPE_KINDS = ("technical", "commercial")
+TOKEN_REVOKE_REASONS = ("rotated", "revoked")
+# The largest file a bidder may upload (app.tenders.submission.MAX_FILE_BYTES).
+ENVELOPE_MAX_BYTES = 20 * 1024 * 1024
 # The jobs kind check before and after this migration (0026's list, then the tender jobs).
 OLD_JOB_KINDS = (
     "extract_register",
@@ -109,7 +132,25 @@ TABLES = (
     "tender_match_proposals",
     "tender_ai_runs",
     "bid_plugs",
+    "bidder_submission_tokens",
+    "bid_envelope_files",
 )
+
+SUBMISSION_TOKEN_LOOKUP = """
+create function submission_token_lookup(digest bytea)
+returns table(token_hash bytea, tenant_id uuid, bidder_id uuid, tender_id uuid,
+              deadline timestamptz, status text)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select t.token_hash, t.tenant_id, t.bidder_id, t.tender_id, d.submission_deadline, d.status
+    from bidder_submission_tokens as t
+    join tenders as d on d.tenant_id = t.tenant_id and d.id = t.tender_id
+   where t.token_hash = digest and t.revoked_at is null
+$$
+"""
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -160,6 +201,12 @@ def upgrade() -> None:
         _amount("commercial_weight", nullable=False, server_default=sa.text("70")),
         sa.Column("rank_basis", sa.Text(), nullable=False, server_default="corrected"),
         sa.Column("awarded_bidder_id", sa.Uuid(), nullable=True),
+        sa.Column("submission_deadline", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("technical_opened_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("technical_opened_by", sa.Text(), nullable=True),
+        sa.Column("commercial_opened_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("commercial_opened_by", sa.Text(), nullable=True),
+        sa.Column("commercial_override_reason", sa.Text(), nullable=True),
         sa.Column("created_by", sa.Text(), nullable=False),
         _created_at(),
         sa.Column(
@@ -185,6 +232,23 @@ def upgrade() -> None:
             "status <> 'awarded' or awarded_bidder_id is not null", name="tenders_awarded_check"
         ),
         sa.CheckConstraint(_in("rank_basis", RANK_BASES), name="tenders_rank_basis_check"),
+        sa.CheckConstraint(
+            "(technical_opened_at is null) = (technical_opened_by is null)",
+            name="tenders_technical_opened_check",
+        ),
+        sa.CheckConstraint(
+            "(commercial_opened_at is null) = (commercial_opened_by is null)",
+            name="tenders_commercial_opened_check",
+        ),
+        # The commercial envelopes open only after the technical ones.
+        sa.CheckConstraint(
+            "commercial_opened_at is null or technical_opened_at is not null",
+            name="tenders_commercial_after_technical_check",
+        ),
+        sa.CheckConstraint(
+            "commercial_override_reason is null or commercial_opened_at is not null",
+            name="tenders_commercial_override_check",
+        ),
     )
     op.create_index("tenders_project_idx", "tenders", ["tenant_id", "project_id"])
 
@@ -566,8 +630,101 @@ def upgrade() -> None:
     )
     op.create_index("bid_plugs_tender_idx", "bid_plugs", ["tenant_id", "tender_id"])
 
+    op.create_table(
+        "bidder_submission_tokens",
+        _id(),
+        *_tenant_tender(),
+        sa.Column("bidder_id", sa.Uuid(), nullable=False),
+        # SHA-256 of the token; the token itself is shown once and never stored.
+        sa.Column("token_hash", sa.LargeBinary(), nullable=False),
+        sa.Column("created_by", sa.Text(), nullable=False),
+        _created_at(),
+        sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("revoked_by", sa.Text(), nullable=True),
+        sa.Column("revoke_reason", sa.Text(), nullable=True),
+        sa.UniqueConstraint("tenant_id", "id", name="bidder_submission_tokens_tenant_id_id_key"),
+        sa.UniqueConstraint("token_hash", name="bidder_submission_tokens_token_hash_key"),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "bidder_id"],
+            ["bidders.tenant_id", "bidders.tender_id", "bidders.id"],
+            name="bidder_submission_tokens_tenant_bidder_fkey",
+            ondelete="cascade",
+        ),
+        sa.CheckConstraint(
+            "octet_length(token_hash) = 32", name="bidder_submission_tokens_hash_check"
+        ),
+        sa.CheckConstraint(
+            "(revoked_at is null) = (revoked_by is null) "
+            "and (revoked_at is null) = (revoke_reason is null)",
+            name="bidder_submission_tokens_revoked_check",
+        ),
+        sa.CheckConstraint(
+            f"revoke_reason is null or {_in('revoke_reason', TOKEN_REVOKE_REASONS)}",
+            name="bidder_submission_tokens_reason_check",
+        ),
+    )
+    op.create_index(
+        "bidder_submission_tokens_active_key",
+        "bidder_submission_tokens",
+        ["bidder_id"],
+        unique=True,
+        postgresql_where=sa.text("revoked_at is null"),
+    )
+
+    op.create_table(
+        "bid_envelope_files",
+        _id(),
+        *_tenant_tender(),
+        sa.Column("bidder_id", sa.Uuid(), nullable=False),
+        sa.Column("kind", sa.Text(), nullable=False),
+        sa.Column("filename", sa.Text(), nullable=False),
+        sa.Column("content_type", sa.Text(), nullable=False),
+        sa.Column("size_bytes", sa.BigInteger(), nullable=False),
+        sa.Column("sha256", sa.Text(), nullable=False),
+        sa.Column("storage_key", sa.Text(), nullable=False),
+        sa.Column("received_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("opened_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("opened_by", sa.Text(), nullable=True),
+        sa.UniqueConstraint("tenant_id", "id", name="bid_envelope_files_tenant_id_id_key"),
+        sa.UniqueConstraint("storage_key", name="bid_envelope_files_storage_key_key"),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "bidder_id"],
+            ["bidders.tenant_id", "bidders.tender_id", "bidders.id"],
+            name="bid_envelope_files_tenant_bidder_fkey",
+            ondelete="cascade",
+        ),
+        sa.CheckConstraint(_in("kind", ENVELOPE_KINDS), name="bid_envelope_files_kind_check"),
+        sa.CheckConstraint(
+            f"size_bytes between 1 and {ENVELOPE_MAX_BYTES}", name="bid_envelope_files_size_check"
+        ),
+        sa.CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="bid_envelope_files_sha256_check"),
+        sa.CheckConstraint("length(btrim(filename)) > 0", name="bid_envelope_files_filename_check"),
+        sa.CheckConstraint(
+            "(opened_at is null) = (opened_by is null)", name="bid_envelope_files_opened_check"
+        ),
+    )
+    op.create_index(
+        "bid_envelope_files_bidder_idx",
+        "bid_envelope_files",
+        ["tenant_id", "tender_id", "bidder_id", "kind"],
+    )
+
+    # The public route's request counts: no tenant, and no tenant data (hashed keys only).
+    op.create_table(
+        "submission_rate_counters",
+        sa.Column("key", sa.Text(), nullable=False),
+        sa.Column("window_start", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("hits", sa.Integer(), nullable=False, server_default="1"),
+        sa.PrimaryKeyConstraint("key", "window_start", name="submission_rate_counters_pkey"),
+    )
+    op.create_index(
+        "submission_rate_counters_window_idx", "submission_rate_counters", ["window_start"]
+    )
+
     for table in TABLES:
         enable_tenant_rls(table)
+
+    _submission_lookup()
 
     _set_job_kinds(NEW_JOB_KINDS)
     _set_ai_jobs(NEW_AI_JOBS)
@@ -576,6 +733,32 @@ def upgrade() -> None:
         "select 'analysis', primary_id, fallback_id from ai_routing where job = 'reading' "
         "on conflict (job) do nothing"
     )
+
+
+def _submission_lookup() -> None:
+    """The public route's token lookup, owned by ``bina_submission`` (see the docstring)."""
+    op.execute(
+        "do $$ begin "
+        "if not exists (select from pg_roles where rolname = 'bina_submission') then "
+        "create role bina_submission nologin nosuperuser nobypassrls nocreatedb nocreaterole; "
+        "end if; end $$"
+    )
+    op.execute("grant usage on schema public to bina_submission")
+    op.execute(
+        "grant select (tenant_id, tender_id, bidder_id, token_hash, revoked_at) "
+        "on bidder_submission_tokens to bina_submission"
+    )
+    op.execute(
+        "grant select (id, tenant_id, submission_deadline, status) on tenders to bina_submission"
+    )
+    for table in ("bidder_submission_tokens", "tenders"):
+        op.execute(
+            f"create policy submission_lookup on {table} for select to bina_submission using (true)"
+        )
+    op.execute(SUBMISSION_TOKEN_LOOKUP)
+    op.execute("alter function submission_token_lookup(bytea) owner to bina_submission")
+    op.execute("revoke execute on function submission_token_lookup(bytea) from public")
+    op.execute("grant execute on function submission_token_lookup(bytea) to bina_app")
 
 
 def _set_job_kinds(kinds: tuple[str, ...]) -> None:
@@ -590,6 +773,18 @@ def _set_ai_jobs(jobs: tuple[str, ...]) -> None:
 
 
 def downgrade() -> None:
+    # "if exists": a database migrated before the sealed submission was added to 0034 lacks it.
+    op.execute("drop function if exists submission_token_lookup(bytea)")
+    op.execute("drop table if exists submission_rate_counters")
+    op.execute("drop table if exists bid_envelope_files")
+    op.execute("drop table if exists bidder_submission_tokens")
+    op.execute(
+        "do $$ begin "
+        "if exists (select from pg_roles where rolname = 'bina_submission') then "
+        "revoke usage on schema public from bina_submission; "
+        "end if; end $$"
+    )
+    # The role stays: it is cluster-wide and may own objects in other databases.
     op.execute("delete from ai_routing where job = 'analysis'")
     _set_ai_jobs(OLD_AI_JOBS)
     op.execute(f"delete from jobs where {_in('kind', RUN_KINDS)}")
@@ -604,5 +799,10 @@ def downgrade() -> None:
     op.execute("drop table if exists bid_plugs")
     op.execute("drop table if exists tender_ai_runs")
     for table in reversed(TABLES):
-        if table not in ("tender_ai_runs", "bid_plugs"):
+        if table not in (
+            "tender_ai_runs",
+            "bid_plugs",
+            "bidder_submission_tokens",
+            "bid_envelope_files",
+        ):
             op.drop_table(table)

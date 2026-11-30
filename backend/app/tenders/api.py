@@ -48,6 +48,24 @@ bid's covering letter (409 ``no_letter``), a recommendation a bid (409 ``no_bids
 /tenders/{id}/recommendation`` gives the latest recommendation run and the latest drafts (EN and
 AR, with the model, the time and the figures they were written from); ``GET
 /tenders/{id}/ai-runs`` the latest run of each kind and bid.
+
+Sealed submission (``app.tenders.submission``, whose public route ``/submit/{token}`` is
+outside this router: no sign-in, no licence guard). An editor sets the deadline with ``PUT
+/tenders/{id}/submission-deadline`` (a time with its zone; refused with 409
+``envelopes_opened`` once an envelope is opened) and gives a bidder its link with ``POST
+/bidders/{id}/submission-link`` (201 with the token, shown this once; again rotates it; 409
+``no_deadline`` without a deadline, ``submission_closed`` past it, ``tender_decided`` on an
+awarded or cancelled tender) or revokes it with ``DELETE``. ``GET /tenders/{id}/submissions``
+(every reader) shows each bidder's link state and envelopes: until a kind is opened, only how
+many files came and when the last one did. ``POST /tenders/{id}/envelopes/technical/open`` (an
+editor; after the deadline, else 409 ``before_deadline``) opens the technical envelopes. ``POST
+/tenders/{id}/envelopes/commercial/open`` opens the commercial ones after the technical ones
+(409 ``technical_not_opened``) once every bidder who submitted has a technical score (409
+``scores_missing``), or earlier with an ``override_reason`` (audited as
+``tender.commercial_override``); it then runs the bid import on each bidder's latest priced BOQ
+(``.xlsx`` or ``.csv``) and answers each import's report or refusal code. Opening twice is 409
+``already_opened``. ``GET /envelope-files/{id}`` (every reader) gives an opened file, and 404
+while it is sealed. Each of these is audited.
 """
 
 import uuid
@@ -55,6 +73,7 @@ from collections.abc import Callable, Coroutine
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, ClassVar, Final, Literal
+from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
@@ -68,7 +87,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -77,11 +96,13 @@ from app.audit import record_event
 from app.auth import CurrentUser, current_user
 from app.db import tenant_session
 from app.documents.models import Document
-from app.documents.router import SizeLimitedRoute
+from app.documents.router import SizeLimitedRoute, get_object_store
+from app.documents.storage import ObjectStore
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
 from app.projects.models import Project
 from app.roles import CAN_DECIDE, CAN_READ, ForbiddenError, forbidden_handler, require_roles
 from app.tenants.settings import get_work_settings
+from app.tenders import submission
 from app.tenders.ai_jobs import RunInProgress, latest_run, request_run, shown
 from app.tenders.importing import (
     MESSAGES as IMPORT_MESSAGES,
@@ -108,6 +129,8 @@ from app.tenders.models import (
     BidRate,
     BoqItem,
     DocumentRole,
+    EnvelopeFile,
+    EnvelopeKind,
     FindingKind,
     FindingStatus,
     LibrarySource,
@@ -172,6 +195,13 @@ ErrorCode = Literal[
     "no_letter",
     "no_bids",
     "tender_decided",
+    "no_deadline",
+    "submission_closed",
+    "before_deadline",
+    "already_opened",
+    "technical_not_opened",
+    "scores_missing",
+    "envelopes_opened",
     PlugErrorCode,
 ]
 MESSAGES: Final[dict[ErrorCode, str]] = {
@@ -193,6 +223,16 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "no_letter": "Upload the bidder's covering letter before analysing the bid.",
     "no_bids": "Import at least one priced bid before drafting a recommendation.",
     "tender_decided": "This tender is awarded or cancelled: its plugs and ranking basis are final.",
+    "no_deadline": "Set the submission deadline before sending bidders their links.",
+    "submission_closed": "The submission deadline has passed.",
+    "before_deadline": "The envelopes open only after the submission deadline.",
+    "already_opened": "These envelopes are already open.",
+    "technical_not_opened": "Open the technical envelopes before the commercial ones.",
+    "scores_missing": (
+        "Enter every bidder's technical score first, or give a reason to open the commercial "
+        "envelopes now."
+    ),
+    "envelopes_opened": "The envelopes are open: the submission deadline can't change.",
 }
 MESSAGES.update({code: text for code, text in IMPORT_MESSAGES.items()})
 MESSAGES.update({code: text for code, text in PLUG_MESSAGES.items()})
@@ -221,6 +261,13 @@ _STATUS: Final[dict[ErrorCode, int]] = {
     "no_letter": 409,
     "no_bids": 409,
     "tender_decided": 409,
+    "no_deadline": 409,
+    "submission_closed": 409,
+    "before_deadline": 409,
+    "already_opened": 409,
+    "technical_not_opened": 409,
+    "scores_missing": 409,
+    "envelopes_opened": 409,
     **dict.fromkeys(PLUG_CONFLICTS, 409),
 }
 
@@ -371,6 +418,7 @@ class TenderView(BaseModel):
     commercial_weight: Decimal
     rank_basis: str
     awarded_bidder_id: uuid.UUID | None
+    submission_deadline: datetime | None
     created_by: str
     created_at: datetime
     updated_at: datetime
@@ -498,6 +546,7 @@ async def _tender_view(session: AsyncSession, tender: Tender) -> TenderView:
         commercial_weight=tender.commercial_weight,
         rank_basis=tender.rank_basis,
         awarded_bidder_id=tender.awarded_bidder_id,
+        submission_deadline=tender.submission_deadline,
         created_by=tender.created_by,
         created_at=tender.created_at,
         updated_at=tender.updated_at,
@@ -891,94 +940,424 @@ async def import_bid(
         tender = await _tender_or_404(session, bidder.tender_id, lock=True)
         if letter_document_id is not None:
             await _document_exists(session, letter_document_id)
-        items = list(
-            (
-                await session.execute(
-                    select(BoqItem).where(BoqItem.tender_id == tender.id).order_by(BoqItem.seq)
-                )
-            ).scalars()
-        )
+        items = await _boq_items(session, tender.id)
         if not items:
             raise TenderError("no_boq")
         try:
             result: BidImport = read_priced_bid(data, filename, items)
         except TenderImportError as exc:
             raise _refused(exc) from None
-
-        bid = (
-            await session.execute(select(Bid).where(Bid.bidder_id == bidder_id))
-        ).scalar_one_or_none()
-        if bid is None:
-            bid = Bid(tenant_id=user.tenant_id, tender_id=tender.id, bidder_id=bidder_id)
-            session.add(bid)
-        bid.source_filename = filename
-        bid.stated_total = result.stated_total
-        bid.letter_document_id = letter_document_id
-        bid.submitted_on = submitted_on
-        bid.currency = tender.currency
-        await session.flush()
-        await session.execute(delete(BidRate).where(BidRate.bid_id == bid.id))
-        priced = {rate.boq_item_id: rate for rate in result.rates}
-        session.add_all(
-            BidRate(
-                tenant_id=user.tenant_id,
-                tender_id=tender.id,
-                bid_id=bid.id,
-                boq_item_id=item.id,
-                rate=priced[item.id].rate if item.id in priced else None,
-                amount=priced[item.id].amount if item.id in priced else None,
-                note=priced[item.id].note if item.id in priced else None,
-            )
-            for item in items
+        return await _store_bid(
+            session,
+            user,
+            tender,
+            bidder_id,
+            items,
+            result,
+            filename=filename,
+            letter_document_id=letter_document_id,
+            submitted_on=submitted_on,
         )
-        # Ruling R14: a plug on a cell this import now prices goes (as ``system``, audited).
-        await session.flush()
-        now_priced = {i for i, r in priced.items() if r.rate is not None}
-        for plug in await remove_priced_plugs(session, bid.id, now_priced):
-            await record_event(
-                session,
-                user,
-                "tender.plug_removed",
-                "bid_plug",
-                str(plug.id),
-                data={**_plug_event(plug), "removed_by": plug.removed_by, "reason": "repriced"},
+
+
+async def _boq_items(session: AsyncSession, tender_id: uuid.UUID) -> list[BoqItem]:
+    return list(
+        (
+            await session.execute(
+                select(BoqItem).where(BoqItem.tender_id == tender_id).order_by(BoqItem.seq)
             )
-        unpriced = sum(1 for item in items if item.id not in priced or priced[item.id].rate is None)
-        by_ref = sum(1 for rate in result.rates if rate.matched_by == "ref")
+        ).scalars()
+    )
+
+
+async def _store_bid(
+    session: AsyncSession,
+    user: CurrentUser,
+    tender: Tender,
+    bidder_id: uuid.UUID,
+    items: list[BoqItem],
+    result: BidImport,
+    *,
+    filename: str,
+    letter_document_id: uuid.UUID | None,
+    submitted_on: date | None,
+) -> BidImportView:
+    """Write a read priced bid as the bidder's bid (replacing its rates), audited, and report
+    how it matched. Shared by the bid upload and the opening of the commercial envelopes."""
+    bid = (
+        await session.execute(select(Bid).where(Bid.bidder_id == bidder_id))
+    ).scalar_one_or_none()
+    if bid is None:
+        bid = Bid(tenant_id=user.tenant_id, tender_id=tender.id, bidder_id=bidder_id)
+        session.add(bid)
+    bid.source_filename = filename
+    bid.stated_total = result.stated_total
+    bid.letter_document_id = letter_document_id
+    bid.submitted_on = submitted_on
+    bid.currency = tender.currency
+    await session.flush()
+    await session.execute(delete(BidRate).where(BidRate.bid_id == bid.id))
+    priced = {rate.boq_item_id: rate for rate in result.rates}
+    session.add_all(
+        BidRate(
+            tenant_id=user.tenant_id,
+            tender_id=tender.id,
+            bid_id=bid.id,
+            boq_item_id=item.id,
+            rate=priced[item.id].rate if item.id in priced else None,
+            amount=priced[item.id].amount if item.id in priced else None,
+            note=priced[item.id].note if item.id in priced else None,
+        )
+        for item in items
+    )
+    # Ruling R14: a plug on a cell this import now prices goes (as ``system``, audited).
+    await session.flush()
+    now_priced = {i for i, r in priced.items() if r.rate is not None}
+    for plug in await remove_priced_plugs(session, bid.id, now_priced):
         await record_event(
             session,
             user,
-            "tender.bid_imported",
-            "bid",
-            str(bid.id),
-            data={
-                "bidder_id": str(bidder_id),
-                "filename": filename,
-                "matched": len(result.rates),
-                "unmatched": len(result.unmatched_rows),
-            },
+            "tender.plug_removed",
+            "bid_plug",
+            str(plug.id),
+            data={**_plug_event(plug), "removed_by": plug.removed_by, "reason": "repriced"},
         )
-        return BidImportView(
-            bid_id=bid.id,
-            matched=len(result.rates),
-            matched_by_ref=by_ref,
-            matched_by_description=len(result.rates) - by_ref,
-            unpriced_items=unpriced,
-            unmatched_rows=[
-                UnmatchedRowView(
-                    row=r.row,
-                    ref=r.ref,
-                    description=r.description,
-                    rate=r.rate,
-                    amount=r.amount,
-                    reason=r.reason,
+    unpriced = sum(1 for item in items if item.id not in priced or priced[item.id].rate is None)
+    by_ref = sum(1 for rate in result.rates if rate.matched_by == "ref")
+    await record_event(
+        session,
+        user,
+        "tender.bid_imported",
+        "bid",
+        str(bid.id),
+        data={
+            "bidder_id": str(bidder_id),
+            "filename": filename,
+            "matched": len(result.rates),
+            "unmatched": len(result.unmatched_rows),
+        },
+    )
+    return BidImportView(
+        bid_id=bid.id,
+        matched=len(result.rates),
+        matched_by_ref=by_ref,
+        matched_by_description=len(result.rates) - by_ref,
+        unpriced_items=unpriced,
+        unmatched_rows=[
+            UnmatchedRowView(
+                row=r.row,
+                ref=r.ref,
+                description=r.description,
+                rate=r.rate,
+                amount=r.amount,
+                reason=r.reason,
+            )
+            for r in result.unmatched_rows
+        ],
+        stated_total=result.stated_total,
+        skipped=result.skipped,
+        warnings=result.warnings,
+    )
+
+
+# --- sealed submission ----------------------------------------------------------------------
+
+
+class DeadlineIn(BaseModel):
+    """The submission deadline, with its time zone (a naive time is refused); null clears it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    deadline: AwareDatetime | None
+
+
+class LinkIssued(BaseModel):
+    """The bidder's new link. ``token`` is shown here only: it is never stored or shown again."""
+
+    bidder_id: uuid.UUID
+    token: str
+    path: str
+    created_at: datetime
+
+
+class CommercialOpenIn(BaseModel):
+    """Why the commercial envelopes open before every technical score is entered (optional)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    override_reason: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("override_reason")
+    @classmethod
+    def _reason_has_text(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("The reason must not be empty.")
+        return " ".join(value.split()) if value is not None else None
+
+
+class CommercialImportView(BaseModel):
+    """One bidder's commercial envelope, run through the bid import: its report, or the code
+    it was refused with (``no_priced_bid`` when the envelope held no .xlsx or .csv)."""
+
+    bidder_id: uuid.UUID
+    filename: str | None
+    result: BidImportView | None
+    code: str | None
+
+
+class CommercialOpenView(BaseModel):
+    submissions: submission.SubmissionsView
+    imports: list[CommercialImportView]
+
+
+@router.put("/tenders/{tender_id}/submission-deadline")
+async def set_submission_deadline(
+    tender_id: uuid.UUID, body: DeadlineIn, user: Editors
+) -> TenderView:
+    async with tenant_session(user.tenant_id) as session:
+        tender = await _tender_or_404(session, tender_id, lock=True)
+        if tender.technical_opened_at is not None:
+            raise TenderError("envelopes_opened")
+        deadline = body.deadline.astimezone(UTC) if body.deadline is not None else None
+        if deadline != tender.submission_deadline:
+            previous = tender.submission_deadline
+            tender.submission_deadline = deadline
+            await session.flush()
+            await record_event(
+                session,
+                user,
+                "tender.submission_deadline_set",
+                "tender",
+                str(tender_id),
+                data={
+                    "deadline": deadline.isoformat() if deadline else None,
+                    "previous": previous.isoformat() if previous else None,
+                },
+            )
+            await session.refresh(tender)
+        return await _tender_view(session, tender)
+
+
+@router.post("/bidders/{bidder_id}/submission-link", status_code=201)
+async def issue_submission_link(
+    bidder_id: uuid.UUID, user: Editors, response: Response
+) -> LinkIssued:
+    response.headers["Cache-Control"] = "no-store"  # the answer carries the token
+    async with tenant_session(user.tenant_id) as session:
+        bidder = await _bidder_or_404(session, bidder_id)
+        tender = await _tender_or_404(session, bidder.tender_id, lock=True)
+        if tender.status in DECIDED_STATUSES:
+            raise TenderError("tender_decided")
+        if tender.submission_deadline is None:
+            raise TenderError("no_deadline")
+        if submission.now() >= tender.submission_deadline:
+            raise TenderError("submission_closed")
+        token, rotated = await submission.issue_link(session, user, bidder)
+        link = await submission.active_link(session, bidder_id)
+        assert link is not None
+        await record_event(
+            session,
+            user,
+            "tender.submission_link",
+            "bidder",
+            str(bidder_id),
+            data={"tender_id": str(tender.id), "rotated": rotated},
+        )
+        return LinkIssued(
+            bidder_id=bidder_id, token=token, path=f"/submit/{token}", created_at=link.created_at
+        )
+
+
+@router.delete("/bidders/{bidder_id}/submission-link", status_code=204)
+async def revoke_submission_link(bidder_id: uuid.UUID, user: Editors) -> None:
+    async with tenant_session(user.tenant_id) as session:
+        bidder = await _bidder_or_404(session, bidder_id)
+        if await submission.revoke_link(session, user, bidder):
+            await record_event(
+                session,
+                user,
+                "tender.submission_link_revoked",
+                "bidder",
+                str(bidder_id),
+                data={"tender_id": str(bidder.tender_id)},
+            )
+
+
+@router.get("/tenders/{tender_id}/submissions")
+async def get_submissions(tender_id: uuid.UUID, user: Readers) -> submission.SubmissionsView:
+    async with tenant_session(user.tenant_id) as session:
+        tender = await _tender_or_404(session, tender_id)
+        return await submission.submissions_view(session, tender)
+
+
+def _check_can_open(tender: Tender, kind: EnvelopeKind) -> datetime:
+    """The time of opening; refuses before the deadline or a second opening."""
+    at = submission.now()
+    if tender.submission_deadline is None:
+        raise TenderError("no_deadline")
+    if at < tender.submission_deadline:
+        raise TenderError("before_deadline")
+    opened = tender.technical_opened_at if kind == "technical" else tender.commercial_opened_at
+    if opened is not None:
+        raise TenderError("already_opened")
+    return at
+
+
+@router.post("/tenders/{tender_id}/envelopes/technical/open")
+async def open_technical(tender_id: uuid.UUID, user: Editors) -> submission.SubmissionsView:
+    async with tenant_session(user.tenant_id) as session:
+        tender = await _tender_or_404(session, tender_id, lock=True)
+        at = _check_can_open(tender, "technical")
+        opened = await submission.mark_opened(session, user, tender, "technical", at)
+        await record_event(
+            session,
+            user,
+            "tender.envelopes_opened",
+            "tender",
+            str(tender_id),
+            data={"kind": "technical", "files": opened},
+        )
+        await session.refresh(tender)
+        return await submission.submissions_view(session, tender)
+
+
+@router.post("/tenders/{tender_id}/envelopes/commercial/open")
+async def open_commercial(
+    tender_id: uuid.UUID,
+    body: CommercialOpenIn,
+    user: Editors,
+    store: Annotated[ObjectStore, Depends(get_object_store)],
+) -> CommercialOpenView:
+    async with tenant_session(user.tenant_id) as session:
+        tender = await _tender_or_404(session, tender_id, lock=True)
+        at = _check_can_open(tender, "commercial")
+        if tender.technical_opened_at is None:
+            raise TenderError("technical_not_opened")
+        if tender.status in DECIDED_STATUSES:
+            raise TenderError("tender_decided")
+        files = await submission.envelope_files(session, tender_id)
+        submitters = {f.bidder_id for f in files}
+        bidders = {
+            b.id: b
+            for b in (
+                await session.execute(select(Bidder).where(Bidder.tender_id == tender_id))
+            ).scalars()
+        }
+        missing = sorted(str(b) for b in submitters if bidders[b].technical_score is None)
+        if missing and body.override_reason is None:
+            raise TenderError("scores_missing")
+        priced: dict[uuid.UUID, EnvelopeFile] = {}
+        for f in files:  # oldest first: the latest priced BOQ of each bidder wins
+            if f.kind == "commercial" and f.content_type != "application/pdf":
+                priced[f.bidder_id] = f
+        items = await _boq_items(session, tender_id)
+        if priced and not items:
+            raise TenderError("no_boq")
+
+        opened = await submission.mark_opened(session, user, tender, "commercial", at)
+        if missing:
+            assert body.override_reason is not None
+            tender.commercial_override_reason = body.override_reason
+            await session.flush()
+            await record_event(
+                session,
+                user,
+                "tender.commercial_override",
+                "tender",
+                str(tender_id),
+                data={"reason": body.override_reason, "missing_scores": missing},
+            )
+        await record_event(
+            session,
+            user,
+            "tender.envelopes_opened",
+            "tender",
+            str(tender_id),
+            data={"kind": "commercial", "files": opened, "override": bool(missing)},
+        )
+        zone, _ = await get_work_settings(session, user.tenant_id)
+        imports: list[CommercialImportView] = []
+        for bidder_id in sorted(submitters, key=lambda b: (bidders[b].created_at, b)):
+            priced_file = priced.get(bidder_id)
+            if priced_file is None:
+                imports.append(
+                    CommercialImportView(
+                        bidder_id=bidder_id, filename=None, result=None, code="no_priced_bid"
+                    )
                 )
-                for r in result.unmatched_rows
-            ],
-            stated_total=result.stated_total,
-            skipped=result.skipped,
-            warnings=result.warnings,
+                continue
+            data = await store.get(priced_file.storage_key)
+            try:
+                result = read_priced_bid(data, priced_file.filename, items)
+            except TenderImportError as exc:
+                imports.append(
+                    CommercialImportView(
+                        bidder_id=bidder_id,
+                        filename=priced_file.filename,
+                        result=None,
+                        code=exc.code,
+                    )
+                )
+                continue
+            view = await _store_bid(
+                session,
+                user,
+                tender,
+                bidder_id,
+                items,
+                result,
+                filename=priced_file.filename,
+                # A letter already linked to the bidder's bid stays linked.
+                letter_document_id=(
+                    await session.execute(
+                        select(Bid.letter_document_id).where(Bid.bidder_id == bidder_id)
+                    )
+                ).scalar_one_or_none(),
+                submitted_on=priced_file.received_at.astimezone(zone).date(),
+            )
+            imports.append(
+                CommercialImportView(
+                    bidder_id=bidder_id, filename=priced_file.filename, result=view, code=None
+                )
+            )
+        await session.refresh(tender)
+        return CommercialOpenView(
+            submissions=await submission.submissions_view(session, tender), imports=imports
         )
+
+
+@router.get("/envelope-files/{file_id}")
+async def download_envelope_file(
+    file_id: uuid.UUID,
+    user: Readers,
+    store: Annotated[ObjectStore, Depends(get_object_store)],
+) -> Response:
+    """An opened envelope's file; 404 while it is sealed, exactly as for a missing one."""
+    async with tenant_session(user.tenant_id) as session:
+        row = (
+            await session.execute(select(EnvelopeFile).where(EnvelopeFile.id == file_id))
+        ).scalar_one_or_none()
+        if row is None or row.opened_at is None:
+            raise HTTPException(status_code=404, detail="File not found.")
+        await record_event(
+            session,
+            user,
+            "tender.envelope_downloaded",
+            "envelope_file",
+            str(file_id),
+            data={"kind": row.kind, "bidder_id": str(row.bidder_id)},
+        )
+        key, content_type, filename = row.storage_key, row.content_type, row.filename
+    data = await store.get(key)
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 # --- levelling and findings ----------------------------------------------------------------

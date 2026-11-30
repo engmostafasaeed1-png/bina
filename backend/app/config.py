@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     # CLI containers only, never to the api or worker.
     provisioning_client_id: str = "manara-provisioning"
     provisioning_client_secret: SecretStr = SecretStr("")
+    # Reverse proxies (their addresses, comma-separated) whose X-Forwarded-For names the caller:
+    # the public submission route counts requests per caller address (app.tenders.submission).
+    # Empty: the peer address is the caller.
+    trusted_proxies: str = ""
     # Where people open Bina; links in reminder emails point here.
     public_app_url: str = "http://localhost:3000"
     # Reminder emails over SMTP (dev: the Compose Mailpit, no auth, no TLS).

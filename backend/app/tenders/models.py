@@ -15,9 +15,11 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from sqlalchemy import (
+    BigInteger,
     DateTime,
     ForeignKeyConstraint,
     Index,
+    LargeBinary,
     Numeric,
     Text,
     UniqueConstraint,
@@ -86,6 +88,9 @@ RankBasis = Literal["corrected", "normalised"]
 RANK_BASES: tuple[RankBasis, ...] = ("corrected", "normalised")
 PlugBasis = Literal["median", "benchmark", "manual"]
 PLUG_BASES: tuple[PlugBasis, ...] = ("median", "benchmark", "manual")
+EnvelopeKind = Literal["technical", "commercial"]
+ENVELOPE_KINDS: tuple[EnvelopeKind, ...] = ("technical", "commercial")
+RevokeReason = Literal["rotated", "revoked"]
 
 # Quantities, rates, amounts, totals, weights and scores.
 Amount = Numeric(18, 4)
@@ -123,6 +128,15 @@ class Tender(Base):
     # The total the ranking uses: the corrected total, or the normalised one (with the plugs).
     rank_basis: Mapped[str] = mapped_column(Text, server_default=text("'corrected'"))
     awarded_bidder_id: Mapped[uuid.UUID | None]
+    # Sealed submission (``app.tenders.submission``): uploads close at the deadline; each
+    # envelope kind is opened once, the commercial one after the technical one.
+    submission_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    technical_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    technical_opened_by: Mapped[str | None] = mapped_column(Text)
+    commercial_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    commercial_opened_by: Mapped[str | None] = mapped_column(Text)
+    # Set when the commercial envelopes were opened before every technical score was entered.
+    commercial_override_reason: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -304,6 +318,72 @@ class BidPlug(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     removed_by: Mapped[str | None] = mapped_column(Text)
+
+
+class SubmissionToken(Base):
+    """A bidder's secret submission link: only the SHA-256 of its token is stored. One active
+    link per bidder (partial unique index); rotating or revoking it sets ``revoked_at``."""
+
+    __tablename__ = "bidder_submission_tokens"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("token_hash"),
+        ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "bidder_id"],
+            ["bidders.tenant_id", "bidders.tender_id", "bidders.id"],
+        ),
+        Index(
+            "bidder_submission_tokens_active_key",
+            "bidder_id",
+            unique=True,
+            postgresql_where=text("revoked_at is null"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    tender_id: Mapped[uuid.UUID]
+    bidder_id: Mapped[uuid.UUID]
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    created_by: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by: Mapped[str | None] = mapped_column(Text)
+    revoke_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class EnvelopeFile(Base):
+    """One file a bidder uploaded into its technical or commercial envelope. Sealed until
+    ``opened_at``: until then the API shows only that it was received, and when."""
+
+    __tablename__ = "bid_envelope_files"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("storage_key"),
+        ForeignKeyConstraint(
+            ["tenant_id", "tender_id", "bidder_id"],
+            ["bidders.tenant_id", "bidders.tender_id", "bidders.id"],
+        ),
+        Index("bid_envelope_files_bidder_idx", "tenant_id", "tender_id", "bidder_id", "kind"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    tender_id: Mapped[uuid.UUID]
+    bidder_id: Mapped[uuid.UUID]
+    kind: Mapped[str] = mapped_column(Text)
+    filename: Mapped[str] = mapped_column(Text)
+    content_type: Mapped[str] = mapped_column(Text)
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    sha256: Mapped[str] = mapped_column(Text)
+    storage_key: Mapped[str] = mapped_column(Text)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    opened_by: Mapped[str | None] = mapped_column(Text)
 
 
 class TenderFinding(Base):
