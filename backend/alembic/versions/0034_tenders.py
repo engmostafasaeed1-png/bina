@@ -1,6 +1,6 @@
 """tender analysis: tenders, their documents, BOQ, bidders, bids, rates, findings, rate library
 
-Revision ID: 0034
+Revision ID: 0034_tenders
 Revises: 0033
 
 A tender belongs to a project. Everything under it carries ``tender_id`` and reaches its
@@ -82,7 +82,7 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0034"
+revision: str = "0034_tenders"
 down_revision: str | None = "0033"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
