@@ -103,6 +103,7 @@ from fastapi import (
     Response,
     UploadFile,
 )
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, or_, select, update
@@ -983,20 +984,25 @@ async def import_bid(
     bidder_id: uuid.UUID,
     file: Annotated[UploadFile, File()],
     user: Editors,
-    letter_document_id: Annotated[uuid.UUID | None, Form()] = None,
-    submitted_on: Annotated[date | None, Form()] = None,
+    letter_document_id: Annotated[str | None, Form()] = None,
+    submitted_on: Annotated[str | None, Form()] = None,
 ) -> BidImportView:
     """Import the bidder's priced BOQ (replacing its earlier one) and report how it matched.
 
     Every BOQ item gets a rate row: the bidder's rate, amount and note when a row matched it,
-    nulls when the bidder left it out. ``letter_document_id`` is the covering letter.
+    nulls when the bidder left it out. ``letter_document_id`` is the covering letter and
+    ``submitted_on`` the bid's date: a field left out keeps the bid's earlier value (a re-import
+    of the spreadsheet keeps the letter filed when the commercial envelope was opened); a field
+    sent as ``none`` clears it (an empty form field reaches FastAPI as left out).
     """
+    letter = _form_value(letter_document_id, uuid.UUID, "letter_document_id")
+    submitted = _form_value(submitted_on, date.fromisoformat, "submitted_on")
     data, filename = await _read_upload(file)
     async with tenant_session(user.tenant_id) as session:
         bidder = await _bidder_or_404(session, bidder_id)
         tender = await _tender_or_404(session, bidder.tender_id, lock=True)
-        if letter_document_id is not None:
-            await _document_exists(session, letter_document_id)
+        if isinstance(letter, uuid.UUID):
+            await _document_exists(session, letter)
         items = await _boq_items(session, tender.id)
         if not items:
             raise TenderError("no_boq")
@@ -1012,9 +1018,32 @@ async def import_bid(
             items,
             result,
             filename=filename,
-            letter_document_id=letter_document_id,
-            submitted_on=submitted_on,
+            letter_document_id=letter,
+            submitted_on=submitted,
         )
+
+
+class _Keep:
+    """A bid field the request left out: the bid keeps its earlier value."""
+
+
+KEEP: Final = _Keep()
+# The explicit marker that clears a kept bid field.
+CLEAR: Final = "none"
+
+
+def _form_value[T](value: str | None, parse: Callable[[str], T], name: str) -> T | None | _Keep:
+    """A form field that may be left out (keep), sent as ``none`` (clear) or set."""
+    if value is None or not value.strip():
+        return KEEP
+    if value.strip().lower() == CLEAR:
+        return None
+    try:
+        return parse(value.strip())
+    except ValueError:
+        raise RequestValidationError(
+            [{"type": "value_error", "loc": ("body", name), "msg": "Invalid value", "input": value}]
+        ) from None
 
 
 async def _boq_items(session: AsyncSession, tender_id: uuid.UUID) -> list[BoqItem]:
@@ -1036,11 +1065,12 @@ async def _store_bid(
     result: BidImport,
     *,
     filename: str,
-    letter_document_id: uuid.UUID | None,
-    submitted_on: date | None,
+    letter_document_id: uuid.UUID | None | _Keep = KEEP,
+    submitted_on: date | None | _Keep = KEEP,
 ) -> BidImportView:
     """Write a read priced bid as the bidder's bid (replacing its rates), audited, and report
-    how it matched. Shared by the bid upload and the opening of the commercial envelopes."""
+    how it matched. Shared by the bid upload, the opening of the commercial envelopes and the
+    confirmed PDF extraction. ``KEEP`` leaves the letter or date as the earlier bid had it."""
     bid = (
         await session.execute(select(Bid).where(Bid.bidder_id == bidder_id))
     ).scalar_one_or_none()
@@ -1049,8 +1079,10 @@ async def _store_bid(
         session.add(bid)
     bid.source_filename = filename
     bid.stated_total = result.stated_total
-    bid.letter_document_id = letter_document_id
-    bid.submitted_on = submitted_on
+    if not isinstance(letter_document_id, _Keep):
+        bid.letter_document_id = letter_document_id
+    if not isinstance(submitted_on, _Keep):
+        bid.submitted_on = submitted_on
     bid.currency = tender.currency
     await session.flush()
     await session.execute(delete(BidRate).where(BidRate.bid_id == bid.id))
@@ -1397,7 +1429,7 @@ async def open_commercial(
                 items,
                 result,
                 filename=priced_file.filename,
-                letter_document_id=letter_id,
+                letter_document_id=KEEP if letter_id is None else letter_id,
                 submitted_on=priced_file.received_at.astimezone(zone).date(),
             )
             imports.append(
@@ -2414,9 +2446,6 @@ async def confirm_extraction_draft(draft_id: uuid.UUID, user: Editors) -> Extrac
         result = read_priced_rows(draft.rows, items)
         if not result.rates and not result.unmatched_rows:  # headings and totals only
             raise TenderError("no_items")
-        earlier = (
-            await session.execute(select(Bid).where(Bid.bidder_id == draft.bidder_id))
-        ).scalar_one_or_none()
         title = (
             await session.execute(select(Document.title).where(Document.id == draft.document_id))
         ).scalar_one()
@@ -2429,8 +2458,6 @@ async def confirm_extraction_draft(draft_id: uuid.UUID, user: Editors) -> Extrac
             result,
             # Who confirmed is in the draft and the audit, never in the file name (R17).
             filename=f"{title} (AI extraction, confirmed)",
-            letter_document_id=None if earlier is None else earlier.letter_document_id,
-            submitted_on=None if earlier is None else earlier.submitted_on,
         )
         draft.status = "confirmed"
         draft.confirmed_by, draft.confirmed_at = user.user_id, datetime.now(UTC)

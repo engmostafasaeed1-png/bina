@@ -1082,6 +1082,73 @@ async def test_opening_the_commercial_envelope_files_its_letter(
     assert len(await audit(owner_engine, tenant, "tender.letter_filed")) == 1
 
 
+async def test_a_reimport_without_the_letter_field_keeps_the_letter(
+    client: httpx.AsyncClient,
+    clean: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    clock: Clock,
+) -> None:
+    tenant = clean[0]
+    tid, [bidder] = await tender_with_bidders(client, tenant, "First Co")
+    token = await new_link(client, tenant, bidder)
+    r = await submit(client, token, "commercial", {"file": ("bid.xlsx", bid_xlsx(), XLSX)})
+    assert r.status_code == 201
+    r = await submit(client, token, "commercial", pdf_file("letter.pdf", blank_pdf(2)))
+    assert r.status_code == 201
+    r = await client.patch(
+        f"/bidders/{bidder}", json={"technical_score": "70"}, headers=bearer(tenant, CM)
+    )
+    assert r.status_code == 200
+    clock.value = DEADLINE + timedelta(hours=1)
+    r = await client.post(f"/tenders/{tid}/envelopes/technical/open", headers=bearer(tenant, CM))
+    assert r.status_code == 200
+    r = await client.post(
+        f"/tenders/{tid}/envelopes/commercial/open", json={}, headers=bearer(tenant, CM)
+    )
+    assert r.status_code == 200, r.text
+    [opened] = r.json()["imports"]
+    filed = opened["letter_document_id"]
+    assert filed is not None
+
+    async def bid_row() -> Any:
+        [row] = await rows(
+            owner_engine,
+            "select id, letter_document_id, submitted_on from bids where bidder_id = :b",
+            b=uuid.UUID(bidder),
+        )
+        return row
+
+    before = await bid_row()
+    assert before.submitted_on is not None
+    # The spreadsheet again, without the letter or date fields: both stay.
+    r = await client.post(
+        f"/bidders/{bidder}/bid", files=upload(bid_xlsx(), "bid.xlsx"), headers=bearer(tenant, CM)
+    )
+    assert r.status_code == 200, r.text
+    after = await bid_row()
+    assert (str(after.letter_document_id), after.submitted_on) == (filed, before.submitted_on)
+    analyse = await client.post(f"/bids/{after.id}/analyse", headers=bearer(tenant, CM))
+    assert analyse.status_code == 202, analyse.text
+
+    # A field sent as the explicit marker "none" clears it; a malformed one is refused.
+    r = await client.post(
+        f"/bidders/{bidder}/bid",
+        files=upload(bid_xlsx(), "bid.xlsx"),
+        data={"letter_document_id": "none", "submitted_on": "none"},
+        headers=bearer(tenant, CM),
+    )
+    assert r.status_code == 200, r.text
+    cleared = await bid_row()
+    assert (cleared.letter_document_id, cleared.submitted_on) == (None, None)
+    r = await client.post(
+        f"/bidders/{bidder}/bid",
+        files=upload(bid_xlsx(), "bid.xlsx"),
+        data={"letter_document_id": "not-a-uuid"},
+        headers=bearer(tenant, CM),
+    )
+    assert r.status_code == 422
+
+
 async def test_a_letter_without_a_bid_says_why_it_was_not_filed(
     client: httpx.AsyncClient,
     clean: list[uuid.UUID],

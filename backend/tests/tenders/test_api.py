@@ -224,7 +224,8 @@ async def test_tender_boq_bidders_and_bid_round_trip(
     assert shown["item_count"] == 4
     [listed_bidder] = shown["bidders"]
     assert listed_bidder["bid"]["source_filename"] == "boq.xlsx"
-    assert listed_bidder["bid"]["letter_document_id"] is None  # the second import sent none
+    # the second import left the letter out, so the first import's letter stays linked
+    assert listed_bidder["bid"]["letter_document_id"] == str(letter)
     listing = (
         await client.get(f"/projects/{project}/tenders", headers=bearer(tenant, "viewer"))
     ).json()
