@@ -468,3 +468,126 @@ async def test_add_history_twice_adds_nothing(
         t=tenant,
     )
     assert {r.boq_item_id for r in history} == {ids["1.1"], ids["1.2"], ids["2.1"]}
+
+
+async def test_list_match_proposals_with_item_and_library_entry(
+    client: httpx.AsyncClient, tender_tenants: list[uuid.UUID]
+) -> None:
+    tenant, other_tenant = tender_tenants
+    viewer = bearer(tenant, "viewer", sub="v1")
+    tid = uuid.UUID(await new_tender(client, tenant))
+    estimate = RateLibraryItem(
+        id=uuid.uuid4(),
+        tenant_id=tenant,
+        code="X-9",
+        description="Excavation in rock",
+        unit="m3",
+        rate=D("42.5"),
+        source="ai_estimate",
+        source_ref="AI estimate · Bidder A",
+        as_of=date(2026, 11, 1),
+    )
+    market = RateLibraryItem(
+        id=uuid.uuid4(),
+        tenant_id=tenant,
+        code="P-1",
+        description="Plaster work",
+        unit="m2",
+        rate=D(25),
+        source="market",
+        source_ref="Market Q4.xlsx",
+        as_of=date(2026, 10, 1),
+    )
+    first = BoqItem(
+        id=uuid.uuid4(),
+        tenant_id=tenant,
+        tender_id=tid,
+        seq=1,
+        ref="1.1",
+        description="Excavation",
+        unit="m3",
+        quantity=D(10),
+    )
+    second = BoqItem(
+        id=uuid.uuid4(),
+        tenant_id=tenant,
+        tender_id=tid,
+        seq=2,
+        ref="2.1",
+        description="Plastering",
+        unit="m2",
+        quantity=D(5),
+    )
+    async with tenant_session(tenant) as session:
+        session.add_all([estimate, market])
+        await session.flush()
+        session.add_all([first, second])
+        await session.flush()
+        proposed = TenderMatchProposal(
+            id=uuid.uuid4(),
+            tenant_id=tenant,
+            tender_id=tid,
+            boq_item_id=second.id,
+            library_item_id=market.id,
+            confidence="medium",
+        )
+        also_proposed = TenderMatchProposal(
+            id=uuid.uuid4(),
+            tenant_id=tenant,
+            tender_id=tid,
+            boq_item_id=first.id,
+            library_item_id=estimate.id,
+            confidence="low",
+        )
+        dismissed = TenderMatchProposal(
+            id=uuid.uuid4(),
+            tenant_id=tenant,
+            tender_id=tid,
+            boq_item_id=first.id,
+            library_item_id=market.id,
+            confidence="high",
+            status="dismissed",
+            decided_by="someone",
+            decided_at=datetime(2026, 11, 20, tzinfo=ZoneInfo("UTC")),
+        )
+        session.add_all([proposed, also_proposed, dismissed])
+
+    url = f"/tenders/{tid}/match-proposals"
+    everything = await client.get(url, headers=viewer)
+    assert everything.status_code == 200, everything.text
+    listed = everything.json()
+    # In BOQ order; every status without the filter.
+    assert [p["boq_item"]["seq"] for p in listed] == [1, 1, 2]
+    assert {p["status"] for p in listed} == {"proposed", "dismissed"}
+
+    only = (await client.get(url, params={"status": "proposed"}, headers=viewer)).json()
+    assert [p["id"] for p in only] == [str(also_proposed.id), str(proposed.id)]
+    head = only[0]
+    assert (head["confidence"], head["status"]) == ("low", "proposed")
+    assert (head["decided_by"], head["decided_at"]) == (None, None)
+    assert head["boq_item"] == {
+        "id": str(first.id),
+        "seq": 1,
+        "ref": "1.1",
+        "description": "Excavation",
+        "unit": "m3",
+    }
+    assert head["library_item"] == {
+        "id": str(estimate.id),
+        "code": "X-9",
+        "description": "Excavation in rock",
+        "unit": "m3",
+        "rate": "42.5000",
+        "currency": "SAR",
+        "source": "ai_estimate",
+        "source_ref": "AI estimate · Bidder A",
+        "as_of": "2026-11-01",
+    }
+    gone = (await client.get(url, params={"status": "dismissed"}, headers=viewer)).json()
+    assert [(p["id"], p["decided_by"]) for p in gone] == [(str(dismissed.id), "someone")]
+    assert (await client.get(url, params={"status": "maybe"}, headers=viewer)).status_code == 422
+
+    other = bearer(other_tenant, CM)
+    assert (await client.get(url, headers=other)).status_code == 404
+    missing = await client.get(f"/tenders/{uuid.uuid4()}/match-proposals", headers=viewer)
+    assert missing.status_code == 404

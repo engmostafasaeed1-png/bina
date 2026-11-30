@@ -26,7 +26,8 @@ Rate library (company level): ``POST /rate-library/upload`` (an editor) adds a m
 list; ``GET /rate-library`` is for every reader; ``DELETE /rate-library/{id}`` (an editor)
 removes a market or AI-estimate entry, never history (409 ``history_kept``). ``POST
 /match-proposals/{id}/accept`` and ``/dismiss`` (an editor) decide a proposed benchmark: accepting
-sets the item's confirmed ``library_item_id``.
+sets the item's confirmed ``library_item_id``. ``GET /tenders/{id}/match-proposals?status=`` (every
+reader) lists a tender's proposals with their BOQ item and library entry.
 
 Deep-model jobs (``app.tenders.ai_jobs``, the AI console job ``analysis``): ``POST
 /tenders/{id}/check``, ``POST /bids/{id}/analyse`` and ``POST /tenders/{id}/recommendation`` (an
@@ -98,6 +99,7 @@ from app.tenders.models import (
     FindingKind,
     FindingStatus,
     LibrarySource,
+    ProposalStatus,
     RateLibraryItem,
     RunKind,
     Tender,
@@ -1262,6 +1264,66 @@ async def _decide_proposal(
             },
         )
         return MatchProposalView.model_validate(proposal)
+
+
+class ProposalItemView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    seq: int
+    ref: str | None
+    description: str
+    unit: str | None
+
+
+class ProposalLibraryView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    code: str | None
+    description: str
+    unit: str | None
+    rate: Decimal
+    currency: str
+    source: str
+    source_ref: str | None
+    as_of: date | None
+
+
+class MatchProposalDetail(MatchProposalView):
+    """A proposal with the BOQ item it is for and the library entry it proposes."""
+
+    boq_item: ProposalItemView
+    library_item: ProposalLibraryView
+
+
+@router.get("/tenders/{tender_id}/match-proposals")
+async def list_match_proposals(
+    tender_id: uuid.UUID, user: Readers, status: ProposalStatus | None = None
+) -> list[MatchProposalDetail]:
+    """The tender's match proposals in BOQ order, each with its item and library entry;
+    ``status`` keeps one status (``proposed``: those waiting for a person)."""
+    async with tenant_session(user.tenant_id) as session:
+        await _tender_or_404(session, tender_id)
+        statement = (
+            select(TenderMatchProposal, BoqItem, RateLibraryItem)
+            .join(BoqItem, BoqItem.id == TenderMatchProposal.boq_item_id)
+            .join(RateLibraryItem, RateLibraryItem.id == TenderMatchProposal.library_item_id)
+            .where(TenderMatchProposal.tender_id == tender_id)
+        )
+        if status is not None:
+            statement = statement.where(TenderMatchProposal.status == status)
+        found = await session.execute(
+            statement.order_by(BoqItem.seq, TenderMatchProposal.created_at, TenderMatchProposal.id)
+        )
+        return [
+            MatchProposalDetail(
+                **MatchProposalView.model_validate(proposal).model_dump(),
+                boq_item=ProposalItemView.model_validate(item),
+                library_item=ProposalLibraryView.model_validate(entry),
+            )
+            for proposal, item, entry in found
+        ]
 
 
 @router.post("/match-proposals/{proposal_id}/accept")

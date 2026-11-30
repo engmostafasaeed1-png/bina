@@ -392,6 +392,7 @@ async def test_routes_need_the_tender_module(
         client.get(f"/projects/{blocked}/tenders", headers=bearer(pmo_only, "viewer")),
         client.get(f"/tenders/{uuid.uuid4()}", headers=bearer(pmo_only, "viewer")),
         client.get(f"/tenders/{uuid.uuid4()}/boq", headers=bearer(pmo_only, "viewer")),
+        client.get(f"/tenders/{uuid.uuid4()}/match-proposals", headers=bearer(pmo_only, "viewer")),
         client.post(
             f"/projects/{blocked}/tenders", json={"title": "X"}, headers=bearer(pmo_only, "admin")
         ),
@@ -423,6 +424,6 @@ async def test_routes_need_the_tender_module(
         if r.path.startswith(("/tenders", "/bidders", "/bids", "/findings"))
         or r.path.endswith("/tenders")
     ]
-    assert len(tender_routes) == 19
+    assert len(tender_routes) == 20
     for route in tender_routes:
         assert _guard_scopes(route) == ["tender_analysis"], route.path
