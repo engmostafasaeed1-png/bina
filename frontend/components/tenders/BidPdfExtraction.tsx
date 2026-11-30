@@ -6,8 +6,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Notice } from "@/components/pmo/ui";
 import { Button } from "@/components/ui/Button";
+import { DualDate } from "@/components/pmo/DualDate";
 import { Card } from "@/components/ui/Card";
 import { Field } from "@/components/ui/Field";
+import { useOwnerNames } from "@/lib/notices-api";
 import {
   latestRun,
   RUN_FAILURE_CODES,
@@ -24,6 +26,20 @@ import { useAiRuns } from "./useAiRuns";
 
 const FAILURE_CODES: readonly string[] = RUN_FAILURE_CODES;
 const KINDS = ["bid_pdf_extract"] as const;
+
+/**
+ * `next` read over `known`: a draft whose `updated_at` and status did not change keeps its
+ * object, so a re-read (another bidder's extraction finished) never resets a review in progress.
+ */
+export function mergeDrafts(
+  known: readonly ExtractionDraftView[],
+  next: readonly ExtractionDraftView[],
+): ExtractionDraftView[] {
+  return next.map((d) => {
+    const old = known.find((k) => k.id === d.id);
+    return old && old.updated_at === d.updated_at && old.status === d.status ? old : d;
+  });
+}
 
 /**
  * A bidder's priced BOQ as a PDF or a scan with text (`POST /bidders/{id}/bid-pdf`): an editor
@@ -44,6 +60,7 @@ export function BidPdfExtraction({
   const tFailed = useTranslations("tenders.failed");
   const toNotice = useTenderError();
   const { runs, put, refresh, stalled, resume } = useAiRuns(tender.id, KINDS);
+  const owners = useOwnerNames();
   const [drafts, setDrafts] = useState<ExtractionDraftView[]>([]);
   const [bidderId, setBidderId] = useState(tender.bidders[0]?.id ?? "");
   const [file, setFile] = useState<File | null>(null);
@@ -62,13 +79,13 @@ export function BidPdfExtraction({
   useEffect(() => {
     let cancelled = false;
     tendersApi
-      .listExtractionDrafts(tender.id, "draft")
-      .then((list) => !cancelled && setDrafts(list))
-      .catch(() => {});
+      .listExtractionDrafts(tender.id)
+      .then((list) => !cancelled && setDrafts((known) => mergeDrafts(known, list)))
+      .catch((err) => !cancelled && setError(toNotice(err)));
     return () => {
       cancelled = true;
     };
-  }, [tender.id, finished]);
+  }, [tender.id, finished, toNotice]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -89,17 +106,17 @@ export function BidPdfExtraction({
   const failure = (code: string | null) =>
     code && FAILURE_CODES.includes(code) ? tFailed(code) : tFailed("generic");
   const replace = (draft: ExtractionDraftView) =>
-    setDrafts((list) =>
-      draft.status === "draft"
-        ? list.map((d) => (d.id === draft.id ? draft : d))
-        : list.filter((d) => d.id !== draft.id),
-    );
+    setDrafts((list) => list.map((d) => (d.id === draft.id ? draft : d)));
+  const open = drafts.filter((d) => d.status === "draft");
+  const confirmed = drafts.filter((d) => d.status === "confirmed");
 
   const statuses = tender.bidders
     .map((b) => ({ bidder: b, run: runs ? latestRun(runs, "bid_pdf_extract", null, b.id) : null }))
     .filter(({ run }) => run !== null && run.status !== "done");
 
   if (!canEdit && drafts.length === 0 && statuses.length === 0) return null;
+  // Who confirmed, by name from the user directory; never an email (ruling R17).
+  const confirmer = (userId: string | null) => (userId && owners[userId]) || t("someone");
 
   return (
     <Card as="section" className="space-y-4 p-5" aria-labelledby="extraction-heading">
@@ -167,7 +184,23 @@ export function BidPdfExtraction({
         </div>
       )}
       {error && <Notice notice={error} />}
-      {drafts.map((draft) => (
+      {confirmed.length > 0 && (
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold">{t("confirmedHeading")}</h3>
+          <ul className="space-y-1 text-sm text-muted">
+            {confirmed.map((d) => (
+              <li key={d.id} data-testid="extraction-confirmed" dir="auto">
+                {t("confirmedBy", {
+                  name: names.get(d.bidder_id) ?? "",
+                  by: confirmer(d.confirmed_by),
+                })}{" "}
+                <DualDate value={d.confirmed_at} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {open.map((draft) => (
         <ExtractionReview
           key={draft.id}
           draft={draft}

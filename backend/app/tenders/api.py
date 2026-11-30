@@ -235,6 +235,8 @@ ErrorCode = Literal[
     "draft_open",
     "draft_closed",
     "unknown_row",
+    "empty_description",
+    "document_duplicate",
     PlugErrorCode,
 ]
 MESSAGES: Final[dict[ErrorCode, str]] = {
@@ -279,6 +281,10 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "draft_open": "This bidder has an extraction to review. Confirm or discard it first.",
     "draft_closed": "This extraction is already confirmed or discarded.",
     "unknown_row": "Each row must be one of the extraction's own rows, once.",
+    "empty_description": "Every row needs a description. Remove the row instead.",
+    "document_duplicate": (
+        "This PDF is already uploaded, but the stored copy can't be found. Try again."
+    ),
 }
 MESSAGES.update({code: text for code, text in IMPORT_MESSAGES.items()})
 MESSAGES.update({code: text for code, text in PLUG_MESSAGES.items()})
@@ -318,6 +324,7 @@ _STATUS: Final[dict[ErrorCode, int]] = {
     "not_pdf": 415,
     "draft_open": 409,
     "draft_closed": 409,
+    "document_duplicate": 409,
     **dict.fromkeys(PLUG_CONFLICTS, 409),
 }
 
@@ -2199,14 +2206,14 @@ _INTAKE_CODES: Final[dict[str, ErrorCode]] = {
     "not_pdf": "not_pdf",
     "too_large": "too_large",
     "too_many_pages": "too_many_pages",
-    "duplicate": "not_pdf",
+    "duplicate": "document_duplicate",
 }
 
 
 class DraftRowIn(BaseModel):
     id: str = Field(max_length=64)
     ref: Cell = None
-    description: str = Field(min_length=1, max_length=2000)
+    description: str | None = Field(default=None, max_length=2000)
     unit: Cell = None
     qty: Cell = None
     rate: Cell = None
@@ -2376,7 +2383,7 @@ async def edit_extraction_draft(
                 for key in ROW_KEYS
             }
             if values["description"] is None:
-                values["description"] = old["description"]
+                raise TenderError("empty_description")
             changed += any(values[key] != old.get(key) for key in ROW_KEYS)
             rows.append({**old, **values})
         draft.rows = rows
@@ -2396,7 +2403,8 @@ async def edit_extraction_draft(
 @router.post("/extraction-drafts/{draft_id}/confirm")
 async def confirm_extraction_draft(draft_id: uuid.UUID, user: Editors) -> ExtractionConfirmed:
     """Import the reviewed rows as the bidder's bid, through the bid import (replacing its
-    earlier bid as a spreadsheet import would). The bid keeps its covering letter and date."""
+    earlier bid as a spreadsheet import would). The bid keeps its covering letter and date.
+    422 ``no_items`` when the rows hold no item (headings and totals only)."""
     async with tenant_session(user.tenant_id) as session:
         draft = await _open_draft(session, draft_id)
         tender = await _tender_or_404(session, draft.tender_id)
@@ -2404,13 +2412,14 @@ async def confirm_extraction_draft(draft_id: uuid.UUID, user: Editors) -> Extrac
         if not items:
             raise TenderError("no_boq")
         result = read_priced_rows(draft.rows, items)
+        if not result.rates and not result.unmatched_rows:  # headings and totals only
+            raise TenderError("no_items")
         earlier = (
             await session.execute(select(Bid).where(Bid.bidder_id == draft.bidder_id))
         ).scalar_one_or_none()
         title = (
             await session.execute(select(Document.title).where(Document.id == draft.document_id))
         ).scalar_one()
-        who = user.email or user.user_id
         view = await _store_bid(
             session,
             user,
@@ -2418,7 +2427,8 @@ async def confirm_extraction_draft(draft_id: uuid.UUID, user: Editors) -> Extrac
             draft.bidder_id,
             items,
             result,
-            filename=f"{title} (AI extraction, confirmed by {who})",
+            # Who confirmed is in the draft and the audit, never in the file name (R17).
+            filename=f"{title} (AI extraction, confirmed)",
             letter_document_id=None if earlier is None else earlier.letter_document_id,
             submitted_on=None if earlier is None else earlier.submitted_on,
         )

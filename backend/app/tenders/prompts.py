@@ -257,10 +257,18 @@ Write nothing outside the records.
 MAX_EXTRACT_ROWS: Final = 2000
 
 
-def bid_pdf_extract_instructions(currency: str) -> str:
-    """The full system prompt for reading a bidder's priced BOQ from a PDF."""
-    return BID_PDF_EXTRACT_INSTRUCTIONS.replace("{guard}", DATA_GUARD).replace(
+def bid_pdf_extract_instructions(currency: str, part: tuple[int, int, int] | None = None) -> str:
+    """The full system prompt for reading a bidder's priced BOQ from a PDF. ``part`` is (first
+    page, last page, page count) when the document sent is a part of a longer one."""
+    text = BID_PDF_EXTRACT_INSTRUCTIONS.replace("{guard}", DATA_GUARD).replace(
         "{currency}", currency
+    )
+    if part is None:
+        return text
+    first, last, count = part
+    return text + (
+        f"\nThe document provided is pages {first} to {last} of a {count}-page priced BOQ. "
+        "Copy only the rows on these pages; a table may begin or end mid-way.\n"
     )
 
 

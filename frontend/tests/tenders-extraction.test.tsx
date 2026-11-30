@@ -207,6 +207,14 @@ describe("BidPdfExtraction", () => {
         created_at: "2026-11-20T08:00:00Z",
         bid: null,
       },
+      {
+        id: "b2",
+        tender_id: "t1",
+        name: "Gamma Co",
+        technical_score: null,
+        created_at: "2026-11-20T08:00:00Z",
+        bid: null,
+      },
     ],
   };
   const run = (over: Partial<RunView> = {}): RunView => ({
@@ -259,7 +267,7 @@ describe("BidPdfExtraction", () => {
       await vi.advanceTimersByTimeAsync(3500);
     });
     await waitFor(() => expect(screen.getByTestId("extraction-draft")).toBeInTheDocument());
-    expect(list).toHaveBeenLastCalledWith("t1", "draft");
+    expect(list).toHaveBeenLastCalledWith("t1");
     expect(screen.queryByTestId("extraction-run")).toBeNull();
   });
 
@@ -286,5 +294,73 @@ describe("BidPdfExtraction", () => {
     expect(await screen.findByTestId("extraction-draft")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: X.upload })).toBeNull();
     expect(screen.queryByRole("button", { name: X.confirm })).toBeNull();
+  });
+
+  it("keeps a reviewer's unsaved edits when another bidder's extraction finishes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const runs = vi
+      .spyOn(tendersApi, "listAiRuns")
+      .mockResolvedValue([run({ id: "runB", bidder_id: "b2", status: "running" })]);
+    const list = vi.spyOn(tendersApi, "listExtractionDrafts").mockResolvedValue([draft()]);
+    mount();
+    const amount = await screen.findByRole("textbox", { name: "Amount, row 2" });
+    fireEvent.change(amount, { target: { value: "48,000" } });
+
+    // Gamma Co's PDF is read: the list is read again, Beta Co's draft comes back unchanged
+    // (same updated_at) as a new object, with Gamma Co's new draft beside it.
+    list.mockResolvedValue([
+      draft(),
+      draft({ id: "d2", bidder_id: "b2", run_id: "runB", rows: [row({ id: "g1" })] }),
+    ]);
+    runs.mockResolvedValue([run({ id: "runB", bidder_id: "b2", status: "done" })]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3500);
+    });
+    await waitFor(() => expect(screen.getAllByTestId("extraction-draft")).toHaveLength(2));
+    expect(screen.getByRole("textbox", { name: "Amount, row 2" })).toHaveValue("48,000");
+    expect(screen.getByText(X.unsaved)).toBeInTheDocument();
+  });
+
+  it("refuses to save a row without a description", async () => {
+    vi.spyOn(tendersApi, "listAiRuns").mockResolvedValue([]);
+    vi.spyOn(tendersApi, "listExtractionDrafts").mockResolvedValue([draft()]);
+    const edit = vi.spyOn(tendersApi, "editExtractionDraft");
+    mount();
+    const description = await screen.findByRole("textbox", { name: "Description, row 1" });
+    fireEvent.change(description, { target: { value: "  " } });
+    expect(screen.getByRole("alert")).toHaveTextContent(X.emptyDescription);
+    expect(screen.getByRole("button", { name: X.save })).toBeDisabled();
+    expect(screen.getByRole("button", { name: X.confirm })).toBeDisabled();
+    expect(edit).not.toHaveBeenCalled();
+  });
+
+  it("names who confirmed from the directory, never an email", async () => {
+    const { noticesApi } = await import("@/lib/notices-api");
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([
+      { user_id: "user-1", name: "Huda Al-Harbi", email: "huda@example.com", roles: [] },
+    ]);
+    vi.spyOn(tendersApi, "listAiRuns").mockResolvedValue([]);
+    vi.spyOn(tendersApi, "listExtractionDrafts").mockResolvedValue([
+      draft({
+        status: "confirmed",
+        confirmed_by: "user-1",
+        confirmed_at: "2026-11-30T10:00:00Z",
+      }),
+    ]);
+    mount();
+    const line = await screen.findByTestId("extraction-confirmed");
+    await waitFor(() => expect(line).toHaveTextContent("confirmed by Huda Al-Harbi"));
+    expect(line).not.toHaveTextContent("@");
+    expect(screen.queryByTestId("extraction-draft")).toBeNull();
+  });
+
+  it("says when the drafts can't be read", async () => {
+    const { ApiError } = await import("@/lib/api");
+    vi.spyOn(tendersApi, "listAiRuns").mockResolvedValue([]);
+    vi.spyOn(tendersApi, "listExtractionDrafts").mockRejectedValue(
+      new ApiError(409, "closed", "draft_closed"),
+    );
+    mount();
+    expect(await screen.findByText(en.tenders.errors.draft_closed)).toBeInTheDocument();
   });
 });

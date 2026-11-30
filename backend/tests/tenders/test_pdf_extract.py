@@ -2,25 +2,35 @@
 draft a person reviews, edits and confirms; only the confirmation imports them, through the same
 matching and storing as a spreadsheet. The fake backend answers; no model is called."""
 
+import io
 import uuid
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from pypdf import PdfReader
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
 from app.ai.jobs import job_of
-from app.ai.types import Citation, ExtractedRecord, ExtractRequest, SourceDocument
+from app.ai.types import (
+    Citation,
+    ExtractedRecord,
+    ExtractRequest,
+    ExtractResult,
+    SourceDocument,
+)
 from app.db import tenant_session
 from app.documents.storage import ObjectStore
 from app.licensing.catalogue import JOB_MODULES
+from app.tenders.ai_jobs import PAGES_PER_CALL
 from app.tenders.prompts import BID_PDF_EXTRACT_TASK, DATA_GUARD, bid_pdf_extract_instructions
 from app.worker.handlers import HANDLERS, ON_SKIP
 from tests.documents.conftest import oidc_patched, store, tenants
+from tests.documents.test_intake import blank_pdf
 from tests.tenders.fixtures import arabic_boq, priced_bid
 from tests.tenders.test_ai_jobs import ai_tenants, done, run_queued, run_row
 from tests.tenders.test_api import CM, bearer, new_tender, rows, upload
@@ -256,6 +266,15 @@ async def test_confirmed_draft_goes_through_the_normal_import(
         headers=cm,
     )
     assert (stranger.status_code, stranger.json()["code"]) == (422, "unknown_row")
+    # A row without a description is refused in words, not saved.
+    for blank in ("", "   "):
+        empty = await client.patch(
+            f"/extraction-drafts/{draft['id']}",
+            json={"rows": [{**edited[0], "description": blank}, *edited[1:]]},
+            headers=cm,
+        )
+        assert (empty.status_code, empty.json()["code"]) == (422, "empty_description")
+        assert empty.json()["detail"] == "Every row needs a description. Remove the row instead."
 
     confirmed = await client.post(f"/extraction-drafts/{draft['id']}/confirm", headers=cm)
     assert confirmed.status_code == 200, confirmed.text
@@ -267,7 +286,9 @@ async def test_confirmed_draft_goes_through_the_normal_import(
     assert report["stated_total"] == "102010"
 
     (bid,) = await rows(owner_engine, "select * from bids where tender_id = :t", t=tid)
-    assert bid.source_filename.endswith("(AI extraction, confirmed by ali@example.com)")
+    # R17: who confirmed is in the draft and the audit, never in the file name.
+    assert bid.source_filename == f"{draft['document_title']} (AI extraction, confirmed)"
+    assert "@" not in bid.source_filename
     rates = await rows(
         owner_engine,
         "select i.ref, r.rate, r.amount, r.note from bid_rates r "
@@ -453,3 +474,121 @@ async def test_drafts_are_tenant_isolated_and_checked(
         with pytest.raises(IntegrityError, match="check"):
             async with tenant_session(own) as session:
                 await session.execute(text(sql))
+
+
+class PagedBackend(FakeBackend):
+    """Answers each part with two rows citing its first and last page; ``fail_part`` (1-based)
+    answers that part with an error instead."""
+
+    def __init__(self, fail_part: int | None = None) -> None:
+        super().__init__()
+        self.fail_part = fail_part
+
+    async def extract(self, req: ExtractRequest) -> ExtractResult:
+        self.extract_requests.append(req)
+        (doc,) = req.documents
+        pages = len(PdfReader(io.BytesIO(doc.pdf_bytes)).pages)
+        title = doc.title
+        if self.fail_part is not None and f"pages {1 + (self.fail_part - 1) * 15}-" in title:
+            return ExtractResult("error", [], 0, "fake", 0, 0, error_code="ai_unavailable")
+        records = [
+            ExtractedRecord(
+                {"ref": f"{title}:{page}", "description": f"row on part page {page}"},
+                [Citation(doc.document_id, title, page, page, f"part page {page}")],
+            )
+            for page in (pages, 1)  # written last page first: the merge orders by page
+        ]
+        return ExtractResult("done", records, 0, "fake", 0, 0)
+
+
+async def queue_paged(
+    client: httpx.AsyncClient, owner_engine: AsyncEngine, store: ObjectStore, tenant: uuid.UUID
+) -> tuple[str, str]:
+    """Upload a PDF, then replace the stored copy with a 32-page one; the queued run's id."""
+    tid, bidder_id = await tender_with_bidder(client, tenant)
+    queued = await client.post(
+        f"/bidders/{bidder_id}/bid-pdf", files=pdf_upload(), headers=bearer(tenant, CM)
+    )
+    assert queued.status_code == 202, queued.text
+    (key,) = await rows(
+        owner_engine,
+        "select storage_key from documents where id = :d",
+        d=queued.json()["document_id"],
+    )
+    await store.put(key.storage_key, blank_pdf(32), "application/pdf")
+    return tid, queued.json()["id"]
+
+
+async def test_a_long_pdf_is_read_in_parts_of_fifteen_pages(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    tid, run_id = await queue_paged(client, owner_engine, store, tenant)
+    backend = PagedBackend()
+    await run_queued(owner_engine, store, run_id, backend)
+
+    assert PAGES_PER_CALL == 15
+    sent = backend.extract_requests
+    assert len(sent) == 3
+    assert sorted(len(PdfReader(io.BytesIO(r.documents[0].pdf_bytes)).pages) for r in sent) == [
+        2,
+        15,
+        15,
+    ]
+    for request in sent:
+        assert DATA_GUARD in request.instructions
+        assert "of a 32-page priced BOQ" in request.instructions
+
+    drafts = (
+        await client.get(f"/tenders/{tid}/extraction-drafts", headers=bearer(tenant, CM))
+    ).json()
+    (draft,) = drafts
+    # Each part's pages are moved back to the document's pages; the rows come in page order.
+    assert [r["page"] for r in draft["rows"]] == [1, 15, 16, 30, 31, 32]
+    assert all(r["document_id"] == draft["document_id"] for r in draft["rows"])
+    assert [r["cited_text"] for r in draft["rows"]] == [
+        "part page 1", "part page 15", "part page 1", "part page 15", "part page 1", "part page 2"
+    ]  # fmt: skip
+
+
+async def test_a_failed_part_fails_the_run_and_keeps_no_draft(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    _, run_id = await queue_paged(client, owner_engine, store, tenant)
+    await run_queued(owner_engine, store, run_id, PagedBackend(fail_part=2))
+    run = await run_row(owner_engine, run_id)
+    assert (run.status, run.error_code) == ("failed", "ai_unavailable")
+    found = await rows(
+        owner_engine, "select id from bid_extraction_drafts where run_id = :r", r=run_id
+    )
+    assert found == []
+
+
+async def test_confirming_rows_without_an_item_is_refused(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    tid, bidder_id = await tender_with_bidder(client, tenant)
+
+    def records(document_id: uuid.UUID) -> list[ExtractedRecord]:
+        return [
+            row_record(document_id, description="أعمال الخرسانة"),  # a heading
+            row_record(document_id, description="الإجمالي", amount="100"),  # a total
+        ]
+
+    draft, _ = await extract(client, owner_engine, store, tenant, tid, bidder_id, records)
+    refused = await client.post(
+        f"/extraction-drafts/{draft['id']}/confirm", headers=bearer(tenant, CM)
+    )
+    assert (refused.status_code, refused.json()["code"]) == (422, "no_items")
+    assert await rows(owner_engine, "select id from bids where tender_id = :t", t=tid) == []

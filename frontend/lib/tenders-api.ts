@@ -905,6 +905,8 @@ export const TENDER_ERROR_CODES = [
   "draft_open",
   "draft_closed",
   "unknown_row",
+  "empty_description",
+  "document_duplicate",
 ] as const;
 const TENDER_CODES: readonly string[] = TENDER_ERROR_CODES;
 
@@ -925,6 +927,7 @@ export const RUN_FAILURE_CODES = [
   "no_text_layer",
   "no_rows",
   "draft_open",
+  "no_document",
 ] as const;
 
 /** Like useErrorNotice, with the tender API's own codes localised too. */

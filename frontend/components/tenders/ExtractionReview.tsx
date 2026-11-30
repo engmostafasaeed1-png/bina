@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Notice } from "@/components/pmo/ui";
@@ -67,11 +67,17 @@ export function ExtractionReview({
   const [error, setError] = useState<ErrorNotice | null>(null);
   const editable = canEdit && draft.status === "draft";
   const flagged = rows.filter((r) => r.check).length;
+  const blank = rows.some((r) => !(r.description ?? "").trim());
 
-  useEffect(() => {
+  // Show the server's rows again only when the draft itself changed (another draft, or a save:
+  // a new `updated_at`), never while this reviewer has unsaved edits. A list re-read that hands
+  // over the same draft as a new object changes nothing here.
+  const version = `${draft.id}|${draft.updated_at ?? ""}`;
+  const [shown, setShown] = useState(version);
+  if (version !== shown && !dirty) {
+    setShown(version);
     setRows(draft.rows);
-    setDirty(false);
-  }, [draft]);
+  }
 
   const change = (rowId: string, field: DraftRowField, value: string) => {
     setRows((current) => current.map((r) => (r.id === rowId ? { ...r, [field]: value } : r)));
@@ -86,7 +92,9 @@ export function ExtractionReview({
     setBusy("save");
     setError(null);
     try {
-      onSaved(await tendersApi.editExtractionDraft(draft.id, rows.map(asInput)));
+      const saved = await tendersApi.editExtractionDraft(draft.id, rows.map(asInput));
+      setDirty(false);
+      onSaved(saved);
       return true;
     } catch (err) {
       setError(toNotice(err));
@@ -225,16 +233,25 @@ export function ExtractionReview({
       </div>
       {editable && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button kind="ghost" onClick={save} disabled={busy !== null || !dirty}>
+          <Button kind="ghost" onClick={save} disabled={busy !== null || !dirty || blank}>
             {busy === "save" ? t("saving") : t("save")}
           </Button>
-          <Button kind="brass" onClick={confirm} disabled={busy !== null || rows.length === 0}>
+          <Button
+            kind="brass"
+            onClick={confirm}
+            disabled={busy !== null || rows.length === 0 || blank}
+          >
             {busy === "confirm" ? t("confirming") : t("confirm")}
           </Button>
           <Button kind="ghost" onClick={discard} disabled={busy !== null}>
             {busy === "discard" ? t("discarding") : t("discard")}
           </Button>
           {dirty && <span className="text-sm text-muted">{t("unsaved")}</span>}
+          {blank && (
+            <span role="alert" className="text-sm text-on-red">
+              {t("emptyDescription")}
+            </span>
+          )}
         </div>
       )}
       {!canEdit && <p className="text-sm text-muted">{t("readOnly")}</p>}

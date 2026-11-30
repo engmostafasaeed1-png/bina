@@ -30,11 +30,14 @@ exceptions or logs; only counts and short codes do.
   The drafts are kept on the run with the model, the provider and the figures they were written
   from.
 - ``bid_pdf_extract`` reads a bidder's priced BOQ from a PDF (filed as a document with a text
-  layer; there is no OCR) and keeps the rows it reads, each with its page citation, as a
-  ``bid_extraction_drafts`` row: values as text, exactly as read. A row without a citation to
-  that document, or without a description, is dropped and counted. The draft is never a bid: a
-  person reviews, edits and confirms it (``app.tenders.api``), and only the confirmation imports
-  the rows, through the same reading and matching as a spreadsheet.
+  layer; there is no OCR), in parts of at most ``PAGES_PER_CALL`` pages (one call each, the
+  citations moved back to the document's page numbers, the rows merged in page order; a part
+  that fails fails the run, so no partial draft is kept), and keeps the rows it reads, each
+  with its page citation, as a ``bid_extraction_drafts`` row: values as text, exactly as read.
+  A row without a citation to that document, or without a description, is dropped and
+  counted. The draft is never a bid: a person reviews, edits and confirms it
+  (``app.tenders.api``), and only the confirmation imports the rows, through the same reading
+  and matching as a spreadsheet.
 
 No number the model writes goes into a total: findings carry citations, estimates live only in
 the rate library under their label, and extracted rates wait in a draft until a person confirms
@@ -42,6 +45,7 @@ them.
 """
 
 import asyncio
+import io
 import json
 import logging
 import uuid
@@ -50,6 +54,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from pypdf import PdfReader, PdfWriter
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1001,15 +1006,83 @@ async def _load_pdf(job: ClaimedJob) -> _PdfInput | None:
         )
 
 
-def pdf_extract_request(loaded: _PdfInput, pdf: bytes) -> ExtractRequest:
+# A long priced BOQ is read in parts of at most this many pages, one model call each (R18).
+PAGES_PER_CALL: Final = 15
+# How many parts are read at the same time.
+_PARALLEL_CALLS: Final = 3
+
+
+@dataclass(frozen=True)
+class PdfPart:
+    """Pages ``first_page``..``last_page`` (1-based, of the whole document) as their own PDF."""
+
+    first_page: int
+    last_page: int
+    page_count: int  # of the whole document
+    pdf: bytes
+
+
+def split_pages(pdf: bytes, per_part: int = PAGES_PER_CALL) -> list[PdfPart]:
+    """The PDF in parts of at most ``per_part`` pages, in page order (blocking: pypdf). A PDF
+    that fits in one part is sent as it is."""
+    reader = PdfReader(io.BytesIO(pdf))
+    count = len(reader.pages)
+    if count <= per_part:
+        return [PdfPart(1, max(count, 1), max(count, 1), pdf)]
+    parts: list[PdfPart] = []
+    for start in range(0, count, per_part):
+        end = min(start + per_part, count)
+        writer = PdfWriter()
+        for index in range(start, end):
+            writer.add_page(reader.pages[index])
+        buffer = io.BytesIO()
+        writer.write(buffer)
+        parts.append(PdfPart(start + 1, end, count, buffer.getvalue()))
+    return parts
+
+
+def pdf_extract_request(loaded: _PdfInput, part: PdfPart) -> ExtractRequest:
+    whole = part.first_page == 1 and part.last_page == part.page_count
+    title = loaded.document.title
+    if not whole:
+        title = f"{title} (pages {part.first_page}-{part.last_page} of {part.page_count})"
     return ExtractRequest(
         task=BID_PDF_EXTRACT_TASK,
-        documents=[SourceDocument(loaded.document.document_id, loaded.document.title, pdf)],
-        instructions=bid_pdf_extract_instructions(loaded.currency),
+        documents=[SourceDocument(loaded.document.document_id, title, part.pdf)],
+        instructions=bid_pdf_extract_instructions(
+            loaded.currency,
+            None if whole else (part.first_page, part.last_page, part.page_count),
+        ),
         keys=BID_PDF_EXTRACT_KEYS,
         terminal_key="description",  # a line "rate: ..." inside a description stays in it
         max_records=MAX_EXTRACT_ROWS,
     )
+
+
+def _on_document_pages(record: ExtractedRecord, part: PdfPart, title: str) -> ExtractedRecord:
+    """The record with its citations moved from the part's pages to the document's pages."""
+    offset = part.first_page - 1
+    return ExtractedRecord(
+        record.fields,
+        [
+            Citation(c.document_id, title, c.start_page + offset, c.end_page + offset, c.cited_text)
+            for c in record.citations
+        ],
+    )
+
+
+async def _read_parts(
+    backend: ModelBackend, loaded: _PdfInput, parts: list[PdfPart]
+) -> list[ExtractResult]:
+    """One extraction per part, at most ``_PARALLEL_CALLS`` at a time, in part order."""
+    gate = asyncio.Semaphore(_PARALLEL_CALLS)
+
+    async def read(part: PdfPart) -> ExtractResult:
+        async with gate:
+            result: ExtractResult = await _call(backend.extract(pdf_extract_request(loaded, part)))
+            return result
+
+    return list(await asyncio.gather(*(read(p) for p in parts)))
 
 
 def _cell(value: str | None, limit: int = _MAX_CELL) -> str | None:
@@ -1047,31 +1120,40 @@ async def _extract_pdf(job: ClaimedJob, ctx: "WorkerContext") -> None:
     if loaded is None:
         return
     (pdf,) = await _pdfs(ctx, [loaded.document.storage_key])
+    try:
+        parts = await asyncio.to_thread(split_pages, pdf)
+    except Exception as exc:  # untrusted input; the message may quote it
+        raise AnalysisError("document_unreadable") from exc
     backend: ModelBackend = await ctx.backends.for_tenant(job.tenant_id)
-    result: ExtractResult = await _call(backend.extract(pdf_extract_request(loaded, pdf)))
+    results = await _read_parts(backend, loaded, parts)
     async with tenant_session(job.tenant_id) as session:
         run = await _finish(job, session)
         if run is None:
             return
-        run.model, run.provider = result.model, None
-        if result.status != "done":
-            _fail_now(run, _failure_code(result))
+        run.model, run.provider = results[0].model, None
+        # Any part that failed fails the run: a draft missing some pages is never kept.
+        failed = next((r for r in results if r.status != "done"), None)
+        if failed is not None:
+            _fail_now(run, _failure_code(failed))
             logger.info("PDF extraction %s failed: %s", run.id, run.error_code)
             return
         rows: list[dict[str, Any]] = []
         uncited = invalid = 0
-        for record in result.records:
-            cited = _cited(record, {loaded.document.document_id})
-            if cited is None:
-                uncited += 1
-                continue
-            row = draft_row(cited)
-            if row is None:
-                invalid += 1
-            else:
-                rows.append(row)
-        run.provider = result.provider
-        run.uncited_count, run.invalid_count = result.uncited_count + uncited, invalid
+        for part, result in zip(parts, results, strict=True):
+            for record in result.records:
+                cited = _cited(record, {loaded.document.document_id})
+                if cited is None:
+                    uncited += 1
+                    continue
+                row = draft_row(_on_document_pages(cited, part, loaded.document.title))
+                if row is None:
+                    invalid += 1
+                else:
+                    rows.append(row)
+        rows.sort(key=lambda r: int(r["page"]))  # stable: the rows of a page keep their order
+        run.provider = results[0].provider
+        uncited += sum(r.uncited_count for r in results)
+        run.uncited_count, run.invalid_count = uncited, invalid
         open_draft = (
             await session.execute(
                 select(BidExtractionDraft.id).where(
@@ -1108,6 +1190,7 @@ async def _extract_pdf(job: ClaimedJob, ctx: "WorkerContext") -> None:
                 "draft_id": str(draft.id),
                 "document_id": str(loaded.document.document_id),
                 "rows": len(rows),
+                "parts": len(parts),
                 "uncited_count": run.uncited_count,
                 "invalid_count": invalid,
             },

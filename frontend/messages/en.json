@@ -3011,7 +3011,8 @@
       "internal_error": "Something went wrong during the check. Try again.",
       "no_text_layer": "The PDF has no text layer, so it can't be read. Upload a PDF with text.",
       "no_rows": "No cited rows could be read from the PDF.",
-      "draft_open": "This bidder already had an extraction to review."
+      "draft_open": "This bidder already had an extraction to review.",
+      "no_document": "The uploaded PDF could no longer be found. Upload it again."
     },
     "kinds": {
       "gap": "Gap",
@@ -3163,7 +3164,9 @@
       "no_text_layer": "This PDF has no text layer (a scan without text recognition), so it can't be read. Upload a PDF with selectable text, or the priced BOQ as Excel or CSV.",
       "draft_open": "This bidder has an extraction to review. Confirm or discard it first.",
       "draft_closed": "This extraction is already confirmed or discarded.",
-      "unknown_row": "Each row must be one of the extraction's own rows, once."
+      "unknown_row": "Each row must be one of the extraction's own rows, once.",
+      "empty_description": "Every row needs a description. Remove the row instead.",
+      "document_duplicate": "This PDF is already uploaded, but the stored copy can't be found. Try again."
     },
     "benchmark": {
       "history": "History",
@@ -3404,7 +3407,11 @@
       "confirming": "Importing…",
       "discard": "Discard",
       "discarding": "Discarding…",
-      "readOnly": "A contracts manager reviews and confirms these rows."
+      "readOnly": "A contracts manager reviews and confirms these rows.",
+      "someone": "a colleague",
+      "confirmedHeading": "Confirmed extractions",
+      "confirmedBy": "{name}: imported, confirmed by {by}",
+      "emptyDescription": "Every row needs a description. Remove the row instead."
     },
     "library": {
       "title": "Rate library",
