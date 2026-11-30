@@ -181,6 +181,18 @@ def _total(*sets: dict[uuid.UUID, int], cap: int | None = None) -> int:
     return sum(counts if cap is None else counts[:cap])
 
 
+def market_kind(price: Price) -> KindEstimate:
+    """The web price refresh's estimate: it sends no document, so no tender is needed."""
+    return kind_estimate("market_signals", price, pages=0, chars=0)
+
+
+async def market_estimate(session: AsyncSession, tenant_id: uuid.UUID) -> EstimateView:
+    """The estimate of the rate library's "Refresh from web" (``market_signals`` only)."""
+    return EstimateView(
+        kinds={"market_signals": market_kind(await resolve_price(session, tenant_id))}
+    )
+
+
 async def tender_estimate(
     session: AsyncSession, tenant_id: uuid.UUID, tender_id: uuid.UUID, bid_id: uuid.UUID | None
 ) -> EstimateView:

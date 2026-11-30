@@ -844,6 +844,10 @@ export const tendersApi = {
     const body = tenderId ? { tender_id: tenderId } : {};
     return request("/rate-library/market-signals/refresh", json("POST", body));
   },
+  /** What "Refresh from web" would cost (the same for every tender, so none is named). */
+  getMarketSignalsEstimate(): Promise<AiEstimate> {
+    return request("/rate-library/market-signals/estimate");
+  },
   listMarketSignals(): Promise<MarketSignals> {
     return request("/rate-library/market-signals");
   },

@@ -172,3 +172,39 @@ async def test_the_demo_company_is_free_and_ai_off_is_not_an_error(
                 text("update platform_settings set enabled = :e, demo_tenant_id = :d"),
                 {"e": before.enabled, "d": before.demo_tenant_id},
             )
+
+
+async def test_the_web_refresh_estimate_needs_no_tender(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def priced(*_: object) -> est.Price:
+        return PRICE
+
+    monkeypatch.setattr(est, "resolve_price", priced)
+    tenant = ai_tenants[0]
+    viewer = bearer(tenant, "viewer", sub="v1")
+    got = await client.get("/rate-library/market-signals/estimate", headers=viewer)
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert body["label"] == "estimate"
+    assert set(body["kinds"]) == {"market_signals"}
+    market = body["kinds"]["market_signals"]
+    assert (market["input_tokens"], market["output_tokens"]) == (4_000, 3_000)
+    assert market["usd"] == usd(4_000, 3_000, searches=8)
+    assert market["model"] == "claude-opus-5-5"
+    # the same figure a tender's estimate gives
+    tid = await new_tender(client, tenant)
+    tender = (await client.get(f"/tenders/{tid}/ai-estimate", headers=viewer)).json()
+    assert tender["kinds"]["market_signals"] == market
+
+    async def off(*_: object) -> est.Price:
+        return est.Price(None, reason="ai_off")
+
+    monkeypatch.setattr(est, "resolve_price", off)
+    none = (await client.get("/rate-library/market-signals/estimate", headers=viewer)).json()
+    assert (none["kinds"]["market_signals"]["usd"], none["kinds"]["market_signals"]["reason"]) == (
+        None,
+        "ai_off",
+    )

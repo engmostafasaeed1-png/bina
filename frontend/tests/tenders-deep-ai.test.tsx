@@ -36,10 +36,12 @@ vi.mock("@/i18n/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
-/** The contracts manager (an editor of tenders). */
-const TOKEN = `x.${btoa(JSON.stringify({ realm_access: { roles: ["contracts_manager"] } }))}.y`;
+/** The signed-in user's roles: the contracts manager (an editor of tenders) unless a test says. */
+const who = vi.hoisted(() => ({ roles: ["contracts_manager"] as string[] }));
 vi.mock("@/lib/auth", () => ({
-  getAccessToken: vi.fn(async () => TOKEN),
+  getAccessToken: vi.fn(
+    async () => `x.${btoa(JSON.stringify({ realm_access: { roles: who.roles } }))}.y`,
+  ),
   signIn: vi.fn(async () => {}),
 }));
 
@@ -212,6 +214,7 @@ function mockApi(view: TenderView = tender()) {
 }
 
 afterEach(() => {
+  who.roles = ["contracts_manager"];
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -332,6 +335,21 @@ describe("clarifications", () => {
     expect(writeText).toHaveBeenCalledWith(draft.ar);
     // Only bid A has a draft.
     expect(screen.getAllByTestId("clarifications")).toHaveLength(1);
+  });
+
+  it("a finished draft is read once on opening the tab", async () => {
+    mockApi();
+    const done = run({ kind: "bid_clarifications", bid_id: "A", status: "done", id: "rc" });
+    vi.spyOn(tendersApi, "listAiRuns").mockResolvedValue([done]);
+    const get = vi
+      .spyOn(tendersApi, "getClarifications")
+      .mockImplementation(async (bidId) =>
+        bidId === "A" ? clarifications({ draft, run: done }) : clarifications(),
+      );
+    wrap("tab=bids");
+    await screen.findByTestId("clarifications");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(get.mock.calls.filter(([bidId]) => bidId === "A")).toHaveLength(1);
   });
 
   it("says to copy by hand where the clipboard is not available", async () => {
@@ -551,15 +569,40 @@ describe("estimates", () => {
     expect(await screen.findByTestId("estimate")).toHaveTextContent("≈ $0.20");
   });
 
-  it("the web refresh shows no cost without a tender to price it", async () => {
+  it("the web refresh shows its cost, with no tender named", async () => {
     vi.spyOn(tendersApi, "listLibrary").mockResolvedValue([]);
     vi.spyOn(tendersApi, "listMarketSignals").mockResolvedValue({ signals: [], run: null });
     const est = vi.spyOn(tendersApi, "getAiEstimate");
+    const market = vi.spyOn(tendersApi, "getMarketSignalsEstimate").mockResolvedValue({
+      kinds: { market_signals: estimate().kinds.market_signals },
+      label: "estimate",
+    });
     wrapLibrary();
     const section = await screen.findByTestId("web-signals");
     expect(within(section).getByRole("button", { name: D.web.refresh })).toBeVisible();
-    expect(within(section).queryByTestId("estimate")).toBeNull();
+    expect(await within(section).findByTestId("estimate")).toHaveTextContent("≈ $0.50");
+    expect(market).toHaveBeenCalledTimes(1);
     expect(est).not.toHaveBeenCalled();
+  });
+
+  it("a reader sees no AI buttons, so no estimate is read", async () => {
+    who.roles = ["viewer"];
+    mockApi();
+    const est = vi.spyOn(tendersApi, "getAiEstimate");
+    const market = vi.spyOn(tendersApi, "getMarketSignalsEstimate");
+    vi.spyOn(tendersApi, "listLibrary").mockResolvedValue([]);
+    vi.spyOn(tendersApi, "listMarketSignals").mockResolvedValue({ signals: [], run: null });
+    const bids = wrap("tab=bids");
+    await screen.findAllByTestId("bid-analysis");
+    bids.unmount();
+    const findings = wrap("tab=findings");
+    await screen.findByTestId("explain-outliers");
+    findings.unmount();
+    wrapLibrary();
+    await screen.findByTestId("web-signals");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(est).not.toHaveBeenCalled();
+    expect(market).not.toHaveBeenCalled();
   });
 });
 
@@ -586,9 +629,12 @@ describe("a decided tender", () => {
     expect((await screen.findAllByTestId("clarifications-text"))[0]).toHaveTextContent("Questions");
     view.unmount();
 
+    const est = vi.spyOn(tendersApi, "getAiEstimate").mockClear();
     const findings = wrap("tab=findings");
     const card = await screen.findByTestId("explain-outliers");
     expect(within(card).queryByRole("button", { name: D.outliers.run })).toBeNull();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(est).not.toHaveBeenCalled(); // the hidden button's cost is not read
     findings.unmount();
 
     const levelling = wrap("tab=levelling");

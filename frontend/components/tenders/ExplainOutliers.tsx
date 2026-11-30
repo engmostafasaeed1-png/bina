@@ -43,12 +43,12 @@ export function ExplainOutliers({
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = useTenderError();
   const { runs, put, refresh, stalled, resume } = useAiRuns(tender.id, KINDS);
-  const usd = useAiEstimate(tender.id);
+  const editable = canEdit && !isDecided(tender.status);
+  const usd = useAiEstimate(editable ? tender.id : null);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [starting, setStarting] = useState(false);
   const run = runs ? latestRun(runs, "outlier_explain") : null;
   const running = run !== null && RUN_RUNNING.includes(run.status);
-  const editable = canEdit && !isDecided(tender.status);
 
   // Tell the parent once per run that ends while this screen watches it.
   const seen = useRef<string | null | undefined>(undefined);

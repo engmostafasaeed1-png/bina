@@ -22,7 +22,7 @@ import {
   type MarketSignalView,
 } from "@/lib/tenders-api";
 
-import { Estimate, useAiEstimate } from "./ai-parts";
+import { Estimate, estimateUsd, useAiEstimate } from "./ai-parts";
 
 const FAILURE_CODES: readonly string[] = RUN_FAILURE_CODES;
 
@@ -49,8 +49,9 @@ const hostOf = (url: string) => {
  * (`GET /rate-library/market-signals`), each with its source page and the day it was read. A
  * signal is always labelled "web source — not a benchmark": it never prices a BOQ item or
  * drives a flag. An editor refreshes them ("Refresh from web", `POST .../refresh`); the run is
- * polled while it goes. `tenderId` (optional) asks about that tender's BOQ materials, and gives
- * the button its estimated cost (the estimate is read per tender).
+ * polled while it goes, and the button shows its estimated cost
+ * (`GET /rate-library/market-signals/estimate`). `tenderId` (optional) asks about that tender's
+ * BOQ materials.
  */
 export function WebSignals({
   canEdit,
@@ -63,7 +64,21 @@ export function WebSignals({
   const tFailed = useTranslations("tenders.failed");
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = useTenderError();
-  const usd = useAiEstimate(tenderId);
+  // The refresh costs the same for every tender: without one, the company-level estimate.
+  const tenderUsd = useAiEstimate(canEdit ? tenderId : null);
+  const [companyUsd, setCompanyUsd] = useState<string | null>(null);
+  useEffect(() => {
+    if (!canEdit || tenderId) return;
+    let cancelled = false;
+    tendersApi
+      .getMarketSignalsEstimate()
+      .then((e) => !cancelled && setCompanyUsd(estimateUsd(e?.kinds?.market_signals?.usd)))
+      .catch(() => {}); // no estimate: the button shows none
+    return () => {
+      cancelled = true;
+    };
+  }, [canEdit, tenderId]);
+  const usd = tenderId ? tenderUsd.market_signals : companyUsd;
   const [signals, setSignals] = useState<MarketSignalView[] | null>(null);
   const [run, setRun] = useState<MarketRunView | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
@@ -207,7 +222,7 @@ export function WebSignals({
             <Button kind="ghost" onClick={refresh} disabled={running || starting}>
               {t("refresh")}
             </Button>
-            <Estimate usd={usd.market_signals} />
+            <Estimate usd={usd} />
           </span>
         )}
       </div>

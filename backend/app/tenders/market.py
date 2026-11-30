@@ -38,6 +38,7 @@ from app.ai.types import ModelBackend, ResearchRequest, ResearchResult
 from app.audit import record_event
 from app.db import tenant_session
 from app.licensing.enforce import module_guard
+from app.tenders import estimate
 from app.tenders.ai_jobs import (
     _HELD,
     RUNNING,
@@ -48,6 +49,7 @@ from app.tenders.ai_jobs import (
     _worker,
 )
 from app.tenders.api import MODULE, Editors, Readers, TenderError, _tender_or_404
+from app.tenders.estimate import EstimateView
 from app.tenders.models import BoqItem, MarketSignal, MarketSignalRun
 from app.tenders.prompts import (
     MARKET_SIGNALS_TASK,
@@ -376,6 +378,14 @@ async def _latest(session: AsyncSession, *, done: bool = False) -> MarketSignalR
             )
         )
     ).scalar_one_or_none()
+
+
+@router.get("/rate-library/market-signals/estimate")
+async def market_signals_estimate(user: Readers) -> EstimateView:
+    """What "Refresh from web" would cost, labelled "estimate" (``app.tenders.estimate``); the
+    same for every tender, so none is named."""
+    async with tenant_session(user.tenant_id) as session:
+        return await estimate.market_estimate(session, user.tenant_id)
 
 
 # One refresh at a time per company: requests take this lock, then look at the latest run.

@@ -127,7 +127,8 @@ function BidRow({
   const t = useTranslations("tenders.analysis");
   const tRisk = useTranslations("tenders.deep.risk");
   const tClar = useTranslations("tenders.deep.clarifications");
-  const usd = useAiEstimate(tenderId, bid.id);
+  // Only an editor sees the buttons, so only an editor needs their cost.
+  const usd = useAiEstimate(canEdit ? tenderId : null, bid.id);
   const runOf = (kind: RunKind) => (runs ? latestRun(runs, kind, bid.id) : null);
   const analysis = runOf("bid_analysis");
   const risk = runOf("bid_risk_check");
@@ -287,6 +288,8 @@ function Clarifications({ bidId, run, put }: { bidId: string; run: RunView | nul
   const [lang, setLang] = useState<"en" | "ar">(locale);
   const [copy, setCopy] = useState<"copied" | "copyUnavailable" | null>(null);
   const fetchedFor = useRef<string | null>(null);
+  // The first read has answered: until then a finished run needs no second read.
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -296,9 +299,15 @@ function Clarifications({ bidId, run, put }: { bidId: string; run: RunView | nul
         if (cancelled || !view) return;
         setDraft(view.draft);
         if (view.draft) fetchedFor.current = view.draft.run_id;
+        if (view.run?.status === "done") fetchedFor.current = view.run.id;
         if (view.run) put(view.run);
+        setLoaded(true);
       })
-      .catch(() => !cancelled && setFailed(true));
+      .catch(() => {
+        if (cancelled) return;
+        setFailed(true);
+        setLoaded(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -306,7 +315,7 @@ function Clarifications({ bidId, run, put }: { bidId: string; run: RunView | nul
 
   // A run that has just finished: read its draft once.
   useEffect(() => {
-    if (!run || run.status !== "done" || fetchedFor.current === run.id) return;
+    if (!loaded || !run || run.status !== "done" || fetchedFor.current === run.id) return;
     fetchedFor.current = run.id;
     let cancelled = false;
     tendersApi
@@ -320,7 +329,7 @@ function Clarifications({ bidId, run, put }: { bidId: string; run: RunView | nul
     return () => {
       cancelled = true;
     };
-  }, [run, bidId]);
+  }, [loaded, run, bidId]);
 
   if (failed && !draft) return <p className="text-sm text-muted">{t("loadFailed")}</p>;
   if (!draft) return null;

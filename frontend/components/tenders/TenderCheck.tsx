@@ -50,7 +50,7 @@ export function TenderCheck({
   const locale = useLocale() === "ar" ? "ar" : "en";
   const number = useNumber();
   const toNotice = useTenderError();
-  const usd = useAiEstimate(tenderId);
+  const usd = useAiEstimate(canEdit ? tenderId : null);
   const [run, setRun] = useState<RunView | null>(null);
   const [findings, setFindings] = useState<FindingView[] | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);

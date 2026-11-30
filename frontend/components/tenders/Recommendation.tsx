@@ -373,7 +373,7 @@ function DraftCard({ tender, canEdit }: { tender: TenderView; canEdit: boolean }
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = useTenderError();
   const { runs, put, refresh, stalled, resume } = useAiRuns(tender.id, KINDS);
-  const usd = useAiEstimate(tender.id);
+  const usd = useAiEstimate(canEdit ? tender.id : null);
   const [draft, setDraft] = useState<RecommendationDraft | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [lang, setLang] = useState<"en" | "ar">(locale);
