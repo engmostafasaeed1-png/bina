@@ -2971,7 +2971,8 @@
       "bids": "Bids",
       "levelling": "Levelling",
       "findings": "Findings",
-      "recommendation": "Recommendation"
+      "recommendation": "Recommendation",
+      "assistant": "Assistant"
     },
     "roles": {
       "contract": "Contract",
@@ -3397,6 +3398,33 @@
         "hint": "The normalised total adds the rates plugged into missing rates.",
         "shown": "Ranked on: {basis}"
       }
+    },
+    "assistant": {
+      "heading": "Tender assistant",
+      "intro": "Ask about this tender in Arabic or English. The AI answers from the tender documents, the bid letters and the figures the rules worked out, with the pages it relied on. A follow-up in the same thread sees the earlier questions and answers.",
+      "threads": "Threads",
+      "newThread": "New thread",
+      "noThreads": "No questions yet. Ask the first one.",
+      "threadCount": "{count, plural, one {# question} other {# questions}}",
+      "label": "Your question",
+      "followUp": "Follow-up question",
+      "placeholder": "For example: which bidders excluded items from their price?",
+      "suggested": "Suggested questions",
+      "suggestions": {
+        "excluded": "Which bidders excluded items or added qualifications?",
+        "lowest": "Why is the lowest bid the lowest?",
+        "outliers": "Which rates are the biggest outliers, and in which bids?",
+        "ranking": "What could change the ranking?",
+        "missing": "Which bids have missing rates, and how much do they matter?"
+      },
+      "ask": "Ask",
+      "estimate": "≈ ${usd}",
+      "waitForAnswer": "Wait for the answer before asking again.",
+      "queued": "Waiting to start…",
+      "running": "Writing the answer…",
+      "stalled": "We could not check on the answer. Check your connection.",
+      "checkAgain": "Check again",
+      "aiAnswer": "AI answer — check the cited pages"
     },
     "rankingCheck": {
       "heading": "Ranking check",

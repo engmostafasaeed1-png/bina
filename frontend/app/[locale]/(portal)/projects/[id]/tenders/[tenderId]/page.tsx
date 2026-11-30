@@ -7,6 +7,7 @@ import { Suspense, use, useCallback, useContext, useEffect, useState } from "rea
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Notice } from "@/components/pmo/ui";
 import { PmoProjectContext } from "@/components/pmo/usePmoProject";
+import { AssistantTab } from "@/components/tenders/Assistant";
 import { FindingsTab } from "@/components/tenders/Findings";
 import { LevellingTab } from "@/components/tenders/Levelling";
 import { StatusPill, useCanEditTenders, useNumber } from "@/components/tenders/parts";
@@ -22,11 +23,20 @@ import { Link } from "@/i18n/navigation";
 import { projectHref } from "@/lib/nav";
 import { tendersApi, useTenderError, type TenderView } from "@/lib/tenders-api";
 
-const TABS = ["documents", "boq", "bids", "levelling", "findings", "recommendation"] as const;
+const TABS = [
+  "documents",
+  "boq",
+  "bids",
+  "levelling",
+  "findings",
+  "recommendation",
+  "assistant",
+] as const;
 
 /**
- * One tender, its sections chosen by `?tab=documents|boq|bids|levelling|findings|recommendation`
- * (Documents & check by default). The tender's title is the page's one `<h1>`.
+ * One tender, its sections chosen by
+ * `?tab=documents|boq|bids|levelling|findings|recommendation|assistant` (Documents & check by
+ * default). The tender's title is the page's one `<h1>`.
  */
 export default function TenderPage({
   params,
@@ -130,6 +140,7 @@ function Tender({ projectId, tenderId }: { projectId: string; tenderId: string }
       {current === "recommendation" && (
         <RecommendationTab tender={tender} canEdit={canEdit} onTender={setTender} />
       )}
+      {current === "assistant" && <AssistantTab tenderId={tender.id} />}
     </div>
   );
 }

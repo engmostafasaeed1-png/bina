@@ -216,6 +216,9 @@ export type FindingFilters = { kind?: FindingKind; bid?: string; status?: Findin
 
 export type QuestionLanguage = "en" | "ar";
 
+/** The longest question the API takes (`QUESTION_MAX_LENGTH` in `app/tenders/models.py`). */
+export const QUESTION_MAX_LENGTH = 2000;
+
 export type AnswerPart = { text: string; citations: Citation[] };
 
 export type TenderAnswer = {

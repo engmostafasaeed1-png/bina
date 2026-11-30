@@ -269,7 +269,7 @@ describe("the tenders pitch", () => {
 });
 
 describe("the tender page", () => {
-  it("has the six tabs", async () => {
+  it("has the seven tabs", async () => {
     mockTender(tender());
     wrap(<TenderPage params={params({ id: "p1", tenderId: "t1" })} />, "tab=levelling");
     const nav = await screen.findByRole("navigation", { name: en.tenders.page.tabsLabel });
@@ -278,7 +278,7 @@ describe("the tender page", () => {
         .getAllByRole("link")
         .map((a) => a.getAttribute("href")),
     ).toEqual(
-      ["documents", "boq", "bids", "levelling", "findings", "recommendation"].map(
+      ["documents", "boq", "bids", "levelling", "findings", "recommendation", "assistant"].map(
         (k) => `/projects/p1/tenders/t1?tab=${k}`,
       ),
     );
