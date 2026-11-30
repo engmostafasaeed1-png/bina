@@ -8,8 +8,8 @@ functions the API uses, in-process (no HTTP):
 1. the tenant: created when ``platform_settings.demo_tenant_id`` is empty (with the id the users
    file names, if any), else the stored one; ``demo_seed_day`` and ``demo_seed`` are stored at
    once, so the worker's scripted demo backend answers from this pack (ruling F6);
-2. a development licence (pooled, 5 seats, notices and PMO) and seats for the admin and the
-   planner (the viewer needs none), checked against the ``Directory``;
+2. a development licence (pooled, 5 seats, notices, PMO and tender analysis) and seats for the
+   admin and the planner (the viewer needs none), checked against the ``Directory``;
 3. the two projects with their contract roles; the contractor's PMO settings (currency, own
    organisation, Oracle Fusion and its ERP project) before any ERP import;
 4. each project's contract with its Particular and General Conditions, the register reading
@@ -23,7 +23,15 @@ functions the API uses, in-process (no HTTP):
    confirmed;
 7. the letters filed against each main contract and read; every event they propose confirmed,
    the other side's Notice of Claim from the awareness date it states, so CBB-0231 shows as
-   late (a watching clock with a positive ``late_by_days``).
+   late (a watching clock with a positive ``late_by_days``);
+8. the demo tender on the developer project (``app.demo.pack``), through the
+   tender API's own functions: the market price list uploaded to the rate library; the two
+   earlier tenders entered (BOQ, their one bidder and its priced BOQ) and awarded, which adds
+   their rates to the library as history; then "Main works — Phase 1": its conditions and
+   specification stored and attached, its BOQ imported, the three bidders added with their
+   covering letters and priced BOQs and their technical scores, the status set to evaluating,
+   the levelling rules run, and the tender check and each bid's analysis queued and waited for
+   (the scripted backend answers them). The award recommendation is left for the person to ask.
 
 The worker runs the jobs. ``drain`` (tests) runs this tenant's due jobs in-process before each
 wait (``in_process_drain``); without it the seed polls until the worker container has finished
@@ -65,8 +73,10 @@ from app.demo.pack import (
     FUSION_PROFILES,
     OWN_ORGANISATION,
     PROJECTS,
+    TENDER_PROJECT,
     DemoFile,
     DemoPack,
+    DemoTender,
     ProjectKey,
     build_demo_pack,
 )
@@ -94,6 +104,9 @@ from app.projects.router import (
     create_contract,
     create_project,
 )
+from app.tenders import api as tenders_api
+from app.tenders.ai_jobs import shown
+from app.tenders.models import TenderAiRun
 from app.worker.handlers import HANDLERS, WorkerContext
 from app.worker.main import run_job
 from app.worker.queue import ClaimedJob, JobKind
@@ -101,7 +114,7 @@ from app.worker.queue import ClaimedJob, JobKind
 DEMO_COMPANY = "Demo — Wadi Al-Noor Contracting"
 DEMO_COUNTRY = "SA"
 DEMO_SEATS = 5
-DEMO_MODULES = ("notices_claims", "pmo")
+DEMO_MODULES = ("notices_claims", "pmo", "tender_analysis")
 LICENCE_DAYS = 365
 STEP_TIMEOUT_SECONDS = 600.0
 POLL_SECONDS = 2.0
@@ -182,6 +195,7 @@ class SeedReport:
     duties_confirmed: int = 0
     links_confirmed: int = 0
     events_confirmed: int = 0
+    tender_id: uuid.UUID | None = None  # the demo tender "Main works — Phase 1"
     wiped: WipeReport | None = None
 
 
@@ -644,6 +658,75 @@ class _Seeder:
             raise SeedError(f"Letter {mail_number} proposed no events.")
         self.report.events_confirmed += len(events)
 
+    async def tender(self) -> None:
+        """The demo tender, with its library: the market list and two awarded tenders first."""
+        tender: DemoTender = self.pack.tender
+        project_id = self.projects[TENDER_PROJECT]
+        await tenders_api.upload_market_rates(_upload(tender.market), self.user)
+        for past in tender.history:
+            created = await tenders_api.create_tender(
+                project_id, tenders_api.TenderIn(title=past.title), self.user
+            )
+            await tenders_api.import_boq(created.id, _upload(past.boq), self.user)
+            bidder = await tenders_api.add_bidder(
+                created.id, tenders_api.BidderIn(name=past.bidder), self.user
+            )
+            await tenders_api.import_bid(bidder.id, _upload(past.priced_boq), self.user)
+            await tenders_api.update_tender(
+                created.id,
+                tenders_api.TenderPatch(status="awarded", awarded_bidder_id=bidder.id),
+                self.user,
+            )
+        main = await tenders_api.create_tender(
+            project_id, tenders_api.TenderIn(title=tender.title), self.user
+        )
+        self.report.tender_id = main.id
+        for doc in tender.documents:
+            document_id = await self._store_pdf(doc.title, "tender", doc.pdf)
+            await tenders_api.attach_document(
+                main.id,
+                tenders_api.TenderDocumentIn(document_id=document_id, role=doc.role),
+                self.user,
+            )
+        await tenders_api.import_boq(main.id, _upload(tender.boq), self.user)
+        bid_ids = []
+        for bid in tender.bids:
+            bidder = await tenders_api.add_bidder(
+                main.id, tenders_api.BidderIn(name=bid.bidder), self.user
+            )
+            letter_id = await self._store_pdf(bid.letter_title, "tender", bid.letter)
+            imported = await tenders_api.import_bid(
+                bidder.id,
+                _upload(bid.priced_boq),
+                self.user,
+                letter_document_id=letter_id,
+                submitted_on=bid.submitted_on,
+            )
+            bid_ids.append(imported.bid_id)
+            await tenders_api.update_bidder(
+                bidder.id, tenders_api.BidderPatch(technical_score=bid.technical_score), self.user
+            )
+        await tenders_api.update_tender(
+            main.id, tenders_api.TenderPatch(status="evaluating"), self.user
+        )
+        await tenders_api.run_levelling(main.id, self.user)
+        runs = [await tenders_api.run_tender_check(main.id, self.user)]
+        runs += [await tenders_api.run_bid_analysis(bid_id, self.user) for bid_id in bid_ids]
+        for run in runs:
+            await self.wait(f"The tender's {run.kind.replace('_', ' ')}", self._ran(run.id))
+
+    def _ran(self, run_id: uuid.UUID) -> Callable[[], Awaitable[bool]]:
+        async def finished() -> bool:
+            async with tenant_session(self.user.tenant_id) as session:
+                run = await session.get(TenderAiRun, run_id)
+                assert run is not None
+                status, code = await shown(session, run)
+            if status == "failed":
+                raise SeedError(f"A tender analysis failed ({code}).")
+            return status == "done"
+
+        return finished
+
 
 # --- seed and reset ----------------------------------------------------------------------
 
@@ -690,6 +773,7 @@ async def seed(
     await seeder.imports()
     await seeder.links()
     await seeder.letters()
+    await seeder.tender()
     return seeder.report
 
 

@@ -1,0 +1,181 @@
+"""The demo tender (Task 9): seeded into the demo company's developer project through the tender
+API's own functions, it shows every planted problem as the rules and the scripted readings find
+it, and nothing else."""
+
+import re
+from collections import Counter
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.ai.gateway import SettingsBackends
+from app.auth import CurrentUser
+from app.db import tenant_session
+from app.demo.pack import (
+    TENDER_CLEAN,
+    TENDER_FLAWED,
+    TENDER_FRONT,
+    TENDER_PROJECT,
+    TENDER_TITLE,
+    letter_title,
+)
+from app.demo.pack import TENDER_CONDITIONS as CONDITIONS
+from app.demo.pack import TENDER_SPECIFICATION as SPECIFICATION
+from app.demo.seed import ADMIN_ROLES, in_process_drain
+from app.documents.storage import ObjectStore
+from app.mail import MemoryMailer
+from app.projects.models import Project
+from app.tenders import api as tenders_api
+from app.tenders.ai_jobs import figures_text
+from app.tenders.levelling import run_rules
+from app.tenders.models import BoqItem, RateLibraryItem, Tender, TenderFinding
+from app.worker.handlers import WorkerContext
+from tests.demo.test_seed import USERS, _DemoDirectory, _seed, demo_slot  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("app_engine_reset")
+
+_ARABIC = re.compile(r"[؀-ۿ]")
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+
+# (kind, severity, bidder, item ref): exactly what the rules find, and nothing else.
+RULE_FINDINGS = Counter(
+    {
+        ("missing_rate", "medium", TENDER_FLAWED, "2.08"): 1,
+        ("missing_rate", "medium", TENDER_FLAWED, "3.10"): 1,
+        ("arithmetic", "medium", TENDER_FLAWED, "4.04"): 1,
+        ("outlier_bidders", "high", TENDER_FLAWED, "3.04"): 1,
+        ("unbalanced", "medium", TENDER_FRONT, None): 1,
+    }
+)
+# (kind, severity, bidder, cited document title, cited page) of the scripted readings.
+AI_FINDINGS = Counter(
+    {
+        ("gap", "medium", None, SPECIFICATION, 2): 1,
+        ("conflict", "medium", None, SPECIFICATION, 1): 1,
+        ("risk_clause", "high", None, CONDITIONS, 2): 1,
+        ("qualification", "high", TENDER_FRONT, letter_title(TENDER_FRONT), 2): 1,
+        ("qualification", "medium", TENDER_FRONT, letter_title(TENDER_FRONT), 2): 1,
+    }
+)
+
+
+def _bare(number: str) -> str:
+    return number.rstrip("0").rstrip(".") if "." in number else number
+
+
+@pytest.mark.real_licence
+@pytest.mark.usefixtures("demo_slot")
+async def test_demo_tender_flags_add_up(owner_engine: AsyncEngine, store: ObjectStore) -> None:
+    report = await _seed(owner_engine, store)
+    tenant_id, tender_id = report.tenant_id, report.tender_id
+    assert tender_id is not None
+    admin = CurrentUser(USERS.admin, tenant_id, "", ADMIN_ROLES)
+
+    async with tenant_session(tenant_id) as session:
+        tender = (await session.execute(select(Tender).where(Tender.id == tender_id))).scalar_one()
+        project = await session.get(Project, tender.project_id)
+        assert project is not None and project.contract_role == "employer"
+        assert report.projects[TENDER_PROJECT] == tender.project_id
+        assert (tender.title, tender.status) == (TENDER_TITLE, "evaluating")
+        view = await run_rules(session, tender_id)  # again: the seed already ran it
+        refs = {
+            i.id: i.ref
+            for i in (await session.execute(select(BoqItem).where(BoqItem.tender_id == tender_id)))
+            .scalars()
+            .all()
+        }
+        findings = list(
+            (
+                await session.execute(
+                    select(TenderFinding).where(TenderFinding.tender_id == tender_id)
+                )
+            ).scalars()
+        )
+        others = list(
+            (await session.execute(select(Tender).where(Tender.id != tender_id))).scalars()
+        )
+        library = Counter((await session.execute(select(RateLibraryItem.source))).scalars().all())
+
+    # The BOQ: 40 items in five sections, each described in Arabic, then English.
+    assert len(view.items) == 40
+    assert len({item.section for item in view.items}) == 5
+    assert all(_ARABIC.search(i.description) and " — " in i.description for i in view.items)
+
+    # The rules find the planted flags, and nothing else.
+    names = {bid.bid_id: bid.name for bid in view.bids}
+    assert [bid.name for bid in view.bids] == [TENDER_FLAWED, TENDER_FRONT, TENDER_CLEAN]
+    rule = [f for f in findings if f.source == "rule"]
+    found = Counter(
+        (
+            f.kind,
+            f.severity,
+            names[f.bid_id] if f.bid_id else None,
+            refs[f.boq_item_id] if f.boq_item_id else None,
+        )
+        for f in rule
+    )
+    assert found == RULE_FINDINGS
+    outlier = next(f for f in rule if f.kind == "outlier_bidders")
+    assert outlier.figures is not None and outlier.figures["deviation_pct"] == "70.00"
+    unbalanced = next(f for f in rule if f.kind == "unbalanced")
+    assert unbalanced.figures is not None and unbalanced.figures["pattern"] == "front_loaded"
+    ratios = [float(s["ratio"]) for s in unbalanced.figures["sections"]]
+    assert ratios[0] >= 1.35 and ratios[1] >= 1.35, ratios  # sections 1-2 at about x1.4
+    assert 0.85 < ratios[2] < 1.25, ratios
+    assert ratios[3] <= 0.82 and ratios[4] <= 0.82, ratios  # sections 4-5 at about x0.8
+
+    # Benchmarks from history and market (no flag on any of them), and the library itself.
+    benchmarked = Counter(i.benchmark.source for i in view.items if i.benchmark is not None)
+    assert benchmarked == {"history": 6, "market": 12}
+    assert library == {"market": 30, "history": 12}
+    assert sorted(t.status for t in others) == ["awarded", "awarded"]
+
+    # The scores: commercially the front-loaded bid is lowest; with the technical scores the
+    # clean bidder ranks first.
+    by_name = {names[bid_id]: score for bid_id, score in view.scores.items()}
+    assert by_name[TENDER_FRONT].commercial == 100
+    assert all(score.technical is not None for score in by_name.values())
+    assert {name: score.rank for name, score in by_name.items()} == {
+        TENDER_CLEAN: 1,
+        TENDER_FLAWED: 2,
+        TENDER_FRONT: 3,
+    }
+
+    # The scripted check and bid analyses: cited to the demo documents' pages.
+    ai = [f for f in findings if f.source == "ai"]
+    cited = Counter(
+        (
+            f.kind,
+            f.severity,
+            names[f.bid_id] if f.bid_id else None,
+            f.citations[0]["document_title"],
+            f.citations[0]["start_page"],
+        )
+        for f in ai
+    )
+    assert cited == AI_FINDINGS
+    assert all(len(f.citations) == 1 and f.citations[0]["cited_text"] for f in ai)
+
+    # The recommendation, asked for as a person would: drafted from the stored figures only.
+    ctx = WorkerContext(
+        store=store,
+        backends=SettingsBackends(),
+        directory=_DemoDirectory(),
+        mailer=MemoryMailer(),
+    )
+    await tenders_api.run_recommendation(tender_id, admin)
+    await in_process_drain(owner_engine, ctx, tenant_id)()
+    recommendation = await tenders_api.get_recommendation(tender_id, admin)
+    assert recommendation.run is not None and recommendation.run.status == "done"
+    draft = recommendation.draft
+    assert draft is not None
+    figures: dict[str, Any] = draft.figures
+    assert figures["bidders"][0]["bidder"] == TENDER_CLEAN
+    assert draft.en.startswith("Demo draft") and f"We recommend {TENDER_CLEAN}" in draft.en
+    assert f"نوصي بترسية المناقصة على {TENDER_CLEAN}" in draft.ar
+    assert _bare(figures["bidders"][0]["overall_score"]) in draft.en
+    given = {_bare(n) for n in _NUMBER.findall(figures_text(figures))}
+    for text in (draft.en, draft.ar):
+        assert {_bare(n) for n in _NUMBER.findall(text)} <= given, text

@@ -1146,19 +1146,34 @@ def wrapped_pdf_bytes(paragraphs: Sequence[str]) -> bytes:
     """A small PDF of ``paragraphs``, each wrapped at ``WRAP_CHARACTERS`` and separated by a
     blank line, on as many pages as they need, so every word is on the page (``pdf_bytes``
     writes one line and suits only short texts)."""
+    lines = _wrapped_lines(paragraphs)
+    pages = [lines[i : i + LINES_PER_PAGE] for i in range(0, len(lines), LINES_PER_PAGE)]
+    return _pdf_of_pages([_text_stream(page) for page in pages or [[""]]])
+
+
+def paged_pdf_bytes(pages: Sequence[Sequence[str]]) -> bytes:
+    """A PDF with one page per entry of ``pages``, each a list of paragraphs wrapped as
+    ``wrapped_pdf_bytes`` wraps them, so a passage is on the page a citation names. A page
+    holds at most ``LINES_PER_PAGE`` lines; the rest of a longer one is cut."""
+    return _pdf_of_pages(
+        [_text_stream(_wrapped_lines(page)[:LINES_PER_PAGE]) for page in pages or [[""]]]
+    )
+
+
+def _wrapped_lines(paragraphs: Sequence[str]) -> list[str]:
     lines: list[str] = []
     for paragraph in paragraphs:
         if lines:
             lines.append("")
         lines += textwrap.wrap(" ".join(paragraph.split()), WRAP_CHARACTERS) or [""]
-    pages = [lines[i : i + LINES_PER_PAGE] for i in range(0, len(lines), LINES_PER_PAGE)]
-    return _pdf_of_pages(
-        [
-            "BT /F1 11 Tf 15 TL 72 720 Td "
-            + " T* ".join(f"({_pdf_string(line)}) Tj" for line in page)
-            + " ET"
-            for page in pages or [[""]]
-        ]
+    return lines
+
+
+def _text_stream(lines: Sequence[str]) -> str:
+    return (
+        "BT /F1 11 Tf 15 TL 72 720 Td "
+        + " T* ".join(f"({_pdf_string(line)}) Tj" for line in lines)
+        + " ET"
     )
 
 
