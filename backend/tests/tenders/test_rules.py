@@ -1,9 +1,14 @@
 """The levelling rules (spec §5.2): pure functions, no database."""
 
+import json
+import re
 import uuid
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal as D
+from pathlib import Path
+
+import pytest
 
 from app.tenders import rules
 from app.tenders.rules import Benchmark, BidData, Item, Price
@@ -439,3 +444,59 @@ def test_rerank_at_median_on_the_normalised_basis_keeps_the_plugs() -> None:
     ).values()
     assert (kept["total_now"], kept["total_at_median"]) == (D("70.0000"), D("70.0000"))
     assert kept["changed"] is False
+
+
+def _figure_keys(value: object, into: set[str]) -> set[str]:
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            into.add(key)
+            _figure_keys(inner, into)
+    elif isinstance(value, list):
+        for inner in value:
+            _figure_keys(inner, into)
+    return into
+
+
+def test_every_figure_key_has_a_label_in_english_and_arabic() -> None:
+    """Ruling R12: each key a rule finding's figures carry (nested ones too) is named in the
+    screens' messages, in both languages, or is hidden there (``HIDDEN_FIGURES``)."""
+    frontend = Path(__file__).resolve().parents[3] / "frontend"
+    if not (frontend / "messages").is_dir():
+        pytest.skip("the frontend sources are not here")
+    a1, a2 = item(1, section="A"), item(2, section="A")
+    b1, b2 = item(3, section="B"), item(4, section="B")
+    items = [a1, a2, b1, b2]
+    bids = [
+        bid("X", {a1.id: priced("200"), a2.id: priced("100"), b1.id: priced("50"),
+                  b2.id: priced("50")}),
+        bid("Y", {a1.id: priced("100", "900"), a2.id: priced("100"), b1.id: priced("100"),
+                  b2.id: priced("100")}),
+        bid("Z", {a1.id: priced("100"), a2.id: priced("100"), b1.id: priced("120"),
+                  b2.id: Price(rate=None, note="Included")}),
+    ]  # fmt: skip
+    benchmarks = {a2.id: Benchmark(D(50), "market", date(2026, 11, 1), uuid.uuid4())}
+    plugs = {(bids[2].id, b2.id): rules.Plug(D(80), "median")}
+    found = rules.with_rerank(
+        rules.check_all(items, bids, benchmarks, plugs), items, bids, {}, plugs=plugs
+    )
+    assert {f.kind for f in found} == {
+        "missing_rate",
+        "arithmetic",
+        "outlier_bidders",
+        "outlier_benchmark",
+        "unbalanced",
+    }
+    keys: set[str] = set()
+    for finding in found:
+        _figure_keys(finding.figures, keys)
+    hidden_list = re.search(
+        r"export const HIDDEN_FIGURES[^=]*=\s*\[([^\]]*)\]",
+        (frontend / "lib" / "tenders-api.ts").read_text(encoding="utf-8"),
+    )
+    assert hidden_list is not None
+    hidden = set(re.findall(r'"([^"]+)"', hidden_list.group(1)))
+    for language in ("en", "ar"):
+        messages = json.loads((frontend / "messages" / f"{language}.json").read_text("utf-8"))
+        labels = messages["tenders"]["figures"]["labels"]
+        missing = sorted(k for k in keys - hidden if not labels.get(k))
+        assert missing == [], (language, missing)

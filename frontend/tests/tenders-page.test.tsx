@@ -293,7 +293,7 @@ describe("the tender page", () => {
       sections: ["Earthworks"],
       skipped: 3,
       header_row: 4,
-      warnings: ["Row 9: the quantity is not a number."],
+      warnings: [{ code: "quantity_not_number", row: 9, text: "(English fallback)" }],
     });
     wrap(<TenderPage params={params({ id: "p1", tenderId: "t1" })} />, "tab=boq");
 

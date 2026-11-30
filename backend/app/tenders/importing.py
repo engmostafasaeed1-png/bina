@@ -35,12 +35,47 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Final, Literal
 
+from pydantic import BaseModel
+
 from app.pmo.runner import ImportRefused
 from app.pmo.sources.tabular import CellValue, open_tabular
 from app.pmo.uploads import HEAD_BYTES, sniff
 from app.tenders.models import BoqItem
 
 HEADER_ROWS: Final = 30
+
+# What an import warns about, as a code (and the row it is on) the screens show in the
+# reader's language; ``text`` is the English sentence, kept as a fallback.
+WARNING_TEXTS: Final[dict[str, str]] = {
+    # From the shared tabular reader (``app.pmo.sources.tabular``): already a code there.
+    "decoded_cp1256": "The file was not in UTF-8 and was read as Windows-1256 (Arabic).",
+    "no_quantity_column": "The file has no quantity column.",
+    "quantity_not_number": "Row {row}: the quantity is not a number.",
+    # A market price list's rows (``app.tenders.library``).
+    "no_description": "Row {row}: there is no description.",
+    "rate_not_number": "Row {row}: the rate is not a number.",
+    "rate_negative": "Row {row}: the rate is negative.",
+    "currency_not_code": "Row {row}: the currency is not a three-letter code.",
+    "date_unreadable": "Row {row}: the date can't be read.",
+}
+
+
+class ImportWarning(BaseModel):
+    """One import warning: its ``code``, the file ``row`` it is on (when it is a row's), and
+    its English ``text``."""
+
+    code: str
+    row: int | None = None
+    text: str
+
+
+def import_warning(code: str, row: int | None = None) -> ImportWarning:
+    """The warning ``code`` (on ``row``); an unknown code (a new one from the shared reader)
+    keeps the code as its text."""
+    template = WARNING_TEXTS.get(code, code)
+    return ImportWarning(code=code, row=row, text=template.format(row=row))
+
+
 # How many rows below the header row may still be header (bilingual or merged headers).
 MAX_HEADER_DEPTH: Final = 3
 # The columns hold numeric(18, 4): a larger number is not a quantity or a price.
@@ -165,7 +200,7 @@ class BoqRow:
 class BoqImport:
     items: list[BoqRow] = field(default_factory=list)
     skipped: int = 0
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[ImportWarning] = field(default_factory=list)
     header_row: int | None = None
 
     @property
@@ -199,7 +234,7 @@ class BidImport:
     unmatched_rows: list[UnmatchedRow] = field(default_factory=list)
     stated_total: Decimal | None = None
     skipped: int = 0
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[ImportWarning] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -324,7 +359,7 @@ class _Table:
     # Rows of a multi-row header (an English row under the Arabic one, sub-columns under a
     # merged group): skipped, and counted.
     header_rows_skipped: int
-    warnings: list[str]
+    warnings: list[ImportWarning]
 
 
 def _read_lines(data: bytes, filename: str, *, priced: bool) -> _Table:
@@ -387,9 +422,9 @@ def _read_lines(data: bytes, filename: str, *, priced: bool) -> _Table:
                     )
                     for number, row in rows
                 ]
-                warnings = list(table.warnings)
+                warnings = [import_warning(code) for code in table.warnings]
                 if "quantity" not in columns:
-                    warnings.append("The file has no quantity column.")
+                    warnings.append(import_warning("no_quantity_column"))
                 return _Table(lines, table.header_row, len(more), warnings)
         except ImportRefused as exc:
             code: ImportCode = "no_header" if exc.code == "no_header" else "not_tabular"
@@ -424,7 +459,7 @@ def _rows(table: _Table, result: BoqImport | BidImport) -> list[BoqRow]:
             section = line.description
             continue
         if line.quantity_text is not None and line.quantity is None:
-            result.warnings.append(f"Row {line.row}: the quantity is not a number.")
+            result.warnings.append(import_warning("quantity_not_number", line.row))
         note = line.rate_text if line.rate_text is not None and line.rate is None else None
         items.append(
             BoqRow(

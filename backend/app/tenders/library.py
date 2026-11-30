@@ -42,9 +42,11 @@ from app.pmo.runner import ImportRefused
 from app.pmo.sources.tabular import CellValue, open_tabular
 from app.tenders.importing import (
     HEADER_ROWS,
+    ImportWarning,
     TenderImportError,
     _kind,
     _text,
+    import_warning,
     normalise,
     parse_number,
 )
@@ -199,7 +201,7 @@ class MarketRow:
 class MarketImport:
     rows: list[MarketRow] = field(default_factory=list)
     skipped: int = 0
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[ImportWarning] = field(default_factory=list)
     header_row: int | None = None
 
 
@@ -262,16 +264,17 @@ def _as_of(value: CellValue, today: date) -> date | None:
 def _problem(
     description: str | None, rate: Decimal | None, currency: str | None, as_of: date | None
 ) -> str | None:
+    """Why a row is skipped, as a warning code (``importing.WARNING_TEXTS``)."""
     if description is None:
-        return "there is no description"
+        return "no_description"
     if rate is None:
-        return "the rate is not a number"
+        return "rate_not_number"
     if rate < 0:
-        return "the rate is negative"
+        return "rate_negative"
     if currency is None:
-        return "the currency is not a three-letter code"
+        return "currency_not_code"
     if as_of is None:
-        return "the date can't be read"
+        return "date_unreadable"
     return None
 
 
@@ -296,7 +299,7 @@ def read_market_rates(data: bytes, filename: str, *, today: date) -> MarketImpor
                 if "rate" not in columns:
                     raise LibraryImportError("no_rate")
                 result.header_row = table.header_row
-                result.warnings.extend(table.warnings)
+                result.warnings.extend(import_warning(code) for code in table.warnings)
 
                 def cell(row: dict[str, CellValue], key: LibraryField) -> CellValue:
                     return row.get(columns[key]) if key in columns else None
@@ -311,7 +314,7 @@ def read_market_rates(data: bytes, filename: str, *, today: date) -> MarketImpor
                     problem = _problem(description, rate, currency, as_of)
                     if problem is not None:
                         result.skipped += 1
-                        result.warnings.append(f"Row {number}: {problem}.")
+                        result.warnings.append(import_warning(problem, number))
                         continue
                     assert description is not None and rate is not None
                     assert currency is not None and as_of is not None

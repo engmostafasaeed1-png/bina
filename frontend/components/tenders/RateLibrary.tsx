@@ -28,7 +28,13 @@ import {
 } from "@/lib/tenders-api";
 import { useListFilters } from "@/lib/useListFilters";
 
-import { BenchmarkSource, SOURCE_TONE, useCanEditTenders, useNumber } from "./parts";
+import {
+  BenchmarkSource,
+  ImportWarnings,
+  SOURCE_TONE,
+  useCanEditTenders,
+  useNumber,
+} from "./parts";
 
 /**
  * The company's rate library: cards by source (a card filters the table), a search, a source
@@ -306,18 +312,7 @@ function UploadReport({ report }: { report: LibraryUploadView }) {
         </li>
         {report.header_row !== null && <li>{t("headerRow", { n: number(report.header_row) })}</li>}
       </ul>
-      {report.warnings.length > 0 && (
-        <div className="space-y-1">
-          <h3 className="text-sm font-semibold">{t("warnings")}</h3>
-          <ul className="list-disc space-y-1 ps-5 text-sm text-muted">
-            {report.warnings.map((w, i) => (
-              <li key={i} dir="auto">
-                {w}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <ImportWarnings warnings={report.warnings} heading={t("warnings")} />
     </Card>
   );
 }

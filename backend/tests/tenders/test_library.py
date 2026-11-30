@@ -60,10 +60,14 @@ async def test_market_upload_and_search(
     assert result["skipped"] == 4
     assert result["header_row"] == 2
     assert result["warnings"] == [
-        "Row 5: the rate is not a number.",
-        "Row 6: the currency is not a three-letter code.",
-        "Row 7: the date can't be read.",
-        "Row 8: the rate is negative.",
+        {"code": "rate_not_number", "row": 5, "text": "Row 5: the rate is not a number."},
+        {
+            "code": "currency_not_code",
+            "row": 6,
+            "text": "Row 6: the currency is not a three-letter code.",
+        },
+        {"code": "date_unreadable", "row": 7, "text": "Row 7: the date can't be read."},
+        {"code": "rate_negative", "row": 8, "text": "Row 8: the rate is negative."},
     ]
 
     csv = (

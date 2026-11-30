@@ -7,7 +7,13 @@ import { DualDate } from "@/components/pmo/DualDate";
 import { Pill } from "@/components/ui/Pill";
 import { canDecide, useRoles } from "@/lib/notices-api";
 import type { Tone } from "@/lib/status";
-import type { LibrarySource, RankingCheck, Severity, TenderStatus } from "@/lib/tenders-api";
+import type {
+  ImportWarning,
+  LibrarySource,
+  RankingCheck,
+  Severity,
+  TenderStatus,
+} from "@/lib/tenders-api";
 
 export const STATUS_TONE: Record<TenderStatus, Tone> = {
   draft: "grey",
@@ -22,6 +28,36 @@ const SEVERITY_TONE: Record<Severity, Tone> = { high: "red", medium: "amber", lo
 export function StatusPill({ status }: { status: TenderStatus }) {
   const t = useTranslations("tenders.status");
   return <Pill tone={STATUS_TONE[status] ?? "grey"}>{t(status)}</Pill>;
+}
+
+/**
+ * An import's warnings, each from its code in the reader's language (with its row); a code the
+ * screens don't know yet shows the backend's English sentence.
+ */
+export function ImportWarnings({
+  warnings,
+  heading,
+}: {
+  warnings: ImportWarning[];
+  heading: string;
+}) {
+  const t = useTranslations("tenders.importWarnings");
+  const number = useNumber();
+  if (warnings.length === 0) return null;
+  return (
+    <div className="space-y-1" data-testid="import-warnings">
+      <h3 className="text-sm font-semibold">{heading}</h3>
+      <ul className="list-disc space-y-1 ps-5 text-sm text-muted">
+        {warnings.map((w, i) => (
+          <li key={i} dir="auto">
+            {t.has(w.code)
+              ? t(w.code as "quantity_not_number", { row: number(w.row ?? null) })
+              : w.text}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 export function SeverityPill({ severity }: { severity: Severity }) {

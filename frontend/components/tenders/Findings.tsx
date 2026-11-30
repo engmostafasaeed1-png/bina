@@ -16,6 +16,7 @@ import { Pill } from "@/components/ui/Pill";
 import { SkeletonCards } from "@/components/ui/Skeleton";
 import {
   FINDING_KINDS,
+  HIDDEN_FIGURES,
   LIBRARY_SOURCES,
   tendersApi,
   useTenderError,
@@ -134,7 +135,11 @@ export function FindingsTab({ tender, canEdit }: { tender: TenderView; canEdit: 
       key: "finding",
       header: t("columns.finding"),
       cell: (f) => (
-        <FindingBody finding={f} item={f.boq_item_id ? itemOf.get(f.boq_item_id) : undefined} />
+        <FindingBody
+          finding={f}
+          bidder={f.bid_id ? bidders.get(f.bid_id) : undefined}
+          item={f.boq_item_id ? itemOf.get(f.boq_item_id) : undefined}
+        />
       ),
     },
     {
@@ -275,12 +280,71 @@ export function FindingsTab({ tender, canEdit }: { tender: TenderView; canEdit: 
   );
 }
 
-function FindingBody({ finding, item }: { finding: FindingView; item?: BoqItemView }) {
+/**
+ * A rule finding's title in the reader's language, built from its kind and figures (ruling
+ * R12): the backend's English title is kept for the recommendation's figures, never shown.
+ */
+export function useRuleTitle(): (
+  finding: FindingView,
+  bidder: string | undefined,
+  item: BoqItemView | undefined,
+) => string {
+  const t = useTranslations("tenders.ruleTitles");
+  const tKinds = useTranslations("tenders.kinds");
+  const tPattern = useTranslations("tenders.figures.patterns");
+  const tSource = useTranslations("tenders.benchmark");
+  const number = useNumber();
+  return (finding, bidder, item) => {
+    const f = finding.figures ?? {};
+    const who = bidder ?? "…";
+    const label = item ? (item.ref ?? `#${number(item.seq)}`) : "…";
+    const below = (v: unknown) => typeof v === "string" && v.trim().startsWith("-");
+    switch (finding.kind) {
+      case "missing_rate":
+        return t("missing_rate", { bidder: who, item: label });
+      case "arithmetic":
+        return t(below(f.rate) || below(f.amount) ? "arithmetic_negative" : "arithmetic", {
+          bidder: who,
+          item: label,
+        });
+      case "outlier_bidders":
+      case "outlier_benchmark": {
+        const pct = String(f.deviation_pct ?? "").replace(/^\s*-/, "");
+        const source =
+          typeof f.source === "string" && tSource.has(f.source)
+            ? tSource(f.source as "market")
+            : String(f.source ?? "");
+        const key = `${finding.kind}_${below(f.deviation_pct) ? "below" : "above"}` as const;
+        return t(key, { bidder: who, item: label, pct: number(pct), source });
+      }
+      case "unbalanced": {
+        const pattern =
+          typeof f.pattern === "string" && tPattern.has(f.pattern)
+            ? tPattern(f.pattern as "front_loaded")
+            : "";
+        return t("unbalanced", { bidder: who, pattern });
+      }
+      default:
+        return tKinds(finding.kind);
+    }
+  };
+}
+
+function FindingBody({
+  finding,
+  bidder,
+  item,
+}: {
+  finding: FindingView;
+  bidder?: string;
+  item?: BoqItemView;
+}) {
   const t = useTranslations("tenders.findings");
+  const ruleTitle = useRuleTitle();
   return (
     <div className="space-y-2">
-      <p dir="auto" className="font-medium">
-        {finding.title}
+      <p dir="auto" className="font-medium" data-testid="finding-title">
+        {finding.source === "rule" ? ruleTitle(finding, bidder, item) : finding.title}
       </p>
       {item && (
         <p className="text-xs text-muted">
@@ -310,7 +374,7 @@ function FindingBody({ finding, item }: { finding: FindingView; item?: BoqItemVi
 }
 
 /** Figures shown as they were stored; ids are left out. */
-const HIDDEN_FIGURES = new Set(["library_item_id"]);
+const HIDDEN = new Set<string>(HIDDEN_FIGURES);
 
 function Figures({ figures }: { figures: Record<string, unknown> }) {
   const t = useTranslations("tenders.figures");
@@ -360,7 +424,7 @@ function Figures({ figures }: { figures: Record<string, unknown> }) {
     return <span dir="auto">{String(v)}</span>;
   };
   const entries = Object.entries(figures).filter(
-    ([k, v]) => v !== null && v !== undefined && !HIDDEN_FIGURES.has(k),
+    ([k, v]) => v !== null && v !== undefined && !HIDDEN.has(k),
   );
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs" data-testid="figures">

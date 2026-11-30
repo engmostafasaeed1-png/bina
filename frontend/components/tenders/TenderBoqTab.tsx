@@ -22,7 +22,7 @@ import {
   type TenderView,
 } from "@/lib/tenders-api";
 
-import { BenchmarkSource, useNumber } from "./parts";
+import { BenchmarkSource, ImportWarnings, useNumber } from "./parts";
 
 /**
  * The tender's BOQ: an editor imports it (again, replacing every item, until a bid is in), the
@@ -334,18 +334,7 @@ function BoqReport({ report }: { report: BoqImportView }) {
             : t("noSections")}
         </li>
       </ul>
-      {report.warnings.length > 0 && (
-        <div className="space-y-1">
-          <h3 className="text-sm font-semibold">{t("warnings")}</h3>
-          <ul className="list-disc space-y-1 ps-5 text-sm text-muted">
-            {report.warnings.map((w, i) => (
-              <li key={i} dir="auto">
-                {w}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <ImportWarnings warnings={report.warnings} heading={t("warnings")} />
     </Card>
   );
 }

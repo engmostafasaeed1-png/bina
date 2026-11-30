@@ -111,7 +111,10 @@ describe("the rate library", () => {
       imported: 2,
       skipped: 4,
       header_row: 2,
-      warnings: ["Row 5: the rate is not a number."],
+      warnings: [
+        { code: "rate_not_number", row: 5, text: "(English fallback, not shown)" },
+        { code: "a_new_code", row: null, text: "A warning the screens don't know yet." },
+      ],
     });
     wrap(<RateLibraryPage />);
 
@@ -128,6 +131,8 @@ describe("the rate library", () => {
     expect(report).toHaveTextContent("4 rows skipped");
     expect(report).toHaveTextContent("Header found on row 2.");
     expect(report).toHaveTextContent("Row 5: the rate is not a number.");
+    expect(report).not.toHaveTextContent("English fallback");
+    expect(report).toHaveTextContent("A warning the screens don't know yet.");
     // The list is read again after the upload.
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   });

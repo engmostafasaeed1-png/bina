@@ -1,11 +1,19 @@
 """Reading a BOQ and a priced bid: headers in English or Arabic, sections, subtotals, matching."""
 
+import json
 import uuid
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
-from app.tenders.importing import TenderImportError, normalise, read_boq, read_priced_bid
+from app.tenders.importing import (
+    WARNING_TEXTS,
+    TenderImportError,
+    normalise,
+    read_boq,
+    read_priced_bid,
+)
 from app.tenders.models import BoqItem
 from tests.tenders.fixtures import (
     arabic_boq,
@@ -283,3 +291,30 @@ def test_section_subtotal_at_the_end_is_not_the_stated_total() -> None:
         items,
     )
     assert with_grand.stated_total == Decimal(102000)
+
+
+def test_warnings_are_codes_with_their_row_and_an_english_fallback() -> None:
+    """Ruling R12: the screens show each warning in the reader's language from its code."""
+    csv = "البند,الوصف,الوحدة,الكمية\n1.1,خرسانة,م3,كثير\n1.2,حديد,طن,15\n".encode("cp1256")
+    boq = read_boq(csv, "boq.csv")
+    assert [(w.code, w.row, w.text) for w in boq.warnings] == [
+        (
+            "decoded_cp1256",
+            None,
+            "The file was not in UTF-8 and was read as Windows-1256 (Arabic).",
+        ),
+        ("quantity_not_number", 2, "Row 2: the quantity is not a number."),
+    ]
+    no_quantity = read_boq(b"ref,description,unit\n1.1,Concrete,m3\n", "boq.csv")
+    assert [(w.code, w.row) for w in no_quantity.warnings] == [("no_quantity_column", None)]
+
+
+def test_every_warning_code_is_worded_in_english_and_arabic() -> None:
+    frontend = Path(__file__).resolve().parents[3] / "frontend" / "messages"
+    if not frontend.is_dir():
+        pytest.skip("the frontend sources are not here")
+    for language in ("en", "ar"):
+        worded = json.loads((frontend / f"{language}.json").read_text("utf-8"))["tenders"][
+            "importWarnings"
+        ]
+        assert sorted(set(WARNING_TEXTS) - set(worded)) == [], language

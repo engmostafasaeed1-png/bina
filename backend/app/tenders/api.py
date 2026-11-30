@@ -139,6 +139,7 @@ from app.tenders.importing import (
     ROW_KEYS,
     BidImport,
     BoqImport,
+    ImportWarning,
     TenderImportError,
     parse_number,
     read_boq,
@@ -518,7 +519,7 @@ class BoqImportView(BaseModel):
     sections: list[str]
     skipped: int
     header_row: int | None
-    warnings: list[str]
+    warnings: list[ImportWarning]
 
 
 class UnmatchedRowView(BaseModel):
@@ -539,7 +540,7 @@ class BidImportView(BaseModel):
     unmatched_rows: list[UnmatchedRowView]
     stated_total: Decimal | None
     skipped: int
-    warnings: list[str]
+    warnings: list[ImportWarning]
 
 
 # --- helpers --------------------------------------------------------------------------------
@@ -1805,7 +1806,7 @@ class LibraryUploadView(BaseModel):
     imported: int
     skipped: int
     header_row: int | None
-    warnings: list[str]
+    warnings: list[ImportWarning]
 
 
 class MatchProposalView(BaseModel):

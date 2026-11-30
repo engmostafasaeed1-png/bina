@@ -23,7 +23,7 @@ import {
 
 import { BidAnalysis } from "./BidAnalysis";
 import { BidPdfExtraction } from "./BidPdfExtraction";
-import { useNumber } from "./parts";
+import { ImportWarnings, useNumber } from "./parts";
 import { SubmissionPanel } from "./SubmissionPanel";
 
 /**
@@ -361,18 +361,7 @@ function BidReport({
           )}
         </li>
       </ul>
-      {report.warnings.length > 0 && (
-        <div className="space-y-1">
-          <h3 className="text-sm font-semibold">{t("warnings")}</h3>
-          <ul className="list-disc space-y-1 ps-5 text-sm text-muted">
-            {report.warnings.map((w, i) => (
-              <li key={i} dir="auto">
-                {w}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <ImportWarnings warnings={report.warnings} heading={t("warnings")} />
       <div className="space-y-2">
         <h3 className="font-semibold">{t("unmatchedHeading")}</h3>
         {report.unmatched_rows.length === 0 ? (

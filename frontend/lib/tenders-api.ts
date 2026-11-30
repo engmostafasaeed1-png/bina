@@ -104,13 +104,18 @@ export type BoqItemView = {
   library_item_id: string | null;
 };
 
+/**
+ * An import warning: its code (shown from `tenders.importWarnings.<code>`), the file row it is
+ * on, and the backend's English sentence, shown only for a code the screens don't know yet.
+ */
+export type ImportWarning = { code: string; row: number | null; text: string };
+
 export type BoqImportView = {
   imported: number;
   sections: string[];
   skipped: number;
   header_row: number | null;
-  /** The importer's own sentences (English). */
-  warnings: string[];
+  warnings: ImportWarning[];
 };
 
 export type UnmatchedRowView = {
@@ -131,7 +136,7 @@ export type BidImportView = {
   unmatched_rows: UnmatchedRowView[];
   stated_total: string | null;
   skipped: number;
-  warnings: string[];
+  warnings: ImportWarning[];
 };
 
 export type FindingView = {
@@ -252,8 +257,7 @@ export type LibraryUploadView = {
   imported: number;
   skipped: number;
   header_row: number | null;
-  /** The importer's own sentences (English). */
-  warnings: string[];
+  warnings: ImportWarning[];
 };
 
 /** At most this many entries come back from `GET /rate-library` (its `limit` ceiling). */
@@ -869,6 +873,10 @@ export function rankedBids(view: LevellingView): BidColumn[] {
 // --- Errors -------------------------------------------------------------------------------
 
 /** Tender API codes with their own sentence under `tenders.errors`. */
+/** Figure keys a rule finding carries that are not shown (ids). Every other key has a label
+ * under `tenders.figures.labels` (checked by the backend's rules tests). */
+export const HIDDEN_FIGURES = ["library_item_id", "bidder_id"] as const;
+
 export const TENDER_ERROR_CODES = [
   "too_large",
   "wrong_file_type",

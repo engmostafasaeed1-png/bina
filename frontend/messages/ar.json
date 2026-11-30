@@ -3315,7 +3315,16 @@
         "n_bids": "عدد العروض المقارنة",
         "sections": "مؤشر الأقسام",
         "plugged": "السعر المُكمَّل",
-        "rerank": "فحص الترتيب"
+        "rerank": "فحص الترتيب",
+        "basis": "أساس التكميل",
+        "rank_now": "الترتيب الحالي",
+        "rank_at_median": "الترتيب عند الوسيط",
+        "changed": "يتغير الترتيب",
+        "total_now": "الإجمالي الحالي",
+        "total_at_median": "الإجمالي عند الوسيط",
+        "section": "القسم",
+        "total": "إجمالي القسم",
+        "ratio": "المؤشر (العطاء ÷ الوسيط)"
       },
       "patterns": {
         "front_loaded": "تحميل على البداية",
@@ -3554,6 +3563,26 @@
         "no_rate": "لا يوجد عمود السعر أو المبلغ",
         "other": "تعذّر استيراد الملف"
       }
+    },
+    "ruleTitles": {
+      "missing_rate": "{bidder}: لا يوجد سعر للبند {item}",
+      "arithmetic": "{bidder}: مبلغ البند {item} لا يساوي الكمية × السعر",
+      "arithmetic_negative": "{bidder}: سعر سالب في البند {item}",
+      "outlier_bidders_above": "{bidder}: سعر البند {item} أعلى من وسيط المقاولين بنسبة {pct}٪",
+      "outlier_bidders_below": "{bidder}: سعر البند {item} أقل من وسيط المقاولين بنسبة {pct}٪",
+      "outlier_benchmark_above": "{bidder}: سعر البند {item} أعلى من السعر المرجعي ({source}) بنسبة {pct}٪",
+      "outlier_benchmark_below": "{bidder}: سعر البند {item} أقل من السعر المرجعي ({source}) بنسبة {pct}٪",
+      "unbalanced": "{bidder}: يبدو العطاء غير متوازن ({pattern})"
+    },
+    "importWarnings": {
+      "decoded_cp1256": "لم يكن الملف بترميز UTF-8، فقُرئ بترميز Windows-1256 (العربي).",
+      "no_quantity_column": "لا يحتوي الملف على عمود للكمية.",
+      "quantity_not_number": "الصف {row}: الكمية ليست رقمًا.",
+      "no_description": "الصف {row}: لا يوجد وصف.",
+      "rate_not_number": "الصف {row}: السعر ليس رقمًا.",
+      "rate_negative": "الصف {row}: السعر سالب.",
+      "currency_not_code": "الصف {row}: العملة ليست رمزًا من ثلاثة أحرف.",
+      "date_unreadable": "الصف {row}: تعذّرت قراءة التاريخ."
     }
   },
   "submission": {

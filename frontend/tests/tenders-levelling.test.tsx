@@ -399,6 +399,60 @@ describe("findings", () => {
     );
   });
 
+  it("a rule finding's title is built in the reader's language, never the stored one", async () => {
+    mockApi();
+    vi.spyOn(tendersApi, "getBoq").mockResolvedValue([
+      {
+        id: "i1",
+        seq: 1,
+        ref: "1.1",
+        section: "A",
+        description: "Concrete",
+        unit: "m3",
+        quantity: "10",
+        library_item_id: null,
+      },
+    ]);
+    vi.spyOn(tendersApi, "listFindings").mockResolvedValue([
+      finding(),
+      finding({
+        id: "f2",
+        kind: "arithmetic",
+        severity: "high",
+        title: "Beta Co: negative price on item 1.1",
+        figures: { quantity: "10", rate: "-5", amount: "-50" },
+      }),
+      finding({
+        id: "f3",
+        kind: "outlier_benchmark",
+        title: "Beta Co: rate for item 1.1 is 30% below the market benchmark",
+        figures: { rate: "7", benchmark: "10", deviation_pct: "-30", source: "market" },
+      }),
+      finding({
+        id: "f4",
+        kind: "unbalanced",
+        severity: "medium",
+        boq_item_id: null,
+        title: "Beta Co: bid looks back loaded",
+        figures: { pattern: "back_loaded" },
+      }),
+    ]);
+    wrap("tab=findings", "ar");
+    const titles = async () =>
+      (await screen.findAllByTestId("finding-title")).map((p) => p.textContent);
+    await vi.waitFor(async () => expect((await titles())[0]).toContain("1.1"));
+    const shown = await titles();
+    expect(shown).toEqual(
+      expect.arrayContaining([
+        "Beta Co: سعر سالب في البند 1.1",
+        "Beta Co: سعر البند 1.1 أقل من السعر المرجعي (السوق) بنسبة 30٪",
+        "Beta Co: يبدو العطاء غير متوازن (تحميل على النهاية)",
+      ]),
+    );
+    expect(shown.find((t) => t?.includes("وسيط المقاولين"))).toContain("أعلى");
+    expect(shown.join(" ")).not.toMatch(/rate for item|negative price|looks back loaded/);
+  });
+
   it("dismissing a finding updates its row", async () => {
     mockApi();
     vi.spyOn(tendersApi, "listFindings").mockResolvedValue([
@@ -430,7 +484,7 @@ describe("findings", () => {
       );
     wrap("tab=findings");
     const rows = await screen.findAllByTestId("finding-row");
-    const row = rows.find((r) => r.textContent?.includes("43% above"))!;
+    const row = rows.find((r) => r.textContent?.includes("42.86% above"))!;
     // A rule finding shows its figures; an AI finding its citations.
     expect(within(row).getByTestId("figures")).toHaveTextContent("42.86%");
     const ai = rows.find((r) => r.textContent?.includes("No delay damages rate"))!;
