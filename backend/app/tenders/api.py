@@ -2309,6 +2309,67 @@ async def get_recommendation(tender_id: uuid.UUID, user: Readers) -> Recommendat
         )
 
 
+class ClarificationDraft(BaseModel):
+    run_id: uuid.UUID
+    en: str
+    ar: str
+    model: str | None
+    drafted_at: datetime | None
+
+
+class ClarificationView(BaseModel):
+    run: RunView | None  # the latest run for the bid, whatever its status
+    draft: ClarificationDraft | None  # the latest finished draft for the bid
+
+
+@router.post("/bids/{bid_id}/clarifications", status_code=202)
+async def run_clarifications(bid_id: uuid.UUID, user: Editors) -> RunView:
+    """Queue the clarification questions and negotiation brief (EN and AR) for one bid."""
+    async with tenant_session(user.tenant_id) as session:
+        bid = (await session.execute(select(Bid).where(Bid.id == bid_id))).scalar_one_or_none()
+        if bid is None:
+            raise HTTPException(status_code=404, detail="Bid not found.")
+        tender = await _tender_or_404(session, bid.tender_id, lock=True)
+        _refuse_if_decided(tender)
+        return await _queue(session, user, tender, "bid_clarifications", bid.id)
+
+
+@router.get("/bids/{bid_id}/clarifications")
+async def get_clarifications(bid_id: uuid.UUID, user: Readers) -> ClarificationView:
+    async with tenant_session(user.tenant_id) as session:
+        bid = (await session.execute(select(Bid).where(Bid.id == bid_id))).scalar_one_or_none()
+        if bid is None:
+            raise HTTPException(status_code=404, detail="Bid not found.")
+        latest = await latest_run(session, bid.tender_id, "bid_clarifications", bid.id)
+        done = (
+            await session.execute(
+                select(TenderAiRun)
+                .where(
+                    TenderAiRun.bid_id == bid.id,
+                    TenderAiRun.kind == "bid_clarifications",
+                    TenderAiRun.status == "done",
+                    TenderAiRun.result.is_not(None),
+                )
+                .order_by(TenderAiRun.created_at.desc(), TenderAiRun.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        draft = None
+        if done is not None and done.result is not None:
+            result = done.result
+            drafted = result.get("drafted_at")
+            draft = ClarificationDraft(
+                run_id=done.id,
+                en=result.get("en", ""),
+                ar=result.get("ar", ""),
+                model=result.get("model"),
+                drafted_at=None if drafted is None else datetime.fromisoformat(drafted),
+            )
+        return ClarificationView(
+            run=None if latest is None else await _run_view(session, latest), draft=draft
+        )
+
+
 @router.get("/tenders/{tender_id}/ai-runs")
 async def list_ai_runs(tender_id: uuid.UUID, user: Readers) -> list[RunView]:
     """The latest run of each kind (for bid analyses of each bid, for PDF extractions of each

@@ -516,6 +516,22 @@ export type RecommendationView = {
   draft: RecommendationDraft | null;
 };
 
+/** One bid's clarification questions and negotiation brief (``/bids/{id}/clarifications``). */
+export type ClarificationDraft = {
+  run_id: string;
+  en: string;
+  ar: string;
+  model: string | null;
+  drafted_at: string | null;
+};
+
+export type ClarificationView = {
+  /** The latest run for the bid, whatever its status. */
+  run: RunView | null;
+  /** The latest finished draft for the bid. */
+  draft: ClarificationDraft | null;
+};
+
 export type TenderPatch = {
   title?: string;
   status?: TenderStatus;
@@ -746,6 +762,13 @@ export const tendersApi = {
   },
   getRecommendation(tenderId: string): Promise<RecommendationView> {
     return request(`/tenders/${id(tenderId)}/recommendation`);
+  },
+  /** Queue a bid's clarification questions and negotiation brief, EN and AR (202 with the run). */
+  runClarifications(bidId: string): Promise<RunView> {
+    return request(`/bids/${id(bidId)}/clarifications`, { method: "POST" });
+  },
+  getClarifications(bidId: string): Promise<ClarificationView> {
+    return request(`/bids/${id(bidId)}/clarifications`);
   },
   /** The company's rate library, newest price first (`q` matches the code or description). */
   listLibrary(

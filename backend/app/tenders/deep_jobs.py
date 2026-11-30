@@ -26,6 +26,13 @@ call the model with no connection held (``_while_held``), store in a new transac
   letters). A citation to a document that was not sent is dropped and counted on the run
   (``invalid_count``); the answer is stored on the question row as
   ``{"parts": [{"text", "citations"}], "message", "code"}``, the shape of ``app.qa``.
+- ``bid_clarifications`` drafts one bid's clarification questions and negotiation brief in
+  English and in Arabic (one ``ask`` per language, like ``tender_recommendation``): the
+  bid-scoped facts sheet is in the instructions, the bid's covering letter is the only document
+  (none when the bid has no letter). Each draft names findings by their sheet ids; an id the
+  sheet does not list is counted on the run (``invalid_count``). If either language fails, the
+  run fails and nothing is stored; otherwise ``run.result`` is ``{en, ar, model, provider,
+  drafted_at}``.
 """
 
 import logging
@@ -51,6 +58,7 @@ from app.audit import record_event
 from app.db import tenant_session
 from app.documents.models import Document
 from app.tenders.ai_jobs import (
+    LANGUAGES,
     _blank,
     _call,
     _checked,
@@ -61,6 +69,7 @@ from app.tenders.ai_jobs import (
     _failure_code,
     _finding,
     _finish,
+    _keep_lease,
     _pdfs,
     _replace_findings,
     _Sorted,
@@ -73,11 +82,14 @@ from app.tenders.ai_jobs import (
 from app.tenders.facts import finding_ids, open_findings, tender_facts
 from app.tenders.models import Bid, QuestionLanguage, TenderDocument, TenderFinding, TenderQuestion
 from app.tenders.prompts import (
+    BID_CLARIFICATIONS_TASK,
     BID_RISK_CHECK_KEYS,
     BID_RISK_CHECK_TASK,
     OUTLIER_EXPLAIN_KEYS,
     OUTLIER_EXPLAIN_TASK,
     TENDER_QUESTION_TASK,
+    Language,
+    bid_clarifications_instructions,
     bid_risk_check_instructions,
     outlier_explain_instructions,
     tender_question_instructions,
@@ -653,3 +665,125 @@ async def _answer(job: ClaimedJob, ctx: "WorkerContext") -> None:
 async def tender_question(job: ClaimedJob, ctx: "WorkerContext") -> None:
     """Worker handler for ``tender_question`` jobs (``job.ref_id`` is the run id)."""
     await run_ai_job(job, lambda: _unless_reclaimed(job, _answer(job, ctx)), mark_failed)
+
+
+# --- clarification and negotiation pack -------------------------------------------------------
+
+_FINDING_REF = re.compile(r"\bF\d+\b")
+
+
+@dataclass
+class _ClarifyInput:
+    tender_id: uuid.UUID
+    bid_id: uuid.UUID
+    facts: str
+    letter: _Doc | None
+    listed: set[str]  # the F<n> ids the sheet lists
+
+
+async def _load_clarify(job: ClaimedJob) -> _ClarifyInput | None:
+    async with tenant_session(job.tenant_id) as session:
+        run = await _start(session, job)
+        if run is None:
+            return None
+        bid = (await session.execute(select(Bid).where(Bid.id == run.bid_id))).scalar_one_or_none()
+        if bid is None:
+            _fail_now(run, "no_bid")
+            return None
+        row = (
+            None
+            if bid.letter_document_id is None
+            else (
+                await session.execute(
+                    select(Document.id, Document.title, Document.storage_key).where(
+                        Document.id == bid.letter_document_id
+                    )
+                )
+            ).one_or_none()
+        )
+        letter = None if row is None else _Doc(row.id, row.title, row.storage_key, "letter")
+        findings = await open_findings(session, run.tender_id)
+        facts = await tender_facts(session, run.tender_id, bid_id=bid.id, findings=findings)
+        return _ClarifyInput(run.tender_id, bid.id, facts, letter, set(finding_ids(findings)))
+
+
+def clarify_request(loaded: _ClarifyInput, pdfs: list[bytes], language: Language) -> AskRequest:
+    return AskRequest(
+        question=(
+            "Write the clarification questions and the negotiation brief for this bid."
+            if language == "en"
+            else "اكتب أسئلة التوضيح وموجز التفاوض لهذا العرض."
+        ),
+        documents=[
+            SourceDocument(d.document_id, d.title, pdf)
+            for d, pdf in zip([loaded.letter] if loaded.letter else [], pdfs, strict=True)
+        ],
+        instructions=bid_clarifications_instructions(loaded.facts, language),
+        task=BID_CLARIFICATIONS_TASK,
+    )
+
+
+async def _clarify(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    loaded = await _load_clarify(job)
+    if loaded is None:
+        return
+    pdfs = await _pdfs(ctx, [loaded.letter.storage_key] if loaded.letter else [])
+    backend: ModelBackend = await ctx.backends.for_tenant(job.tenant_id)
+    drafts: dict[str, str] = {}
+    answers: list[AskResult] = []
+
+    async def calls() -> None:
+        for n, language in enumerate(LANGUAGES):
+            if n:
+                await _keep_lease(job)  # one call per language: a fresh lease for each
+            answer: AskResult = await _call(backend.ask(clarify_request(loaded, pdfs, language)))
+            answers.append(answer)
+            if answer.status != "answered":
+                break
+            drafts[language] = "\n\n".join(p.text.strip() for p in answer.parts if p.text.strip())
+
+    await _while_held(job, calls())
+    async with tenant_session(job.tenant_id) as session:
+        run = await _finish(job, session)
+        if run is None:
+            return
+        last = answers[-1]
+        run.model, run.provider = last.model, None
+        if last.status != "answered" or not all(drafts.get(lang) for lang in LANGUAGES):
+            _fail_now(run, _failure_code(last) if last.status != "answered" else "empty_answer")
+            logger.info("Clarifications %s failed: %s", run.id, run.error_code)
+            return
+        unknown = {
+            ref
+            for text in drafts.values()
+            for ref in _FINDING_REF.findall(text)
+            if ref not in loaded.listed
+        }
+        finished = datetime.now(UTC)
+        run.status, run.error_code, run.finished_at = "done", None, finished
+        run.provider = last.provider
+        run.invalid_count = len(unknown)
+        run.result = {
+            "en": drafts["en"],
+            "ar": drafts["ar"],
+            "model": last.model,
+            "provider": last.provider,
+            "drafted_at": finished.isoformat(),
+        }
+        await record_event(
+            session,
+            _worker(job.tenant_id),
+            "tender.clarifications_drafted",
+            "tender",
+            str(loaded.tender_id),
+            data={
+                "run_id": str(run.id),
+                "bid_id": str(loaded.bid_id),
+                "unknown_finding_ids": len(unknown),
+            },
+        )
+
+
+async def bid_clarifications(job: ClaimedJob, ctx: "WorkerContext") -> None:
+    """Worker handler for ``bid_clarifications`` jobs (``job.ref_id`` is the run id)."""
+    await run_ai_job(job, lambda: _unless_reclaimed(job, _clarify(job, ctx)), mark_failed)

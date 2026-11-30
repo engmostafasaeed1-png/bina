@@ -75,9 +75,11 @@ from app.notices.sides import ROLE_PHRASE
 from app.pmo.prompts import LINK_MATCH_TASK
 from app.tenders.prompts import (
     BID_ANALYSIS_TASK,
+    BID_CLARIFICATIONS_TASK,
     BID_MATCH_TASK,
     BID_PDF_EXTRACT_TASK,
     BID_RISK_CHECK_TASK,
+    CLARIFICATION_HEADINGS,
     FINDING_VERIFY_TASK,
     MARKET_SIGNALS_TASK,
     OUTLIER_EXPLAIN_TASK,
@@ -276,6 +278,20 @@ RECOMMENDATION_EN = (
     "results, the reasons from the scores and the corrected totals, and the open high "
     "findings to resolve before an award.\n\nThis is a draft. The decision is the tender "
     "committee's."
+)
+CLARIFICATIONS_EN = (
+    f"{CLARIFICATION_HEADINGS['en'][0]}\n1. Demo question written by the demo company's "
+    "scripted assistant, not by an AI model: it shows where the questions on a bid's open "
+    "findings (each naming its finding id) appear.\n\n"
+    f"{CLARIFICATION_HEADINGS['en'][1]}\nDemo brief: what to press on and what to confirm "
+    "in writing before an award. This is a draft. The decision is the tender committee's."
+)
+CLARIFICATIONS_AR = (
+    f"{CLARIFICATION_HEADINGS['ar'][0]}\n1. سؤال توضيحي كتبه المساعد المبرمج للشركة "
+    "التجريبية، وليس من نموذج ذكاء اصطناعي: يبيّن أين تظهر أسئلة الملاحظات المفتوحة على "
+    "العرض (كل سؤال يذكر رقم ملاحظته).\n\n"
+    f"{CLARIFICATION_HEADINGS['ar'][1]}\nموجز توضيحي: ما يجب الضغط عليه وما يجب تأكيده "
+    "كتابةً قبل الترسية. هذه مسودة، والقرار للجنة المناقصات."
 )
 RECOMMENDATION_AR = (
     "مسودة توضيحية كتبها المساعد المبرمج للشركة التجريبية، وليست من نموذج ذكاء اصطناعي. "
@@ -503,6 +519,10 @@ class ScriptedDemoBackend:
             text = recommendation_draft(req.question, arabic) or (
                 RECOMMENDATION_AR if arabic else RECOMMENDATION_EN
             )
+            return AskResult("answered", [AnswerPart(text, [])], MODEL, 0, 0)
+        if req.task == BID_CLARIFICATIONS_TASK:
+            arabic = "Write Arabic only" in req.instructions
+            text = CLARIFICATIONS_AR if arabic else CLARIFICATIONS_EN
             return AskResult("answered", [AnswerPart(text, [])], MODEL, 0, 0)
         if req.task == TENDER_QUESTION_TASK:
             # The answer's language is the instructions' (the message may hold earlier
