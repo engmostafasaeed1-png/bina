@@ -191,12 +191,18 @@ class ToolResult:
 class ConverseMessage:
     """One provider-neutral message of a conversation. ``user`` messages carry text;
     ``assistant`` messages text and the tool calls the model made; ``tool`` messages the results
-    of those calls. Thinking is never stored, so it is never replayed."""
+    of those calls. Thinking is never stored, so it is never replayed from storage."""
 
     role: Literal["user", "assistant", "tool"]
     text: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_results: list[ToolResult] = field(default_factory=list)
+    # In memory only, never persisted or serialised: an assistant message's ``TurnEnd.
+    # provider_state`` (the provider's own content, thinking included). The backend that made it
+    # sends that content back unchanged; any other backend or model uses the neutral fields. The
+    # agent loop keeps it only within the current agent turn, and clears it when the model
+    # changes or the history is summarised.
+    provider_state: object | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -242,6 +248,9 @@ class TurnEnd:
     model: str
     # The display name of the provider that answered, set by the router or the usage recorder.
     provider: str | None = None
+    # In memory only: the provider's own content of this turn, for ``ConverseMessage.
+    # provider_state`` (see there). None when the provider keeps none.
+    provider_state: object | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass

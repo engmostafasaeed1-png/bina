@@ -250,19 +250,32 @@ class UsageRecordingBackend:
 
     async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
         """The inner turn's events, passed on; its last event (``TurnEnd`` or ``ConverseError``)
-        is marked provider ``Claude`` and recorded before it is passed on."""
-        async for event in self.inner.converse(req):
-            if isinstance(event, TurnEnd | ConverseError):
-                event = replace(event, provider=CLAUDE_PROVIDER)
-                model = event.model or "unknown"  # a failure before any answer
-                price_in, price_out = claude_default_prices(model)
-                await record_turn(
-                    self.tenant_id,
-                    req.task,
-                    event,
-                    model=model,
-                    provider=CLAUDE_PROVIDER,
-                    price_in=price_in,
-                    price_out=price_out,
-                )
-            yield event
+        is marked provider ``Claude`` and recorded before it is passed on. A turn that ends
+        without one (the backend raised, or the caller stopped reading) is recorded as an error
+        with no tokens, as its use is unknown."""
+        recorded = False
+
+        async def record(end: TurnEnd | ConverseError) -> None:
+            nonlocal recorded
+            recorded = True
+            model = end.model or "unknown"  # a failure before any answer
+            price_in, price_out = claude_default_prices(model)
+            await record_turn(
+                self.tenant_id,
+                req.task,
+                end,
+                model=model,
+                provider=CLAUDE_PROVIDER,
+                price_in=price_in,
+                price_out=price_out,
+            )
+
+        try:
+            async for event in self.inner.converse(req):
+                if isinstance(event, TurnEnd | ConverseError):
+                    event = replace(event, provider=CLAUDE_PROVIDER)
+                    await record(event)
+                yield event
+        finally:
+            if not recorded:
+                await record(ConverseError("ai_unavailable", provider=CLAUDE_PROVIDER))

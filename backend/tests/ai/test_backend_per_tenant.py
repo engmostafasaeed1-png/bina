@@ -9,7 +9,7 @@ test, never with zero. No test calls the Anthropic API.
 """
 
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -172,6 +172,8 @@ class Billed:
     async def converse(self, req: ConverseRequest) -> AsyncIterator[ConverseEvent]:
         self.calls.append(req.task)
         yield TextDelta("Hi.")
+        if req.system == "raise":
+            raise RuntimeError("connector bug")
         if req.system == "refuse":
             yield ConverseError("refused", False, self.input_tokens, 10, self.model)
             return
@@ -280,6 +282,30 @@ async def test_claude_mode_records_each_converse_turn(
     assert await _usage(owner_engine, customer) == [
         ("agent_turn", "claude-haiku-5-5", 1200, 300, estimate_usd(*prices, 1200, 300)),
         ("agent_turn", "claude-haiku-5-5", 1200, 10, estimate_usd(*prices, 1200, 10)),
+    ]
+
+
+async def test_claude_mode_records_a_turn_that_ends_without_a_last_event(
+    owner_engine: AsyncEngine, test_tenants: list[uuid.UUID]
+) -> None:
+    """A backend that raises, or a caller that stops reading, still leaves one error row."""
+    customer = test_tenants[0]
+    backend = await FixedBackends(Billed(), record=True).for_tenant(customer)
+
+    def turn(system: str) -> ConverseRequest:
+        return ConverseRequest(task="agent_turn", system=system, messages=[], tools=[])
+
+    with pytest.raises(RuntimeError):
+        async for _ in backend.converse(turn("raise")):
+            pass
+    stream = backend.converse(turn("s"))
+    assert isinstance(stream, AsyncGenerator)
+    assert await anext(stream) == TextDelta("Hi.")
+    await stream.aclose()  # stopped before the last event
+
+    assert await _usage(owner_engine, customer) == [
+        ("agent_turn", "unknown", 0, 0, Decimal(0)),
+        ("agent_turn", "unknown", 0, 0, Decimal(0)),
     ]
 
 
