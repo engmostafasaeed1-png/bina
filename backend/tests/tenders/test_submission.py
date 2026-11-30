@@ -1,6 +1,7 @@
 """Sealed bid submission: secret links, the public upload route, the deadline, the sealed
 envelopes and their opening (``app.tenders.submission`` and the tender API)."""
 
+import asyncio
 import hashlib
 import ipaddress
 import logging
@@ -559,6 +560,30 @@ async def test_rate_limit(
     assert r.status_code == 429
     r = await client.get("/submit/guess", headers={"X-Forwarded-For": "203.0.113.10"})
     assert r.status_code == 404
+
+
+async def test_concurrent_guesses_cannot_slip_past_the_address_limit(
+    client: httpx.AsyncClient,
+    clean: list[uuid.UUID],
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each lookup is counted before it runs, so a burst sent at once gets exactly the limit."""
+    tenant = clean[0]
+    _, [bidder] = await tender_with_bidders(client, tenant)
+    token = await new_link(client, tenant, bidder)
+    monkeypatch.setattr(submission, "IP_LIMIT", 4)
+    answers = await asyncio.gather(*(client.get(f"/submit/guess{i}") for i in range(12)))
+    codes = sorted(a.status_code for a in answers)
+    assert codes == [404] * 4 + [429] * 8
+    # A valid token's lookups are handed back, so they never use up the address's budget.
+    monkeypatch.setattr(submission, "IP_LIMIT", 100)
+    clock.value = NOW + timedelta(seconds=submission.WINDOW_SECONDS)
+    for _ in range(5):
+        assert (await client.get(f"/submit/{token}")).status_code == 200
+    monkeypatch.setattr(submission, "IP_LIMIT", 2)
+    codes = [(await client.get(f"/submit/guess{i}")).status_code for i in range(3)]
+    assert codes == [404, 404, 429]
 
 
 async def test_a_valid_bidder_uploading_its_files_is_never_throttled(

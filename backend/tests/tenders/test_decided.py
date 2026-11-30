@@ -3,15 +3,18 @@ with 409 ``tender_decided``; reads still work. The status moves draft -> issued 
 awarded or cancelled, forward only, and cancelled is terminal (409 ``bad_transition``)."""
 
 import uuid
+from decimal import Decimal
 from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.db import tenant_session
 from app.documents.storage import ObjectStore
 from app.tenders import submission
+from app.tenders.models import BoqItem, RateLibraryItem, TenderMatchProposal
 from tests.documents.conftest import oidc_patched, store, tenants
 from tests.tenders.test_ai_jobs import ai_tenants
 from tests.tenders.test_api import CM, bearer, new_tender, upload
@@ -48,6 +51,30 @@ async def test_a_decided_tender_refuses_every_change(
     assert imported.status_code == 200, imported.text
     draft, _ = await extract(client, owner_engine, store, tenant, tid, other)
     await new_link(client, tenant, other)
+    async with tenant_session(tenant) as session:
+        item_id = (
+            await session.execute(
+                select(BoqItem.id).where(BoqItem.tender_id == uuid.UUID(tid)).limit(1)
+            )
+        ).scalar_one()
+        entry = RateLibraryItem(
+            id=uuid.uuid4(),
+            tenant_id=tenant,
+            description="Benchmark",
+            rate=Decimal(1),
+            source="market",
+        )
+        session.add(entry)
+        await session.flush()
+        proposal = TenderMatchProposal(
+            id=uuid.uuid4(),
+            tenant_id=tenant,
+            tender_id=uuid.UUID(tid),
+            boq_item_id=item_id,
+            library_item_id=entry.id,
+            confidence="high",
+        )
+        session.add(proposal)
     awarded = await client.patch(
         f"/tenders/{tid}", json={"status": "awarded", "awarded_bidder_id": winner}, headers=cm
     )
@@ -63,6 +90,10 @@ async def test_a_decided_tender_refuses_every_change(
         ("PATCH", f"/tenders/{tid}", {"json": {"rank_basis": "normalised"}}),
         ("PATCH", f"/bidders/{winner}", {"json": {"technical_score": "80"}}),
         ("POST", f"/tenders/{tid}/envelopes/technical/open", {}),
+        ("POST", f"/tenders/{tid}/levelling/run", {}),
+        ("POST", f"/tenders/{tid}/bidders", {"json": {"name": "Late Co"}}),
+        ("POST", f"/match-proposals/{proposal.id}/accept", {}),
+        ("POST", f"/match-proposals/{proposal.id}/dismiss", {}),
         ("POST", f"/tenders/{tid}/envelopes/commercial/open", {"json": {}}),
         ("POST", f"/bidders/{winner}/submission-link", {}),  # issue
         ("POST", f"/bidders/{other}/submission-link", {}),  # rotate

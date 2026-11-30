@@ -17,8 +17,10 @@ the body is read, in this order:
    the current ``WINDOW_SECONDS``; past either, 429 ``rate_limited`` with ``Retry-After``. Only
    failures count there, so a bidder uploading its ``MAX_FILES`` files per envelope is never
    held back by them; a valid token's own requests count against the generous
-   ``VALID_TOKEN_LIMIT`` instead. The counts live in ``submission_rate_counters`` (fixed
-   windows), keyed by an HMAC under ``BINA_SUBMISSION_RATE_KEY``. The address is the peer's, or
+   ``VALID_TOKEN_LIMIT`` instead. Each lookup is counted as a failure before it runs and
+   handed back when it succeeds, so a burst of concurrent guesses can't all slip past the
+   check. The counts live in ``submission_rate_counters`` (fixed windows), keyed by an HMAC
+   under ``BINA_SUBMISSION_RATE_KEY``. The address is the peer's, or
    the last ``X-Forwarded-For`` entry when the peer is in ``BINA_TRUSTED_PROXIES`` (addresses
    or CIDR networks; the laptop stack trusts its Caddy). Startup warns when either setting is
    empty, and refuses to start in production when the rate key is still the placeholder;
@@ -370,27 +372,42 @@ async def over_limit(key: str, limit: int, *, prune: bool = False) -> int | None
     return None if hits <= limit else retry
 
 
-async def exhausted(limits: list[tuple[str, int]]) -> int | None:
-    """Without counting: the seconds until the window ends when any ``key`` has already
-    reached its ``limit`` in it, else None."""
+_UNHIT: Final = text(
+    "update submission_rate_counters set hits = greatest(hits - 1, 0) "
+    "where key = :key and window_start = :window"
+)
+
+
+class _OverLimit(Exception):
+    """Rolls back a reservation that took a key past its limit."""
+
+
+async def reserve_failure(limits: list[tuple[str, int]]) -> tuple[int | None, datetime]:
+    """Count this request as a failed lookup against every ``key`` *before* the lookup, in one
+    transaction, so concurrent requests can't all pass a check made before any of them is
+    counted. Returns (seconds until the window ends when a key would go past its ``limit``,
+    else None; the window counted in). A refused reservation is rolled back, so it counts
+    nothing. A lookup that then succeeds hands the count back with ``release``."""
     window, retry = _window()
-    async with AsyncSession(get_engine()) as session, session.begin():
-        for key, limit in limits:
-            hits = (await session.execute(_PEEK, {"key": key, "window": window})).scalar_one()
-            if hits >= limit:
-                return retry
-    return None
+    try:
+        async with AsyncSession(get_engine()) as session, session.begin():
+            await session.execute(
+                _PRUNE, {"before": window - timedelta(seconds=WINDOW_SECONDS * _KEEP_WINDOWS)}
+            )
+            for key, limit in limits:
+                hits = (await session.execute(_HIT, {"key": key, "window": window})).scalar_one()
+                if hits > limit:
+                    raise _OverLimit
+    except _OverLimit:
+        return retry, window
+    return None, window
 
 
-async def count_failure(keys: list[str]) -> None:
-    """Count one failed lookup against each key (and drop counters of old windows)."""
-    window, _ = _window()
+async def release(keys: list[str], window: datetime) -> None:
+    """Hand back the counts ``reserve_failure`` took, once the lookup succeeded."""
     async with AsyncSession(get_engine()) as session, session.begin():
-        await session.execute(
-            _PRUNE, {"before": window - timedelta(seconds=WINDOW_SECONDS * _KEEP_WINDOWS)}
-        )
         for key in keys:
-            await session.execute(_HIT, {"key": key, "window": window})
+            await session.execute(_UNHIT, {"key": key, "window": window})
 
 
 def _address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
@@ -489,13 +506,13 @@ class SubmissionRoute(APIRoute):
             token_digest = digest(request_token(request))
             ip_key = _hashed("ip", address_bucket(address).encode())
             token_key = _hashed("token", token_digest)
-            retry = await exhausted([(ip_key, IP_LIMIT), (token_key, TOKEN_LIMIT)])
+            retry, window = await reserve_failure([(ip_key, IP_LIMIT), (token_key, TOKEN_LIMIT)])
             if retry is not None:
                 return public_error("rate_limited", {"Retry-After": str(retry)})
             grant = await lookup(token_digest)
             if grant is None:
-                await count_failure([ip_key, token_key])
-                return public_error("not_found")
+                return public_error("not_found")  # already counted by the reservation
+            await release([ip_key, token_key], window)
             retry = await over_limit(_hashed("valid", token_digest), VALID_TOKEN_LIMIT)
             if retry is not None:
                 return public_error("rate_limited", {"Retry-After": str(retry)})

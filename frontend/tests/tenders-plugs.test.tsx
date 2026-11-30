@@ -346,11 +346,12 @@ describe("plug history and decided tenders", () => {
     expect(await screen.findByText(L.history.empty)).toBeVisible();
   });
 
-  it("an awarded tender offers no plug or remove action", async () => {
+  it("an awarded tender offers no plug, remove or run action", async () => {
     mockApi(tender({ status: "awarded", awarded_bidder_id: "bA" }), plugged);
     wrap("tab=levelling");
     expect(await screen.findByTestId("plugged-rate")).toBeVisible();
-    expect(screen.getByRole("button", { name: L.run })).toBeVisible(); // still an editor
+    // Still an editor, but a decided tender's levelling is final.
+    expect(screen.queryByRole("button", { name: L.run })).toBeNull();
     expect(screen.queryByRole("button", { name: /Remove the plug/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Plug the missing rate/ })).toBeNull();
   });

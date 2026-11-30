@@ -962,7 +962,7 @@ async def get_boq(tender_id: uuid.UUID, user: Readers) -> list[BoqItemView]:
 @router.post("/tenders/{tender_id}/bidders", status_code=201)
 async def add_bidder(tender_id: uuid.UUID, body: BidderIn, user: Editors) -> BidderView:
     async with tenant_session(user.tenant_id) as session:
-        await _tender_or_404(session, tender_id, lock=True)
+        _refuse_if_decided(await _tender_or_404(session, tender_id, lock=True))
         name = " ".join(body.name.split())
         taken = (
             await session.execute(
@@ -1598,6 +1598,8 @@ async def run_levelling(tender_id: uuid.UUID, user: Editors) -> LevellingView:
     """Run the rules (``app.tenders.rules``) and replace the rule findings, keeping people's
     decisions on findings that are found again."""
     async with tenant_session(user.tenant_id) as session:
+        # Locked first, so an award made meanwhile is seen (rulings R15, R22).
+        _refuse_if_decided(await _tender_or_404(session, tender_id, lock=True))
         try:
             view = await run_rules(session, tender_id)
         except LookupError:
@@ -1946,15 +1948,23 @@ async def _decide_proposal(
     """Accepting confirms the library item as the BOQ item's benchmark and dismisses any other
     accepted proposal for that item; dismissing an accepted proposal removes the link again."""
     async with tenant_session(user.tenant_id) as session:
+        tender_id = (
+            await session.execute(
+                select(TenderMatchProposal.tender_id).where(TenderMatchProposal.id == proposal_id)
+            )
+        ).scalar_one_or_none()
+        if tender_id is None:
+            raise HTTPException(status_code=404, detail="Match proposal not found.")
+        # The tender is locked before the proposal, the same order as every other tender write,
+        # and a decided tender's benchmarks are final (rulings R15, R22).
+        _refuse_if_decided(await _tender_or_404(session, tender_id, lock=True))
         proposal = (
             await session.execute(
                 select(TenderMatchProposal)
                 .where(TenderMatchProposal.id == proposal_id)
                 .with_for_update()
             )
-        ).scalar_one_or_none()
-        if proposal is None:
-            raise HTTPException(status_code=404, detail="Match proposal not found.")
+        ).scalar_one()
         item = (
             await session.execute(
                 select(BoqItem).where(BoqItem.id == proposal.boq_item_id).with_for_update()

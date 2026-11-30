@@ -45,6 +45,8 @@ export function TenderBidsTab({
 }) {
   const t = useTranslations("tenders.bids");
   const [report, setReport] = useState<{ name: string; view: BidImportView } | null>(null);
+  // A decided tender takes no new bidder; the server refuses one too.
+  const decided = tender.status === "awarded" || tender.status === "cancelled";
 
   const columns: Column<BidderView>[] = [
     {
@@ -97,7 +99,7 @@ export function TenderBidsTab({
             sortParam="bidSort"
           />
         )}
-        {canEdit && <AddBidderForm tenderId={tender.id} onAdded={onReload} />}
+        {canEdit && !decided && <AddBidderForm tenderId={tender.id} onAdded={onReload} />}
       </Card>
       <SubmissionPanel tender={tender} canEdit={canEdit} onReload={onReload} />
       <BidAnalysis tender={tender} canEdit={canEdit} />

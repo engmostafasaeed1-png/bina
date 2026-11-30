@@ -153,7 +153,7 @@ export function LevellingTab({ tender, canEdit }: { tender: TenderView; canEdit:
             </h2>
             <p className="text-sm text-muted">{t("intro")}</p>
           </div>
-          {canEdit && (
+          {canEdit && !decided && (
             <Button
               kind="brass"
               onClick={run}

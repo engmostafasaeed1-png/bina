@@ -55,6 +55,8 @@ export function TenderBoqTab({
   const [loadError, setLoadError] = useState<ErrorNotice | null>(null);
   const [version, setVersion] = useState(0);
   const locked = tender.bidders.some((b) => b.bid !== null);
+  // A decided tender's benchmarks are final; the server refuses a match decision too.
+  const decided = tender.status === "awarded" || tender.status === "cancelled";
 
   useEffect(() => {
     let cancelled = false;
@@ -181,7 +183,7 @@ export function TenderBoqTab({
         <SuggestedMatches
           proposals={proposals ?? []}
           error={proposalError}
-          canEdit={canEdit}
+          canEdit={canEdit && !decided}
           deciding={deciding}
           onDecide={decide}
         />
