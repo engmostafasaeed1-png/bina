@@ -210,7 +210,8 @@ async def test_a_message_queues_a_turn_and_a_second_waits(
 
     busy = await send(client, cid, bearer(tenant, CM))
     assert (busy.status_code, busy.json()["code"]) == (409, "run_in_progress")
-    assert (await send(client, cid, viewer, "   ")).status_code == 422
+    blank = await send(client, cid, viewer, "   ")
+    assert (blank.status_code, blank.json()["code"]) == (422, "message_empty")
 
     detail = (await client.get(f"/agent/conversations/{cid}", headers=viewer)).json()
     messages = detail["messages"]
@@ -365,6 +366,10 @@ async def test_confirm_queues_the_run_and_its_end_queues_the_follow_up(
     assert (view["run"]["kind"], view["run"]["status"]) == ("tender_check", "queued")
     again = await client.post(f"/agent/actions/{action_id}/confirm", headers=bearer(tenant, CM))
     assert (again.status_code, again.json()["code"]) == (409, "action_not_pending")
+    missing = await client.post(
+        f"/agent/actions/{uuid.uuid4()}/confirm", headers=bearer(tenant, CM)
+    )
+    assert (missing.status_code, missing.json()["code"]) == (404, "action_not_found")
     assert await later_messages(tenant, cid, head_seq) == []  # nothing until the run ends
 
     async def finish(job: ClaimedJob, ctx: Any) -> None:
@@ -553,6 +558,9 @@ async def test_another_tenant_sees_nothing(
         assert response.status_code == 404, response.text
     missing = await client.get(f"/agent/conversations/{cid}", headers=theirs)
     assert missing.json()["code"] == "conversation_not_found"
+    assert (await stream(client, str(mid), theirs)).json()["code"] == "message_not_found"
+    cancel = await client.post(f"/agent/actions/{action_id}/cancel", headers=theirs)
+    assert cancel.json()["code"] == "action_not_found"
 
 
 async def test_the_old_assistant_ask_is_gone(

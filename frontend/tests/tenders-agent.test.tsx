@@ -691,6 +691,9 @@ describe("the agent words", () => {
       "moved_to_agent",
       "message_not_found",
       "not_reviewable",
+      "message_empty",
+      "action_not_found",
+      "action_not_runnable",
       "run_in_progress",
       "tender_decided",
     ]) {

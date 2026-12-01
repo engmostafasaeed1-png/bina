@@ -3242,7 +3242,10 @@
       "conversation_not_found": "This conversation can't be found.",
       "action_not_pending": "This action has already been confirmed or cancelled.",
       "message_not_found": "This message can't be found.",
-      "not_reviewable": "Only a finished answer of the assistant can get a second opinion."
+      "not_reviewable": "Only a finished answer of the assistant can get a second opinion.",
+      "message_empty": "Write a message first.",
+      "action_not_found": "This action can't be found.",
+      "action_not_runnable": "This action can't be run."
     },
     "benchmark": {
       "history": "History",
