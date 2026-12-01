@@ -61,6 +61,18 @@ describe("parseFrames", () => {
     ]);
     expect(rest).toBe("");
   });
+  it("joins a CRLF split across chunks and reads multi-line data", () => {
+    const first = parseFrames('id: 1\r\nevent: text\r\ndata: {"text":\r');
+    expect(first.events).toEqual([]);
+    const second = parseFrames(first.rest + '\ndata: "A"}\r\n\r\n');
+    expect(second.events).toEqual([{ id: 1, type: "text", data: { text: "A" } }]);
+    expect(second.rest).toBe("");
+    // a frame ending in "\r" then "\n\r\n" in the next chunk is one frame, not cut early
+    const a = parseFrames("id: 2\r\nevent: done\r\ndata: {}\r");
+    expect(a.events).toEqual([]);
+    const b = parseFrames(a.rest + "\n\r\n");
+    expect(b.events).toEqual([{ id: 2, type: "done", data: {} }]);
+  });
 });
 
 describe("streamAgentEvents", () => {

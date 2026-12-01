@@ -8,6 +8,7 @@ import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Notice } from "@/components/pmo/ui";
 import { PmoProjectContext } from "@/components/pmo/usePmoProject";
 import { AgentTab } from "@/components/tenders/Agent";
+import { isDecided } from "@/components/tenders/ai-parts";
 import { FindingsTab } from "@/components/tenders/Findings";
 import { LevellingTab } from "@/components/tenders/Levelling";
 import { StatusPill, useCanEditTenders, useNumber } from "@/components/tenders/parts";
@@ -144,7 +145,9 @@ function Tender({ projectId, tenderId }: { projectId: string; tenderId: string }
       {current === "recommendation" && (
         <RecommendationTab tender={tender} canEdit={canEdit} onTender={setTender} />
       )}
-      {current === "agent" && <AgentTab tenderId={tender.id} canEdit={canEdit} />}
+      {current === "agent" && (
+        <AgentTab tenderId={tender.id} canEdit={canEdit} decided={isDecided(tender.status)} />
+      )}
     </div>
   );
 }

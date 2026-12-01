@@ -240,6 +240,7 @@ export function AgentMessage({
   live,
   actions,
   canEdit,
+  decided = false,
   busy,
   onRetry,
   onConfirm,
@@ -250,6 +251,8 @@ export function AgentMessage({
   live: LiveTurn | null;
   actions: readonly AgentActionView[];
   canEdit: boolean;
+  /** The tender is decided: no Confirm (a second opinion is still allowed). */
+  decided?: boolean;
   busy: boolean;
   /** Re-send the person's message of this turn; only given on the last failed turn. */
   onRetry?: () => void;
@@ -336,6 +339,7 @@ export function AgentMessage({
           key={a.id}
           action={a}
           canEdit={canEdit}
+          decided={decided}
           busy={busy}
           onConfirm={onConfirm}
           onCancel={onCancel}

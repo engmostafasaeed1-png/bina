@@ -45,12 +45,16 @@ function said(value: unknown): string {
 export function AgentActionCard({
   action,
   canEdit,
+  decided = false,
   busy,
   onConfirm,
   onCancel,
 }: {
   action: AgentActionView;
   canEdit: boolean;
+  /** The tender is awarded or cancelled: nothing can be run on it (the API answers 409
+   * `tender_decided`), so there is no Confirm; Cancel stays. */
+  decided?: boolean;
   busy: boolean;
   onConfirm: (action: AgentActionView) => void;
   onCancel: (action: AgentActionView) => void;
@@ -107,10 +111,16 @@ export function AgentActionCard({
       </p>
       {action.status === "proposed" &&
         (canEdit ? (
-          <div className="flex flex-wrap gap-2">
-            <Button kind="brass" disabled={busy} onClick={() => onConfirm(action)}>
-              {t("confirm")}
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {decided ? (
+              <p className="text-sm text-muted" data-testid="action-decided">
+                {t("decided")}
+              </p>
+            ) : (
+              <Button kind="brass" disabled={busy} onClick={() => onConfirm(action)}>
+                {t("confirm")}
+              </Button>
+            )}
             <Button kind="ghost" disabled={busy} onClick={() => onCancel(action)}>
               {t("cancel")}
             </Button>

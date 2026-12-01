@@ -19,7 +19,16 @@ import { EarlierQuestions } from "./EarlierQuestions";
  * assistant, read only. Every reader can talk to the agent; only an editor confirms a run it
  * proposes or asks for a second opinion.
  */
-export function AgentTab({ tenderId, canEdit }: { tenderId: string; canEdit: boolean }) {
+export function AgentTab({
+  tenderId,
+  canEdit,
+  decided = false,
+}: {
+  tenderId: string;
+  canEdit: boolean;
+  /** Awarded or cancelled: the agent still answers, but its proposed runs can't be confirmed. */
+  decided?: boolean;
+}) {
   const t = useTranslations("tenders.agent");
   const toNotice = useTenderError();
   const [conversations, setConversations] = useState<AgentConversationView[] | null>(null);
@@ -105,6 +114,7 @@ export function AgentTab({ tenderId, canEdit }: { tenderId: string; canEdit: boo
             tenderId={tenderId}
             conversationId={selected}
             canEdit={canEdit}
+            decided={decided}
             onCreated={(c) => {
               picked.current = true;
               setConversations((list) => [c, ...(list ?? []).filter((x) => x.id !== c.id)]);

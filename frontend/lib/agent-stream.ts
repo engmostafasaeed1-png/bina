@@ -34,9 +34,12 @@ export const STREAM_MAX_BACKOFF_MS = 8000;
  * unknown event type or with unreadable data is dropped.
  */
 export function parseFrames(buffer: string): { events: AgentStreamEvent[]; rest: string } {
-  const text = buffer.replace(/\r\n?/g, "\n");
+  // A "\r" at the very end may be the first half of a "\r\n" split across chunks: keep it raw
+  // for the next call, so the pair becomes one newline, not two.
+  const held = buffer.endsWith("\r") ? "\r" : "";
+  const text = (held ? buffer.slice(0, -1) : buffer).replace(/\r\n?/g, "\n");
   const blocks = text.split("\n\n");
-  const rest = blocks.pop() ?? "";
+  const rest = (blocks.pop() ?? "") + held;
   const events: AgentStreamEvent[] = [];
   for (const block of blocks) {
     let id: number | null = null;

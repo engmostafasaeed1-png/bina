@@ -24,6 +24,9 @@ import {
 
 import { AgentMessage, textLanguage, type LiveTurn } from "./AgentMessage";
 
+/** How many times a turn whose stream was lost is read again before "Check again". */
+export const LOST_POLL_LIMIT = 100;
+
 export const AGENT_SUGGESTIONS = ["lowest", "excluded", "outliers", "ranking", "risk"] as const;
 
 /** The conversation still has something to wait for that no stream reports: a second opinion,
@@ -58,12 +61,15 @@ export function AgentChat({
   tenderId,
   conversationId,
   canEdit,
+  decided = false,
   onCreated,
   onChanged,
 }: {
   tenderId: string;
   conversationId: string | null;
   canEdit: boolean;
+  /** The tender is awarded or cancelled: a proposed run can no longer be confirmed. */
+  decided?: boolean;
   /** A conversation was just created by the first message. */
   onCreated: (conversation: AgentConversationView) => void;
   /** Something changed that the conversation list shows (a turn sent or finished). */
@@ -83,6 +89,9 @@ export function AgentChat({
   current.current = conversationId;
   const changed = useRef(onChanged);
   changed.current = onChanged;
+  const lostPolls = useRef(0);
+  // An error to show once the conversation just created (whose first message failed) opens.
+  const carried = useRef<ErrorNotice | null>(null);
 
   const notice = useCallback(
     (err: unknown): ErrorNotice =>
@@ -105,7 +114,9 @@ export function AgentChat({
     setLive(null);
     setLost(false);
     setFailures(0);
-    setError(null);
+    lostPolls.current = 0;
+    setError(carried.current);
+    carried.current = null;
     if (conversationId === null) return;
     let cancelled = false;
     tendersApi
@@ -149,22 +160,25 @@ export function AgentChat({
         );
       }
     };
+    // Still this conversation's turn: a late answer must not touch another one's live state.
+    const ours = () => !controller.signal.aborted && current.current === cid;
+    const endLive = () => setLive((l) => (ours() && l && l.messageId === turnId ? null : l));
     streamAgentEvents(turnId, { onEvent, signal: controller.signal })
       .then(async (end) => {
-        if (end === "aborted") return;
+        if (end === "aborted" || !ours()) return;
         if (end === "gave_up") {
           setLost(true);
           return;
         }
         // done or error: the stored turn has the flags, the actions and the model.
-        await refresh(cid).catch(() => setLost(true));
-        setLive(null);
-        changed.current();
+        await refresh(cid).catch(() => ours() && setLost(true));
+        endLive();
+        if (ours()) changed.current();
       })
-      .catch(async () => {
-        if (controller.signal.aborted) return;
-        await refresh(cid).catch(() => setLost(true));
-        setLive(null);
+      .catch(() => {
+        // A refusal of the stream itself (404, 403...): the turn may still be running in the
+        // worker, so the conversation is read again (bounded) until it is no longer streaming.
+        if (ours()) setLost(true);
       });
     return () => controller.abort();
   }, [turnId, conversationId, refresh]);
@@ -179,8 +193,18 @@ export function AgentChat({
     const cid = conversationId;
     const timer = setTimeout(async () => {
       try {
-        await refresh(cid);
-        if (!cancelled) setFailures(0);
+        const next = await refresh(cid);
+        if (cancelled) return;
+        // A lost turn is read again at most LOST_POLL_LIMIT times, then "Check again".
+        if (lost && streamingTurn(next)) {
+          lostPolls.current += 1;
+          if (lostPolls.current >= LOST_POLL_LIMIT) {
+            lostPolls.current = 0;
+            setFailures(POLL_FAILURE_LIMIT);
+            return;
+          }
+        }
+        setFailures(0);
       } catch {
         if (!cancelled) setFailures((n) => n + 1);
       }
@@ -189,7 +213,7 @@ export function AgentChat({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [polling, stalled, detail, failures, conversationId, refresh]);
+  }, [polling, stalled, detail, failures, conversationId, refresh, lost]);
 
   const running = turnId !== null;
 
@@ -203,8 +227,14 @@ export function AgentChat({
         const created = await tendersApi.createConversation(tenderId, {
           language: textLanguage(body),
         });
-        await tendersApi.sendAgentMessage(created.id, body);
-        setText("");
+        try {
+          await tendersApi.sendAgentMessage(created.id, body);
+          setText("");
+        } catch (err) {
+          // The conversation exists: open it with the error and the text kept, so Send tries
+          // again in it instead of creating another.
+          carried.current = notice(err);
+        }
         onCreated(created); // the new conversation is opened and read
       } else {
         await tendersApi.sendAgentMessage(conversationId, body);
@@ -260,6 +290,7 @@ export function AgentChat({
               live={live && live.messageId === m.id && m.status === "streaming" ? live : null}
               actions={(detail?.actions ?? []).filter((a) => a.message_id === m.id)}
               canEdit={canEdit}
+              decided={decided}
               busy={busy}
               onRetry={m === last && retryText ? () => void send(retryText) : undefined}
               onConfirm={(a) => void confirm(a)}

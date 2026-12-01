@@ -3507,6 +3507,7 @@
         "confirm": "Confirm",
         "cancel": "Cancel",
         "waiting": "Waiting for an editor to confirm. Nothing has run.",
+        "decided": "This tender is decided, so nothing can be run on it any more.",
         "status": {
           "proposed": "Waiting for confirmation",
           "confirmed": "Confirmed — running…",

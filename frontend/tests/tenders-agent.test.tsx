@@ -567,6 +567,74 @@ describe("the agent tab", () => {
   });
 });
 
+describe("the agent tab, fix round", () => {
+  it("a decided tender offers no Confirm, but keeps Cancel and Second opinion", async () => {
+    vi.spyOn(tendersApi, "getTender").mockResolvedValue(tender({ status: "awarded" }));
+    vi.spyOn(tendersApi, "listConversations").mockResolvedValue([conversation()]);
+    vi.spyOn(tendersApi, "getConversation").mockResolvedValue(
+      detail([userMessage("Check B2"), answer()], [action()]),
+    );
+    wrap();
+    const card = await screen.findByTestId("action-card");
+    expect(within(card).getByTestId("action-decided")).toHaveTextContent(G.action.decided);
+    expect(within(card).queryByRole("button", { name: G.action.confirm })).toBeNull();
+    expect(within(card).getByRole("button", { name: G.action.cancel })).toBeVisible();
+    expect(screen.getByRole("button", { name: G.review.ask })).toBeVisible();
+  });
+
+  it("a refused stream (404) falls back to reading the conversation until the turn ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(streamAgentEvents).mockRejectedValueOnce(
+      new ApiError(404, "Not found", "message_not_found"),
+    );
+    vi.spyOn(tendersApi, "listConversations").mockResolvedValue([conversation()]);
+    const get = vi
+      .spyOn(tendersApi, "getConversation")
+      .mockResolvedValue(
+        detail([userMessage("Why?"), answer({ status: "streaming", content: {} })]),
+      );
+    wrap();
+    expect(await screen.findByText(G.lost)).toBeVisible();
+    expect(screen.getByRole("button", { name: G.send })).toBeDisabled();
+    get.mockResolvedValue(
+      detail([userMessage("Why?"), answer({ status: "error", error_code: "interrupted" })]),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(RUN_POLL_MS + 10));
+    expect(await screen.findByText(en.tenders.failed.interrupted)).toBeVisible();
+    expect(screen.queryByText(G.lost)).toBeNull();
+    // ended: no more reads
+    const calls = get.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(RUN_POLL_MS * 3));
+    expect(get).toHaveBeenCalledTimes(calls);
+  });
+
+  it("a failed first message keeps the new conversation open; Send tries again in it", async () => {
+    const create = vi.spyOn(tendersApi, "createConversation").mockResolvedValue(conversation());
+    const send = vi
+      .spyOn(tendersApi, "sendAgentMessage")
+      .mockRejectedValueOnce(new ApiError(409, "already running", "run_in_progress"))
+      .mockResolvedValue({ message_id: "m2", user_message_id: "m1" });
+    const get = vi.spyOn(tendersApi, "getConversation").mockResolvedValue(detail([]));
+    wrap();
+    fireEvent.change(await box(), { target: { value: "Why is Beta lowest?" } });
+    fireEvent.click(screen.getByRole("button", { name: G.send }));
+
+    expect(await screen.findByText(G.busy)).toBeVisible();
+    expect(await box()).toHaveValue("Why is Beta lowest?");
+    const list = await screen.findByTestId("conversations");
+    expect(within(list).getByRole("button", { name: /Why is Beta lowest\?/ })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await waitFor(() => expect(get).toHaveBeenCalledWith("c1"));
+
+    fireEvent.click(screen.getByRole("button", { name: G.send }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send).toHaveBeenLastCalledWith("c1", "Why is Beta lowest?");
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("agent helpers", () => {
   it("flag offsets count code points, like the backend", () => {
     const text = "😀 12% here. Fine.";
