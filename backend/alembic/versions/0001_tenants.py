@@ -7,6 +7,7 @@ Revises:
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+from helpers import ensure_vector_extension
 
 from alembic import op
 
@@ -17,7 +18,9 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.execute("create extension if not exists vector")
+    # Superuser (dev, laptop): CREATE EXTENSION. Managed PostgreSQL without a superuser
+    # (Huawei Cloud RDS): control_extension('create', 'vector'). Already there: nothing.
+    ensure_vector_extension()
     op.create_table(
         "tenants",
         sa.Column("id", sa.Uuid(), primary_key=True, server_default=sa.text("gen_random_uuid()")),
