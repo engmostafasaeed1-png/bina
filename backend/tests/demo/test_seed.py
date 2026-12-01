@@ -315,6 +315,14 @@ async def test_wait_polls_the_worker_until_the_step_ends(monkeypatch: pytest.Mon
     assert drained == [1]
 
 
+def test_an_agent_turn_whose_job_died_stops_the_seed() -> None:
+    assert seed_module._turn_done("done", None) is True
+    assert seed_module._turn_done("streaming", None) is False
+    for status in ("error", "incomplete", "failed"):
+        with pytest.raises(SeedError, match="turn failed"):
+            seed_module._turn_done(status, "interrupted" if status == "failed" else None)
+
+
 def test_cli_reports_refusals_without_a_traceback(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
