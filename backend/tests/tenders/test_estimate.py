@@ -63,6 +63,9 @@ def test_tokens_are_pages_plus_facts_plus_overhead_and_doubled_when_checked() ->
     checked = est.kind_tokens("tender_check", pages=10, chars=350)
     assert checked == ((10 * 1_600 + 100 + 3_000) * 2, 6_000 * 2)
     assert est.kind_tokens("market_signals", pages=99, chars=99) == (4_000, 3_000)
+    # drafted twice: once in English, once in Arabic
+    two = est.kind_tokens("tender_recommendation", pages=0, chars=350)
+    assert two == ((100 + 3_000) * 2, 2_500 * 2)
     assert est.text_tokens(351) == 101  # rounded up
 
 

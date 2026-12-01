@@ -4,7 +4,8 @@ Input tokens: ``TOKENS_PER_PAGE`` for each page of the documents the job would s
 the same; the page count is the one stored with the document), plus the facts sheet's characters
 / ``CHARS_PER_TOKEN``, plus ``PROMPT_OVERHEAD``. Output tokens: a fixed allowance per kind. A kind
 with the checking pass (``CHECKED_KINDS``) makes a second call about as large as the first, so its
-tokens and cost are doubled. The market kind adds ``MARKET_SEARCHES`` web searches at
+tokens and cost are doubled, as are those of a kind drafted in English and Arabic
+(``TWO_LANGUAGE_KINDS``, two calls). The market kind adds ``MARKET_SEARCHES`` web searches at
 ``WEB_SEARCH_USD``. The price is the routed provider's model for the ``analysis`` job; the demo
 company and the fake backend are free (0 USD); with AI off or no key there is no price, so
 ``usd`` and ``model`` are null with a ``reason`` code and nothing errors. The bid kinds are
@@ -50,7 +51,8 @@ OUTPUT_TOKENS: Final[dict[str, int]] = {
     "market_signals": 3_000,
 }
 CHECKED_KINDS: Final = frozenset({"tender_check", "bid_analysis", "bid_risk_check"})
-TWO_LANGUAGE_KINDS: Final = frozenset({"bid_clarifications"})  # one call in English, one in Arabic
+# one call in English, one in Arabic
+TWO_LANGUAGE_KINDS: Final = frozenset({"bid_clarifications", "tender_recommendation"})
 BID_KINDS: Final = ("bid_analysis", "bid_risk_check", "bid_clarifications")
 TENDER_KINDS: Final = (
     "tender_check",
