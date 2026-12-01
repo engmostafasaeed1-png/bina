@@ -47,8 +47,8 @@ ONE_YEAR = {"starts_on": "2027-01-01", "ends_on": "2027-12-31"}
 NOT_LICENSED = "Your company's licence doesn't include this module."
 NO_SEAT = "You don't have a seat in this module. Ask your admin for a seat."
 READ_ONLY = (
-    "Your licence has expired. Bina is read-only: you can view and export, but not create or "
-    "change anything. New deadlines are no longer tracked."
+    "Your licence has expired. Project 3D AI is read-only: you can view and export, but not "
+    "create or change anything. New deadlines are no longer tracked."
 )
 
 

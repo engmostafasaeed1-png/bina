@@ -1,6 +1,6 @@
-# Manara on this laptop
+# Project 3D AI on this laptop
 
-The laptop run kit: Manara for customer demos and proofs of concept, on one HTTPS address on
+The laptop run kit: Project 3D AI for customer demos and proofs of concept, on one HTTPS address on
 the local network. Everything runs in Docker (project `manara-laptop`, its own volumes; the dev
 stack in the repo root is never touched). Only Caddy's port 443 is published.
 
@@ -51,7 +51,7 @@ powershell -ExecutionPolicy Bypass -File laptop\manara.ps1 demo seed
 |---|---|
 | `up` (`up --build` after a code update) | starts everything, runs migrations, waits until healthy |
 | `down` | stops everything; the data stays in the volumes |
-| `status` | health of each service, the URL to share, the build (a **dev build**: development licences only, not for production), and a red warning when the network or a Docker firewall rule exposes Manara beyond Private networks |
+| `status` | health of each service, the URL to share, the build (a **dev build**: development licences only, not for production), and a red warning when the network or a Docker firewall rule exposes Project 3D AI beyond Private networks |
 | `logs [service]` | follows the logs, e.g. `logs api` |
 | `demo seed` / `demo reset [--force]` | seeds the demo company, or wipes and seeds it again (refused, with nothing changed, unless the worker is up and healthy) |
 | `company list`, `company create --name N --admin-email E [--country SA]`, `company user add ...`, `company wipe ...` | passed to `python -m app.platform` |
@@ -73,7 +73,7 @@ Devices on the same Wi-Fi or LAN open `https://<address>`. On the first visit th
 The firewall rule (`firewall`, also offered by `setup`) allows TCP 443 inbound on **Private**
 networks only; Windows asks for administrator approval. That rule only adds: Windows lets a
 connection in when **any** allow rule matches, and Docker Desktop (`com.docker.backend`) is what
-listens on 443. An allow rule for Docker Desktop on the Public (or Any) profile makes Manara
+listens on 443. An allow rule for Docker Desktop on the Public (or Any) profile makes Project 3D AI
 reachable on every network, café, hotel and guest Wi-Fi included. So:
 
 - set the Wi-Fi network to Private;
@@ -83,7 +83,7 @@ reachable on every network, café, hotel and guest Wi-Fi included. So:
   rule covers Public or Any. They only read the rules and never change one.
 
 `MANARA_BIND_IP` (optional, a line in `laptop\.env.local`) is the address Caddy publishes 443
-on. The default `0.0.0.0` serves every interface; `MANARA_BIND_IP=127.0.0.1` keeps Manara on
+on. The default `0.0.0.0` serves every interface; `MANARA_BIND_IP=127.0.0.1` keeps Project 3D AI on
 this laptop only, whatever the network or the firewall rules. Run `up` after changing it.
 
 The stack's Docker network is fixed so the API can trust Caddy's `X-Forwarded-For` (the bid
@@ -135,7 +135,7 @@ Each part is AES-256-GCM in 1 MiB chunks, with a key derived from the passphrase
 (`db/manara_backup.py`). The data streams from `pg_dump` and `tar`, so no plaintext copy is
 written anywhere. The app pauses for the copy.
 
-`restore` first authenticates every chunk of every part while Manara keeps running. A wrong
+`restore` first authenticates every chunk of every part while Project 3D AI keeps running. A wrong
 passphrase, a changed byte, or a missing or swapped part changes nothing. Then it asks you to
 type `RESTORE` and replaces **all** current data and `laptop\.env.local` with the backup. This
 laptop keeps its own address and backup folder. The backup folder is `MANARA_BACKUP_ROOT` in
@@ -166,7 +166,7 @@ Limits per container (`Get-MemoryBudget` in `manara.ps1`; a test keeps the compo
 - Arguments for `company ...`, `owner ...` and `demo ...` travel to the container as JSON in an
   environment variable, so quotes in a company name cannot split them.
 - Windows may ask whether Docker Desktop may accept connections. Allow it on **Private**
-  networks only, never Public: an allow on Public opens Manara on every network, whatever the
+  networks only, never Public: an allow on Public opens Project 3D AI on every network, whatever the
   kit's own rule says (see Customer devices). Or cancel: the kit's rule opens 443 for Private.
 - The mail container (reminder emails) is not reachable from outside Docker.
 

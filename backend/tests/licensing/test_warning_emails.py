@@ -20,13 +20,18 @@ def test_subjects_are_the_agreed_english_lines() -> None:
     def subject(step: Step, days_left: int) -> str:
         return render_licence_warning(step, replace(FACTS, days_left=days_left))[0]
 
-    assert subject("d30", 30) == "Bina licence ends in 30 days"
-    assert subject("d14", 14) == "Bina licence ends in 14 days"
-    assert subject("d7", 7) == "Bina licence ends in 7 days"
-    assert subject("d7", 1) == "Bina licence ends in 1 day"
-    assert subject("d0", 0) == "Bina licence ends today"
-    assert subject("grace_start", -1) == "Bina licence has ended: 30-day grace period started"
-    assert subject("grace_end", -31) == "Bina is now read-only: new deadlines are no longer tracked"
+    assert subject("d30", 30) == "Project 3D AI licence ends in 30 days"
+    assert subject("d14", 14) == "Project 3D AI licence ends in 14 days"
+    assert subject("d7", 7) == "Project 3D AI licence ends in 7 days"
+    assert subject("d7", 1) == "Project 3D AI licence ends in 1 day"
+    assert subject("d0", 0) == "Project 3D AI licence ends today"
+    assert (
+        subject("grace_start", -1) == "Project 3D AI licence has ended: 30-day grace period started"
+    )
+    assert (
+        subject("grace_end", -31)
+        == "Project 3D AI is now read-only: new deadlines are no longer tracked"
+    )
 
 
 @pytest.mark.parametrize("step", STEPS)

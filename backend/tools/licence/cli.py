@@ -190,19 +190,19 @@ def _b64decode(text: str) -> bytes:
             text.replace("-", "+").replace("_", "/") + "=" * (-len(text) % 4), validate=True
         )
     except (binascii.Error, ValueError) as exc:
-        raise ToolError("not a Bina licence file") from exc
+        raise ToolError("not a Project 3D AI licence file") from exc
 
 
 def _inspect(args: argparse.Namespace) -> int:
     text = _read_text(args.file)
     lines = text.removeprefix("﻿").rstrip().splitlines()
     if len(lines) != 4 or not lines[1].startswith("key: ") or not lines[2].startswith("payload: "):
-        raise ToolError("not a Bina licence file")
+        raise ToolError("not a Project 3D AI licence file")
     key_id = lines[1].removeprefix("key: ")
     try:
         payload = json.loads(_b64decode(lines[2].removeprefix("payload: ")))
     except ValueError as exc:
-        raise ToolError("not a Bina licence file") from exc
+        raise ToolError("not a Project 3D AI licence file") from exc
     status = "not checked"
     if args.public_key is not None:
         public = _load_public(args.public_key)
@@ -218,7 +218,9 @@ def _inspect(args: argparse.Namespace) -> int:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = _Parser(prog="python -m tools.licence", description="Bina vendor licence tool")
+    parser = _Parser(
+        prog="python -m tools.licence", description="Project 3D AI vendor licence tool"
+    )
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
 
     keygen = sub.add_parser("keygen", help="generate an Ed25519 signing key pair")

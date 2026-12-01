@@ -65,7 +65,7 @@ class Settings(BaseSettings):
     # Reminder emails over SMTP (dev: the Compose Mailpit, no auth, no TLS).
     smtp_host: str = "localhost"
     smtp_port: int = 1025
-    smtp_from: str = "Bina <reminders@bina.test>"
+    smtp_from: str = "Project 3D AI <reminders@bina.test>"
     smtp_username: str = ""
     smtp_password: SecretStr = SecretStr("")
     smtp_starttls: bool = False

@@ -31,8 +31,8 @@ MESSAGES: Final[dict[str, str]] = {
     "module_not_licensed": "Your company's licence doesn't include this module.",
     "no_seat": "You don't have a seat in this module. Ask your admin for a seat.",
     "licence_expired_read_only": (
-        "Your licence has expired. Bina is read-only: you can view and export, but not create "
-        "or change anything. New deadlines are no longer tracked."
+        "Your licence has expired. Project 3D AI is read-only: you can view and export, but not "
+        "create or change anything. New deadlines are no longer tracked."
     ),
 }
 

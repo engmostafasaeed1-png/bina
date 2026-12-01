@@ -172,7 +172,7 @@ New-NetFirewallRule -DisplayName 'Manara HTTPS (TCP 443, Private networks)' -Dir
 That rule only adds: it restricts nothing. Docker Desktop's backend (`com.docker.backend`) is
 what listens on 443, and Windows lets a connection in when **any** allow rule matches. If an
 allow rule for Docker Desktop covers the Public (or Any) profile, from an earlier Windows prompt
-or the Docker install, Manara is reachable on every network, café, hotel and guest Wi-Fi
+or the Docker install, Project 3D AI is reachable on every network, café, hotel and guest Wi-Fi
 included, whatever the kit's rule says. So before customers connect:
 
 - set the Wi-Fi network to Private;
@@ -186,7 +186,7 @@ included, whatever the kit's rule says. So before customers connect:
 
 ## Notes from the run (nothing fixed here)
 
-- The portal's top bar still reads "Bina" (the rename to Manara follows Plan 04's code rename).
+- The portal's top bar still reads "Bina" (the rename to Project 3D AI follows Plan 04's code rename).
 - The demo users sign in with emails (`demo-admin@manara.local`), not the bare `demo-admin` name.
 - The first project the Overview selects was the developer view, which has no schedule yet; the
   contractor project ("Package C2") has the finish trend and SPI/CPI (SPI 0.94, CPI 0.17).

@@ -31,7 +31,7 @@ x-backend-env: &backend-env
   BINA_PUBLIC_APP_URL: ${BINA_PUBLIC_APP_URL:?run laptop/manara.ps1 setup}
   BINA_SMTP_HOST: mail
   BINA_SMTP_PORT: "1025"
-  BINA_SMTP_FROM: Manara <reminders@manara.local>
+  BINA_SMTP_FROM: Project 3D AI <reminders@manara.local>
   BINA_AI_BACKEND: settings
   BINA_EDITION: saas
   BINA_SECRETS_KEY: ${BINA_SECRETS_KEY:?run laptop/manara.ps1 setup}

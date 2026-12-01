@@ -1,4 +1,4 @@
-# Manara production run kit (Huawei Cloud Riyadh)
+# Project 3D AI production run kit (Huawei Cloud Riyadh)
 
 This kit implements phase 1 of `docs/operations/production-deployment-plan.md` (sections 3 and 4). The same images run on every VM, under Docker Compose, behind the ELB and WAF. The infrastructure itself (VPC, security groups, ELB, WAF, VMs, RDS, OBS, SWR, CSMS) is in `deploy/terraform/`.
 

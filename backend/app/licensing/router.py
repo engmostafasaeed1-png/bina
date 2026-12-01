@@ -85,12 +85,14 @@ router = APIRouter(prefix="/licence", tags=["licence"], route_class=LicenceUploa
 AdminUser = Annotated[CurrentUser, Depends(require_roles())]
 
 MESSAGES: dict[str, str] = {
-    "not_a_licence": "This isn't a Bina licence file. Upload the .bina-licence file you were sent.",
-    "untrusted_key": "This licence was not signed by a key Bina trusts.",
+    "not_a_licence": (
+        "This isn't a Project 3D AI licence file. Upload the .bina-licence file you were sent."
+    ),
+    "untrusted_key": "This licence was not signed by a key Project 3D AI trusts.",
     "bad_signature": "This licence file was changed or damaged. Ask for a new copy.",
     "invalid_payload": "This licence file is incomplete or invalid. Ask for a new copy.",
     "wrong_tenant": "This licence was issued to a different company.",
-    "wrong_edition": "This licence is for a different edition of Bina.",
+    "wrong_edition": "This licence is for a different edition of Project 3D AI.",
     "not_newer": "This licence is not newer than the one already stored.",
     "duplicate_licence_id": "A licence with this ID is already stored.",
 }
