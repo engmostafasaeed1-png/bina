@@ -715,9 +715,7 @@ class RoutingBackend:
             )
             if claude is None:
                 return result
-            logger.info(
-                "%s: job %s goes to provider %s", result.error_code, route.job, claude.name
-            )
+            logger.info("%s: job %s goes to provider %s", result.error_code, route.job, claude.name)
             result, _ = await self._attempt(claude, task, call, fail)
             return result
         primary_tried = first.id == route.providers[0].id
