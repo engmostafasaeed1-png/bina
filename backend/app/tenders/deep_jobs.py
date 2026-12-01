@@ -471,11 +471,12 @@ async def outlier_explain(job: ClaimedJob, ctx: "WorkerContext") -> None:
 
 MAX_QUESTION_DOCUMENTS: Final = 20
 MAX_HISTORY: Final = 6  # earlier exchanges of the thread sent with a question
-_ARABIC: Final = re.compile("[؀-ۿ]")
+# Arabic letters only: Arabic-Indic digits and Arabic punctuation (U+060C, U+061F) do not count.
+_ARABIC: Final = re.compile("[ء-يٱ-ۓۺ-ۼ]")
 
 
 def question_language(question: str) -> QuestionLanguage:
-    """``ar`` when the question has an Arabic letter (U+0600 to U+06FF), else ``en``."""
+    """``ar`` when the question has an Arabic letter, else ``en``."""
     return "ar" if _ARABIC.search(question) else "en"
 
 
