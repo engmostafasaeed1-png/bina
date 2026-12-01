@@ -37,9 +37,21 @@ https://{{ADDRESS}} {
 	# Straight to the API with the /api prefix removed (the frontend's build-time rewrites do
 	# not apply). Cited answers over long contracts can take minutes.
 	handle_path /api/* {
-		reverse_proxy api:8000 {
-			transport http {
-				response_header_timeout 10m
+		# The agent's live answer (server-sent events): every event is passed on at once.
+		@agent_events path_regexp ^/agent/messages/[^/]+/events$
+		handle @agent_events {
+			reverse_proxy api:8000 {
+				flush_interval -1
+				transport http {
+					response_header_timeout 10m
+				}
+			}
+		}
+		handle {
+			reverse_proxy api:8000 {
+				transport http {
+					response_header_timeout 10m
+				}
 			}
 		}
 	}
@@ -62,7 +74,9 @@ https://{{ADDRESS}} {
 		reverse_proxy frontend:3000
 	}
 
-	encode gzip
+	# Never compressed: the agent's event stream (a compressor would hold its events back).
+	@compressible not path_regexp ^/api/agent/messages/[^/]+/events$
+	encode @compressible gzip
 	header {
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "same-origin"

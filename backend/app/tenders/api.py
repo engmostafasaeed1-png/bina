@@ -67,11 +67,9 @@ of the open outliers (findings of kind ``outlier_bidders``, ``outlier_benchmark`
 open. The notes land on the findings as ``ai_note`` with ``ai_note_citations``. Every run shows
 ``unverified_count``: findings the checking pass did not support, which were not stored.
 
-The tender assistant (``tender_question``): ``POST /tenders/{id}/questions`` with ``{question,
-thread_id?}`` (every reader: asking is a read, so a decided tender takes questions too) queues
-the answer and gives 202 with the question and its run; a follow-up in a thread whose last
-question is still being answered is 409 ``run_in_progress`` (other threads may run), and an
-unknown thread 404. ``GET /tenders/{id}/questions?thread_id=`` lists the questions with their
+The tender assistant (``tender_question``) has moved to the agent (``app.tenders.agent_api``):
+``POST /tenders/{id}/questions`` answers 410 ``moved_to_agent``; questions already queued are
+answered as before. ``GET /tenders/{id}/questions?thread_id=`` lists the questions with their
 answers (parts with citations), oldest first; ``GET /tenders/{id}/threads`` the threads, the
 most recently asked first.
 
@@ -151,7 +149,7 @@ from app.roles import CAN_DECIDE, CAN_READ, ForbiddenError, forbidden_handler, r
 from app.tenants.settings import get_work_settings
 from app.tenders import submission
 from app.tenders.ai_jobs import RUNNING, RunInProgress, latest_run, request_run, shown
-from app.tenders.deep_jobs import CONTRACT_ROLES, OUTLIER_KINDS, question_language
+from app.tenders.deep_jobs import CONTRACT_ROLES, OUTLIER_KINDS
 from app.tenders.estimate import EstimateView, tender_estimate
 from app.tenders.importing import (
     MESSAGES as IMPORT_MESSAGES,
@@ -176,7 +174,6 @@ from app.tenders.library import (
     read_market_rates,
 )
 from app.tenders.models import (
-    QUESTION_MAX_LENGTH,
     Bid,
     Bidder,
     BidExtractionDraft,
@@ -273,6 +270,9 @@ ErrorCode = Literal[
     "unknown_row",
     "empty_description",
     "document_duplicate",
+    "moved_to_agent",
+    "conversation_not_found",
+    "action_not_pending",
     PlugErrorCode,
 ]
 MESSAGES: Final[dict[ErrorCode, str]] = {
@@ -330,6 +330,9 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "document_duplicate": (
         "This PDF is already uploaded, but the stored copy can't be found. Try again."
     ),
+    "moved_to_agent": "The assistant has moved to the Agent tab. Ask your question there.",
+    "conversation_not_found": "This conversation can't be found.",
+    "action_not_pending": "This action has already been confirmed or cancelled.",
 }
 MESSAGES.update({code: text for code, text in IMPORT_MESSAGES.items()})
 MESSAGES.update({code: text for code, text in PLUG_MESSAGES.items()})
@@ -371,6 +374,9 @@ _STATUS: Final[dict[ErrorCode, int]] = {
     "draft_open": 409,
     "draft_closed": 409,
     "document_duplicate": 409,
+    "moved_to_agent": 410,
+    "conversation_not_found": 404,
+    "action_not_pending": 409,
     **dict.fromkeys(PLUG_CONFLICTS, 409),
 }
 
@@ -2192,17 +2198,80 @@ async def _queue(
     return await _run_view(session, run)
 
 
+# The queueing of each deep-model run, shared by its route and the agent's confirmed actions
+# (``app.tenders.agent_api``). The caller holds the tender's row locked.
+
+
+async def queue_tender_check(session: AsyncSession, user: CurrentUser, tender: Tender) -> RunView:
+    documents = (
+        await session.execute(select(func.count()).where(TenderDocument.tender_id == tender.id))
+    ).scalar_one()
+    if documents == 0:
+        raise TenderError("no_documents")
+    return await _queue(session, user, tender, "tender_check")
+
+
+async def queue_risk_check(
+    session: AsyncSession, user: CurrentUser, tender: Tender, bid: Bid
+) -> RunView:
+    _refuse_if_decided(tender)
+    if bid.letter_document_id is None:
+        raise TenderError("no_letter")
+    contract = (
+        await session.execute(
+            select(func.count()).where(
+                TenderDocument.tender_id == tender.id,
+                TenderDocument.role.in_(CONTRACT_ROLES),
+                TenderDocument.document_id != bid.letter_document_id,
+            )
+        )
+    ).scalar_one()
+    if contract == 0:
+        raise TenderError("no_contract_documents")
+    return await _queue(session, user, tender, "bid_risk_check", bid.id)
+
+
+async def queue_explain_outliers(
+    session: AsyncSession, user: CurrentUser, tender: Tender
+) -> RunView:
+    _refuse_if_decided(tender)
+    outliers = (
+        await session.execute(
+            select(func.count()).where(
+                TenderFinding.tender_id == tender.id,
+                TenderFinding.status == "open",
+                TenderFinding.kind.in_(OUTLIER_KINDS),
+            )
+        )
+    ).scalar_one()
+    if outliers == 0:
+        raise TenderError("no_outliers")
+    return await _queue(session, user, tender, "outlier_explain")
+
+
+async def queue_recommendation(session: AsyncSession, user: CurrentUser, tender: Tender) -> RunView:
+    bids = (
+        await session.execute(select(func.count()).where(Bid.tender_id == tender.id))
+    ).scalar_one()
+    if bids == 0:
+        raise TenderError("no_bids")
+    return await _queue(session, user, tender, "tender_recommendation")
+
+
+async def queue_clarifications(
+    session: AsyncSession, user: CurrentUser, tender: Tender, bid: Bid
+) -> RunView:
+    _refuse_if_decided(tender)
+    return await _queue(session, user, tender, "bid_clarifications", bid.id)
+
+
 @router.post("/tenders/{tender_id}/check", status_code=202)
 async def run_tender_check(tender_id: uuid.UUID, user: Editors) -> RunView:
     """Queue the deep-model check of the tender's documents and BOQ."""
     async with tenant_session(user.tenant_id) as session:
-        tender = await _tender_or_404(session, tender_id, lock=True)
-        documents = (
-            await session.execute(select(func.count()).where(TenderDocument.tender_id == tender_id))
-        ).scalar_one()
-        if documents == 0:
-            raise TenderError("no_documents")
-        return await _queue(session, user, tender, "tender_check")
+        return await queue_tender_check(
+            session, user, await _tender_or_404(session, tender_id, lock=True)
+        )
 
 
 @router.post("/bids/{bid_id}/analyse", status_code=202)
@@ -2226,54 +2295,25 @@ async def run_bid_risk_check(bid_id: uuid.UUID, user: Editors) -> RunView:
         if bid is None:
             raise HTTPException(status_code=404, detail="Bid not found.")
         tender = await _tender_or_404(session, bid.tender_id, lock=True)
-        _refuse_if_decided(tender)
-        if bid.letter_document_id is None:
-            raise TenderError("no_letter")
-        contract = (
-            await session.execute(
-                select(func.count()).where(
-                    TenderDocument.tender_id == tender.id,
-                    TenderDocument.role.in_(CONTRACT_ROLES),
-                    TenderDocument.document_id != bid.letter_document_id,
-                )
-            )
-        ).scalar_one()
-        if contract == 0:
-            raise TenderError("no_contract_documents")
-        return await _queue(session, user, tender, "bid_risk_check", bid.id)
+        return await queue_risk_check(session, user, tender, bid)
 
 
 @router.post("/tenders/{tender_id}/explain-outliers", status_code=202)
 async def run_explain_outliers(tender_id: uuid.UUID, user: Editors) -> RunView:
     """Queue the model's explanation of the tender's open outliers (a note on each finding)."""
     async with tenant_session(user.tenant_id) as session:
-        tender = await _tender_or_404(session, tender_id, lock=True)
-        _refuse_if_decided(tender)
-        outliers = (
-            await session.execute(
-                select(func.count()).where(
-                    TenderFinding.tender_id == tender_id,
-                    TenderFinding.status == "open",
-                    TenderFinding.kind.in_(OUTLIER_KINDS),
-                )
-            )
-        ).scalar_one()
-        if outliers == 0:
-            raise TenderError("no_outliers")
-        return await _queue(session, user, tender, "outlier_explain")
+        return await queue_explain_outliers(
+            session, user, await _tender_or_404(session, tender_id, lock=True)
+        )
 
 
 @router.post("/tenders/{tender_id}/recommendation", status_code=202)
 async def run_recommendation(tender_id: uuid.UUID, user: Editors) -> RunView:
     """Queue the award recommendation draft (EN and AR) from the stored figures."""
     async with tenant_session(user.tenant_id) as session:
-        tender = await _tender_or_404(session, tender_id, lock=True)
-        bids = (
-            await session.execute(select(func.count()).where(Bid.tender_id == tender_id))
-        ).scalar_one()
-        if bids == 0:
-            raise TenderError("no_bids")
-        return await _queue(session, user, tender, "tender_recommendation")
+        return await queue_recommendation(
+            session, user, await _tender_or_404(session, tender_id, lock=True)
+        )
 
 
 @router.get("/tenders/{tender_id}/recommendation")
@@ -2333,8 +2373,7 @@ async def run_clarifications(bid_id: uuid.UUID, user: Editors) -> RunView:
         if bid is None:
             raise HTTPException(status_code=404, detail="Bid not found.")
         tender = await _tender_or_404(session, bid.tender_id, lock=True)
-        _refuse_if_decided(tender)
-        return await _queue(session, user, tender, "bid_clarifications", bid.id)
+        return await queue_clarifications(session, user, tender, bid)
 
 
 @router.get("/bids/{bid_id}/clarifications")
@@ -2414,22 +2453,6 @@ async def list_ai_runs(tender_id: uuid.UUID, user: Readers) -> list[RunView]:
 # --- the tender assistant: questions and threads ----------------------------------------------
 
 
-class QuestionIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    question: Annotated[str, Field(min_length=1, max_length=QUESTION_MAX_LENGTH)]
-    # The thread to follow up in; none starts a new thread.
-    thread_id: uuid.UUID | None = None
-
-    @field_validator("question")
-    @classmethod
-    def _not_blank(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("The question is empty.")
-        return value
-
-
 class AnswerView(BaseModel):
     parts: list[PartView]
     message: str | None = None
@@ -2470,80 +2493,11 @@ async def _question_view(session: AsyncSession, row: TenderQuestion) -> Question
     )
 
 
-MAX_RUNNING_QUESTIONS: Final = 3  # paid answers running at once on one tender
-
-
 @router.post("/tenders/{tender_id}/questions", status_code=202)
-async def ask_question(tender_id: uuid.UUID, body: QuestionIn, user: Readers) -> QuestionView:
-    """Ask the tender assistant a question (every reader; asking is a read, so a decided tender
-    takes questions too). A follow-up names its ``thread_id``: 404 when the tender has no such
-    thread, 409 ``run_in_progress`` while the thread's last question is still being answered."""
-    async with tenant_session(user.tenant_id) as session:
-        tender = await _tender_or_404(session, tender_id, lock=True)
-        thread_id = body.thread_id
-        if thread_id is None:
-            thread_id = uuid.uuid4()
-        else:
-            last = (
-                await session.execute(
-                    select(TenderQuestion)
-                    .where(
-                        TenderQuestion.tender_id == tender_id,
-                        TenderQuestion.thread_id == thread_id,
-                    )
-                    .order_by(TenderQuestion.created_at.desc(), TenderQuestion.id.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if last is None:
-                raise HTTPException(status_code=404, detail="Thread not found.")
-            previous = (
-                await session.execute(select(TenderAiRun).where(TenderAiRun.id == last.run_id))
-            ).scalar_one()
-            if (await shown(session, previous))[0] in RUNNING:
-                raise TenderError("run_in_progress")
-        running = 0
-        for other in (
-            await session.execute(
-                select(TenderAiRun).where(
-                    TenderAiRun.tender_id == tender_id,
-                    TenderAiRun.kind == "tender_question",
-                    TenderAiRun.status.in_(RUNNING),
-                )
-            )
-        ).scalars():
-            if (await shown(session, other))[0] in RUNNING:
-                running += 1
-        if running >= MAX_RUNNING_QUESTIONS:  # a reader cannot queue unlimited paid answers
-            raise TenderError("run_in_progress")
-        run = await request_run(session, user, tender, "tender_question", check_running=False)
-        row = TenderQuestion(
-            id=uuid.uuid4(),
-            tenant_id=user.tenant_id,
-            tender_id=tender_id,
-            thread_id=thread_id,
-            question=body.question,
-            language=question_language(body.question),
-            run_id=run.id,
-            asked_by=user.user_id,
-        )
-        session.add(row)
-        await session.flush()
-        await session.refresh(row)
-        await record_event(
-            session,
-            user,
-            "tender.question_asked",
-            "tender",
-            str(tender_id),
-            data={
-                "question_id": str(row.id),
-                "thread_id": str(thread_id),
-                "run_id": str(run.id),
-                "language": row.language,
-            },
-        )
-        return await _question_view(session, row)
+async def ask_question(tender_id: uuid.UUID, user: Readers) -> QuestionView:
+    """The assistant has moved to the agent (spec 5.8.9): 410 ``moved_to_agent``. The read
+    routes stay, and questions already queued are answered as before."""
+    raise TenderError("moved_to_agent")
 
 
 @router.get("/tenders/{tender_id}/questions")

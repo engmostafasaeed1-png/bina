@@ -247,6 +247,95 @@ export type ThreadView = {
   last_at: string;
 };
 
+// --- The tender agent: conversations, turns and proposed actions ---
+
+export type AgentLanguage = "en" | "ar";
+/** A turn's status; a turn whose job died shows `error` (or `incomplete`) with `interrupted`. */
+export type AgentMessageStatus = "streaming" | "done" | "incomplete" | "error";
+export type AgentActionStatus = "proposed" | "confirmed" | "cancelled" | "done" | "failed";
+/** The events of a turn's stream (`GET /agent/messages/{id}/events`, server-sent events). */
+export type AgentEventType =
+  "text" | "step" | "action_proposed" | "figures_checked" | "done" | "error";
+
+export type AgentConversationView = {
+  id: string;
+  tender_id: string;
+  title: string;
+  language: AgentLanguage;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  /** A turn of the conversation has not finished. */
+  running: boolean;
+};
+
+export type AgentToolCall = { id: string; name: string; input: Record<string, unknown> };
+export type AgentToolResult = {
+  call_id: string;
+  name: string;
+  content: string;
+  is_error: boolean;
+  action_id?: string;
+};
+/** A model step (`text`, `tool_calls`) or the results of its calls (`tool_results`). */
+export type AgentStep = {
+  text?: string;
+  tool_calls?: AgentToolCall[];
+  tool_results?: AgentToolResult[];
+};
+/** A sentence whose figures no tool or calculator result of the turn backs (offsets into
+ * `content.text`). */
+export type AgentFigureFlag = { start: number; end: number; sentence: string; figures: string[] };
+
+export type AgentMessageView = {
+  id: string;
+  seq: number;
+  role: "user" | "assistant" | "tool";
+  status: AgentMessageStatus;
+  error_code: string | null;
+  /** A person's message: `{text, user, can_act}`; a turn: `{text, steps, recommends, stop,
+   * follow_up?}`; a tool message: an action's outcome `{action_id, tool_results}`. */
+  content: {
+    text?: string;
+    steps?: AgentStep[];
+    recommends?: string | null;
+    stop?: string;
+    follow_up?: string;
+    action_id?: string;
+    tool_results?: AgentToolResult[];
+    [key: string]: unknown;
+  };
+  figure_flags: AgentFigureFlag[];
+  model: string | null;
+  provider: string | null;
+  created_at: string;
+};
+
+export type AgentActionView = {
+  id: string;
+  message_id: string;
+  tool: string;
+  /** The full input, shown in plain words on the card. */
+  input: Record<string, unknown>;
+  estimate: KindEstimate & { label?: string };
+  /** Proposed after the agent read bidder or web text: the card says to check it. */
+  untrusted_context: boolean;
+  status: AgentActionStatus;
+  run: RunView | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  created_at: string;
+};
+
+export type AgentConversationDetail = {
+  conversation: AgentConversationView;
+  messages: AgentMessageView[];
+  actions: AgentActionView[];
+};
+
+/** A queued turn: `message_id` is the turn's assistant message, whose events are the stream. */
+export type AgentQueued = { message_id: string; user_message_id: string | null };
+
 // --- A priced BOQ read from a PDF: the extraction draft a person confirms ---
 
 export type DraftStatus = "draft" | "confirmed" | "discarded";
@@ -792,8 +881,7 @@ export const tendersApi = {
   explainOutliers(tenderId: string): Promise<RunView> {
     return request(`/tenders/${id(tenderId)}/explain-outliers`, { method: "POST" });
   },
-  /** Ask the tender assistant (every reader); a follow-up names its thread. A thread whose
-   * last question is still being answered refuses another (409 `run_in_progress`). */
+  /** The assistant has moved to the agent: the API answers 410 `moved_to_agent`. */
   askQuestion(tenderId: string, question: string, threadId?: string): Promise<QuestionView> {
     const body = threadId ? { question, thread_id: threadId } : { question };
     return request(`/tenders/${id(tenderId)}/questions`, json("POST", body));
@@ -806,6 +894,38 @@ export const tendersApi = {
   /** The tender's threads, the most recently asked first. */
   listThreads(tenderId: string): Promise<ThreadView[]> {
     return request(`/tenders/${id(tenderId)}/threads`);
+  },
+  /** Start a conversation with the agent about the tender (every reader). */
+  createConversation(
+    tenderId: string,
+    body: { title?: string; language?: AgentLanguage } = {},
+  ): Promise<AgentConversationView> {
+    return request(`/tenders/${id(tenderId)}/agent/conversations`, json("POST", body));
+  },
+  /** The tender's conversations, the most recently used first. */
+  listConversations(tenderId: string): Promise<AgentConversationView[]> {
+    return request(`/tenders/${id(tenderId)}/agent/conversations`);
+  },
+  /** A conversation with its messages (oldest first) and its proposed actions. */
+  getConversation(conversationId: string): Promise<AgentConversationDetail> {
+    return request(`/agent/conversations/${id(conversationId)}`);
+  },
+  /** Send a message and queue the agent's turn (202). 409 `run_in_progress` while a turn of
+   * the conversation runs, or while the tender has three running. */
+  sendAgentMessage(conversationId: string, text: string): Promise<AgentQueued> {
+    return request(`/agent/conversations/${id(conversationId)}/messages`, json("POST", { text }));
+  },
+  /** The URL of a turn's event stream (server-sent events), from after `after`. */
+  agentEventsPath(messageId: string, after = 0): string {
+    return `/agent/messages/${id(messageId)}/events?after=${after}`;
+  },
+  /** Run a proposed action (an editor). 409 `tender_decided` or `action_not_pending`. */
+  confirmAgentAction(actionId: string): Promise<AgentActionView> {
+    return request(`/agent/actions/${id(actionId)}/confirm`, { method: "POST" });
+  },
+  /** Cancel a proposed action (an editor): the agent is told, and no turn starts. */
+  cancelAgentAction(actionId: string): Promise<AgentActionView> {
+    return request(`/agent/actions/${id(actionId)}/cancel`, { method: "POST" });
   },
   /** Queue the award recommendation drafts, EN and AR (202 with the run). */
   runRecommendation(tenderId: string): Promise<RunView> {
@@ -1096,6 +1216,9 @@ export const TENDER_ERROR_CODES = [
   "unknown_row",
   "empty_description",
   "document_duplicate",
+  "moved_to_agent",
+  "conversation_not_found",
+  "action_not_pending",
 ] as const;
 const TENDER_CODES: readonly string[] = TENDER_ERROR_CODES;
 

@@ -3202,7 +3202,10 @@
       "empty_description": "Every row needs a description. Remove the row instead.",
       "document_duplicate": "This PDF is already uploaded, but the stored copy can't be found. Try again.",
       "bad_transition": "This status change isn't allowed. A tender goes from draft to issued to evaluating, then to awarded or cancelled; an awarded tender can only be cancelled, and a cancelled one stays cancelled.",
-      "bidder_needs_award": "A winning bidder is set only with the status awarded."
+      "bidder_needs_award": "A winning bidder is set only with the status awarded.",
+      "moved_to_agent": "The assistant has moved to the Agent tab. Ask your question there.",
+      "conversation_not_found": "This conversation can't be found.",
+      "action_not_pending": "This action has already been confirmed or cancelled."
     },
     "benchmark": {
       "history": "History",

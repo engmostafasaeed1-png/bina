@@ -8,15 +8,17 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
 from app.ai.types import AnswerPart, AskRequest, AskResult, Citation, SourceDocument
+from app.auth import CurrentUser
 from app.db import tenant_session
 from app.demo.pack import EMPTY_TRUTH
 from app.demo.scripted import TENDER_ANSWER, TENDER_ANSWER_AR, ScriptedDemoBackend
 from app.documents.storage import ObjectStore
+from app.tenders.ai_jobs import request_run
 from app.tenders.deep_jobs import MAX_HISTORY, question_language
 from app.tenders.facts import BLOCK_CLOSE, BLOCK_OPEN
 from app.tenders.models import Tender, TenderAiRun, TenderQuestion
@@ -57,16 +59,36 @@ def answer(*parts: tuple[str, list[uuid.UUID]]) -> AskResult:
 
 
 async def ask(
-    client: httpx.AsyncClient,
-    tid: str,
-    headers: dict[str, str],
-    question: str,
-    thread_id: str | None = None,
-) -> httpx.Response:
-    body: dict[str, Any] = {"question": question}
-    if thread_id is not None:
-        body["thread_id"] = thread_id
-    return await client.post(f"/tenders/{tid}/questions", json=body, headers=headers)
+    tenant: uuid.UUID, tid: str, question: str, thread_id: str | None = None
+) -> dict[str, Any]:
+    """A question queued as the assistant's ask route queued it before the agent replaced it
+    (questions already queued are still answered)."""
+    question = question.strip()
+    async with tenant_session(tenant) as session:
+        tender = (
+            await session.execute(select(Tender).where(Tender.id == uuid.UUID(tid)))
+        ).scalar_one()
+        user = CurrentUser("user-1", tenant, "cm@example.com", frozenset({CM}))
+        run = await request_run(session, user, tender, "tender_question", check_running=False)
+        row = TenderQuestion(
+            id=uuid.uuid4(),
+            tenant_id=tenant,
+            tender_id=tender.id,
+            thread_id=uuid.uuid4() if thread_id is None else uuid.UUID(thread_id),
+            question=question,
+            language=question_language(question),
+            run_id=run.id,
+            asked_by="user-1",
+        )
+        session.add(row)
+        await session.flush()
+        return {
+            "id": str(row.id),
+            "thread_id": str(row.thread_id),
+            "question": question,
+            "language": row.language,
+            "run": {"id": str(run.id), "kind": run.kind, "status": run.status},
+        }
 
 
 async def answered_thread(tenant: uuid.UUID, tid: str, n: int) -> uuid.UUID:
@@ -164,15 +186,9 @@ async def test_the_answer_is_stored_with_its_citations_and_others_are_dropped(
     await attach(client, tid, conditions, "contract", cm)
     stranger = uuid.uuid4()  # a document that was never sent
 
-    viewer = bearer(tenant, "viewer", sub="v1")  # a reader may ask
-    asked = await ask(client, tid, viewer, "  Who carries the ground risk?  ")
-    assert asked.status_code == 202, asked.text
-    view = asked.json()
-    assert (view["question"], view["language"], view["answer"]) == (
-        "Who carries the ground risk?",
-        "en",
-        None,
-    )
+    viewer = bearer(tenant, "viewer", sub="v1")  # a reader may read the answers
+    view = await ask(tenant, tid, "  Who carries the ground risk?  ")
+    assert (view["question"], view["language"]) == ("Who carries the ground risk?", "en")
     assert (view["run"]["kind"], view["run"]["status"]) == ("tender_question", "queued")
 
     backend = FakeBackend(
@@ -216,7 +232,7 @@ async def test_a_failed_answer_leaves_the_question_unanswered(
     tenant = ai_tenants[0]
     tid = await new_tender(client, tenant)
     cm = bearer(tenant, CM)
-    view = (await ask(client, tid, cm, "Anything?")).json()
+    view = await ask(tenant, tid, "Anything?")
     backend = FakeBackend(script={"tender_question": AskResult("refused", [], "fake-deep", 0, 0)})
     await run_queued(owner_engine, store, view["run"]["id"], backend)
     (request,) = backend.requests
@@ -226,34 +242,21 @@ async def test_a_failed_answer_leaves_the_question_unanswered(
     assert (stored["run"]["status"], stored["run"]["error_code"]) == ("failed", "refused")
 
 
-async def test_a_follow_up_waits_for_its_thread_but_not_for_others(
-    client: httpx.AsyncClient,
-    ai_tenants: list[uuid.UUID],
-    owner_engine: AsyncEngine,
-    store: ObjectStore,
+async def test_the_threads_and_their_questions_are_listed(
+    client: httpx.AsyncClient, ai_tenants: list[uuid.UUID]
 ) -> None:
     tenant = ai_tenants[0]
     tid = await new_tender(client, tenant)
     cm = bearer(tenant, CM)
-    first = (await ask(client, tid, cm, "First?")).json()
+    first = await ask(tenant, tid, "First?")
     thread = first["thread_id"]
-
-    busy = await ask(client, tid, cm, "And then?", thread)
-    assert (busy.status_code, busy.json()["code"]) == (409, "run_in_progress")
-    other = await ask(client, tid, cm, "Another topic?")  # a new thread may run meanwhile
-    assert other.status_code == 202 and other.json()["thread_id"] != thread
-    unknown = await ask(client, tid, cm, "Lost?", str(uuid.uuid4()))
-    assert unknown.status_code == 404
-
-    await run_queued(owner_engine, store, first["run"]["id"], FakeBackend())
-    follow = await ask(client, tid, cm, "And then?", thread)
-    assert follow.status_code == 202, follow.text
-    assert follow.json()["thread_id"] == thread
+    other = await ask(tenant, tid, "Another topic?")
+    await ask(tenant, tid, "And then?", thread)
 
     threads = (await client.get(f"/tenders/{tid}/threads", headers=cm)).json()
     assert [(t["thread_id"], t["first_question"], t["count"]) for t in threads] == [
         (thread, "First?", 2),
-        (other.json()["thread_id"], "Another topic?", 1),
+        (other["thread_id"], "Another topic?", 1),
     ]
     in_thread = (
         await client.get(f"/tenders/{tid}/questions", params={"thread_id": thread}, headers=cm)
@@ -269,14 +272,12 @@ async def test_the_history_sent_is_capped_and_each_answer_keeps_its_language(
 ) -> None:
     tenant = ai_tenants[0]
     tid = await new_tender(client, tenant)
-    cm = bearer(tenant, CM)
     thread = await answered_thread(tenant, tid, MAX_HISTORY + 2)
 
-    arabic = await ask(client, tid, cm, "من يتحمل مخاطر التربة؟", str(thread))
-    assert arabic.status_code == 202, arabic.text
-    assert arabic.json()["language"] == "ar"
+    arabic = await ask(tenant, tid, "من يتحمل مخاطر التربة؟", str(thread))
+    assert arabic["language"] == "ar"
     backend = FakeBackend()
-    await run_queued(owner_engine, store, arabic.json()["run"]["id"], backend)
+    await run_queued(owner_engine, store, arabic["run"]["id"], backend)
     (request,) = backend.requests
     assert ARABIC_LINE in request.instructions and ENGLISH_LINE not in request.instructions
     sent = request.question
@@ -288,68 +289,29 @@ async def test_the_history_sent_is_capped_and_each_answer_keeps_its_language(
     assert sent.endswith("The question:\nمن يتحمل مخاطر التربة؟")
 
     # an English follow-up in the same (now Arabic-answered) thread is answered in English
-    english = await ask(client, tid, cm, "Which clause is that?", str(thread))
-    assert english.json()["language"] == "en"
+    english = await ask(tenant, tid, "Which clause is that?", str(thread))
+    assert english["language"] == "en"
     backend = FakeBackend()
-    await run_queued(owner_engine, store, english.json()["run"]["id"], backend)
+    await run_queued(owner_engine, store, english["run"]["id"], backend)
     (request,) = backend.requests
     assert ENGLISH_LINE in request.instructions and ARABIC_LINE not in request.instructions
     assert "من يتحمل مخاطر التربة؟\nAnswer" in request.question  # the Arabic exchange is history
     assert "Q3\n" not in request.question  # still the last six only
 
 
-async def test_a_tender_runs_at_most_three_questions_at_once(
-    client: httpx.AsyncClient,
-    ai_tenants: list[uuid.UUID],
-    owner_engine: AsyncEngine,
-    store: ObjectStore,
-) -> None:
-    tenant = ai_tenants[0]
-    tid = await new_tender(client, tenant)
-    cm = bearer(tenant, CM)
-    first = (await ask(client, tid, cm, "One?")).json()
-    for text in ("Two?", "Three?"):
-        assert (await ask(client, tid, cm, text)).status_code == 202
-    capped = await ask(client, tid, cm, "Four?")  # a fourth thread, while three are queued
-    assert (capped.status_code, capped.json()["code"]) == (409, "run_in_progress")
-    other = await new_tender(client, tenant)  # the cap is per tender
-    assert (await ask(client, other, cm, "Elsewhere?")).status_code == 202
-
-    await run_queued(owner_engine, store, first["run"]["id"], FakeBackend())
-    assert (await ask(client, tid, cm, "Four?")).status_code == 202
-
-
-async def test_a_decided_tender_takes_questions(
-    client: httpx.AsyncClient, ai_tenants: list[uuid.UUID]
-) -> None:
-    tenant = ai_tenants[0]
-    tid = await new_tender(client, tenant)
-    async with tenant_session(tenant) as session:
-        await session.execute(
-            update(Tender).where(Tender.id == uuid.UUID(tid)).values(status="cancelled")
-        )
-    asked = await ask(client, tid, bearer(tenant, CM), "Why was it cancelled?")
-    assert asked.status_code == 202, asked.text
-    blank = await ask(client, tid, bearer(tenant, CM), "   ")
-    assert blank.status_code == 422
-
-
-async def test_another_tenant_cannot_read_or_follow_a_thread(
+async def test_another_tenant_cannot_read_a_thread(
     client: httpx.AsyncClient, ai_tenants: list[uuid.UUID]
 ) -> None:
     own, other = ai_tenants
     tid = await new_tender(client, own)
-    first = (await ask(client, tid, bearer(own, CM), "Ours?")).json()
-    thread = first["thread_id"]
+    thread = (await ask(own, tid, "Ours?"))["thread_id"]
     theirs = bearer(other, CM)
 
     for path in ("questions", "threads"):
         refused = await client.get(f"/tenders/{tid}/{path}", headers=theirs)
         assert refused.status_code == 404
-    assert (await ask(client, tid, theirs, "Peek?", thread)).status_code == 404
     # nor through a tender of its own
     their_tid = await new_tender(client, other)
-    assert (await ask(client, their_tid, theirs, "Peek?", thread)).status_code == 404
     listed = await client.get(
         f"/tenders/{their_tid}/questions", params={"thread_id": thread}, headers=theirs
     )
