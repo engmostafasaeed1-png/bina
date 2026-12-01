@@ -338,7 +338,7 @@ async def test_routed_research_is_recorded_under_the_analysis_job(
 
 
 @pytest.mark.usefixtures("app_engine_reset", "secrets_key", "platform_row", "routing")
-async def test_not_supported_is_final_and_not_recorded(
+async def test_not_supported_goes_to_claude_and_only_claude_is_recorded(
     owner_engine: AsyncEngine, tenant: uuid.UUID
 ) -> None:
     openai = await _provider(owner_engine)
@@ -348,7 +348,32 @@ async def test_not_supported_is_final_and_not_recorded(
     stubs = Stubs()
     not_supported = ResearchResult("error", [], "m1", 0, 0, error_code="not_supported")
     stubs.add(openai, Stub(research_result=not_supported))
-    stubs.add(claude)
+    stubs.add(claude, Stub(model="claude-opus-5-5"))
+
+    result = await _router(tenant, stubs).research(_request())
+
+    assert (result.status, result.provider) == ("done", claude.name)
+    assert stubs.called() == {
+        openai.name: [MARKET_SIGNALS_TASK],
+        claude.name: [MARKET_SIGNALS_TASK],
+    }
+    # the OpenAI-compatible check sent nothing: only Claude's call is recorded
+    assert [r.provider for r in await _usage(owner_engine, tenant)] == [claude.name]
+
+
+@pytest.mark.usefixtures("app_engine_reset", "secrets_key", "platform_row", "routing")
+async def test_not_supported_without_claude_is_final_and_not_recorded(
+    owner_engine: AsyncEngine, tenant: uuid.UUID
+) -> None:
+    openai = await _provider(owner_engine)
+    other = await _provider(owner_engine)
+    for p in (openai, other):
+        await _result(owner_engine, p, "reading")  # the analysis gate
+    await _route(owner_engine, "analysis", openai, other)
+    stubs = Stubs()
+    not_supported = ResearchResult("error", [], "m1", 0, 0, error_code="not_supported")
+    stubs.add(openai, Stub(research_result=not_supported))
+    stubs.add(other)
 
     result = await _router(tenant, stubs).research(_request())
 
