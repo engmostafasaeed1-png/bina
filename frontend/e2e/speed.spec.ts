@@ -159,7 +159,8 @@ test.describe("speed with 20 projects", () => {
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Portfolio" })
       .click();
-    const table = page.getByRole("table");
+    // The charts above it carry screen-reader data tables of their own: take the projects table.
+    const table = page.getByRole("table", { name: /^Projects with schedule, cost/ });
     await expect(table).toBeVisible({ timeout: PORTFOLIO_MS });
     const elapsed = Date.now() - started;
     expect(elapsed, `the table took ${elapsed} ms`).toBeLessThan(PORTFOLIO_MS);
