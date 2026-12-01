@@ -1935,7 +1935,10 @@
         "reading": "Reading documents",
         "drafting": "Drafting",
         "links": "Link suggestions",
-        "analysis": "Tender analysis"
+        "analysis": "Tender analysis",
+        "agent": "Agent — reasoning",
+        "agent_fast": "Agent — quick steps",
+        "agent_review": "Agent — second opinion"
       },
       "providers": {
         "title": "Providers",
@@ -1983,7 +1986,13 @@
         "saved": "The provider {name} was saved.",
         "discardAsk": "Discard the changes you have not saved?",
         "discardYes": "Discard changes",
-        "discardNo": "Keep editing"
+        "discardNo": "Keep editing",
+        "toolsCheckNamed": "Run tools check for {name}",
+        "toolsChecking": "Checking…",
+        "toolsConfirm": "Run the tools check on {name}? It sends {cases} short test conversations to the provider, and the provider bills you for them: about {tokens} tokens, about {cost} (an estimate; the run can cost more). It is not counted in token use or the spend cap.",
+        "toolsYes": "Yes, run the check",
+        "toolsPassed": "{name} passed the tools check ({passed} of {cases} cases, about {cost}). It can now be chosen for the agent jobs.",
+        "toolsFailed": "{name} did not pass the tools check ({passed} of {cases} cases, about {cost}). The agent jobs stay off it."
       },
       "form": {
         "addTitle": "Add a provider",
@@ -2050,6 +2059,7 @@
         "notPassed": "Not passed",
         "outdated": "Out of date",
         "outdatedHint": "Run on another model or address, or with older instructions: it does not count.",
+        "toolsJob": "Tools check",
         "on": "on {date}",
         "notInUsage": "Accuracy test runs are not counted in token use or the spend cap."
       },
@@ -2067,6 +2077,12 @@
         "scanned_needs_claude": "This document is scanned and needs Claude.",
         "provider_not_passed": "This provider has not passed the accuracy test for this job.",
         "provider_off": "The provider for this work is switched off.",
+        "tools_check_required": "This provider has not passed the tools check that the agent's jobs need. Run it on the Providers tab.",
+        "tools_check_unconfirmed": "Confirm the estimated cost before running the tools check.",
+        "tools_check_not_needed": "Claude needs no tools check.",
+        "tools_check_running": "A tools check of this provider is already running.",
+        "tools_check_timeout": "The provider did not answer in time. Nothing was recorded; try again.",
+        "provider_changed": "The provider was changed or removed during the run. Nothing was recorded.",
         "authentication_error": "The provider did not accept the key.",
         "permission_error": "The key has no access to this model.",
         "not_found_error": "The provider did not find this model or address.",
@@ -2092,13 +2108,20 @@
         "title": "Which provider does each job",
         "intro": "Each job has a primary provider and an optional fallback. The fallback is used only when the primary cannot be reached or answers with a server or rate-limit error.",
         "citedRule": "A cited job can go only to Claude or to a provider that passed the accuracy test for it.",
+        "toolsJob": "Needs a tools check",
+        "toolsRule": "A provider that is not Claude must also have passed the tools check (run it on the Providers tab) before it can do this job.",
+        "toolsWarning": "{name} has not passed the tools check, so it cannot do this job.",
+        "toolsLink": "Run the tools check on the Providers tab",
         "cited": "Cited",
         "descriptions": {
           "questions": "Questions over contract documents.",
           "reading": "The contract register and incoming letters.",
           "drafting": "Notices and letters. Held to the Reading documents test.",
           "links": "Schedule-to-cost links. No accuracy pass is needed.",
-          "analysis": "Tender checks, bid analysis and award drafts. Held to the Reading documents test."
+          "analysis": "Tender checks, bid analysis and award drafts. Held to the Reading documents test.",
+          "agent": "The tender agent: it reads the tender, calls tools and answers. Held to the Reading documents test and the tools check.",
+          "agent_fast": "Quick steps for the agent, such as summarising a long conversation. No test is needed.",
+          "agent_review": "The agent's second opinion on an answer. Held to the Reading documents test and the tools check."
         },
         "primary": "Primary",
         "fallback": "Fallback",
@@ -2107,7 +2130,8 @@
         "option": "{name} ({reason})",
         "reasons": {
           "off": "Switched off",
-          "notPassed": "Not passed the accuracy test"
+          "notPassed": "Not passed the accuracy test",
+          "toolsRequired": "Not passed the tools check"
         },
         "unknownProvider": "A provider that no longer exists",
         "allowed": "Allowed",
@@ -2115,6 +2139,7 @@
         "notAllowed": {
           "off": "Not allowed any more: switched off.",
           "notPassed": "Not allowed any more: not passed the accuracy test.",
+          "toolsRequired": "Not allowed any more: not passed the tools check.",
           "gone": "Not allowed any more: this provider no longer exists.",
           "other": "Not allowed any more."
         },

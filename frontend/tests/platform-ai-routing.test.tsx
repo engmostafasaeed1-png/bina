@@ -96,10 +96,16 @@ const CLAUDE = base({
 const CLAUDE2 = base({ id: "p-claude2", name: "Claude backup", kind: "claude", base_url: null });
 // Not passed: listed, but disabled for the cited jobs; allowed for Link suggestions.
 const FREE = base({ id: "p-free", name: "OpenRouter free", results: [result("questions", false)] });
-// Passed questions and reading: allowed everywhere, and for a pin.
+// Passed questions, reading and the tools check: allowed everywhere, and for a pin.
 const GOOD = base({
   id: "p-good",
   name: "Groq passed",
+  results: [result("questions", true), result("reading", true), result("tools", true)],
+});
+// Passed the accuracy tests but not the tools check: fine for the cited jobs, not for the agent.
+const NO_TOOLS = base({
+  id: "p-notools",
+  name: "Mistral no tools",
   results: [result("questions", true), result("reading", true)],
 });
 // Switched off: disabled everywhere.
@@ -110,6 +116,7 @@ const job = (over: Partial<RoutingJob> = {}): RoutingJob => ({
   primary_id: "p-claude",
   fallback_id: null,
   cited: true,
+  tools: false,
   primary_ok: true,
   fallback_ok: null,
   ...over,
@@ -122,6 +129,9 @@ const routing = (over: Partial<Routing> = {}): Routing => ({
     drafting: job(),
     links: job({ cited: false, primary_id: "p-free" }),
     analysis: job(),
+    agent: job({ tools: true }),
+    agent_fast: job({ cited: false }),
+    agent_review: job({ tools: true }),
   },
   pins: [
     { tenant_id: "t-1", tenant_name: "Al-Bayt Contracting", provider_id: "p-claude", ok: true },
@@ -139,11 +149,14 @@ const FULL_JOBS = {
   drafting: { primary_id: "p-claude", fallback_id: null },
   links: { primary_id: "p-free", fallback_id: null },
   analysis: { primary_id: "p-claude", fallback_id: null },
+  agent: { primary_id: "p-claude", fallback_id: null },
+  agent_fast: { primary_id: "p-claude", fallback_id: null },
+  agent_review: { primary_id: "p-claude", fallback_id: null },
 };
 
-function mockApi(r: Routing = routing()) {
+function mockApi(r: Routing = routing(), providers: Provider[] = PROVIDERS) {
   vi.spyOn(platformApi, "getAi").mockResolvedValue(settings);
-  vi.spyOn(platformApi, "listProviders").mockResolvedValue(PROVIDERS);
+  vi.spyOn(platformApi, "listProviders").mockResolvedValue(providers);
   return vi.spyOn(platformApi, "getRouting").mockResolvedValue(r);
 }
 
@@ -252,6 +265,123 @@ describe("AI console: routing", () => {
     expect(await screen.findByText(P.codes.provider_not_passed)).toBeInTheDocument();
     await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
     expect(primary(links).value).toBe("p-free");
+  });
+});
+
+describe("AI console: routing the agent jobs", () => {
+  const WITH_NO_TOOLS = [...PROVIDERS, NO_TOOLS];
+
+  it("shows the three agent rows with their labels and help text", async () => {
+    mockApi(routing(), WITH_NO_TOOLS);
+    wrap();
+    const labels = {
+      agent: "Agent — reasoning",
+      agent_fast: "Agent — quick steps",
+      agent_review: "Agent — second opinion",
+    } as const;
+    for (const key of ["agent", "agent_fast", "agent_review"] as const) {
+      expect(P.jobs[key]).toBe(labels[key]);
+      const g = await group(P.jobs[key]);
+      expect(primary(g).value).toBe("p-claude");
+      expect(within(g).getByText(R.descriptions[key])).toBeInTheDocument();
+    }
+    const fast = await group(P.jobs.agent_fast);
+    expect(within(fast).queryByText(R.toolsJob)).toBeNull();
+    expect(within(fast).queryByText(R.cited)).toBeNull();
+    for (const key of ["agent", "agent_review"] as const) {
+      const g = await group(P.jobs[key]);
+      expect(within(g).getByText(R.toolsJob)).toBeInTheDocument();
+      expect(within(g).getByText(R.cited)).toBeInTheDocument();
+      expect(within(g).getByText(R.toolsRule)).toBeInTheDocument();
+    }
+  });
+
+  it("a provider without a tools pass is disabled for the agent and its second opinion only", async () => {
+    mockApi(routing(), WITH_NO_TOOLS);
+    wrap();
+    for (const key of ["agent", "agent_review"] as const) {
+      const g = await group(P.jobs[key]);
+      for (const select of [primary(g), fallback(g)]) {
+        const o = option(select, "p-notools");
+        expect(o.disabled).toBe(true);
+        expect(o.textContent).toContain(R.reasons.toolsRequired);
+        expect(option(select, "p-good").disabled).toBe(false);
+      }
+    }
+    // The summaries job calls no tools, and Questions is cited only.
+    for (const key of ["agent_fast", "questions"] as const) {
+      const g = await group(P.jobs[key]);
+      expect(option(primary(g), "p-notools").disabled).toBe(false);
+    }
+    // Claude needs no tools pass.
+    const agent = await group(P.jobs.agent);
+    expect(option(primary(agent), "p-claude").disabled).toBe(false);
+  });
+
+  it("a stored agent choice without a tools pass is marked in words", async () => {
+    const r = routing();
+    r.jobs.agent = job({ tools: true, primary_id: "p-notools", primary_ok: false });
+    mockApi(r, WITH_NO_TOOLS);
+    wrap();
+    const g = await group(P.jobs.agent);
+    expect(within(g).getByText(R.notAllowedPill)).toBeInTheDocument();
+    expect(within(g).getByText(R.notAllowed.toolsRequired)).toBeInTheDocument();
+  });
+
+  it("warns on a row whose chosen provider has no tools pass, with a link to run it", async () => {
+    // The server calls it ok (say, a stale read), but the provider list shows no tools pass.
+    const r = routing();
+    r.jobs.agent_review = job({
+      tools: true,
+      primary_id: "p-claude",
+      fallback_id: "p-notools",
+      fallback_ok: true,
+    });
+    mockApi(r, WITH_NO_TOOLS);
+    wrap();
+    const g = await group(P.jobs.agent_review);
+    const warning = within(g).getByRole("alert");
+    expect(warning).toHaveTextContent(R.toolsWarning.replace("{name}", NO_TOOLS.name));
+    expect(within(warning).getByRole("link", { name: R.toolsLink })).toHaveAttribute(
+      "href",
+      "/platform/ai",
+    );
+    // No such warning on the other agent rows.
+    expect(within(await group(P.jobs.agent)).queryByRole("alert")).toBeNull();
+  });
+
+  it("a tools_check_required answer shows its sentence and the stored routing again", async () => {
+    const get = mockApi(routing(), WITH_NO_TOOLS);
+    vi.spyOn(platformApi, "putRouting").mockRejectedValue(
+      new ApiError(422, "refused", "tools_check_required"),
+    );
+    const user = userEvent.setup();
+    wrap();
+    const links = await group(P.jobs.links);
+    await user.selectOptions(primary(links), "p-good");
+    await user.click(screen.getByRole("button", { name: R.save }));
+    expect(await screen.findByText(P.codes.tools_check_required)).toBeInTheDocument();
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+  });
+
+  it("a pin to a provider without a tools pass is disabled", async () => {
+    mockApi(routing(), WITH_NO_TOOLS);
+    wrap();
+    const form = await screen.findByRole("form", { name: R.pins.addTitle });
+    const select = within(form).getByLabelText(R.pins.provider) as HTMLSelectElement;
+    expect(option(select, "p-notools").disabled).toBe(true);
+    expect(option(select, "p-notools").textContent).toContain(R.reasons.toolsRequired);
+    expect(option(select, "p-good").disabled).toBe(false);
+  });
+
+  it("reads the agent rows in Arabic", async () => {
+    mockApi(routing(), WITH_NO_TOOLS);
+    wrap("ar");
+    const A = ar.platform.ai;
+    for (const key of ["agent", "agent_fast", "agent_review"] as const) {
+      const g = await group(A.jobs[key]);
+      expect(within(g).getByText(A.routing.descriptions[key])).toBeInTheDocument();
+    }
   });
 });
 

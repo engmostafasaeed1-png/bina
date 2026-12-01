@@ -11,6 +11,7 @@ import { Card } from "@/components/ui/Card";
 import { Field } from "@/components/ui/Field";
 import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
+import { Link } from "@/i18n/navigation";
 import {
   AI_JOBS,
   blockReason,
@@ -19,6 +20,7 @@ import {
   type JobChoice,
   type Provider,
   type Routing,
+  toolsPassed,
 } from "@/lib/platform-api";
 
 /** A job's choice as the selects hold it: "" is no provider. */
@@ -40,7 +42,7 @@ export function notAllowedKey(
   provider: Provider | undefined,
   job: AiJob | "pin",
   cited: boolean,
-): "off" | "notPassed" | "gone" | "other" {
+): "off" | "notPassed" | "toolsRequired" | "gone" | "other" {
   if (!provider) return "gone";
   return blockReason(provider, job, cited) ?? "other";
 }
@@ -276,6 +278,11 @@ export function JobRouting({
   };
 
   const nameOf = (id: string) => providers.find((p) => p.id === id);
+  /** A chosen provider that is not Claude and holds no current tools check (on a tools job). */
+  const lacksTools = (id: string): Provider | undefined => {
+    const p = nameOf(id);
+    return p && p.kind !== "claude" && !toolsPassed(p) ? p : undefined;
+  };
 
   return (
     <Card as="section" aria-labelledby="ai-routing" className="space-y-4 p-4">
@@ -304,6 +311,14 @@ export function JobRouting({
           const primaryBad = view && !view.primary_ok && s.primary && d.primary === s.primary;
           const fallbackBad =
             view && view.fallback_ok === false && s.fallback && d.fallback === s.fallback;
+          const needsTools = view?.tools ?? false;
+          // The "not allowed" line above already says it for a stored choice the API refuses.
+          const toolsLacking = needsTools
+            ? [
+                ...(d.primary && !primaryBad ? [lacksTools(d.primary)] : []),
+                ...(d.fallback && !fallbackBad ? [lacksTools(d.fallback)] : []),
+              ].filter((p): p is Provider => p !== undefined)
+            : [];
           return (
             <fieldset
               key={job}
@@ -312,6 +327,7 @@ export function JobRouting({
               <legend className="px-1 font-medium">{t(`jobs.${job}`)}</legend>
               <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
                 {cited && <Pill tone="lapis">{t("routing.cited")}</Pill>}
+                {needsTools && <Pill tone="lapis">{t("routing.toolsJob")}</Pill>}
                 <span>{t(`routing.descriptions.${job}`)}</span>
               </p>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -352,6 +368,18 @@ export function JobRouting({
                   />
                 </Field>
               </div>
+              {needsTools && <p className="text-sm text-muted">{t("routing.toolsRule")}</p>}
+              {toolsLacking.map((p) => (
+                <p key={p.id} role="alert" className={NOTICE.warn}>
+                  {t("routing.toolsWarning", { name: p.name })}{" "}
+                  <Link
+                    href="/platform/ai"
+                    className="inline-flex min-h-11 items-center underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
+                  >
+                    {t("routing.toolsLink")}
+                  </Link>
+                </p>
+              ))}
               {primaryBad && (
                 <NotAllowed
                   label={t("routing.primary")}

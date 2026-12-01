@@ -20,7 +20,14 @@ import { NOTICE } from "@/components/ui/notice";
 import { Pill } from "@/components/ui/Pill";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
-import { decimalInput, platformApi, type AiTestResult, type Provider } from "@/lib/platform-api";
+import {
+  decimalInput,
+  platformApi,
+  type AiTestResult,
+  type Provider,
+  type ToolsCheckEstimate,
+  type ToolsCheckRun,
+} from "@/lib/platform-api";
 import {
   filterProviders,
   PROVIDER_FILTERS,
@@ -33,7 +40,9 @@ import { useListFilters } from "@/lib/useListFilters";
 type RowNote =
   | { kind: "test"; result: AiTestResult }
   | { kind: "error"; notice: ErrorNotice }
-  | { kind: "confirmDelete" };
+  | { kind: "confirmDelete" }
+  | { kind: "confirmTools"; estimate: ToolsCheckEstimate }
+  | { kind: "tools"; run: ToolsCheckRun };
 
 /** The form being shown: a new provider, or an existing one (`id`). `n` remounts it. */
 type Editing = { id: string | null; n: number };
@@ -163,6 +172,45 @@ export function ProviderList() {
     }
   };
 
+  /** Reads what a tools check would use and cost, and asks before anything is sent. */
+  const askTools = async (p: Provider) => {
+    setBusy(p.id);
+    note(p.id, null);
+    try {
+      note(p.id, { kind: "confirmTools", estimate: await platformApi.getToolsCheck(p.id) });
+    } catch (err) {
+      note(p.id, { kind: "error", notice: failure(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** The paid run, after the owner confirmed the estimate. */
+  const runTools = async (p: Provider) => {
+    setBusy(p.id);
+    note(p.id, null);
+    try {
+      const run = await platformApi.runToolsCheck(p.id);
+      setRows((prev) =>
+        (prev ?? []).map((r) =>
+          r.id === p.id
+            ? {
+                ...r,
+                results: [...r.results.filter((x) => x.job !== run.result.job), run.result].sort(
+                  (a, b) => a.job.localeCompare(b.job),
+                ),
+              }
+            : r,
+        ),
+      );
+      note(p.id, { kind: "tools", run });
+    } catch (err) {
+      note(p.id, { kind: "error", notice: failure(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const askDelete = (p: Provider) => {
     setDone(null);
     // Routing or a pin refers to it: the API would refuse, so say why straight away.
@@ -284,6 +332,8 @@ export function ProviderList() {
           codeText={codeText}
           onEdit={() => startEdit(p.id)}
           onTest={() => void test(p)}
+          onAskTools={() => void askTools(p)}
+          onRunTools={() => void runTools(p)}
           onDelete={() => askDelete(p)}
           onConfirmDelete={() => void remove(p)}
           onCancel={() => note(p.id, null)}
@@ -428,6 +478,8 @@ function RowActions({
   codeText,
   onEdit,
   onTest,
+  onAskTools,
+  onRunTools,
   onDelete,
   onConfirmDelete,
   onCancel,
@@ -438,11 +490,21 @@ function RowActions({
   codeText: (code: string) => string;
   onEdit: () => void;
   onTest: () => void;
+  onAskTools: () => void;
+  onRunTools: () => void;
   onDelete: () => void;
   onConfirmDelete: () => void;
   onCancel: () => void;
 }) {
   const t = useTranslations("platform.ai.providers");
+  const locale = useLocale() === "ar" ? "ar" : "en";
+  const number = new Intl.NumberFormat(`${locale}-u-nu-latn`);
+  const usd = new Intl.NumberFormat(`${locale}-u-nu-latn`, {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  });
   return (
     <div className="min-w-56 space-y-2">
       <p className="flex flex-wrap gap-2">
@@ -452,6 +514,11 @@ function RowActions({
         <Button kind="ghost" className="text-sm" disabled={busy} onClick={onTest}>
           {busy ? t("testing") : t("testNamed", { name: p.name })}
         </Button>
+        {p.kind !== "claude" && (
+          <Button kind="ghost" className="text-sm" disabled={busy} onClick={onAskTools}>
+            {busy ? t("toolsChecking") : t("toolsCheckNamed", { name: p.name })}
+          </Button>
+        )}
         <Button kind="ghost" className="text-sm" disabled={busy} onClick={onDelete}>
           {t("deleteNamed", { name: p.name })}
         </Button>
@@ -468,6 +535,36 @@ function RowActions({
             </Button>
           </p>
         </div>
+      )}
+      {note?.kind === "confirmTools" && (
+        <div role="group" aria-label={t("toolsCheckNamed", { name: p.name })} className="space-y-2">
+          <p className={NOTICE.warn}>
+            {t("toolsConfirm", {
+              name: p.name,
+              cases: note.estimate.cases,
+              tokens: number.format(note.estimate.input_tokens + note.estimate.output_tokens),
+              cost: usd.format(decimalInput(note.estimate.usd_estimate)),
+            })}
+          </p>
+          <p className="flex flex-wrap gap-2">
+            <Button kind="dark" disabled={busy} onClick={onRunTools}>
+              {t("toolsYes")}
+            </Button>
+            <Button kind="ghost" onClick={onCancel}>
+              {t("cancel")}
+            </Button>
+          </p>
+        </div>
+      )}
+      {note?.kind === "tools" && (
+        <p role="status" className={note.run.result.passed ? NOTICE.ok : NOTICE.warn}>
+          {t(note.run.result.passed ? "toolsPassed" : "toolsFailed", {
+            name: p.name,
+            passed: note.run.passed_cases,
+            cases: note.run.cases,
+            cost: usd.format(decimalInput(note.run.usd_estimate)),
+          })}
+        </p>
       )}
       {note?.kind === "test" && (
         <p role="status" className={note.result.ok ? NOTICE.ok : NOTICE.warn}>

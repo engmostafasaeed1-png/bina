@@ -97,6 +97,11 @@ Confirmation, cost, the stored row and the "current" rules are as above, except 
 stored prompt version is `TOOLS_EVAL_VERSION` (bumped when this check changes), not
 `QV_PROMPT_VERSION`.
 
+The platform owner can also run it from the AI console (Providers tab, "Run tools check"): the console
+shows the estimated cost and asks first, then runs the same cases (`app/ai/tools_check.py`) and stores
+the same row. Routing and company pins refuse a provider without a current tools pass for the agent jobs
+(`tools_check_required`).
+
 ## Live pass rate
 
 | Date | Model | Cases | Pass rate | Wall time |
