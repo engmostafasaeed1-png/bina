@@ -9,7 +9,7 @@ import re
 from collections.abc import Sequence
 from typing import Final, Literal
 
-from app.tenders.facts import BLOCK_CLOSE, BLOCK_OPEN
+from app.tenders.facts import BLOCK_CLOSE, BLOCK_OPEN, _clean
 
 # How an AI estimate is labelled wherever it is shown or named (constraints: exactly this).
 AI_ESTIMATE_LABEL: Final = "AI estimate — not a market price"
@@ -105,9 +105,15 @@ def _boq_lines(items: Sequence[BoqLine]) -> str:
     return "\n".join(lines) or "- (the tender has no BOQ items yet)"
 
 
+def _document_lines(documents: Sequence[DocumentLine]) -> str:
+    """The documents sent, one per line: the title (set by the company's users, so cleaned to one
+    line without the facts block's delimiters, and quoted) and its role."""
+    return "\n".join(f'- "{_clean(title) or "-"}" ({role})' for title, role in documents)
+
+
 def tender_check_instructions(documents: Sequence[DocumentLine], items: Sequence[BoqLine]) -> str:
     """The full system prompt for checking a tender's documents and BOQ."""
-    roles = "\n".join(f"- {title} ({role})" for title, role in documents)
+    roles = _document_lines(documents)
     parts = [
         TENDER_CHECK_INSTRUCTIONS.replace("{guard}", DATA_GUARD),
         "The documents provided, with their role in the tender:",
@@ -523,12 +529,12 @@ Write nothing outside the records.
 
 def bid_risk_check_instructions(documents: Sequence[DocumentLine], letter: str) -> str:
     """The full system prompt for the cross-check of the contract against one bid's letter."""
-    roles = "\n".join(f"- {title} ({role})" for title, role in documents)
+    roles = _document_lines(documents)
     parts = [
         BID_RISK_CHECK_INSTRUCTIONS.replace("{guard}", DATA_GUARD),
         "The contract documents provided, with their role in the tender:",
         roles,
-        f"The bidder's covering letter: {letter}",
+        f'The bidder\'s covering letter: "{_clean(letter) or "-"}"',
     ]
     return "\n\n".join(parts) + "\n"
 
@@ -582,7 +588,7 @@ def outlier_explain_instructions(
     """The full system prompt: the documents sent (title and role), the ids of the outliers to
     explain, and the facts sheet, whose bidder-written text stays inside its own delimited
     block."""
-    roles = "\n".join(f"- {title} ({role})" for title, role in documents)
+    roles = _document_lines(documents)
     parts = [
         OUTLIER_EXPLAIN_INSTRUCTIONS.replace("{guard}", DATA_GUARD),
         "The documents provided, with their role in the tender:",
@@ -651,7 +657,7 @@ def tender_question_instructions(
         .replace("{language}", ANSWER_LANGUAGE_LINE.format(language=_LANGUAGE_NAMES[language]))
         .replace("{guard}", DATA_GUARD)
     )
-    roles = "\n".join(f"- {title} ({role})" for title, role in documents) or "- (none)"
+    roles = _document_lines(documents) or "- (none)"
     parts = [
         rules,
         "The documents provided, with their role in the tender:",
@@ -682,9 +688,6 @@ def tender_question_message(history: Sequence[tuple[str, str]], question: str) -
 
 
 # --- Market signals (``task="market_signals"``, web research) ---
-
-MARKET_SIGNALS_KEY_ORDER = ("material", "price_text")
-MARKET_SIGNALS_KEYS = frozenset(MARKET_SIGNALS_KEY_ORDER)
 
 MARKET_SIGNALS_INSTRUCTIONS = """\
 You research current construction material prices in Saudi Arabia for a developer who is \

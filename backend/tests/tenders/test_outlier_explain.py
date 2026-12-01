@@ -98,7 +98,7 @@ def test_the_prompt_lists_the_outliers_and_keeps_the_facts() -> None:
         [("Spec", "specification"), ("Bidder A letter", "letter")], "FACTS\nF1: x\n", ["F1", "F3"]
     )
     assert DATA_GUARD in text
-    assert "Spec (specification)" in text and "Bidder A letter (letter)" in text
+    assert '"Spec" (specification)' in text and '"Bidder A letter" (letter)' in text
     assert outlier_ids(text) == ["F1", "F3"]
     assert "F1: x" in text
 
@@ -171,8 +171,8 @@ async def test_notes_land_on_the_right_findings_and_bad_ones_are_counted(
     assert request.task == "outlier_explain"
     assert [d.document_id for d in request.documents] == [spec, letter]  # not the BOQ
     assert DATA_GUARD in request.instructions and request.terminal_key == "explanation"
-    assert "Specification (specification)" in request.instructions
-    assert "Bidder A covering letter (letter)" in request.instructions
+    assert '"Specification" (specification)' in request.instructions
+    assert '"Bidder A covering letter" (letter)' in request.instructions
     assert sorted(outlier_ids(request.instructions)) == sorted(outliers.values())
     assert arithmetic not in outlier_ids(request.instructions)
 
