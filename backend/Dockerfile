@@ -47,5 +47,10 @@ COPY --from=src /app/alembic.ini ./
 RUN useradd --system --uid 10001 bina && chown -R bina /app
 USER bina
 
+# The api: app.main builds the app with a factory. Behind the proxy (Caddy, then the load
+# balancer): X-Forwarded-* are trusted only from BINA_FORWARDED_ALLOW_IPS (comma-separated
+# addresses or networks; default 127.0.0.1, i.e. no proxy is trusted). BINA_WEB_WORKERS
+# processes (default 2). The worker container overrides the command: python -m app.worker.
+ENV BINA_WEB_WORKERS=2 BINA_FORWARDED_ALLOW_IPS=127.0.0.1
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "exec uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000 --workers \"${BINA_WEB_WORKERS:-2}\" --proxy-headers --forwarded-allow-ips \"${BINA_FORWARDED_ALLOW_IPS:-127.0.0.1}\" --no-server-header --timeout-graceful-shutdown 20"]
