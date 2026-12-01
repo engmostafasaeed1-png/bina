@@ -704,7 +704,7 @@ class _ClarifyInput:
     bid_id: uuid.UUID
     facts: str
     letter: _Doc | None
-    listed: set[str]  # the F<n> ids the sheet lists
+    listed: set[str]  # the F<n> ids the bid-scoped sheet lists
 
 
 async def _load_clarify(job: ClaimedJob) -> _ClarifyInput | None:
@@ -730,7 +730,13 @@ async def _load_clarify(job: ClaimedJob) -> _ClarifyInput | None:
         letter = None if row is None else _Doc(row.id, row.title, row.storage_key, "letter")
         findings = await open_findings(session, run.tender_id)
         facts = await tender_facts(session, run.tender_id, bid_id=bid.id, findings=findings)
-        return _ClarifyInput(run.tender_id, bid.id, facts, letter, set(finding_ids(findings)))
+        # only the ids the bid-scoped sheet shows: this bid's findings and the tender-level ones
+        listed = {
+            fid
+            for fid, f in zip(finding_ids(findings), findings, strict=True)
+            if f.bid_id in (None, bid.id)
+        }
+        return _ClarifyInput(run.tender_id, bid.id, facts, letter, listed)
 
 
 def clarify_request(loaded: _ClarifyInput, pdfs: list[bytes], language: Language) -> AskRequest:
