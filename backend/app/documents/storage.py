@@ -1,6 +1,6 @@
 from contextlib import AsyncExitStack
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Literal
 
 import aioboto3
 from botocore.config import Config
@@ -18,11 +18,22 @@ class ObjectStore:
     first used on.
     """
 
-    def __init__(self, *, endpoint: str, bucket: str, access_key: str, secret_key: str) -> None:
+    def __init__(
+        self,
+        *,
+        endpoint: str,
+        bucket: str,
+        access_key: str,
+        secret_key: str,
+        region: str = "us-east-1",
+        addressing_style: Literal["path", "virtual"] = "path",
+    ) -> None:
         self.bucket = bucket
         self._endpoint = endpoint
         self._access_key = access_key
         self._secret_key = secret_key
+        self._region = region
+        self._addressing_style = addressing_style
         self._stack: AsyncExitStack | None = None
         self._client: Any = None
 
@@ -34,6 +45,22 @@ class ObjectStore:
             bucket=bucket or settings.s3_bucket,
             access_key=settings.s3_access_key,
             secret_key=settings.s3_secret_key.get_secret_value(),
+            region=settings.s3_region,
+            addressing_style=settings.s3_addressing_style,
+        )
+
+    def client_config(self) -> Config:
+        """botocore settings for this store.
+
+        Checksums only when an operation requires them: newer botocore otherwise sends CRC32
+        trailer checksums (aws-chunked uploads) on every PutObject, which S3-compatible stores
+        such as OBS may reject.
+        """
+        return Config(
+            signature_version="s3v4",
+            s3={"addressing_style": self._addressing_style},
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
         )
 
     async def _s3(self) -> Any:
@@ -45,8 +72,8 @@ class ObjectStore:
                     endpoint_url=self._endpoint,
                     aws_access_key_id=self._access_key,
                     aws_secret_access_key=self._secret_key,
-                    region_name="us-east-1",
-                    config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+                    region_name=self._region,
+                    config=self.client_config(),
                 )
             )
             self._stack, self._client = stack, client
