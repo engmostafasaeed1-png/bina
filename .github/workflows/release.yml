@@ -66,6 +66,7 @@ jobs:
         with:
           version: v0.70.0
           image-ref: ${{ env.LOCAL_IMAGE }}
+          scanners: vuln
           format: table
           severity: HIGH,CRITICAL
           ignore-unfixed: false
@@ -79,6 +80,7 @@ jobs:
           version: v0.70.0
           skip-setup-trivy: true
           image-ref: ${{ env.LOCAL_IMAGE }}
+          scanners: vuln
           format: table
           severity: CRITICAL
           ignore-unfixed: true

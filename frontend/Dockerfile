@@ -12,6 +12,9 @@ COPY . .
 RUN pnpm build
 
 FROM node:22-bookworm-slim
+# The runtime runs `node server.js` only: take the Debian security fixes and drop the package
+# managers the base image ships (npm bundles its own copies of packages the image scan flags).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*     && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-*        /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 WORKDIR /app
 COPY --from=build --chown=node:node /app/.next/standalone ./

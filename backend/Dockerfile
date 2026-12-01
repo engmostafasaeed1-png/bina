@@ -36,9 +36,14 @@ FROM ghcr.io/astral-sh/uv:0.9-python3.12-bookworm-slim
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 \
     PATH="/opt/venv/bin:$PATH" PYTHONUNBUFFERED=1
 
+# Take the Debian security fixes released since the base image was built (the image scan in
+# release.yml fails on fixed CRITICAL ones).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
+# No uv cache left in the image.
+RUN uv sync --locked --no-dev --no-install-project --no-cache
 
 COPY --from=src /app/app ./app
 COPY --from=src /app/alembic ./alembic
