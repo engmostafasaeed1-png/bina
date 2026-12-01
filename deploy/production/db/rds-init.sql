@@ -21,10 +21,21 @@
 --                    nothing, gets DML rights from the migrations. check_runtime_role (app/db.py)
 --                    refuses to start the api otherwise.
 --   bina_queue, bina_licence_scan, bina_submission
---                    NOLOGIN owners of three SECURITY DEFINER functions (migrations 0007, 0018,
---                    0034). Without a superuser, the migration can hand a function to one of them
---                    only if `bina` may SET ROLE to it and the role has CREATE on schema public;
---                    both are arranged below.
+--                    NOLOGIN owners of the four SECURITY DEFINER functions: claim_next_job
+--                    (0007) and claim_due_reminders (0012) owned by bina_queue, licence_tenants
+--                    (0018) by bina_licence_scan, submission_token_lookup (0034) by
+--                    bina_submission. Without a superuser, the migration can hand a function to
+--                    one of them only if `bina` may SET ROLE to it and the role has CREATE on
+--                    schema public; both are arranged below. `bina` holds these roles without
+--                    INHERIT, so it cannot change a function's privileges once it has handed the
+--                    function over: the migrations revoke EXECUTE from PUBLIC and grant it to
+--                    bina_app first, then change the owner (which keeps the ACL).
+--
+-- After the first migration, check that PUBLIC cannot run them (no "=X/" entry in proacl):
+--   SELECT proname, proowner::regrole, proacl FROM pg_proc
+--    WHERE proname IN ('claim_next_job', 'claim_due_reminders', 'licence_tenants',
+--                      'submission_token_lookup');
+--   Expected: each owned by its role above, proacl = {<owner>=X/<owner>,bina_app=X/<owner>}.
 --   keycloak         Keycloak's own role and database.
 
 \set ON_ERROR_STOP 1
