@@ -49,6 +49,7 @@ _TASK_JOB: Final[dict[str, Job]] = {
     "outlier_explain": "analysis",
     "finding_verify": "analysis",
     "market_signals": "analysis",
+    "agent_web_search": "analysis",  # the agent's search_web: web research like market_signals
     "agent_turn": "agent",
     "agent_summary": "agent_fast",
     "agent_review": "agent_review",

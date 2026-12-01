@@ -42,7 +42,7 @@ import re
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, DivisionByZero, InvalidOperation, localcontext
 from typing import Any, Final, Literal
 
@@ -50,7 +50,7 @@ from pypdf import PdfReader
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.pricing import estimate_usd
+from app.ai.pricing import claude_default_prices, estimate_usd
 from app.ai.types import ModelBackend, ResearchRequest, ToolSpec
 from app.db import tenant_session
 from app.documents.models import Document
@@ -130,6 +130,8 @@ class ToolOutput:
     untrusted: bool = False
     action: ProposedAction | None = None
     is_error: bool = False
+    # What running the tool itself cost (a paid web search), counted toward the turn's cap.
+    usd: Decimal | None = None
 
 
 @dataclass
@@ -1205,6 +1207,16 @@ async def search_web(ctx: AgentToolContext, args: dict[str, Any]) -> ToolOutput:
             )
         )
         usd = format(cost.quantize(Decimal("0.0001")), "f")
+    # The turn's cap counts what usage recording counts: tokens at the routed price (Claude's
+    # default for the answering model when none is routed) plus the per-search fee.
+    price_in, price_out = (
+        (price.price_in, price.price_out)
+        if price.model is not None
+        else claude_default_prices(result.model)
+    )
+    spent = estimate_usd(
+        price_in, price_out, result.input_tokens, result.output_tokens, result.searches
+    )
     records = result.records[:MAX_WEB_RESULTS]
     data = {
         "results": [{"id": f"S{n}", "sources": len(r.citations)} for n, r in enumerate(records, 1)],
@@ -1224,7 +1236,7 @@ async def search_web(ctx: AgentToolContext, args: dict[str, Any]) -> ToolOutput:
             texts.append(
                 (f"S{n} source {m}", " | ".join(p for p in (c.url, c.title, c.cited_text) if p))
             )
-    return _result(data, texts, untrusted=True)
+    return replace(_result(data, texts, untrusted=True), usd=spent)
 
 
 async def get_market_signals(ctx: AgentToolContext, args: dict[str, Any]) -> ToolOutput:

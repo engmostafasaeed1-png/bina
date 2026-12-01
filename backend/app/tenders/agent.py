@@ -10,7 +10,9 @@ Storage is provider-neutral (5.8.3). A user message is ``{"text", "user", "can_a
 ``can_act`` is the sender's edit right, so a reader's turn gets the read tools only. A turn's
 assistant message holds the whole turn in order: ``content["steps"]`` alternates the model's
 steps ``{"text", "tool_calls": [{"id", "name", "input"}]}`` and their results
-``{"tool_results": [{"call_id", "name", "content", "is_error", "action_id"?}]}``;
+``{"tool_results": [{"call_id", "name", "content", "is_error", "untrusted", "action_id"?}]}``
+(``untrusted``: the result carried bidder or web text; once one has, every later turn of the
+conversation proposes actions with the injection warning);
 ``content["text"]`` is the shown answer (the steps' text, without the ``RECOMMENDS:`` line),
 ``content["recommends"]`` that line's value and ``content["stop"]`` why the turn ended. A
 ``tool`` message is the outcome of a confirmed action (``continue_after_action``): in the
@@ -513,6 +515,44 @@ class _Loaded:
     follow_up: str | None  # the action whose outcome this turn comments on
     rows: list[StoredMessage]
     summary: dict[str, Any] | None  # the latest stored summary {"upto_seq", "text"}
+    # An earlier turn read bidder or web text: it is still in the model's context (replayed,
+    # or folded into the summary), so an action proposed now carries the injection warning.
+    untrusted: bool = False
+
+
+# Tools that can return bidder or web text, for stored results that predate the per-result
+# ``untrusted`` flag (read conservatively: any such result counts).
+_UNTRUSTED_TOOLS: Final = frozenset(
+    {
+        "get_levelling",
+        "get_item",
+        "list_findings",
+        "get_finding",
+        "read_document",
+        "search_documents",
+        "get_bid",
+        "get_scores",
+        "search_past_tenders",
+        "get_bidder_history",
+        "search_web",
+        "get_market_signals",
+    }
+)
+
+
+def _read_untrusted(rows: Sequence[StoredMessage]) -> bool:
+    """Whether any earlier turn's tool result carried bidder or web text."""
+    for row in rows:
+        if row.role != "assistant":
+            continue
+        for step in row.content.get("steps") or []:
+            for result in step.get("tool_results") or []:
+                flag = result.get("untrusted")
+                if flag is None:
+                    flag = result.get("name") in _UNTRUSTED_TOOLS and not result.get("is_error")
+                if flag:
+                    return True
+    return False
 
 
 @dataclass
@@ -625,6 +665,7 @@ async def _load(job: ClaimedJob) -> _Loaded | None:
             follow_up=content.get("follow_up"),
             rows=rows,
             summary=summary,
+            untrusted=_read_untrusted(rows),
         )
 
 
@@ -1080,11 +1121,15 @@ class _Turn:
                 else:
                     self.calls_run += 1
                     out = await self.run_call(ctx, call)
+                    if out.usd:  # a paid tool (web search) counts toward the cap at once
+                        self.usd += out.usd
+                        over_budget = self.usd >= TURN_USD_CAP
                 result: dict[str, Any] = {
                     "call_id": call.id,
                     "name": call.name,
                     "content": out.content,
                     "is_error": out.is_error,
+                    "untrusted": out.untrusted,
                 }
                 if out.untrusted:
                     self.untrusted = True
@@ -1135,7 +1180,7 @@ async def _turn(job: ClaimedJob, ctx: "WorkerContext") -> None:
     if loaded is None:
         return
     backend: ModelBackend = await ctx.backends.for_tenant(job.tenant_id)
-    turn = _Turn(job, loaded, backend, ctx.store)
+    turn = _Turn(job, loaded, backend, ctx.store, untrusted=loaded.untrusted)
     try:
         await turn.run()
     except LeaseLost:

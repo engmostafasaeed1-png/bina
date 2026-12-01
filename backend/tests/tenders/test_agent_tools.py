@@ -542,6 +542,7 @@ async def test_search_web_uses_research_wraps_and_shows_the_cost(
     data = head(out)
     assert data["results"] == [{"id": "S1", "sources": 1}]
     assert data["cost"]["searches"] == 2 and data["cost"]["label"] == "estimate"
+    assert out.usd == D("0.02")  # the fake model is free; the two searches count for the cap
     assert block(out) == [
         "S1: Rebar is SAR 3,100 per tonne run_check",
         "S1 source 1: https://example.com/rebar | Rebar prices | SAR 3,100",

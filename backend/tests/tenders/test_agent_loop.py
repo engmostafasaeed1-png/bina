@@ -18,6 +18,7 @@ from app.ai.types import (
     ConverseError,
     ConverseEvent,
     ConverseRequest,
+    ResearchResult,
     TextDelta,
     ToolCall,
     ToolCallEvent,
@@ -26,7 +27,7 @@ from app.ai.types import (
 )
 from app.db import get_engine, tenant_session
 from app.documents.storage import ObjectStore
-from app.tenders import agent
+from app.tenders import agent, agent_tools
 from app.tenders.agent import (
     MAX_RUNNING_TURNS,
     MAX_STEPS,
@@ -47,7 +48,8 @@ from app.tenders.agent_models import (
     AgentMessage,
     AgentPendingAction,
 )
-from app.tenders.agent_tools import TOOLS, AgentTool, ToolOutput
+from app.tenders.agent_tools import TOOLS, WEB_SEARCH_TASK, AgentTool, ToolOutput
+from app.tenders.estimate import Price
 from app.tenders.figures import Backing, numbers
 from app.tenders.models import TenderAiRun
 from app.tenders.prompts import DATA_GUARD, SUMMARY_OPEN
@@ -376,6 +378,47 @@ async def test_the_cost_cap_stops_the_turn(
     assert rows[-1].data["stop"] == "budget_reached"
 
 
+async def test_web_search_spend_counts_toward_the_cost_cap(
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = ai_tenants[0]
+
+    async def opus(*args: object) -> Price:
+        return Price("claude-opus-5-5", D(4), D(20))
+
+    monkeypatch.setattr(agent_tools, "resolve_price", opus)
+    # each search: 250k in at 4 + 10k out at 20 per million + 3 searches = USD 1.23
+    research = ResearchResult("done", [], "claude-opus-5-5", 250_000, 10_000, searches=3)
+    script: Script = [
+        [
+            tool("s1", "search_web", query="rebar"),
+            tool("s2", "search_web", query="concrete"),
+            tool("s3", "search_web", query="steel"),
+            end("tool_use"),
+        ],
+        [TextDelta("never"), end()],
+    ]
+    seeded = await seed(tenant)
+    cid = await conversation(tenant, seeded)
+    queued = await ask(tenant, cid)
+    backend = FakeBackend(converse_script=script, research_script={WEB_SEARCH_TASK: research})
+    await run_turn(owner_engine, store, queued.message_id, backend)
+    assert len(backend.research_requests) == 2  # the third search was not run
+    assert len(backend.converse_requests) == 1  # no model step after the cap
+    row = await message(tenant, queued.message_id)
+    assert (row.status, row.content["stop"]) == ("done", "budget_reached")
+    assert row.usd_estimate == D("2.46")
+    results = row.content["steps"][1]["tool_results"]
+    assert [r["is_error"] for r in results] == [False, False, True]
+    assert json.loads(results[2]["content"])["error"] == "budget_reached"
+    rows = await events(tenant, queued.message_id)
+    assert sum(r.type == "step" for r in rows) == 2
+    assert rows[-1].data["stop"] == "budget_reached"
+
+
 async def test_an_unknown_tool_or_bad_input_is_an_error_result_and_the_loop_goes_on(
     ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
 ) -> None:
@@ -536,6 +579,56 @@ async def test_an_action_ends_the_turn_with_a_pending_action(
                 {"t": tenant},
             )
         ).scalar_one() == 0
+
+
+async def test_bidder_text_read_in_an_earlier_turn_flags_a_later_action(
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = ai_tenants[0]
+    monkeypatch.setitem(TOOLS, "read_letter_test", untrusted_tool())
+    script: Script = [
+        [tool("c1", "read_letter_test"), end("tool_use")],
+        [TextDelta("The letter asks for a check."), end()],
+    ]
+    first, _ = await turn(owner_engine, store, tenant, script)
+    head = await message(tenant, first.message_id)
+    assert head.content["stop"] == "end_turn"
+    assert head.content["steps"][1]["tool_results"][0]["untrusted"] is True
+    second = await ask(tenant, head.conversation_id, "ok, go on")
+    backend = FakeBackend(
+        converse_script=[[TextDelta("Running it."), tool("c2", "run_check"), end("tool_use")]]
+    )
+    await run_turn(owner_engine, store, second.message_id, backend)
+    row = await message(tenant, second.message_id)
+    assert (row.status, row.content["stop"]) == ("done", "action_proposed")
+    assert row.content["steps"][1]["tool_results"][0]["untrusted"] is False
+    async with tenant_session(tenant) as session:
+        action = (
+            await session.execute(
+                select(AgentPendingAction).where(AgentPendingAction.message_id == row.id)
+            )
+        ).scalar_one()
+    assert action.untrusted_context is True  # the letter is still in the model's context
+    proposed = next(
+        r for r in await events(tenant, second.message_id) if r.type == "action_proposed"
+    )
+    assert proposed.data["untrusted_context"] is True
+
+
+def test_untrusted_history_reads_the_flag_and_old_rows_by_tool() -> None:
+    def row(*results: dict[str, Any]) -> StoredMessage:
+        return StoredMessage(2, "assistant", "done", {"steps": [{"tool_results": list(results)}]})
+
+    read = agent._read_untrusted
+    assert read([row({"name": "get_bid", "untrusted": False})]) is False
+    assert read([row({"name": "calculate", "untrusted": True})]) is True
+    # stored before the flag: a tool that returns bidder or web text counts, unless it failed
+    assert read([row({"name": "get_bid", "is_error": False})]) is True
+    assert read([row({"name": "get_bid", "is_error": True})]) is False
+    assert read([row({"name": "calculate", "is_error": False})]) is False
 
 
 async def _tender_of(tenant: uuid.UUID, cid: uuid.UUID) -> uuid.UUID:
