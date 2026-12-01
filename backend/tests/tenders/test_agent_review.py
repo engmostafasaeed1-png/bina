@@ -29,6 +29,8 @@ from app.tenders.prompts import (
     DATA_GUARD,
     REVIEW_CLOSE,
     REVIEW_OPEN,
+    REVIEW_RESULT_CUT,
+    REVIEW_TOTAL_CUT,
     agent_review_instructions,
     agent_review_message,
 )
@@ -224,6 +226,15 @@ def test_the_review_request_is_data_with_the_guard() -> None:
     assert message.count(REVIEW_OPEN) == 1 and message.count(REVIEW_CLOSE) == 1
     assert message.startswith(REVIEW_OPEN)
     assert len(message) < 20_000  # a result is cut to size
+    assert message.count(REVIEW_RESULT_CUT) == 1  # and says so
+
+
+def test_a_cut_block_says_the_rest_is_not_shown() -> None:
+    results = [(f"tool{n}", "y" * 7_000) for n in range(12)]  # 84k, past the 60k block
+    message = agent_review_message("Q", "A", results)
+    assert message.count(REVIEW_TOTAL_CUT) == 1
+    assert REVIEW_RESULT_CUT not in message  # no single result was over its own size
+    assert agent_review_message("Q", "A", results[:2]).count(REVIEW_TOTAL_CUT) == 0
 
 
 # --- the review job -------------------------------------------------------------------------
