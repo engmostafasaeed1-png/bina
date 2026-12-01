@@ -192,25 +192,38 @@ async def test_tender_facts_loads_from_the_db(
     ids = await seed(tenant, tid)
     async with tenant_session(tenant) as session:
         await run_rules(session, uuid.UUID(tid))
-        run = MarketSignalRun(tenant_id=tenant, requested_by="u")
-        session.add(run)
-        await session.flush()
-        session.add(
-            MarketSignal(
+        # only the latest run that finished counts (as in the rate library): not an older
+        # finished run, nor a newer one still running
+        for status, material, price, minute in (
+            ("done", "Sand", "SAR 90 / m3", 1),
+            ("done", "Cement", "SAR 18 / bag", 2),
+            ("running", "Rebar", "SAR 2,900 / t", 3),
+        ):
+            run = MarketSignalRun(
                 tenant_id=tenant,
-                material="Cement",
-                price_text="SAR 18 / bag",
-                url="https://example.com/c",
-                retrieved_at=datetime(2026, 11, 2, tzinfo=UTC),
-                run_id=run.id,
+                requested_by="u",
+                status=status,
+                created_at=datetime(2026, 11, 2, 9, minute, tzinfo=UTC),
             )
-        )
+            session.add(run)
+            await session.flush()
+            session.add(
+                MarketSignal(
+                    tenant_id=tenant,
+                    material=material,
+                    price_text=price,
+                    url="https://example.com/c",
+                    retrieved_at=datetime(2026, 11, 2, tzinfo=UTC),
+                    run_id=run.id,
+                )
+            )
     async with tenant_session(tenant) as session:
         full = await tender_facts(session, uuid.UUID(tid))
         scoped = await tender_facts(session, uuid.UUID(tid), bid_id=ids["C"])
     assert "outlier_bidders" in full and "missing_rate" in full
     assert "B1: " in full and "B3: " in full
     assert "web source W1:" in full and "W1: Cement | SAR 18 / bag" in full
+    assert "Sand" not in full and "Rebar" not in full and "W2:" not in full
     assert "scope: bid B3 only" in scoped and "\nB1: " not in scoped
     assert "missing_rate" not in scoped and "outlier_bidders" in scoped
 
