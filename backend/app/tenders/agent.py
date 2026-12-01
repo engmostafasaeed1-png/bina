@@ -38,7 +38,9 @@ The turn (``agent_turn``):
 - queues a second opinion (``agent_review``, ``app.tenders.agent_review``) when the stored
   answer recommends awarding or rejecting;
 - holds the job's lease across the model calls (``_while_held``); every database step is its
-  own short transaction, and the final one first checks the attempt still holds the job.
+  own short transaction, and the final one first checks the attempt still holds the job;
+- then prunes the company's events older than ``EVENTS_KEEP`` of turns no longer being
+  written (spec 5.8.5): a finished turn is read from its stored content, not its events.
 """
 
 import asyncio
@@ -50,11 +52,11 @@ import uuid
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.pricing import claude_default_prices, estimate_usd
@@ -113,6 +115,7 @@ TURN_RUNNING: Final = ("streaming",)
 FLUSH_CHARS: Final = 200
 FLUSH_SECONDS: Final = 0.2
 MAX_TRANSCRIPT_RESULT: Final = 1_500  # a tool result's characters in a summary's transcript
+EVENTS_KEEP: Final = timedelta(days=1)  # finished turns' events are pruned past this age
 STEP_SEPARATOR: Final = "\n\n"
 FINAL_RUN_STATUSES: Final = ("done", "failed")
 
@@ -295,6 +298,24 @@ def _outcomes(rows: Sequence[StoredMessage]) -> dict[str, dict[str, Any]]:
             for result in row.content.get("tool_results") or []:
                 found[str(result.get("call_id"))] = result
     return found
+
+
+async def prune_events(tenant_id: uuid.UUID) -> int:
+    """Delete the company's events older than ``EVENTS_KEEP`` whose turn is no longer being
+    written; how many. Best effort: a failure is logged and never fails the turn."""
+    cutoff = datetime.now(UTC) - EVENTS_KEEP
+    try:
+        async with tenant_session(tenant_id) as session:
+            finished = select(AgentMessage.id).where(AgentMessage.status.not_in(TURN_RUNNING))
+            result = await session.execute(
+                delete(AgentEvent).where(
+                    AgentEvent.created_at < cutoff, AgentEvent.message_id.in_(finished)
+                )
+            )
+            return int(getattr(result, "rowcount", 0) or 0)
+    except Exception as exc:
+        logger.warning("Agent events not pruned: %s", type(exc).__name__)
+        return 0
 
 
 def _balanced(messages: list[ConverseMessage]) -> list[ConverseMessage]:
@@ -1034,6 +1055,7 @@ class _Turn:
                 session.add(_event(self.tenant_id, head.id, seq, "error", last))
             seq += 1
         self.seq = seq
+        await prune_events(self.tenant_id)
         logger.info(
             "Agent turn %s %s (%s): %d tool calls, %d flagged sentences",
             self.loaded.message_id,
