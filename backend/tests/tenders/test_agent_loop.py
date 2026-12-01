@@ -268,6 +268,37 @@ def test_the_history_merges_an_action_outcome_and_drops_unfinished_turns() -> No
     assert all(m.provider_state is None for m in history)
 
 
+def test_a_nameless_tool_call_is_not_replayed_nor_its_result() -> None:
+    rows = [
+        stored(1, "user", {"text": "Scores?"}),
+        stored(
+            2,
+            "assistant",
+            {
+                "steps": [
+                    {
+                        "text": "Looking.",
+                        "tool_calls": [
+                            {"id": "c1", "name": "", "input": {}},
+                            {"id": "c2", "name": "get_scores", "input": {}},
+                        ],
+                    },
+                    {
+                        "tool_results": [
+                            {"call_id": "c1", "name": "", "content": "unknown", "is_error": True},
+                            {"call_id": "c2", "name": "get_scores", "content": "{}"},
+                        ]
+                    },
+                    {"text": "Done.", "tool_calls": []},
+                ]
+            },
+        ),
+    ]
+    history = neutral_history(rows)
+    assert [c.name for c in history[1].tool_calls] == ["get_scores"]
+    assert [r.call_id for r in history[2].tool_results] == ["c2"]
+
+
 # --- the loop -------------------------------------------------------------------------------
 
 

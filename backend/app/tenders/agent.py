@@ -359,9 +359,13 @@ def neutral_history(rows: Sequence[StoredMessage]) -> list[ConverseMessage]:
                         )
                     messages.append(ConverseMessage("tool", tool_results=results))
                 else:
+                    # A call stored without a name (an OpenAI-compatible stream can assemble
+                    # one) is not replayed: a provider may refuse a nameless tool use. Its
+                    # result goes with it (``_balanced``).
                     calls = [
                         ToolCall(str(c["id"]), str(c["name"]), dict(c.get("input") or {}))
                         for c in step.get("tool_calls") or []
+                        if str(c.get("name") or "").strip()
                     ]
                     text = str(step.get("text") or "")
                     if text.strip() or calls:
