@@ -757,7 +757,7 @@ async def test_public_route_needs_no_jwt_and_other_tender_routes_do(
             needs_user(d) for d in dependant.dependencies
         )
 
-    open_paths = {"/health", "/submit", "/submit/{token:path}"}
+    open_paths = {"/health", "/health/ready", "/submit", "/submit/{token:path}"}
     unguarded = sorted(
         r.path for r in routes if r.path not in open_paths and not needs_user(r.dependant)
     )
