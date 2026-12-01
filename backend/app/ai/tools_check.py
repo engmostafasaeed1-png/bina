@@ -6,7 +6,7 @@ nothing else), and its second turn, given the result, ends normally with an answ
 states the rate. The check passes only when every case passes.
 
 This is the shared core. The command line (``python -m evals.tools.run``) and the console's
-"Run tools check" button (``app.platform.ai_providers_api``) both run it, so the router's gate
+"Run tools check" button (``app.platform.ai_tools_check_api``) both run it, so the router's gate
 reads the same kind of result whichever way it was made. Nothing here prints or stores.
 """
 
