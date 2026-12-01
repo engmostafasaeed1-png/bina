@@ -220,6 +220,7 @@ describe("the agent tab", () => {
     fireEvent.click(within(suggestions).getByRole("button", { name: G.suggestions.ranking }));
     expect(await box()).toHaveValue(G.suggestions.ranking);
     expect(screen.getByText(G.noConversations)).toBeVisible();
+    expect(suggestions).toHaveAccessibleName(G.suggested);
   });
 
   it("sends the first message, streams the answer live, then shows the stored turn", async () => {
@@ -259,8 +260,15 @@ describe("the agent tab", () => {
       streams[0].options.onEvent(event(3, "text", { text: " at 1,200,000 SAR." }));
     });
     const live = screen.getByTestId("answer");
-    expect(live).toHaveAttribute("aria-live", "polite");
+    // the streamed text is not announced piece by piece: one status line says when it ends
+    expect(live).not.toHaveAttribute("aria-live");
     expect(live).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByTestId("agent-announce")).toHaveTextContent("");
+    expect(screen.getByRole("button", { name: G.send })).toHaveAccessibleDescription(
+      G.waitForAnswer,
+    );
+    expect(screen.getByTestId("agent-conversation")).toHaveAccessibleName(G.messagesLabel);
+    expect(screen.getByTestId("conversations")).toHaveAccessibleName(G.conversations);
     expect(live).toHaveTextContent("Beta is lowest at 1,200,000 SAR.");
     // the step chips are open while the turn streams
     expect(screen.getByText(G.tools.get_levelling)).toBeVisible();
@@ -271,6 +279,7 @@ describe("the agent tab", () => {
       await screen.findByText("Beta is lowest at 1,200,000 SAR. That is 12% below Alpha."),
     ).toBeVisible();
     expect(screen.getByTestId("answer")).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByTestId("agent-announce")).toHaveTextContent(G.announceDone);
     expect(screen.getByTestId("model-badge")).toHaveTextContent("Model: claude-sonnet");
     expect(screen.queryByText(G.waitForAnswer)).toBeNull();
   });
@@ -602,6 +611,7 @@ describe("the agent tab, fix round", () => {
     await act(() => vi.advanceTimersByTimeAsync(RUN_POLL_MS + 10));
     expect(await screen.findByText(en.tenders.failed.interrupted)).toBeVisible();
     expect(screen.queryByText(G.lost)).toBeNull();
+    expect(screen.getByTestId("agent-announce")).toHaveTextContent(G.announceFailed);
     // ended: no more reads
     const calls = get.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(RUN_POLL_MS * 3));

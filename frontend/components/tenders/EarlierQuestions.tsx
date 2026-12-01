@@ -127,7 +127,11 @@ export function EarlierQuestions({ tenderId }: { tenderId: string }) {
           </ul>
         </nav>
         {questions.length > 0 && (
-          <ol className="min-w-0 space-y-3" data-testid="conversation">
+          <ol
+            className="min-w-0 space-y-3"
+            aria-label={t("questionsLabel")}
+            data-testid="conversation"
+          >
             {questions.map((q) => (
               <QuestionCard key={q.id} question={q} />
             ))}

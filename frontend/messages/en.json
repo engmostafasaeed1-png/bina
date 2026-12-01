@@ -3448,6 +3448,7 @@
       "intro": "Questions asked of the tender assistant before the agent. They are kept here to read; ask new questions in a conversation above.",
       "threads": "Threads",
       "threadCount": "{count, plural, one {# question} other {# questions}}",
+      "questionsLabel": "Questions and answers",
       "queued": "Waiting to start…",
       "running": "Writing the answer…",
       "aiAnswer": "AI answer — check the cited pages"
@@ -3463,6 +3464,9 @@
       "placeholder": "For example: why is the lowest bid the lowest?",
       "send": "Send",
       "suggested": "Suggested questions",
+      "messagesLabel": "Messages",
+      "announceDone": "The agent's answer is ready.",
+      "announceFailed": "The agent's turn ended without a full answer.",
       "suggestions": {
         "lowest": "Why is the lowest bid the lowest?",
         "excluded": "Which bidders excluded items or added qualifications?",

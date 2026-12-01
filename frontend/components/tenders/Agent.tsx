@@ -80,7 +80,11 @@ export function AgentTab({
             <p className="text-sm text-muted">{t("noConversations")}</p>
           )}
           {conversations !== null && conversations.length > 0 && (
-            <ul className="space-y-1" data-testid="conversations">
+            <ul
+              className="space-y-1"
+              aria-labelledby="conversations-heading"
+              data-testid="conversations"
+            >
               {conversations.map((c) => (
                 <li key={c.id}>
                   <button

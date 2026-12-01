@@ -84,6 +84,9 @@ export function AgentChat({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [failures, setFailures] = useState(0);
+  // What the live region says when a turn ends (the streamed text itself is not announced).
+  const [announcement, setAnnouncement] = useState("");
+  const watched = useRef<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const current = useRef(conversationId);
   current.current = conversationId;
@@ -114,6 +117,7 @@ export function AgentChat({
     setLive(null);
     setLost(false);
     setFailures(0);
+    setAnnouncement("");
     lostPolls.current = 0;
     setError(carried.current);
     carried.current = null;
@@ -182,6 +186,20 @@ export function AgentChat({
       });
     return () => controller.abort();
   }, [turnId, conversationId, refresh]);
+
+  // Announce once that the turn being written has ended, with how it ended.
+  useEffect(() => {
+    if (turnId !== null) {
+      watched.current = turnId;
+      return;
+    }
+    const ended = watched.current;
+    if (ended === null || detail === null) return;
+    watched.current = null;
+    const message = detail.messages.find((m) => m.id === ended);
+    if (!message) return;
+    setAnnouncement(message.status === "done" ? t("announceDone") : t("announceFailed"));
+  }, [turnId, detail, t]);
 
   const polling = detail !== null && needsPoll(detail, lost);
   const stalled = failures >= POLL_FAILURE_LIMIT;
@@ -281,8 +299,11 @@ export function AgentChat({
 
   return (
     <div className="min-w-0 space-y-4">
+      <p role="status" className="sr-only" data-testid="agent-announce">
+        {announcement}
+      </p>
       {messages.length > 0 && (
-        <ol className="space-y-4" data-testid="agent-conversation">
+        <ol className="space-y-4" aria-label={t("messagesLabel")} data-testid="agent-conversation">
           {messages.map((m) => (
             <AgentMessage
               key={m.id}
@@ -345,8 +366,14 @@ export function AgentChat({
         />
         {fresh && (
           <div className="space-y-1">
-            <p className="text-xs text-muted">{t("suggested")}</p>
-            <ul className="flex flex-wrap gap-2" data-testid="suggestions">
+            <p id="agent-suggested" className="text-xs text-muted">
+              {t("suggested")}
+            </p>
+            <ul
+              className="flex flex-wrap gap-2"
+              aria-labelledby="agent-suggested"
+              data-testid="suggestions"
+            >
               {AGENT_SUGGESTIONS.map((key) => (
                 <li key={key}>
                   <button
@@ -365,10 +392,19 @@ export function AgentChat({
           </div>
         )}
         <div className="flex flex-wrap items-center gap-3">
-          <Button kind="brass" type="submit" disabled={!text.trim() || busy || running}>
+          <Button
+            kind="brass"
+            type="submit"
+            disabled={!text.trim() || busy || running}
+            aria-describedby={running ? "agent-wait" : undefined}
+          >
             {t("send")}
           </Button>
-          {running && <span className="text-sm text-muted">{t("waitForAnswer")}</span>}
+          {running && (
+            <span id="agent-wait" className="text-sm text-muted">
+              {t("waitForAnswer")}
+            </span>
+          )}
         </div>
         {error && <Notice notice={error} />}
       </Card>

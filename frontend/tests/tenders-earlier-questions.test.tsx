@@ -150,6 +150,9 @@ describe("the earlier questions (read only, under the agent)", () => {
       within(earlier).getByRole("heading", { name: en.tenders.assistant.heading }),
     ).toBeVisible();
     expect(await within(earlier).findByText("Beta Co excluded the lifts.")).toBeVisible();
+    expect(
+      within(earlier).getByRole("list", { name: en.tenders.assistant.questionsLabel }),
+    ).toBeVisible();
     // Read only: nothing to ask with inside the old threads.
     expect(within(earlier).queryByRole("textbox")).toBeNull();
     fireEvent.click(within(earlier).getByRole("button", { name: /p. 2/ }));
