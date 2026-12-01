@@ -287,6 +287,22 @@ export type AgentStep = {
  * `content.text`). */
 export type AgentFigureFlag = { start: number; end: number; sentence: string; figures: string[] };
 
+/** A second opinion on an answer. `same_model`: the reviewer is the provider that wrote the
+ * answer (a weaker opinion, to be labelled). A disagreement is always shown. */
+export type AgentReviewView = {
+  id: string;
+  provider: string;
+  model: string;
+  verdict: "agrees" | "disagrees" | "unsure";
+  reasons: string;
+  same_model: boolean;
+  created_at: string;
+};
+
+/** The latest review run of an answer: running, or the code of why it failed (worded under
+ * `tenders.failed`). */
+export type AgentReviewRun = { running: boolean; error_code: string | null };
+
 export type AgentMessageView = {
   id: string;
   seq: number;
@@ -309,6 +325,9 @@ export type AgentMessageView = {
   model: string | null;
   provider: string | null;
   created_at: string;
+  /** Every second opinion of this answer, oldest first. */
+  reviews: AgentReviewView[];
+  review: AgentReviewRun;
 };
 
 export type AgentActionView = {
@@ -923,6 +942,11 @@ export const tendersApi = {
   confirmAgentAction(actionId: string): Promise<AgentActionView> {
     return request(`/agent/actions/${id(actionId)}/confirm`, { method: "POST" });
   },
+  /** Ask for a second opinion on an answer (an editor; 202). Poll the conversation: the message's
+   * `review.running`, then its `reviews`. 409 `run_in_progress` or `not_reviewable`. */
+  requestAgentReview(messageId: string): Promise<{ message_id: string }> {
+    return request(`/agent/messages/${id(messageId)}/review`, { method: "POST" });
+  },
   /** Cancel a proposed action (an editor): the agent is told, and no turn starts. */
   cancelAgentAction(actionId: string): Promise<AgentActionView> {
     return request(`/agent/actions/${id(actionId)}/cancel`, { method: "POST" });
@@ -1219,6 +1243,8 @@ export const TENDER_ERROR_CODES = [
   "moved_to_agent",
   "conversation_not_found",
   "action_not_pending",
+  "message_not_found",
+  "not_reviewable",
 ] as const;
 const TENDER_CODES: readonly string[] = TENDER_ERROR_CODES;
 
@@ -1254,6 +1280,9 @@ export const RUN_FAILURE_CODES = [
   "answer_cut_off",
   "module_not_licensed",
   "licence_expired_read_only",
+  "provider_off",
+  "provider_not_passed",
+  "provider_changed",
 ] as const;
 
 /** Like useErrorNotice, with the tender API's own codes localised too. */

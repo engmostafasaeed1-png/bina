@@ -33,6 +33,8 @@ The turn (``agent_turn``):
   calculator result of the turn backs is flagged, never dropped), ``figures_checked`` and
   ``done``; a model failure ends it ``error`` (``incomplete`` when some of it had been written)
   with the event ``error``, and no fallback after the first event (the router's rule);
+- queues a second opinion (``agent_review``, ``app.tenders.agent_review``) when the stored
+  answer recommends awarding or rejecting;
 - holds the job's lease across the model calls (``_while_held``); every database step is its
   own short transaction, and the final one first checks the attempt still holds the job.
 """
@@ -76,6 +78,7 @@ from app.tenders.agent_models import (
     AgentMessage,
     AgentPendingAction,
 )
+from app.tenders.agent_review import wants_review
 from app.tenders.agent_tools import TOOLS, AgentToolContext, ToolOutput, run_tool, tool_specs
 from app.tenders.ai_jobs import _HELD, LeaseLost, _unless_reclaimed, _while_held
 from app.tenders.figures import DIGITS, Backing, figure_list, numbers
@@ -944,6 +947,9 @@ class _Turn:
                     )
                 )
             await session.flush()
+            if status == "done" and wants_review(content):
+                # an answer that recommends awarding or rejecting gets a second opinion
+                await enqueue(session, self.tenant_id, "agent_review", head.id)
             for action in actions:
                 session.add(
                     _event(

@@ -273,6 +273,8 @@ ErrorCode = Literal[
     "moved_to_agent",
     "conversation_not_found",
     "action_not_pending",
+    "message_not_found",
+    "not_reviewable",
     PlugErrorCode,
 ]
 MESSAGES: Final[dict[ErrorCode, str]] = {
@@ -333,6 +335,8 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "moved_to_agent": "The assistant has moved to the Agent tab. Ask your question there.",
     "conversation_not_found": "This conversation can't be found.",
     "action_not_pending": "This action has already been confirmed or cancelled.",
+    "message_not_found": "This message can't be found.",
+    "not_reviewable": "Only a finished answer of the assistant can get a second opinion.",
 }
 MESSAGES.update({code: text for code, text in IMPORT_MESSAGES.items()})
 MESSAGES.update({code: text for code, text in PLUG_MESSAGES.items()})
@@ -377,6 +381,8 @@ _STATUS: Final[dict[ErrorCode, int]] = {
     "moved_to_agent": 410,
     "conversation_not_found": 404,
     "action_not_pending": 409,
+    "message_not_found": 404,
+    "not_reviewable": 409,
     **dict.fromkeys(PLUG_CONFLICTS, 409),
 }
 

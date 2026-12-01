@@ -26,6 +26,11 @@ an action needs ``CAN_DECIDE``.
   adds its outcome and queues the follow-up turn (``agent.after_tender_run``).
 - ``POST /agent/actions/{aid}/cancel`` cancels it: the outcome ``cancelled`` is added to the
   conversation and no turn starts.
+- ``POST /agent/messages/{mid}/review`` asks for a second opinion on an answer (editors only: it
+  costs a model call; 202). Each message of a conversation lists its ``reviews`` and the latest
+  review run (``review``: running, or the error code of its failure). 409 ``run_in_progress``
+  while one review of the message runs, 409 ``not_reviewable`` unless it is a finished answer.
+  An answer that recommends award or rejection is reviewed automatically (``agent.py``).
 
 Locks are always taken tender, then conversation, then action, as the agent's worker does.
 """
@@ -51,11 +56,13 @@ from app.db import tenant_session
 from app.licensing.enforce import module_guard
 from app.roles import CAN_DECIDE, holds_any
 from app.tenders import agent
+from app.tenders import agent_review as review
 from app.tenders.agent_models import (
     AgentConversation,
     AgentEvent,
     AgentMessage,
     AgentPendingAction,
+    AgentReview,
 )
 from app.tenders.api import (
     MODULE,
@@ -148,6 +155,21 @@ class ActionView(BaseModel):
     created_at: datetime
 
 
+class ReviewView(BaseModel):
+    id: uuid.UUID
+    provider: str
+    model: str
+    verdict: str  # agrees, disagrees or unsure
+    reasons: str
+    same_model: bool  # the reviewer is the provider that wrote the answer: a weaker opinion
+    created_at: datetime
+
+
+class ReviewRunView(BaseModel):
+    running: bool
+    error_code: str | None  # why the latest review failed
+
+
 class MessageView(BaseModel):
     id: uuid.UUID
     seq: int
@@ -159,6 +181,8 @@ class MessageView(BaseModel):
     model: str | None
     provider: str | None
     created_at: datetime
+    reviews: list[ReviewView]  # every second opinion, oldest first; a disagreement is never hidden
+    review: ReviewRunView  # the latest review run: running, or why it failed
 
 
 class ConversationDetail(BaseModel):
@@ -198,6 +222,39 @@ async def _message_status(session: AsyncSession, message: AgentMessage) -> tuple
         return status, code
     content = message.content or {}
     return ("incomplete" if content.get("text") or content.get("steps") else "error"), code
+
+
+async def _reviews(
+    session: AsyncSession, message_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[ReviewView]]:
+    rows = (
+        await session.execute(
+            select(AgentReview)
+            .where(AgentReview.message_id.in_(message_ids))
+            .order_by(AgentReview.created_at, AgentReview.id)
+        )
+    ).scalars()
+    found: dict[uuid.UUID, list[ReviewView]] = {}
+    for row in rows:
+        found.setdefault(row.message_id, []).append(
+            ReviewView(
+                id=row.id,
+                provider=row.provider,
+                model=row.model,
+                verdict=row.verdict,
+                reasons=row.reasons,
+                same_model=row.same_model,
+                created_at=row.created_at,
+            )
+        )
+    return found
+
+
+async def _review_run(session: AsyncSession, message: AgentMessage) -> ReviewRunView:
+    if message.role != "assistant":
+        return ReviewRunView(running=False, error_code=None)
+    state = await review.review_state(session, message)
+    return ReviewRunView(running=state.running, error_code=state.error_code)
 
 
 async def _conversation_view(
@@ -387,6 +444,7 @@ async def get_conversation(conversation_id: uuid.UUID, user: Readers) -> Convers
                 .order_by(AgentPendingAction.created_at, AgentPendingAction.id)
             )
         ).scalars()
+        reviews = await _reviews(session, [m.id for m in messages])
         views: list[MessageView] = []
         for message in messages:
             status, code = await _message_status(session, message)
@@ -397,11 +455,13 @@ async def get_conversation(conversation_id: uuid.UUID, user: Readers) -> Convers
                     role=message.role,
                     status=status,
                     error_code=code,
-                    content=message.content,
+                    content={k: v for k, v in message.content.items() if k != review.ERROR_KEY},
                     figure_flags=message.figure_flags,
                     model=message.model,
                     provider=message.provider,
                     created_at=message.created_at,
+                    reviews=reviews.get(message.id, []),
+                    review=await _review_run(session, message),
                 )
             )
         return ConversationDetail(
@@ -606,3 +666,39 @@ async def cancel_action(action_id: uuid.UUID, user: Editors) -> ActionView:
             data={"action_id": str(action.id), "tool": action.tool},
         )
         return await _action_view(session, action)
+
+
+# --- the second opinion ---------------------------------------------------------------------
+
+
+class ReviewQueued(BaseModel):
+    message_id: uuid.UUID  # the reviewed answer: its ``review`` says running, then reviews
+
+
+@router.post("/agent/messages/{message_id}/review", status_code=202)
+async def request_review(message_id: uuid.UUID, user: Editors) -> ReviewQueued:
+    """Ask for a second opinion on an assistant answer (editors only: it costs a model call).
+    The review is a worker job; poll the conversation, whose message shows ``review.running``
+    and then its ``reviews``. 404 ``message_not_found``, 409 ``not_reviewable`` unless the
+    message is a finished assistant answer, 409 ``run_in_progress`` while one review of it runs.
+    """
+    async with tenant_session(user.tenant_id) as session:
+        found = (
+            await session.execute(select(AgentMessage.id).where(AgentMessage.id == message_id))
+        ).first()
+        if found is None:
+            raise TenderError("message_not_found")
+        try:
+            await review.queue_review(session, message_id)
+        except review.ReviewInProgress:
+            raise TenderError("run_in_progress") from None
+        except review.NotReviewable:
+            raise TenderError("not_reviewable") from None
+        await record_event(
+            session,
+            user,
+            "tender.agent_review_requested",
+            "agent_message",
+            str(message_id),
+        )
+    return ReviewQueued(message_id=message_id)

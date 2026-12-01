@@ -25,7 +25,7 @@ from app.pmo import unifier as _unifier  # noqa: F401  (registers the Unifier im
 from app.pmo.links import propose_links_job, skip_proposals
 from app.pmo.runner import mark_import_failed, run_import
 from app.tenders.agent import after_tender_run, agent_turn, mark_turn_failed
-from app.tenders.agent_models import AgentMessage
+from app.tenders.agent_review import agent_review, mark_review_failed
 from app.tenders.ai_jobs import (
     bid_analysis,
     bid_pdf_extract,
@@ -40,7 +40,6 @@ from app.tenders.deep_jobs import (
     tender_question,
 )
 from app.tenders.market import mark_market_run_failed, market_signals
-from app.worker.ai_jobs import mark_row_failed
 from app.worker.queue import ClaimedJob, JobKind
 
 
@@ -56,24 +55,6 @@ class WorkerContext:
 
 
 Handler = Callable[[ClaimedJob, WorkerContext], Awaitable[None]]
-
-
-NOT_BUILT = "not_built"
-AGENT_STREAMING = ("streaming",)
-
-
-async def mark_agent_message_failed(job: ClaimedJob, code: str) -> None:
-    """Mark the job's agent message ``error`` with ``code`` (``ref_id`` is the message).
-
-    Only a message still ``streaming`` changes, so a finished answer is never overwritten
-    (a review job's subject is an answer that is already ``done``).
-    """
-    await mark_row_failed(job, AgentMessage.status, AGENT_STREAMING, code, failed="error")
-
-
-async def agent_not_built(job: ClaimedJob, ctx: WorkerContext) -> None:
-    """An agent job whose handler is not built yet: its message ends ``error``, ``not_built``."""
-    await mark_agent_message_failed(job, NOT_BUILT)
 
 
 # Later tasks register their handlers here; the worker only claims kinds that have one.
@@ -93,8 +74,7 @@ HANDLERS: dict[JobKind, Handler] = {
     "bid_clarifications": bid_clarifications,
     "market_signals": market_signals,
     "agent_turn": agent_turn,
-    # Placeholder: marks its message ``error`` with ``not_built`` until its task replaces it.
-    "agent_review": agent_not_built,
+    "agent_review": agent_review,
 }
 
 # Marks a job's subject row failed (``error_code`` = the licence reason) when the worker skips the
@@ -116,7 +96,7 @@ ON_SKIP: dict[JobKind, Callable[[ClaimedJob, str], Awaitable[None]]] = {
     "outlier_explain": mark_tender_run_failed,
     "market_signals": mark_market_run_failed,
     "agent_turn": mark_turn_failed,
-    "agent_review": mark_agent_message_failed,
+    "agent_review": mark_review_failed,
 }
 
 # Run after a job of these kinds, once its handler returned or raised, or its skip was marked

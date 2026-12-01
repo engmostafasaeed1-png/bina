@@ -28,6 +28,9 @@ FAKE_SIGNALS: tuple[tuple[str, str, str], ...] = (
 )
 
 
+# The fixed second opinion of an agent answer (task ``agent_review``) on the fake backend.
+FAKE_REVIEW = "VERDICT: agrees\nREASONS: Fake review: the figures match the tool results."
+
 # A candidate's id line in a checking pass prompt (``app.tenders.prompts.CANDIDATE_ID_LINE``).
 _CANDIDATE_ID = re.compile(r"^- id: (C\d+) \|", re.MULTILINE)
 # The outlier ids line of an outlier explanation prompt (``outlier_ids`` in the same module).
@@ -293,5 +296,6 @@ class FakeBackend:
             for event in self.converse_script[index]:
                 yield event
             return
-        yield TextDelta("Fake answer.")
+        # a second opinion gets a fixed, readable verdict
+        yield TextDelta(FAKE_REVIEW if req.task == "agent_review" else "Fake answer.")
         yield TurnEnd("end_turn", 0, 0, "fake")

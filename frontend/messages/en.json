@@ -3043,7 +3043,10 @@
       "answer_cut_off": "The AI's answer was cut off before the end. Try again.",
       "not_supported": "The AI provider set for analysis can't search the web. Route analysis to Claude to refresh market prices.",
       "module_not_licensed": "Tender analysis is not in this company's licence, so the run was skipped.",
-      "licence_expired_read_only": "The licence has expired and the company is read-only, so the run was skipped."
+      "licence_expired_read_only": "The licence has expired and the company is read-only, so the run was skipped.",
+      "provider_off": "The AI service set for this work is switched off. Contact your administrator.",
+      "provider_not_passed": "The AI service set for this work is not cleared for use yet. Contact your administrator.",
+      "provider_changed": "The AI service changed while the work was running. Try again."
     },
     "kinds": {
       "gap": "Gap",
@@ -3205,7 +3208,9 @@
       "bidder_needs_award": "A winning bidder is set only with the status awarded.",
       "moved_to_agent": "The assistant has moved to the Agent tab. Ask your question there.",
       "conversation_not_found": "This conversation can't be found.",
-      "action_not_pending": "This action has already been confirmed or cancelled."
+      "action_not_pending": "This action has already been confirmed or cancelled.",
+      "message_not_found": "This message can't be found.",
+      "not_reviewable": "Only a finished answer of the assistant can get a second opinion."
     },
     "benchmark": {
       "history": "History",

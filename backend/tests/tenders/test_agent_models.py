@@ -371,24 +371,6 @@ def test_the_new_worker_kinds_are_registered_everywhere() -> None:
     assert set(HANDLERS) == job_kinds == set(ON_SKIP) == set(JOB_MODULES)
 
 
-async def test_the_placeholder_marks_a_streaming_message_not_built(
-    tenants: list[uuid.UUID],
-) -> None:
-    tenant = tenants[0]
-    conversation_id = await _conversation(tenant, await seed(tenant))
-    streaming = await _message(tenant, conversation_id, seq=1, status="streaming")
-    done = await _message(tenant, conversation_id, seq=2, status="done")
-    for message_id in (streaming, done):
-        job = ClaimedJob(uuid.uuid4(), tenant, "agent_review", message_id, 1)
-        await HANDLERS["agent_review"](job, None)  # type: ignore[arg-type]
-    async with tenant_session(tenant) as session:
-        first = await session.get(AgentMessage, streaming)
-        second = await session.get(AgentMessage, done)
-        assert first is not None and second is not None
-        assert (first.status, first.error_code) == ("error", "not_built")
-        assert (second.status, second.error_code) == ("done", None)
-
-
 async def test_a_skipped_agent_job_ends_its_message_with_the_licence_reason(
     tenants: list[uuid.UUID],
 ) -> None:
