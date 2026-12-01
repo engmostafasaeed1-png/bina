@@ -35,7 +35,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Coroutine
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final, Literal
 
@@ -264,38 +264,65 @@ async def _locked_action(
 
 async def _action_bid(session: AsyncSession, tender: Tender, action: AgentPendingAction) -> Bid:
     raw = (action.input or {}).get("bid_id")
+    try:
+        bid_id = None if raw is None else uuid.UUID(str(raw))
+    except ValueError:
+        bid_id = None
     bid = None
-    if raw is not None:
+    if bid_id is not None:
         bid = (
-            await session.execute(
-                select(Bid).where(Bid.id == uuid.UUID(str(raw)), Bid.tender_id == tender.id)
-            )
+            await session.execute(select(Bid).where(Bid.id == bid_id, Bid.tender_id == tender.id))
         ).scalar_one_or_none()
     if bid is None:
         raise HTTPException(status_code=404, detail="Bid not found.")
     return bid
 
 
-async def _queue_action(
+async def _check(
     session: AsyncSession, user: CurrentUser, tender: Tender, action: AgentPendingAction
 ) -> RunView:
-    """Queue the run an AI action stands for, through its route's own checks."""
-    match action.tool:
-        case "run_check":
-            return await queue_tender_check(session, user, tender)
-        case "run_risk_check":
-            return await queue_risk_check(
-                session, user, tender, await _action_bid(session, tender, action)
-            )
-        case "explain_outliers":
-            return await queue_explain_outliers(session, user, tender)
-        case "draft_clarifications":
-            return await queue_clarifications(
-                session, user, tender, await _action_bid(session, tender, action)
-            )
-        case "draft_recommendation":
-            return await queue_recommendation(session, user, tender)
-    raise HTTPException(status_code=422, detail="This action can't be run.")
+    return await queue_tender_check(session, user, tender)
+
+
+async def _risk_check(
+    session: AsyncSession, user: CurrentUser, tender: Tender, action: AgentPendingAction
+) -> RunView:
+    return await queue_risk_check(session, user, tender, await _action_bid(session, tender, action))
+
+
+async def _outliers(
+    session: AsyncSession, user: CurrentUser, tender: Tender, action: AgentPendingAction
+) -> RunView:
+    return await queue_explain_outliers(session, user, tender)
+
+
+async def _clarifications(
+    session: AsyncSession, user: CurrentUser, tender: Tender, action: AgentPendingAction
+) -> RunView:
+    return await queue_clarifications(
+        session, user, tender, await _action_bid(session, tender, action)
+    )
+
+
+async def _recommendation(
+    session: AsyncSession, user: CurrentUser, tender: Tender, action: AgentPendingAction
+) -> RunView:
+    return await queue_recommendation(session, user, tender)
+
+
+Queuer = Callable[
+    [AsyncSession, CurrentUser, Tender, AgentPendingAction], Coroutine[Any, Any, RunView]
+]
+# Each AI action tool's run, queued through its own route's checks (``agent_tools.ACTIONS``
+# lists the same tools, plus ``run_levelling``, which runs the rules at once).
+QUEUERS: Final[dict[str, Queuer]] = {
+    "run_check": _check,
+    "run_risk_check": _risk_check,
+    "explain_outliers": _outliers,
+    "draft_clarifications": _clarifications,
+    "draft_recommendation": _recommendation,
+}
+LEVELLING: Final = "run_levelling"
 
 
 # --- conversations and messages -------------------------------------------------------------
@@ -506,15 +533,24 @@ async def stream_events(
 
 @router.post("/agent/actions/{action_id}/confirm")
 async def confirm_action(action_id: uuid.UUID, user: Editors) -> ActionView:
-    """Run the action the agent proposed (an editor's click, never the agent's)."""
-    levelling: dict[str, Any] | None = None
+    """Run the action the agent proposed (an editor's click, never the agent's). One
+    transaction: a refusal or a failure leaves the action ``proposed``, to confirm again."""
     async with tenant_session(user.tenant_id) as session:
         tender, action = await _locked_action(session, action_id)
         _refuse_if_decided(tender)
         if action.status != "proposed":
             raise TenderError("action_not_pending")
-        if action.tool == "run_levelling":
+        levelling: dict[str, Any] | None = None
+        if action.tool == LEVELLING:
             view = await run_rules(session, tender.id)
+            await record_event(
+                session,
+                user,
+                "tender.levelling_run",
+                "tender",
+                str(tender.id),
+                data={"bids": len(view.bids), "open_findings": view.open_findings},
+            )
             levelling = {
                 "action": action.tool,
                 "status": "done",
@@ -523,8 +559,10 @@ async def confirm_action(action_id: uuid.UUID, user: Editors) -> ActionView:
                 "note": "Use get_levelling and list_findings to see the result.",
             }
         else:
-            run = await _queue_action(session, user, tender, action)
-            action.run_id = run.id
+            queuer = QUEUERS.get(action.tool)
+            if queuer is None:
+                raise HTTPException(status_code=422, detail="This action can't be run.")
+            action.run_id = (await queuer(session, user, tender, action)).id
         action.status = "confirmed"
         action.decided_by = user.user_id
         action.decided_at = datetime.now(UTC)
@@ -541,20 +579,11 @@ async def confirm_action(action_id: uuid.UUID, user: Editors) -> ActionView:
                 "untrusted_context": action.untrusted_context,
             },
         )
-        if levelling is None:
-            return await _action_view(session, action)
-    # The rules ran at once: their outcome and the follow-up turn are due now.
-    try:
-        await agent.continue_after_action(user.tenant_id, action_id, levelling)
-    except Exception as exc:  # the confirm stands; the outcome is the agent's to add
-        logger.warning("Follow-up of action %s failed: %s", action_id, type(exc).__name__)
-    async with tenant_session(user.tenant_id) as session:
-        done = (
-            await session.execute(
-                select(AgentPendingAction).where(AgentPendingAction.id == action_id)
-            )
-        ).scalar_one()
-        return await _action_view(session, done)
+        if levelling is not None:
+            # The rules ran at once: their outcome and the follow-up turn commit with them.
+            await session.flush()
+            await agent._apply_outcome(session, action.id, levelling, follow_up=True)
+        return await _action_view(session, action)
 
 
 @router.post("/agent/actions/{action_id}/cancel")

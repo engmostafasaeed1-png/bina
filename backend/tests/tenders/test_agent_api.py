@@ -15,8 +15,9 @@ from app.ai.fake_backend import FakeBackend
 from app.ai.types import TextDelta
 from app.db import tenant_session
 from app.documents.storage import ObjectStore
-from app.tenders import agent_api
+from app.tenders import agent, agent_api
 from app.tenders.agent_models import AgentEvent, AgentMessage, AgentPendingAction
+from app.tenders.agent_tools import ACTIONS
 from app.tenders.models import Tender, TenderAiRun
 from app.worker.handlers import HANDLERS
 from app.worker.main import run_job
@@ -404,6 +405,54 @@ async def test_confirming_the_levelling_runs_the_rules_and_follows_up_at_once(
     assert [(m.role, m.status) for m in later] == [("tool", "done"), ("assistant", "streaming")]
     outcome = json.loads(later[0].content["tool_results"][0]["content"])
     assert (outcome["status"], outcome["bids"]) == ("done", 2)
+    async with owner_engine.connect() as conn:
+        audited = (
+            await conn.execute(
+                text(
+                    "select action from audit_events where tenant_id = :t "
+                    "and action in ('tender.levelling_run', 'tender.agent_action_confirmed') "
+                    "order by action"
+                ),
+                {"t": tenant},
+            )
+        ).scalars()
+        assert list(audited) == ["tender.agent_action_confirmed", "tender.levelling_run"]
+
+
+async def test_a_levelling_confirm_that_fails_midway_stays_proposed(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = ai_tenants[0]
+    seeded = await seed(tenant)
+    cid, action_id = await proposed(client, owner_engine, store, tenant, seeded, "run_levelling")
+    head_seq = (await later_messages(tenant, cid, 0))[-1].seq
+
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(agent, "_apply_outcome", broken)
+    with pytest.raises(RuntimeError):
+        await client.post(f"/agent/actions/{action_id}/confirm", headers=bearer(tenant, CM))
+    async with tenant_session(tenant) as session:
+        action = await session.get(AgentPendingAction, action_id)
+        assert action is not None and (action.status, action.decided_by) == ("proposed", None)
+    assert await later_messages(tenant, cid, head_seq) == []
+
+    monkeypatch.undo()  # retried: the rules, the outcome and the follow-up commit together
+    confirmed = await client.post(f"/agent/actions/{action_id}/confirm", headers=bearer(tenant, CM))
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["status"] == "done"
+    later = await later_messages(tenant, cid, head_seq)
+    assert [(m.role, m.status) for m in later] == [("tool", "done"), ("assistant", "streaming")]
+    assert later[1].content["follow_up"] == str(action_id)
+
+
+def test_every_action_tool_can_be_confirmed() -> None:
+    assert set(agent_api.QUEUERS) | {agent_api.LEVELLING} == set(ACTIONS)
 
 
 async def test_a_bid_action_queues_its_run_for_that_bid(
