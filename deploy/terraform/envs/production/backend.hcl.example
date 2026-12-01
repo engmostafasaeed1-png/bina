@@ -1,0 +1,27 @@
+# Copy to backend.hcl (git-ignored) and fill in. Create the state bucket once by
+# hand (private, versioning on). Credentials: export AWS_ACCESS_KEY_ID and
+# AWS_SECRET_ACCESS_KEY with the same values as HW_ACCESS_KEY / HW_SECRET_KEY
+# for the init/plan/apply session; never write them here.
+#
+#   terraform init -backend-config=backend.hcl
+
+bucket = "<state-bucket-name>"
+key    = "project3dai/production/terraform.tfstate"
+region = "me-east-1"
+
+endpoints = {
+  # OBS endpoint for ME-Riyadh. Confirm in the OBS console (Bucket > Overview > Endpoint).
+  s3 = "https://obs.me-east-1.myhuaweicloud.com"
+}
+
+# OBS is S3-compatible but not AWS: skip the AWS-only checks.
+skip_region_validation      = true
+skip_credentials_validation = true
+skip_requesting_account_id  = true
+skip_metadata_api_check     = true
+skip_s3_checksum            = true
+
+# OBS has no DynamoDB-style lock table. Terraform >= 1.10 can lock with a lock
+# object in the bucket; keep it off until tested against OBS conditional writes,
+# and make sure only one person/CI job applies at a time.
+# use_lockfile = true

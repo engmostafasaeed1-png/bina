@@ -1,7 +1,7 @@
 import asyncio
-import logging
 
+from app.logs import configure_logging
 from app.worker.main import main
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+configure_logging()  # text by default; BINA_LOG_FORMAT=json for one JSON object per line
 asyncio.run(main())

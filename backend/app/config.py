@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     s3_bucket: str = "bina-documents"
     s3_access_key: str
     s3_secret_key: SecretStr
+    # SigV4 signing region and URL style. The defaults suit SeaweedFS/MinIO (dev, laptop, CI).
+    # Huawei OBS: the bucket's real region (e.g. me-east-1) and "virtual" (bucket.endpoint).
+    # With a region other than us-east-1, ensure_bucket cannot create a bucket (it sends no
+    # LocationConstraint): production buckets are made by Terraform, never by the app.
+    s3_region: str = "us-east-1"
+    s3_addressing_style: Literal["path", "virtual"] = "path"
     oidc_issuer: str = "http://localhost:8080/realms/bina"
     oidc_audience: str = "bina-web"
     # Keycloak as reached from inside the container network, e.g. http://keycloak:8080/auth.

@@ -865,9 +865,12 @@ def _submission_lookup() -> None:
             f"create policy submission_lookup on {table} for select to bina_submission using (true)"
         )
     op.execute(SUBMISSION_TOKEN_LOOKUP)
-    op.execute("alter function submission_token_lookup(bytea) owner to bina_submission")
+    # Revoke and grant while the migration role still owns the function: on RDS that role is
+    # not a superuser and holds the new owner role without INHERIT, so after the ownership
+    # change both would silently do nothing (a WARNING only). ALTER OWNER keeps the ACL.
     op.execute("revoke execute on function submission_token_lookup(bytea) from public")
     op.execute("grant execute on function submission_token_lookup(bytea) to bina_app")
+    op.execute("alter function submission_token_lookup(bytea) owner to bina_submission")
 
 
 def _set_job_kinds(kinds: tuple[str, ...]) -> None:

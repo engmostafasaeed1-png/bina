@@ -1,0 +1,70 @@
+# Manara production: the worker VM (job worker only; scale out with a second identical VM).
+# Run it through scripts/node.sh, which passes:
+#
+#   --env-file /etc/manara/worker.env   settings and secrets, written from CSMS (env/worker.env.example)
+#   --env-file /etc/manara/release.env  REGISTRY, ORG and TAG, written by scripts/node.sh
+#
+# No owner database URL and no provisioning secret. Sized for an 8 GB VM: the worker reads and
+# renders large PDFs and drawings; 5 GB for it, the rest for the OS, Docker and the log agent.
+name: manara-worker
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  worker:
+    image: ${REGISTRY:?set by scripts/node.sh}/${ORG:?set by scripts/node.sh}/manara-backend:${TAG:?set by scripts/node.sh}
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    mem_limit: 5g
+    pids_limit: 512
+    logging: *logging
+    # A job in progress is retried after a restart; give a running one time to finish its step.
+    stop_grace_period: 120s
+    command: ["python", "-m", "app.worker"]
+    environment:
+      BINA_DATABASE_URL: ${BINA_DATABASE_URL:?set in /etc/manara/worker.env (CSMS)}
+      BINA_S3_ENDPOINT: ${BINA_S3_ENDPOINT:?set in /etc/manara/worker.env}
+      BINA_S3_BUCKET: ${BINA_S3_BUCKET:?set in /etc/manara/worker.env}
+      BINA_S3_ACCESS_KEY: ${BINA_S3_ACCESS_KEY:?set in /etc/manara/worker.env (CSMS)}
+      BINA_S3_SECRET_KEY: ${BINA_S3_SECRET_KEY:?set in /etc/manara/worker.env (CSMS)}
+      BINA_OIDC_ISSUER: ${MANARA_ORIGIN:?set in /etc/manara/worker.env}/auth/realms/manara
+      BINA_OIDC_AUDIENCE: bina-web
+      # The user directory is a Keycloak admin API call, which Caddy refuses on the public path:
+      # the worker goes to an app VM's Keycloak port 8180 on the private network (an internal
+      # load balancer over both app VMs, or one app VM's private address).
+      BINA_OIDC_INTERNAL_URL: ${MANARA_KEYCLOAK_INTERNAL_URL:?set in /etc/manara/worker.env}
+      BINA_DIRECTORY_CLIENT_ID: bina-directory
+      BINA_DIRECTORY_CLIENT_SECRET: ${BINA_DIRECTORY_CLIENT_SECRET:?set in /etc/manara/worker.env (CSMS)}
+      BINA_PUBLIC_APP_URL: ${MANARA_ORIGIN:?set in /etc/manara/worker.env}
+      BINA_SMTP_HOST: ${BINA_SMTP_HOST:?set in /etc/manara/worker.env}
+      BINA_SMTP_PORT: ${BINA_SMTP_PORT:?set in /etc/manara/worker.env}
+      BINA_SMTP_FROM: ${BINA_SMTP_FROM:?set in /etc/manara/worker.env}
+      BINA_SMTP_USERNAME: ${BINA_SMTP_USERNAME:-}
+      BINA_SMTP_PASSWORD: ${BINA_SMTP_PASSWORD:-}
+      BINA_SMTP_STARTTLS: ${BINA_SMTP_STARTTLS:-true}
+      BINA_AI_BACKEND: settings
+      BINA_EDITION: saas
+      BINA_SECRETS_KEY: ${BINA_SECRETS_KEY:?set in /etc/manara/worker.env (CSMS)}
+      BINA_LOG_FORMAT: json
+      BINA_WORKER_HEARTBEAT_FILE: /tmp/manara-worker.heartbeat
+      # Read-only root: libraries that cache under $HOME (fonts, PDF tools) write to /tmp.
+      HOME: /tmp
+    tmpfs:
+      # The heartbeat file and the PDF and drawing work files.
+      - /tmp:size=1g
+    healthcheck:
+      # The worker touches its heartbeat file at the start of every round (app/worker/heartbeat.py).
+      # Unhealthy when no round has started for 15 minutes: longer than any one job may take.
+      test: ["CMD", "python", "-c", "import os, sys, time; p = '/tmp/manara-worker.heartbeat'; sys.exit(0 if os.path.exists(p) and time.time() - os.path.getmtime(p) < 900 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s

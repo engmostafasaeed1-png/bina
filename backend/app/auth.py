@@ -9,6 +9,7 @@ import jwt
 from fastapi import Header, HTTPException
 
 from app.config import get_settings
+from app.logs import tenant_id_var
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +171,7 @@ async def current_user(authorization: Annotated[str | None, Header()] = None) ->
         tenant_id = uuid.UUID(str(claims["tenant_id"]))
     except (KeyError, ValueError):
         raise HTTPException(status_code=403, detail=_NO_COMPANY) from None
+    tenant_id_var.set(str(tenant_id))  # for this request's log lines (app.logs)
 
     realm_access = claims.get("realm_access")
     roles = realm_access.get("roles", []) if isinstance(realm_access, dict) else []

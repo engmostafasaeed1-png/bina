@@ -146,7 +146,9 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm build
+      # next/font downloads the Google fonts at build time; one retry rides out a network blip.
+      - name: pnpm build
+        run: pnpm build || { echo "::warning::build failed once (fonts download?), retrying"; sleep 15; pnpm build; }
 
   e2e:
     runs-on: ubuntu-latest

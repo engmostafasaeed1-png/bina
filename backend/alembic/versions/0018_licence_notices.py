@@ -86,9 +86,12 @@ def upgrade() -> None:
         "create policy licence_scan on licences for select to bina_licence_scan using (true)"
     )
     op.execute(LICENCE_TENANTS)
-    op.execute("alter function licence_tenants() owner to bina_licence_scan")
+    # Revoke and grant while the migration role still owns the function: on RDS that role is
+    # not a superuser and holds the new owner role without INHERIT, so after the ownership
+    # change both would silently do nothing (a WARNING only). ALTER OWNER keeps the ACL.
     op.execute("revoke execute on function licence_tenants() from public")
     op.execute("grant execute on function licence_tenants() to bina_app")
+    op.execute("alter function licence_tenants() owner to bina_licence_scan")
 
 
 def downgrade() -> None:

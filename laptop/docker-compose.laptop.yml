@@ -152,7 +152,7 @@ services:
     restart: unless-stopped
     mem_limit: 384m
     logging: *logging
-    # app.main builds the app with a factory (the image default "app.main:app" does not exist).
+    # One process (the image default runs BINA_WEB_WORKERS=2): the laptop's memory limit is low.
     command: ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
     environment: *backend-env
     depends_on:

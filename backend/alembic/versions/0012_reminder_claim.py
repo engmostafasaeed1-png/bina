@@ -85,9 +85,12 @@ def upgrade() -> None:
         "using (true) with check (true)"
     )
     op.execute(CLAIM_DUE_REMINDERS)
-    op.execute("alter function claim_due_reminders(int) owner to bina_queue")
+    # Revoke and grant while the migration role still owns the function: on RDS that role is
+    # not a superuser and holds the new owner role without INHERIT, so after the ownership
+    # change both would silently do nothing (a WARNING only). ALTER OWNER keeps the ACL.
     op.execute("revoke execute on function claim_due_reminders(int) from public")
     op.execute("grant execute on function claim_due_reminders(int) to bina_app")
+    op.execute("alter function claim_due_reminders(int) owner to bina_queue")
 
 
 def downgrade() -> None:
