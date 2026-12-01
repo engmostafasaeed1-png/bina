@@ -1,0 +1,113 @@
+name: release-images
+
+# The production images (deploy/production): the release backend image and the frontend image.
+# On every pull request: build both and scan them, so a broken Dockerfile or a critical
+# vulnerability shows before merge. On a push to main: the same, then push both to Huawei SWR
+# tagged with the commit SHA (what scripts/deploy.sh deploys) and `main`.
+#
+# Pushing needs the repository secrets SWR_REGISTRY (e.g. swr.<region-id>.myhuaweicloud.com),
+# SWR_ORG, SWR_USERNAME and SWR_PASSWORD (SWR's long-term login command: user and key). Without
+# them (forks, a repo not yet set up), the push is skipped with a notice and the run stays green.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: manara-backend
+            context: backend
+            # Release flavour: trusts only the production licence keys (backend/Dockerfile).
+            build_args: --build-arg BINA_BUILD=release
+          - image: manara-frontend
+            context: frontend
+            build_args: ""
+    env:
+      LOCAL_IMAGE: local/${{ matrix.image }}:${{ github.sha }}
+      PUBLISH: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+      SWR_REGISTRY: ${{ secrets.SWR_REGISTRY }}
+      SWR_ORG: ${{ secrets.SWR_ORG }}
+      SWR_USERNAME: ${{ secrets.SWR_USERNAME }}
+      SWR_PASSWORD: ${{ secrets.SWR_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: >
+          docker build ${{ matrix.build_args }}
+          --label org.opencontainers.image.revision=${{ github.sha }}
+          --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          -t "$LOCAL_IMAGE" ${{ matrix.context }}
+
+      # The same gate as ci.yml's release-image job, on the very image that is pushed.
+      - name: No dev key or dev build flag in any layer
+        if: matrix.image == 'manara-backend'
+        run: bash backend/scripts/check-release-image.sh "$LOCAL_IMAGE"
+
+      # Pinned by commit (v0.36.0, the re-released tags after the March 2026 tag compromise),
+      # with an explicit Trivy version.
+      - name: Vulnerability report (HIGH, CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: "0"
+
+      # Fails the job on a CRITICAL vulnerability that has a fix: update the base image or the
+      # package. Unfixed ones are in the report above.
+      - name: Vulnerability gate (CRITICAL with a fix)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.70.0
+          skip-setup-trivy: true
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Decide whether to push
+        id: push
+        run: |
+          if [ "$PUBLISH" != "true" ]; then
+            echo "Not a push to main: the image is built and scanned only."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$SWR_REGISTRY" ] || [ -z "$SWR_ORG" ] || [ -z "$SWR_USERNAME" ] || [ -z "$SWR_PASSWORD" ]; then
+            echo "::notice title=SWR push skipped::Set the repository secrets SWR_REGISTRY, SWR_ORG, SWR_USERNAME and SWR_PASSWORD to push ${{ matrix.image }} to Huawei SWR."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Push to SWR (commit SHA and main)
+        if: steps.push.outputs.enabled == 'true'
+        run: |
+          echo "$SWR_PASSWORD" | docker login --username "$SWR_USERNAME" --password-stdin "$SWR_REGISTRY"
+          target="$SWR_REGISTRY/$SWR_ORG/${{ matrix.image }}"
+          for tag in "${{ github.sha }}" main; do
+            docker tag "$LOCAL_IMAGE" "$target:$tag"
+            docker push "$target:$tag"
+          done
+          echo "Pushed $target:${{ github.sha }} (deploy with: scripts/deploy.sh ${{ github.sha }})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log out of SWR
+        if: always() && steps.push.outputs.enabled == 'true'
+        run: docker logout "$SWR_REGISTRY"
