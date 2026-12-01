@@ -18,20 +18,26 @@ checks the plumbing, not a model, and stores nothing.
 import argparse
 import asyncio
 import json
-import re
 import sys
 from collections.abc import AsyncGenerator
-from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Final
 
+from app.ai import tools_check
 from app.ai.jobs import TOOLS_EVAL_JOB
+from app.ai.tools_check import (
+    CASES,
+    ESTIMATED_INPUT_TOKENS_PER_CASE,
+    ESTIMATED_OUTPUT_TOKENS_PER_CASE,
+    GET_RATE,
+    RunScore,
+    ToolCase,
+    states_rate,
+)
 from app.ai.types import (
     AskRequest,
     AskResult,
-    ConverseError,
     ConverseEvent,
-    ConverseMessage,
     ConverseRequest,
     ExtractRequest,
     ExtractResult,
@@ -43,180 +49,28 @@ from app.ai.types import (
     TextDelta,
     ToolCall,
     ToolCallEvent,
-    ToolResult,
-    ToolSpec,
     TurnEnd,
 )
 from evals import providers
 
+__all__ = ["CASES", "GET_RATE", "ToolCase", "main", "run_all", "states_rate"]
+
 FAKE_BANNER: Final = "fake backend: checks the harness plumbing, not a model"
-TASK: Final = "agent_turn"  # names the calls in logs; a provider run writes no usage rows
-SYSTEM: Final = (
-    "You help a quantity surveyor. Look figures up with the tools you are given; never guess "
-    "a rate. Answer in one short sentence."
-)
-GET_RATE: Final = ToolSpec(
-    name="get_rate",
-    description="The agreed unit rate of one bill item, by its item code.",
-    input_schema={
-        "type": "object",
-        "properties": {"item": {"type": "string", "description": "The item code, e.g. A-1"}},
-        "required": ["item"],
-        "additionalProperties": False,
-    },
-)
-# A rough size of one case (two turns) for the cost estimate shown before a provider run.
-ESTIMATED_INPUT_TOKENS_PER_CASE: Final = 1200
-ESTIMATED_OUTPUT_TOKENS_PER_CASE: Final = 300
-MAX_TOKENS: Final = 1024
-
-_ARABIC_DIGITS: Final = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
-_NUMBER: Final = re.compile(r"\d+(?:\.\d+)?")
-
-
-@dataclass(frozen=True)
-class ToolCase:
-    id: str
-    question: str
-    item: str
-    rate: str  # a decimal string; the answer must state this number
-
-
-CASES: Final[tuple[ToolCase, ...]] = (
-    ToolCase(
-        id="rate_en",
-        question="What is the agreed unit rate for item C-104? Look it up, then tell me.",
-        item="C-104",
-        rate="387.25",
-    ),
-    ToolCase(
-        id="rate_ar",
-        question="ما هو سعر الوحدة المتفق عليه للبند B-220؟ ابحث عنه ثم أخبرني.",
-        item="B-220",
-        rate="1450.5",
-    ),
-)
-
-
-def rate_result(case: ToolCase) -> str:
-    """What ``get_rate`` returns for the case's item."""
-    return json.dumps({"item": case.item, "rate": case.rate, "currency": "SAR", "unit": "m3"})
-
-
-def states_rate(text: str, rate: str) -> bool:
-    """Whether ``text`` has a number equal to ``rate`` (Arabic-Indic digits and thousands
-    separators allowed; ``1,450.50`` states ``1450.5``)."""
-    plain = text.translate(_ARABIC_DIGITS).replace("٫", ".")
-    plain = re.sub(r"(?<=\d)[,٬](?=\d{3})", "", plain)
-    want = Decimal(rate)
-    for found in _NUMBER.findall(plain):
-        try:
-            if Decimal(found) == want:
-                return True
-        except InvalidOperation:
-            continue
-    return False
-
-
-@dataclass
-class _Turn:
-    text: str = ""
-    calls: list[ToolCall] = field(default_factory=list)
-    end: TurnEnd | ConverseError | None = None
-
-
-async def _turn(backend: ModelBackend, messages: list[ConverseMessage]) -> _Turn:
-    turn = _Turn()
-    parts: list[str] = []
-    request = ConverseRequest(
-        task=TASK, system=SYSTEM, messages=messages, tools=[GET_RATE], max_tokens=MAX_TOKENS
-    )
-    async for event in backend.converse(request):
-        if isinstance(event, TextDelta):
-            parts.append(event.text)
-        elif isinstance(event, ToolCallEvent):
-            turn.calls.append(event.call)
-        else:
-            turn.end = event
-    turn.text = "".join(parts)
-    return turn
-
-
-@dataclass
-class CaseScore:
-    called_right: bool  # first turn: get_rate with the case's item, and nothing else
-    answered_right: bool  # second turn: ended normally, states the rate
-    failed_call: bool  # a turn ended in an error
-
-    @property
-    def passed(self) -> bool:
-        return self.called_right and self.answered_right
-
-
-async def run_case(case: ToolCase, backend: ModelBackend) -> CaseScore:
-    question = ConverseMessage(role="user", text=case.question)
-    first = await _turn(backend, [question])
-    if not isinstance(first.end, TurnEnd):
-        return CaseScore(False, False, True)
-    called_right = (
-        first.end.stop_reason == "tool_use"
-        and len(first.calls) == 1
-        and first.calls[0].name == GET_RATE.name
-        and str(first.calls[0].input.get("item", "")).strip().upper() == case.item
-    )
-    if not first.calls:
-        return CaseScore(False, False, False)
-    results = [
-        ToolResult(call.id, rate_result(case))
-        if call.name == GET_RATE.name
-        else ToolResult(call.id, f"unknown tool {call.name!r}", is_error=True)
-        for call in first.calls
-    ]
-    history = [
-        question,
-        ConverseMessage(role="assistant", text=first.text, tool_calls=first.calls),
-        ConverseMessage(role="tool", tool_results=results),
-    ]
-    second = await _turn(backend, history)
-    if not isinstance(second.end, TurnEnd):
-        return CaseScore(called_right, False, True)
-    answered_right = (
-        second.end.stop_reason == "end_turn"
-        and not second.calls
-        and states_rate(second.text, case.rate)
-    )
-    return CaseScore(called_right, answered_right, False)
-
-
-@dataclass
-class RunScore:
-    cases: int = 0
-    passed: int = 0
-    called_right: int = 0
-    answered_right: int = 0
-    errors: int = 0
 
 
 async def run_all(backend: ModelBackend, cases: tuple[ToolCase, ...] = CASES) -> RunScore:
-    """Run and print every case. A case whose call raised fails (reported by the exception's
-    type only); the run continues."""
-    score = RunScore(cases=len(cases))
+    """Run every case (``app.ai.tools_check``) and print one line each. A case whose call
+    raised fails (reported by the exception's type only); the run continues."""
+    score = await tools_check.run_all(backend, cases)
     print(f"{'case':<12}{'tool call':>10}{'answer':>8}  result")
-    for case in cases:
-        try:
-            result = await run_case(case, backend)
-        except Exception as exc:  # its message may quote the key or the address
-            score.errors += 1
-            print(f"{case.id:<12}{'no':>10}{'no':>8}  FAIL (error: {type(exc).__name__})")
+    for case_id, row in score.rows:
+        if isinstance(row, str):
+            print(f"{case_id:<12}{'no':>10}{'no':>8}  FAIL (error: {row})")
             continue
-        score.errors += result.failed_call
-        score.called_right += result.called_right
-        score.answered_right += result.answered_right
-        score.passed += result.passed
         print(
-            f"{case.id:<12}{'yes' if result.called_right else 'no':>10}"
-            f"{'yes' if result.answered_right else 'no':>8}  "
-            f"{'PASS' if result.passed else 'FAIL'}"
+            f"{case_id:<12}{'yes' if row.called_right else 'no':>10}"
+            f"{'yes' if row.answered_right else 'no':>8}  "
+            f"{'PASS' if row.passed else 'FAIL'}"
         )
     return score
 

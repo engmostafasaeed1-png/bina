@@ -7,9 +7,10 @@ only thing keeping a company user away from the routing and the pins.
 the job is cited; the company pins; and the companies that can be pinned (every company but the
 demo company and the Platform company). Each job says whether its primary and fallback are
 still allowed now (``primary_ok``, ``fallback_ok``) and each pin whether its provider is
-(``ok``): the provider is on and, for one that is not Claude, holds a current pass where the
-router asks for one. That only reports; no rule changes. Providers appear by id only: never a
-key, an address, a price or a model (the console joins the ids with the providers list).
+(``ok``): the provider is on and, for one that is not Claude, holds a current pass (and, for a
+tools job, a current tools check) where the router asks for one. That only reports; no rule
+changes. Providers appear by id only: never a key, an address, a price or a model (the
+console joins the ids with the providers list).
 
 ``PUT /platform/ai/routing`` changes the routing (``jobs``: every job, each with a primary and
 an optional fallback) and/or pins (``pins``: a company and a provider, or ``null`` to unpin).
@@ -23,11 +24,14 @@ nothing applied and no event recorded. The checks, in order:
 2. every provider named exists (``unknown_provider``);
 3. each job, in job order, primary then fallback: the provider is on (``provider_off``), and on
    a cited job a provider that is not Claude holds a current pass (``provider_not_passed``),
-   by the router's own gate (``app.ai.router``);
+   by the router's own gate (``app.ai.router``); and on a tools job (``TOOL_JOBS``: the
+   agent and its second opinion) a provider that is not Claude holds a current tools check
+   (``tools_check_required``);
 4. each pin, in the order sent: the company is not the demo company (``demo_company``) or the
    Platform company (``platform_company``) and exists (``unknown_company``); its provider is
    on (``provider_off``) and, when it is not Claude, holds a current pass for every cited job
-   (``provider_not_passed``): a pinned company sends every job there and never anywhere else.
+   (``provider_not_passed``) and for every tools job a current tools check
+   (``tools_check_required``): a pinned company sends every job there and never anywhere else.
 
 Locking the chosen providers ``FOR UPDATE`` serialises this with the providers API, which locks
 the provider row before it checks ``provider_in_use`` to switch one off or delete it: either
@@ -51,8 +55,8 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.jobs import CITED_JOBS, GATE_JOB, JOBS, Job
-from app.ai.router import has_current_pass, needs_pass
+from app.ai.jobs import CITED_JOBS, GATE_JOB, JOBS, TOOL_JOBS, TOOLS_EVAL_JOB, Job
+from app.ai.router import has_current_pass, has_tools_pass, needs_pass, needs_tools_pass
 from app.platform.ai_common import Owner, error, open_session, routing_not_active
 from app.platform.ai_providers_api import Refusal
 from app.platform.events import record_platform_event
@@ -91,6 +95,8 @@ class JobView(BaseModel):
     primary_id: uuid.UUID | None  # None only when the job has no routing row (a broken install)
     fallback_id: uuid.UUID | None
     cited: bool
+    # The job calls tools: a provider that is not Claude needs a passed tools check for it.
+    tools: bool
     # Whether the stored choice is allowed right now (provider on and, on a cited job for a
     # provider that is not Claude, a current pass). Reports only; no rule changes.
     primary_ok: bool
@@ -139,24 +145,52 @@ async def _passed(
     return memo[key]
 
 
+async def _tools_passed(session: AsyncSession, provider: AiProvider, memo: GateMemo | None) -> bool:
+    if memo is None:
+        return await has_tools_pass(session, provider)
+    key = (provider.id, TOOLS_EVAL_JOB)
+    if key not in memo:
+        memo[key] = await has_tools_pass(session, provider)
+    return memo[key]
+
+
+async def _job_block(
+    session: AsyncSession, provider: AiProvider, job: Job, memo: GateMemo | None = None
+) -> str | None:
+    """Why the provider may not do the job now: ``provider_off``, ``provider_not_passed`` (a
+    cited job without a current accuracy pass) or ``tools_check_required`` (an agent job
+    without a current tools pass); None when it may. The first reason in that order."""
+    if not provider.enabled:
+        return "provider_off"
+    if needs_pass(provider, job) and not await _passed(session, provider, job, memo):
+        return "provider_not_passed"
+    if needs_tools_pass(provider, job) and not await _tools_passed(session, provider, memo):
+        return "tools_check_required"
+    return None
+
+
 async def _job_ok(
     session: AsyncSession, provider: AiProvider | None, job: Job, memo: GateMemo | None = None
 ) -> bool:
     """Whether the provider may do the job now: the same test the PUT applies."""
-    if provider is None or not provider.enabled:
-        return False
-    return not needs_pass(provider, job) or await _passed(session, provider, job, memo)
+    return provider is not None and await _job_block(session, provider, job, memo) is None
+
+
+async def _pin_block(
+    session: AsyncSession, provider: AiProvider, memo: GateMemo | None = None
+) -> str | None:
+    """Why a pin to the provider is not allowed: it must be fit for every job."""
+    for job in JOBS:
+        reason = await _job_block(session, provider, job, memo)
+        if reason is not None:
+            return reason
+    return None
 
 
 async def _pin_ok(
     session: AsyncSession, provider: AiProvider | None, memo: GateMemo | None = None
 ) -> bool:
-    if provider is None or not provider.enabled:
-        return False
-    for job in JOBS:
-        if needs_pass(provider, job) and not await _passed(session, provider, job, memo):
-            return False
-    return True
+    return provider is not None and await _pin_block(session, provider, memo) is None
 
 
 async def _view(session: AsyncSession) -> RoutingView:
@@ -177,6 +211,7 @@ async def _view(session: AsyncSession) -> RoutingView:
             primary_id=primary_id,
             fallback_id=fallback_id,
             cited=job in CITED_JOBS,
+            tools=job in TOOL_JOBS,
             primary_ok=primary_id is not None
             and await _job_ok(session, providers.get(primary_id), job, memo),
             fallback_ok=None
@@ -250,19 +285,32 @@ def _off() -> Refusal:
     return _refuse("provider_off", "This provider is switched off.")
 
 
+def _tools_required() -> Refusal:
+    return _refuse(
+        "tools_check_required",
+        "This provider has not passed the tools check, which the agent's jobs need.",
+    )
+
+
+def _blocked(reason: str) -> Refusal:
+    if reason == "provider_off":
+        return _off()
+    if reason == "tools_check_required":
+        return _tools_required()
+    return _not_passed()
+
+
 async def _check_job(session: AsyncSession, provider: AiProvider, job: Job) -> None:
-    if not provider.enabled:
-        raise _off()
-    if needs_pass(provider, job) and not await has_current_pass(session, provider, job):
-        raise _not_passed()
+    reason = await _job_block(session, provider, job)
+    if reason is not None:
+        raise _blocked(reason)
 
 
 async def _check_pin(session: AsyncSession, provider: AiProvider) -> None:
     """A pinned company sends every job to its provider: it must be fit for all of them."""
-    if not provider.enabled:
-        raise _off()
-    if not await _pin_ok(session, provider):
-        raise _not_passed()
+    reason = await _pin_block(session, provider)
+    if reason is not None:
+        raise _blocked(reason)
 
 
 @router.get("")
