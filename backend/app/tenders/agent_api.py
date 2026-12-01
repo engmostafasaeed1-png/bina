@@ -250,10 +250,10 @@ async def _reviews(
     return found
 
 
-async def _review_run(session: AsyncSession, message: AgentMessage) -> ReviewRunView:
+def _review_run(message: AgentMessage, latest_job: str | None) -> ReviewRunView:
     if message.role != "assistant":
         return ReviewRunView(running=False, error_code=None)
-    state = await review.review_state(session, message)
+    state = review.review_state_of(message, latest_job)
     return ReviewRunView(running=state.running, error_code=state.error_code)
 
 
@@ -272,8 +272,18 @@ async def _conversation_view(
     )
 
 
-async def _action_view(session: AsyncSession, action: AgentPendingAction) -> ActionView:
-    run = None if action.run_id is None else await session.get(TenderAiRun, action.run_id)
+async def _action_view(
+    session: AsyncSession,
+    action: AgentPendingAction,
+    runs: dict[uuid.UUID, TenderAiRun] | None = None,
+) -> ActionView:
+    """The action with its run; ``runs`` (by id) when the caller loaded them all at once."""
+    if action.run_id is None:
+        run = None
+    elif runs is not None:
+        run = runs.get(action.run_id)
+    else:
+        run = await session.get(TenderAiRun, action.run_id)
     return ActionView(
         id=action.id,
         message_id=action.message_id,
@@ -437,14 +447,27 @@ async def get_conversation(conversation_id: uuid.UUID, user: Readers) -> Convers
                 )
             ).scalars()
         )
-        actions = (
-            await session.execute(
-                select(AgentPendingAction)
-                .where(AgentPendingAction.message_id.in_([m.id for m in messages]))
-                .order_by(AgentPendingAction.created_at, AgentPendingAction.id)
-            )
-        ).scalars()
+        actions = list(
+            (
+                await session.execute(
+                    select(AgentPendingAction)
+                    .where(AgentPendingAction.message_id.in_([m.id for m in messages]))
+                    .order_by(AgentPendingAction.created_at, AgentPendingAction.id)
+                )
+            ).scalars()
+        )
+        # one query each for the actions' runs, the reviews and the review jobs (not per row)
+        run_ids = [a.run_id for a in actions if a.run_id is not None]
+        runs = {
+            r.id: r
+            for r in (
+                await session.execute(select(TenderAiRun).where(TenderAiRun.id.in_(run_ids)))
+            ).scalars()
+        }
         reviews = await _reviews(session, [m.id for m in messages])
+        review_jobs = await review.latest_review_jobs(
+            session, [m.id for m in messages if m.role == "assistant"]
+        )
         views: list[MessageView] = []
         for message in messages:
             status, code = await _message_status(session, message)
@@ -461,13 +484,13 @@ async def get_conversation(conversation_id: uuid.UUID, user: Readers) -> Convers
                     provider=message.provider,
                     created_at=message.created_at,
                     reviews=reviews.get(message.id, []),
-                    review=await _review_run(session, message),
+                    review=_review_run(message, review_jobs.get(message.id)),
                 )
             )
         return ConversationDetail(
             conversation=await _conversation_view(session, conversation),
             messages=views,
-            actions=[await _action_view(session, a) for a in actions],
+            actions=[await _action_view(session, a, runs) for a in actions],
         )
 
 

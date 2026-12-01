@@ -197,6 +197,18 @@ def review_script(reply: str, *, provider_model: str = "fake") -> Script:
         ("VERDICT: disagrees", "disagrees", ""),
         ("Looks fine to me.", "unsure", "Looks fine to me."),  # no verdict: never read as a yes
         ("VERDICT: maybe\nREASONS: x", "unsure", "VERDICT: maybe\nREASONS: x"),
+        # the template echoed first: its line is not a verdict, the real one after it is
+        (
+            "VERDICT: agrees|disagrees|unsure\nREASONS: at most 120 words\n"
+            "VERDICT: disagrees\nREASONS: The total is not in the results.",
+            "disagrees",
+            "The total is not in the results.",
+        ),
+        (
+            "VERDICT: agrees | disagrees | unsure\nREASONS: at most 120 words",
+            "unsure",
+            "VERDICT: agrees | disagrees | unsure\nREASONS: at most 120 words",
+        ),
     ],
 )
 def test_the_reply_is_read_robustly(reply: str, verdict: str, reasons: str) -> None:
