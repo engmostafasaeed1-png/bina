@@ -1,0 +1,2 @@
+# The production run kit runs on Linux VMs (and may be copied there from a Windows checkout).
+deploy/production/** text eol=lf

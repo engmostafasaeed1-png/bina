@@ -77,6 +77,8 @@ Internet ──► WAF + Load balancer (TLS, your domain)
 
 ### 4.3 Production run kit (about 4 days)
 
+Built in `deploy/production/` (see its README.md runbook); the role setup for RDS is `deploy/production/db/rds-init.sql`.
+
 - `deploy/production/docker-compose.yml`, derived from the laptop kit:
   - no db, s3 or mail containers (managed services instead);
   - Caddy behind the load balancer, with `BINA_TRUSTED_PROXIES` set to the load balancer's range;

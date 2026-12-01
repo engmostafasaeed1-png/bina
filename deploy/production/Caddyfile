@@ -1,0 +1,97 @@
+# Caddy for Manara production, on each app VM, behind the load balancer.
+#
+# TLS: the load balancer (Huawei ELB, HTTPS listener on 443 with the domain's certificate, and an
+# HTTP listener on 80 that redirects to HTTPS) terminates TLS and forwards plain HTTP inside the
+# VPC to port 80 of each app VM, which docker-compose.app.yml maps to Caddy's 8080. Caddy holds no
+# certificate and needs no state. The ELB sets X-Forwarded-For and X-Forwarded-Proto; Caddy keeps
+# them only from MANARA_ELB_SUBNETS, the ranges the ELB connects from.
+#
+# Same routes and allow-list as laptop/Caddyfile.tmpl: the app at /, the API at /api, Keycloak's
+# public paths at /auth, and the sign-in settings at /config.json (written here from the environment).
+#
+# No access log here: request paths can carry bid-submission tokens (/submit/<token>). The api's
+# access log masks them; the ELB access log (if turned on) does not, so keep it off or short-lived.
+{
+	admin localhost:2019
+	auto_https off
+	servers {
+		trusted_proxies static {$MANARA_ELB_SUBNETS}
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+	log {
+		output stdout
+		format json
+	}
+}
+
+:8080 {
+	handle /auth/* {
+		# An allow-list: only the manara realm (sign-in, tokens, keys, account), static resources
+		# and robots.txt reach Keycloak. Everything else under /auth answers 404: the admin console
+		# and API, the master realm, health and metrics, and any other path. Operators manage
+		# Keycloak with kcadm inside its container (keycloak/README.md).
+		@keycloak_public path /auth/realms/manara/* /auth/resources/* /auth/robots.txt
+		# Matrix parameters (;), encoded slashes, backslashes, semicolons or dots, and dot segments
+		# in the raw path could be read differently by Keycloak than by this matcher: refused.
+		@keycloak_odd vars_regexp {http.request.orig_uri} "(?i)^[^?]*(;|\\|%2f|%5c|%3b|%2e|/\.\.?(/|\?|$))"
+		handle @keycloak_odd {
+			respond 404
+		}
+		handle @keycloak_public {
+			reverse_proxy keycloak:8080
+		}
+		handle {
+			respond 404
+		}
+	}
+
+	# Straight to the API with the /api prefix removed. Cited answers over long contracts can take
+	# minutes: the ELB's idle timeout must be at least as long (deploy/terraform, README).
+	handle_path /api/* {
+		# The agent's live answer (server-sent events): every event is passed on at once.
+		@agent_events path_regexp ^/agent/messages/[^/]+/events$
+		handle @agent_events {
+			reverse_proxy api:8000 {
+				flush_interval -1
+				transport http {
+					response_header_timeout 10m
+				}
+			}
+		}
+		handle {
+			reverse_proxy api:8000 {
+				transport http {
+					response_header_timeout 10m
+				}
+			}
+		}
+	}
+
+	# The frontend reads its sign-in settings here at runtime (frontend/lib/auth.ts).
+	handle /config.json {
+		header Content-Type "application/json"
+		header Cache-Control "no-store"
+		respond `{"oidcIssuer":"{$MANARA_ORIGIN}/auth/realms/manara","oidcClientId":"bina-web"}` 200
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+
+	# Never compressed: the agent's event stream (a compressor would hold its events back).
+	@compressible not path_regexp ^/api/agent/messages/[^/]+/events$
+	encode @compressible gzip
+	header {
+		# Browsers only ever reach this site over HTTPS (the ELB), so HSTS is safe to send.
+		# Add "preload" only after the domain is ready for the preload list.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		# Keycloak sets its own framing and CSP headers; these defaults apply where none is set.
+		?X-Frame-Options "SAMEORIGIN"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		-Server
+		-X-Powered-By
+	}
+}

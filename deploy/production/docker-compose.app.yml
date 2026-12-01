@@ -1,0 +1,227 @@
+# Manara production: one app VM (there are two, identical). Caddy, frontend, api and Keycloak.
+# Managed services replace the laptop kit's db, s3 and mail containers: RDS for PostgreSQL 16,
+# OBS (S3 API) and a real SMTP provider. Run it through scripts/node.sh, which passes:
+#
+#   --env-file /etc/manara/app.env      settings and secrets, written from CSMS (env/app.env.example)
+#   --env-file /etc/manara/node.env     this VM's own values (MANARA_NODE_IP), not secret
+#   --env-file /etc/manara/release.env  REGISTRY, ORG and TAG, written by scripts/node.sh
+#
+# Every value is required (${VAR:?...}): a missing one stops `docker compose` before anything
+# starts. No owner database URL and no provisioning secret here: only the one-off containers of
+# scripts/migrate.sh and scripts/cli.sh get those.
+#
+# Memory limits are sized for an 8 GB VM: 4.4 GB for these services, about 1 GB for a one-off
+# migrate or cli container, the rest for the OS, Docker and the cloud log agent.
+name: manara-app
+
+x-logging: &logging
+  # The cloud log agent (Huawei LTS ICAgent) collects /var/lib/docker/containers/*/*-json.log.
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+# The api's settings. The worker VM has its own copy (docker-compose.worker.yml).
+x-backend-env: &backend-env
+  BINA_DATABASE_URL: ${BINA_DATABASE_URL:?set in /etc/manara/app.env (CSMS)}
+  BINA_S3_ENDPOINT: ${BINA_S3_ENDPOINT:?set in /etc/manara/app.env}
+  BINA_S3_BUCKET: ${BINA_S3_BUCKET:?set in /etc/manara/app.env}
+  BINA_S3_ACCESS_KEY: ${BINA_S3_ACCESS_KEY:?set in /etc/manara/app.env (CSMS)}
+  BINA_S3_SECRET_KEY: ${BINA_S3_SECRET_KEY:?set in /etc/manara/app.env (CSMS)}
+  # Tokens carry the public issuer; the api reaches Keycloak inside this VM's network.
+  BINA_OIDC_ISSUER: ${MANARA_ORIGIN:?set in /etc/manara/app.env}/auth/realms/manara
+  BINA_OIDC_AUDIENCE: bina-web
+  BINA_OIDC_INTERNAL_URL: http://keycloak:8080/auth
+  BINA_DIRECTORY_CLIENT_ID: bina-directory
+  BINA_DIRECTORY_CLIENT_SECRET: ${BINA_DIRECTORY_CLIENT_SECRET:?set in /etc/manara/app.env (CSMS)}
+  BINA_PUBLIC_APP_URL: ${MANARA_ORIGIN:?set in /etc/manara/app.env}
+  BINA_SMTP_HOST: ${BINA_SMTP_HOST:?set in /etc/manara/app.env}
+  BINA_SMTP_PORT: ${BINA_SMTP_PORT:?set in /etc/manara/app.env}
+  BINA_SMTP_FROM: ${BINA_SMTP_FROM:?set in /etc/manara/app.env}
+  BINA_SMTP_USERNAME: ${BINA_SMTP_USERNAME:-}
+  BINA_SMTP_PASSWORD: ${BINA_SMTP_PASSWORD:-}
+  BINA_SMTP_STARTTLS: ${BINA_SMTP_STARTTLS:-true}
+  BINA_AI_BACKEND: settings
+  BINA_EDITION: saas
+  BINA_SECRETS_KEY: ${BINA_SECRETS_KEY:?set in /etc/manara/app.env (CSMS)}
+  BINA_SUBMISSION_RATE_KEY: ${BINA_SUBMISSION_RATE_KEY:?set in /etc/manara/app.env (CSMS)}
+  BINA_LOG_FORMAT: json
+  BINA_WEB_WORKERS: ${BINA_WEB_WORKERS:-2}
+  # The proxies in front of the api: Caddy on this VM and the load balancer. Both settings hold
+  # the same list, so uvicorn (client address, scheme) and the bid-submission rate limit agree on
+  # who the caller is. MANARA_ELB_SUBNETS is space-separated (Caddy's syntax); this is commas.
+  BINA_FORWARDED_ALLOW_IPS: ${MANARA_PROXY_CIDRS:?set in /etc/manara/app.env}
+  BINA_TRUSTED_PROXIES: ${MANARA_PROXY_CIDRS:?set in /etc/manara/app.env}
+  # Read-only root: libraries that cache under $HOME (fonts, PDF tools) write to /tmp.
+  HOME: /tmp
+
+services:
+  caddy:
+    image: caddy:2.11.9
+    restart: unless-stopped
+    <<: *hardening
+    # Not root: Caddy listens on 8080 inside the container; the VM's port 80 maps to it.
+    user: "65534:65534"
+    read_only: true
+    mem_limit: 128m
+    pids_limit: 256
+    logging: *logging
+    environment:
+      MANARA_ORIGIN: ${MANARA_ORIGIN:?set in /etc/manara/app.env}
+      MANARA_ELB_SUBNETS: ${MANARA_ELB_SUBNETS:?set in /etc/manara/app.env}
+      XDG_DATA_HOME: /data
+      XDG_CONFIG_HOME: /config
+    ports:
+      # The load balancer's backend port. The VM's security group admits port 80 from the load
+      # balancer's subnet only (deploy/terraform). MANARA_HTTP_BIND narrows the listen address.
+      - "${MANARA_HTTP_BIND:-0.0.0.0}:80:8080"
+    networks:
+      default:
+        # Fixed, so Keycloak and uvicorn trust exactly this peer's X-Forwarded-* headers.
+        ipv4_address: ${MANARA_CADDY_IP:-172.30.250.10}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    tmpfs:
+      # No certificates here (the load balancer terminates TLS): Caddy's state is throwaway.
+      - /data:size=16m,mode=1777
+      - /config:size=16m,mode=1777
+    depends_on:
+      - frontend
+      - api
+      - keycloak
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    image: ${REGISTRY:?set by scripts/node.sh}/${ORG:?set by scripts/node.sh}/manara-frontend:${TAG:?set by scripts/node.sh}
+    restart: unless-stopped
+    <<: *hardening
+    read_only: true
+    mem_limit: 768m
+    pids_limit: 256
+    logging: *logging
+    tmpfs:
+      - /tmp:size=64m
+      # Next's runtime cache (image optimisation, fetch cache).
+      - /app/.next/cache:size=128m,uid=1000,gid=1000
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/en').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  api:
+    image: ${REGISTRY:?set by scripts/node.sh}/${ORG:?set by scripts/node.sh}/manara-backend:${TAG:?set by scripts/node.sh}
+    restart: unless-stopped
+    <<: *hardening
+    read_only: true
+    mem_limit: 2g
+    pids_limit: 512
+    logging: *logging
+    stop_grace_period: 30s
+    # The image's command plus --log-config, so uvicorn's own lines (startup, tracebacks, access)
+    # are JSON from the first line, in the supervisor process too. $$ keeps the variables for sh.
+    command:
+      - sh
+      - -c
+      - >-
+        exec uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000
+        --workers "$${BINA_WEB_WORKERS:-2}" --proxy-headers
+        --forwarded-allow-ips "$${BINA_FORWARDED_ALLOW_IPS}"
+        --no-server-header --timeout-graceful-shutdown 20
+        --log-config /etc/manara/uvicorn-log.json
+    environment: *backend-env
+    volumes:
+      - ./uvicorn-log.json:/etc/manara/uvicorn-log.json:ro
+    tmpfs:
+      # Upload spooling and PDF work files.
+      - /tmp:size=512m
+    healthcheck:
+      # Readiness (database, object storage, Keycloak): its worst case is about 3 s.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=5)"]
+      interval: 15s
+      timeout: 7s
+      retries: 4
+      start_period: 40s
+
+  keycloak:
+    image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.1}
+    restart: unless-stopped
+    <<: *hardening
+    # Not read-only: Keycloak's start re-augments its build into /opt/keycloak (build options
+    # below). The image runs as uid 1000.
+    mem_limit: 1536m
+    pids_limit: 1024
+    logging: *logging
+    stop_grace_period: 30s
+    # Production mode behind Caddy. The realm is imported on the first start only (an existing
+    # realm is left as it is); scripts/keycloak-harden.sh then applies the production policies.
+    # The two app VMs' Keycloaks form one cluster (JDBC_PING over the shared database), so a
+    # sign-in on one VM is known on the other.
+    command:
+      - start
+      - --import-realm
+      - --http-enabled=true
+      - --proxy-headers=xforwarded
+      - --proxy-trusted-addresses=${MANARA_CADDY_IP:-172.30.250.10}
+      - --hostname=${MANARA_ORIGIN:?set in /etc/manara/app.env}/auth
+      - --http-relative-path=/auth
+      - --hostname-backchannel-dynamic=true
+      - --health-enabled=true
+      - --metrics-enabled=true
+      - --cache=ispn
+      - --cache-stack=jdbc-ping
+      - --log-console-output=json
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://${RDS_HOST:?set in /etc/manara/app.env}:${RDS_PORT:-5432}/keycloak?sslmode=${RDS_SSLMODE:-require}
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:?set in /etc/manara/app.env (CSMS)}
+      # Keycloak 26's temporary admin. Replace it with a named admin (MFA on) after the first
+      # start and remove it: see keycloak/README.md.
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-bootstrap-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?set in /etc/manara/app.env (CSMS)}
+      JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx1g"
+      # Cluster traffic leaves this VM on its private address (published below).
+      JAVA_OPTS_APPEND: -Djgroups.external_addr=${MANARA_NODE_IP:?set in /etc/manara/node.env}
+      # Placeholders in realm-manara.json, read at the first import only.
+      BINA_DIRECTORY_CLIENT_SECRET: ${BINA_DIRECTORY_CLIENT_SECRET:?set in /etc/manara/app.env (CSMS)}
+      MANARA_PROVISIONING_CLIENT_SECRET: ${MANARA_PROVISIONING_CLIENT_SECRET:?set in /etc/manara/app.env (CSMS)}
+      MANARA_ORIGIN: ${MANARA_ORIGIN:?set in /etc/manara/app.env}
+    ports:
+      # On the VM's private address only; the security group admits these from the other app VM
+      # (7800, 57800: cluster) and from the worker VM (8180: the user directory, an admin API
+      # call that Caddy refuses on the public path). Never from the load balancer.
+      - "${MANARA_NODE_IP:?set in /etc/manara/node.env}:7800:7800"
+      - "${MANARA_NODE_IP:?set in /etc/manara/node.env}:57800:57800"
+      - "${MANARA_NODE_IP:?set in /etc/manara/node.env}:8180:8080"
+    volumes:
+      # The same realm file as the laptop kit; scripts/deploy.sh --sync-kit copies it to the VM.
+      - ${MANARA_REALM_FILE:-../../laptop/keycloak/realm-manara.json}:/opt/keycloak/data/import/realm-manara.json:ro
+    healthcheck:
+      # Management port 9000; the image has bash but no curl.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /auth/health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+
+# A fixed subnet, so Caddy's address is known. Docker gives the other containers addresses from
+# ip_range only. It must not overlap the VPC (deploy/terraform) or RDS ranges.
+networks:
+  default:
+    name: manara-app
+    ipam:
+      config:
+        - subnet: ${MANARA_NET_SUBNET:-172.30.250.0/24}
+          ip_range: ${MANARA_NET_RANGE:-172.30.250.128/25}
