@@ -55,7 +55,8 @@ The scripts are POSIX `sh`; `keycloak/harden-realm.sh` is bash and runs inside t
 
   Confirm the range in the console.
 - **Timeouts.**
-  - **ELB idle and response timeout:** at least 600 s. Cited answers over long contracts take minutes, and the agent streams server-sent events (Caddy flushes them at once).
+  - **ELB HTTPS listener:** idle timeout 600 s; request and response timeouts 300 s, which is the ELB maximum (`deploy/terraform/modules/edge`). A response must therefore start within 300 s. Cited answers over long contracts take minutes, so they stream server-sent events, which Caddy flushes at once; keep every non-streaming endpoint under 300 s to its first byte.
+  - **ELB TLS policy:** `tls-1-2` (TLS 1.2 and later). The provider's default, `tls-1-0`, is not acceptable.
   - **Health check:** HTTP `GET /api/health/ready` on port 80, interval 10 s, **timeout at least 4 s** (the readiness worst case is about 3 s), 3 failures to mark a VM down.
   - **Sticky sessions:** none needed. The api is stateless and Keycloak is clustered.
 - **Images.** `release.yml` pushes `${REGISTRY}/${ORG}/manara-backend:<git sha>` and `manara-frontend:<git sha>` (plus `:main`). Always deploy a SHA, never `main`. Keycloak and Caddy use pinned upstream images.
@@ -118,7 +119,7 @@ hcloud CSMS ShowSecretVersion --cli-region=<region-id> --secret_name=manara-prod
    3. Create the `manara` ssh user with passwordless sudo, and `/etc/manara` (mode 700).
    4. Install the cloud log agent (LTS ICAgent), collecting `/var/lib/docker/containers/*/*-json.log`, kept for 90 days.
 5. **Kit and env files.**
-   1. From the operator machine: `scripts/deploy.sh --sync-kit` copies the kit; you can also copy it by hand to `/opt/manara/kit`.
+   1. From the operator machine: `scripts/deploy.sh --sync-kit` copies the committed kit (git `HEAD` only: never env, conf, key or secret files) and replaces `/opt/manara/kit` whole, root-owned and not writable by others. If you copy it by hand, copy only committed files and keep secrets out of the kit: they belong in `/etc/manara`.
    2. Write `app.env` and `node.env` on the app VMs, and `worker.env` on the worker VMs, from CSMS (see Secrets).
    3. Check each VM: `sudo sh /opt/manara/kit/deploy/production/scripts/node.sh app check-env` (on worker VMs: `node.sh worker check-env`).
 6. **Database roles and pgvector.** Run `db/rds-init.sql` once as RDS `root`, from app VM 1. The command is at the top of the file. Part 3 enables pgvector through `control_extension`, which only `root` may call. Migration 0001 then finds the extension in place.

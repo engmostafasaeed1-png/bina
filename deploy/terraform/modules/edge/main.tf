@@ -62,6 +62,18 @@ resource "huaweicloud_elb_listener" "https" {
   default_pool_id    = huaweicloud_elb_pool.app.id
   server_certificate = var.certificate_id
   http2_enable       = true
+
+  # TLS 1.2 and later only (plan 4.8). The provider's default is tls-1-0, which still
+  # accepts TLS 1.0/1.1. Stricter options: tls-1-2-strict, tls-1-2-strict-no-cbc.
+  tls_ciphers_policy = "tls-1-2"
+
+  # Timeouts, in seconds. The SSE stream and long cited answers need more than the 60 s
+  # defaults. idle_timeout may go to 4000; request and response timeouts are capped at
+  # 300 by the provider and the ELB API, so no single request may wait longer than 300 s
+  # for its first byte (streams are held open by their events; Caddy flushes them at once).
+  idle_timeout     = 600
+  request_timeout  = 300
+  response_timeout = 300
 }
 
 resource "huaweicloud_elb_listener" "http" {

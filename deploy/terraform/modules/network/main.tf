@@ -40,7 +40,7 @@ resource "huaweicloud_vpc_subnet" "data" {
 
 resource "huaweicloud_networking_secgroup" "app" {
   name                 = "${var.name_prefix}-app"
-  description          = "App VMs: port 80 from the ELB subnet, SSH from admin CIDRs"
+  description          = "App VMs: 80 from the ELB subnet, Keycloak 7800/57800 between app VMs and 8180 from workers, SSH from admin CIDRs"
   delete_default_rules = true
 }
 
@@ -72,6 +72,30 @@ resource "huaweicloud_networking_secgroup_rule" "app_http_from_elb" {
   ports             = "80"
   remote_ip_prefix  = var.elb_subnet_cidr
   description       = "HTTP from ELB subnet"
+}
+
+# Keycloak clustering (JGroups over JDBC_PING): each app VM's Keycloak talks to the other's
+# on 7800 (cluster transport) and 57800 (failure detection). App VMs only.
+resource "huaweicloud_networking_secgroup_rule" "app_keycloak_cluster" {
+  security_group_id = huaweicloud_networking_secgroup.app.id
+  direction         = "ingress"
+  ethertype         = "IPv4"
+  protocol          = "tcp"
+  ports             = "7800,57800"
+  remote_group_id   = huaweicloud_networking_secgroup.app.id
+  description       = "Keycloak cluster (JGroups) between app VMs"
+}
+
+# The worker's Keycloak directory calls (token endpoint, realm admin API) reach the app
+# VMs' Keycloak on 8180. Workers and app VMs share a subnet, so only the group tells them apart.
+resource "huaweicloud_networking_secgroup_rule" "app_keycloak_from_worker" {
+  security_group_id = huaweicloud_networking_secgroup.app.id
+  direction         = "ingress"
+  ethertype         = "IPv4"
+  protocol          = "tcp"
+  ports             = "8180"
+  remote_group_id   = huaweicloud_networking_secgroup.worker.id
+  description       = "Keycloak from worker VMs"
 }
 
 resource "huaweicloud_networking_secgroup_rule" "app_ssh_admin" {

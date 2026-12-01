@@ -7,7 +7,8 @@
 #                                                              e.g. staging; run as root on it)
 #
 # Steps; any failure after step 3 rolls every VM already moved back to the previous tag:
-#   0. --sync-kit: copy deploy/production and the realm file to every VM (MANARA_REMOTE_KIT)
+#   0. --sync-kit: copy the committed deploy/production and realm file (git HEAD, no env/conf
+#      files) to every VM (MANARA_REMOTE_KIT)
 #   1. pull the new images on every VM (nothing changes if a pull fails)
 #   2. migrate the database once, on the first app VM (scripts/migrate.sh)
 #   3. the app VMs ONE AT A TIME: drain (optional hook), up, wait for /api/health/ready, undrain
@@ -44,7 +45,7 @@ while [ $# -gt 0 ]; do
 	--skip-migrate) MIGRATE=0 ;;
 	--no-smoke) SMOKE=0 ;;
 	-h | --help)
-		sed -n '2,33p' "$0"
+		sed -n '2,34p' "$0"
 		exit 0
 		;;
 	-*)
@@ -105,12 +106,40 @@ hook() {
 }
 
 # --- 0. kit ---------------------------------------------------------------------------------
+# Only committed files (git archive of HEAD), never the working tree: git-ignored env files,
+# deploy.conf and the like stay on the operator machine. Env, conf, key and secret-named files
+# are excluded even if someone commits one. The kit holds no secrets (those live in
+# /etc/manara), so on the VM it is root-owned and read-only for everyone else; the containers
+# read the Caddyfile, log config and realm file through bind mounts. The old kit is replaced
+# whole, so deleted files do not linger.
 if [ "$SYNC" = 1 ]; then
+	# An absolute plain path (it is used unquoted in the remote command and removed with rm -rf).
+	case $REMOTE_KIT in
+	/ | */ | *..* | *[!A-Za-z0-9._/-]*) die "invalid MANARA_REMOTE_KIT: '$REMOTE_KIT'" ;;
+	/?*/?*) ;;
+	*) die "MANARA_REMOTE_KIT must be an absolute path at least two levels deep: '$REMOTE_KIT'" ;;
+	esac
+	git -C "$REPO_ROOT" diff --quiet HEAD -- deploy/production laptop/keycloak/realm-manara.json ||
+		log "warning: uncommitted changes under deploy/production are NOT shipped (HEAD only)"
+	KIT_TAR=$(mktemp)
+	trap 'rm -f "$KIT_TAR"' EXIT
+	git -C "$REPO_ROOT" archive --format=tar -o "$KIT_TAR" HEAD -- \
+		deploy/production laptop/keycloak/realm-manara.json \
+		':(exclude,glob)**/*.env' ':(exclude,glob)**/*.conf' ':(exclude,glob)**/*.key' \
+		':(exclude,glob)**/*.pem' ':(exclude,glob)**/*secret*' ||
+		die "git archive of the kit failed"
+	if tar -tf "$KIT_TAR" | grep -Eq '\.(env|conf|key|pem)$|secret'; then
+		die "the kit archive contains an env, conf, key or secret file; refusing to ship it"
+	fi
+	K=$REMOTE_KIT
+	remote="set -e; rm -rf $K.new $K.old; mkdir -p $K.new; tar --no-same-owner -C $K.new -xf -; chown -R root:root $K.new; chmod -R u=rwX,go=rX $K.new; chmod 755 $K.new; if [ -d $K ]; then mv $K $K.old; fi; mv $K.new $K; rm -rf $K.old"
 	for host in $APP_HOSTS $WORKER_HOSTS; do
-		log "kit -> $host:$REMOTE_KIT"
-		tar -C "$REPO_ROOT" -cf - deploy/production laptop/keycloak/realm-manara.json |
-			$SSH "$SSH_USER@$host" sudo -n sh -c "'mkdir -p $REMOTE_KIT && tar -C $REMOTE_KIT -xf - && chown -R root:root $REMOTE_KIT'"
+		log "kit (HEAD $(git -C "$REPO_ROOT" rev-parse --short HEAD)) -> $host:$REMOTE_KIT"
+		# shellcheck disable=SC2086 # $SSH is a command with options
+		$SSH "$SSH_USER@$host" sudo -n sh -c "'$remote'" <"$KIT_TAR" || die "kit sync to $host"
 	done
+	rm -f "$KIT_TAR"
+	trap - EXIT
 fi
 
 # --- previous tags (the rollback targets) ---------------------------------------------------
