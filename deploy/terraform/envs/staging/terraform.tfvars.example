@@ -1,0 +1,13 @@
+# Copy to terraform.tfvars (git-ignored). No secrets in this file.
+
+admin_cidrs        = ["10.99.0.0/24"] # VPN / office range allowed to SSH
+key_pair           = "p3dai-staging-ops"
+bucket_prefix      = "<unique-prefix>"
+swr_organization   = "<swr-org-name>" # can be shared with production
+app_domain         = "staging.<yourdomain>.sa"
+dns_zone_id        = null
+elb_certificate_id = "<elb-certificate-id>"
+
+# Staging: one app VM (worker runs on it), single-AZ RDS, no WAF.
+# app_flavor_id = "<ecs-flavor>"
+# db_flavor     = "<rds-flavor>"

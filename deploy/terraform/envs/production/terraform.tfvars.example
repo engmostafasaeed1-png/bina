@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars (git-ignored). No secrets in this file.
+
+admin_cidrs        = ["10.99.0.0/24"] # VPN / office range allowed to SSH
+key_pair           = "p3dai-production-ops"
+bucket_prefix      = "<unique-prefix>"
+swr_organization   = "<swr-org-name>"
+app_domain         = "app.<yourdomain>.sa"
+dns_zone_id        = null # or the Huawei DNS public zone id
+elb_certificate_id = "<elb-certificate-id>"
+
+# Pin these once chosen in the console (recommended over the size lookups):
+# app_flavor_id    = "<ecs-flavor>"
+# worker_flavor_id = "<ecs-flavor>"
+# db_flavor        = "<rds-flavor>.ha"
+# elb_l7_flavor_id = "<elb-l7-flavor-id>"
+
+enable_waf     = true
+waf_ecs_flavor = "<ecs-flavor-for-waf>"
+
+# agency_name = "p3dai-vm-agency"
