@@ -2972,7 +2972,7 @@
       "levelling": "Levelling",
       "findings": "Findings",
       "recommendation": "Recommendation",
-      "assistant": "Assistant"
+      "agent": "Agent"
     },
     "roles": {
       "contract": "Contract",
@@ -3046,7 +3046,14 @@
       "licence_expired_read_only": "The licence has expired and the company is read-only, so the run was skipped.",
       "provider_off": "The AI service set for this work is switched off. Contact your administrator.",
       "provider_not_passed": "The AI service set for this work is not cleared for use yet. Contact your administrator.",
-      "provider_changed": "The AI service changed while the work was running. Try again."
+      "provider_changed": "The AI service changed while the work was running. Try again.",
+      "bad_request": "The AI service refused the request. Try again, or ask in a shorter way.",
+      "not_built": "This AI service cannot run the agent yet.",
+      "tools_not_supported": "The AI service set up for the agent cannot use tools. Ask the platform owner to choose another.",
+      "max_tokens": "The answer was too long and was cut off. Ask a narrower question.",
+      "budget_reached": "The answer reached its cost limit and stopped.",
+      "step_limit": "The answer reached its step limit and stopped.",
+      "scanned_needs_claude": "A scanned document can only be read with Claude. Ask the platform owner to set it up."
     },
     "kinds": {
       "gap": "Gap",
@@ -3409,31 +3416,118 @@
       }
     },
     "assistant": {
-      "heading": "Tender assistant",
-      "intro": "Ask about this tender in Arabic or English. The AI answers from the tender documents, the bid letters and the figures the rules worked out, with the pages it relied on. A follow-up in the same thread sees the earlier questions and answers.",
+      "heading": "Earlier questions",
+      "intro": "Questions asked of the tender assistant before the agent. They are kept here to read; ask new questions in a conversation above.",
       "threads": "Threads",
-      "newThread": "New thread",
-      "noThreads": "No questions yet. Ask the first one.",
       "threadCount": "{count, plural, one {# question} other {# questions}}",
-      "label": "Your question",
-      "followUp": "Follow-up question",
-      "placeholder": "For example: which bidders excluded items from their price?",
-      "suggested": "Suggested questions",
-      "suggestions": {
-        "excluded": "Which bidders excluded items or added qualifications?",
-        "lowest": "Why is the lowest bid the lowest?",
-        "outliers": "Which rates are the biggest outliers, and in which bids?",
-        "ranking": "What could change the ranking?",
-        "missing": "Which bids have missing rates, and how much do they matter?"
-      },
-      "ask": "Ask",
-      "estimate": "≈ ${usd}",
-      "waitForAnswer": "Wait for the answer before asking again.",
       "queued": "Waiting to start…",
       "running": "Writing the answer…",
-      "stalled": "We could not check on the answer. Check your connection.",
-      "checkAgain": "Check again",
       "aiAnswer": "AI answer — check the cited pages"
+    },
+    "agent": {
+      "heading": "Tender agent",
+      "intro": "Ask about this tender in Arabic or English. The agent reads the levelling, the findings, the documents and the bids with its tools, shows each step it took, and can propose a run for an editor to confirm. Figures it could not find in its tools' results are marked.",
+      "conversations": "Conversations",
+      "newConversation": "New conversation",
+      "noConversations": "No conversations yet. Ask the first question.",
+      "runningConversation": "Answering…",
+      "label": "Your message",
+      "placeholder": "For example: why is the lowest bid the lowest?",
+      "send": "Send",
+      "suggested": "Suggested questions",
+      "suggestions": {
+        "lowest": "Why is the lowest bid the lowest?",
+        "excluded": "Which bidders excluded items or added qualifications?",
+        "outliers": "Which rates are the biggest outliers, and in which bids?",
+        "ranking": "What could change the ranking?",
+        "risk": "Which bid letters carry the most risk?"
+      },
+      "you": "You",
+      "agentName": "Agent",
+      "busy": "The agent is still answering in this conversation, or this tender has three answers running. Wait for one to finish.",
+      "working": "Working…",
+      "waitForAnswer": "Wait for the answer before sending another message.",
+      "steps": "{count, plural, one {# step} other {# steps}}",
+      "stepFailed": "did not work",
+      "tools": {
+        "get_levelling": "Opened the levelling table",
+        "get_item": "Looked at a BOQ item",
+        "list_findings": "Listed the findings",
+        "get_finding": "Opened a finding",
+        "read_document": "Read document pages",
+        "search_documents": "Searched the documents",
+        "get_bid": "Opened a bid",
+        "get_scores": "Looked at the scores",
+        "search_past_tenders": "Searched past tenders",
+        "get_past_rates": "Looked up past rates",
+        "get_bidder_history": "Looked up the bidder's history",
+        "search_web": "Searched the web",
+        "get_market_signals": "Looked at market prices",
+        "calculate": "Used the calculator",
+        "run_levelling": "Proposed running the levelling",
+        "run_check": "Proposed the document check",
+        "run_risk_check": "Proposed a risk check",
+        "explain_outliers": "Proposed explaining the outliers",
+        "draft_clarifications": "Proposed drafting clarifications",
+        "draft_recommendation": "Proposed drafting the recommendation"
+      },
+      "toolOther": "Used a tool ({tool})",
+      "model": "Model: {model}",
+      "aiAnswer": "AI answer — check it against the tender",
+      "flag": "unverified figure — not found in the tools' results",
+      "flagsNote": "{count, plural, one {# sentence has a figure} other {# sentences have figures}} the agent could not find in its tools' results (underlined).",
+      "stop": {
+        "budget_reached": "The agent stopped: this answer reached its cost limit.",
+        "max_steps": "The agent stopped: this answer reached its step limit."
+      },
+      "incomplete": "The answer stopped before it finished.",
+      "retry": "Retry",
+      "lost": "We lost the connection to the answer. It is still being written; reload to see it.",
+      "reload": "Reload",
+      "stalled": "We could not check on the agent. Check your connection.",
+      "checkAgain": "Check again",
+      "action": {
+        "heading": "Proposed action",
+        "tools": {
+          "run_levelling": "Run the levelling rules",
+          "run_check": "Run the tender document check",
+          "run_risk_check": "Run the risk check of a bid's letter",
+          "explain_outliers": "Explain the outliers",
+          "draft_clarifications": "Draft clarification questions for a bid",
+          "draft_recommendation": "Draft the award recommendation"
+        },
+        "input": "What it will run on",
+        "wholeTender": "The whole tender",
+        "fields": {
+          "bid_ref": "Bid",
+          "bid_id": "Bid id"
+        },
+        "rulesOnly": "Rules only — no AI cost",
+        "untrusted": "Proposed after reading bidder/web text — check it",
+        "confirm": "Confirm",
+        "cancel": "Cancel",
+        "waiting": "Waiting for an editor to confirm. Nothing has run.",
+        "status": {
+          "proposed": "Waiting for confirmation",
+          "confirmed": "Confirmed — running…",
+          "cancelled": "Cancelled",
+          "done": "Done",
+          "failed": "Failed"
+        }
+      },
+      "review": {
+        "ask": "Second opinion",
+        "running": "Getting a second opinion…",
+        "heading": "Second opinion",
+        "verdict": {
+          "agrees": "Agrees",
+          "disagrees": "Disagrees",
+          "unsure": "Unsure"
+        },
+        "sameModel": "same model",
+        "sameModelHint": "The same AI model checked its own answer from a fresh start: a weaker check than a different model.",
+        "by": "By {model}"
+      }
     },
     "rankingCheck": {
       "heading": "Ranking check",

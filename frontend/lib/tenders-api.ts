@@ -1283,6 +1283,14 @@ export const RUN_FAILURE_CODES = [
   "provider_off",
   "provider_not_passed",
   "provider_changed",
+  // The agent's own turn codes (a turn's or a second opinion's `error_code`).
+  "bad_request",
+  "not_built",
+  "tools_not_supported",
+  "max_tokens",
+  "budget_reached",
+  "step_limit",
+  "scanned_needs_claude",
 ] as const;
 
 /** Like useErrorNotice, with the tender API's own codes localised too. */

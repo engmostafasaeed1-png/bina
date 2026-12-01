@@ -5,12 +5,10 @@ import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import TenderPage from "@/app/[locale]/(portal)/projects/[id]/tenders/[tenderId]/page";
-import { estimateUsd } from "@/components/tenders/Assistant";
-import { ApiError } from "@/lib/api";
+import { estimateUsd } from "@/components/tenders/ai-parts";
 import {
   RUN_POLL_MS,
   tendersApi,
-  type AiEstimate,
   type QuestionView,
   type RunView,
   type TenderView,
@@ -31,14 +29,12 @@ vi.mock("@/i18n/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 
-/** A reader: asking needs no edit role. */
+/** A reader. */
 const TOKEN = `x.${btoa(JSON.stringify({ realm_access: { roles: ["viewer"] } }))}.y`;
 vi.mock("@/lib/auth", () => ({
   getAccessToken: vi.fn(async () => TOKEN),
   signIn: vi.fn(async () => {}),
 }));
-
-const A = en.tenders.assistant;
 
 function params<T extends object>(value: T): Promise<T> {
   return Object.assign(Promise.resolve(value), { status: "fulfilled", value });
@@ -130,18 +126,11 @@ const thread = (over: Partial<ThreadView> = {}): ThreadView => ({
   ...over,
 });
 
-const estimate = (usd: string | null): AiEstimate => ({
-  label: "estimate",
-  kinds: {
-    tender_question: { input_tokens: 1000, output_tokens: 1500, usd, model: usd ? "m" : null },
-  },
-});
-
 beforeEach(() => {
   vi.spyOn(tendersApi, "getTender").mockResolvedValue(tender());
   vi.spyOn(tendersApi, "listThreads").mockResolvedValue([]);
   vi.spyOn(tendersApi, "listQuestions").mockResolvedValue([]);
-  vi.spyOn(tendersApi, "getAiEstimate").mockResolvedValue(estimate("0.4012"));
+  vi.spyOn(tendersApi, "listConversations").mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -149,37 +138,43 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const box = () => screen.findByRole("textbox", { name: A.label });
-
-describe("the tender assistant", () => {
-  it("asks, shows the pending state, then polls to the answer with citations", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const pending = question({ answer: null, run: run({ status: "running" }) });
-    const ask = vi.spyOn(tendersApi, "askQuestion").mockResolvedValue(pending);
-    const list = vi.spyOn(tendersApi, "listQuestions").mockResolvedValue([question()]);
+describe("the earlier questions (read only, under the agent)", () => {
+  it("?tab=assistant opens the agent tab with the old threads read only", async () => {
+    vi.spyOn(tendersApi, "listThreads").mockResolvedValue([thread()]);
+    vi.spyOn(tendersApi, "listQuestions").mockResolvedValue([question()]);
     wrap();
 
-    fireEvent.change(await box(), { target: { value: "  Which bidders excluded items? " } });
-    fireEvent.click(screen.getByRole("button", { name: A.ask }));
+    expect(await screen.findByRole("heading", { name: en.tenders.agent.heading })).toBeVisible();
+    const earlier = await screen.findByTestId("earlier-questions");
+    expect(
+      within(earlier).getByRole("heading", { name: en.tenders.assistant.heading }),
+    ).toBeVisible();
+    expect(await within(earlier).findByText("Beta Co excluded the lifts.")).toBeVisible();
+    // Read only: nothing to ask with inside the old threads.
+    expect(within(earlier).queryByRole("textbox")).toBeNull();
+    fireEvent.click(within(earlier).getByRole("button", { name: /p. 2/ }));
+    expect(within(earlier).getByText("Lifts are excluded from our price.")).toBeVisible();
+  });
 
-    expect(await screen.findByText(A.running)).toBeVisible();
-    expect(ask).toHaveBeenCalledWith("t1", "Which bidders excluded items?", undefined);
-    expect(screen.getByRole("button", { name: A.ask })).toBeDisabled();
-    expect(screen.getByText(A.waitForAnswer)).toBeVisible();
-    // The thread just asked in is not read again until the poll.
-    expect(list).not.toHaveBeenCalled();
+  it("shows nothing when the tender has no earlier questions", async () => {
+    wrap();
+    expect(await screen.findByRole("heading", { name: en.tenders.agent.heading })).toBeVisible();
+    await act(async () => {});
+    expect(screen.queryByTestId("earlier-questions")).toBeNull();
+  });
 
+  it("a question queued before the switch is polled to its answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.spyOn(tendersApi, "listThreads").mockResolvedValue([thread()]);
+    const list = vi
+      .spyOn(tendersApi, "listQuestions")
+      .mockResolvedValueOnce([question({ answer: null, run: run({ status: "running" }) })])
+      .mockResolvedValue([question()]);
+    wrap();
+    expect(await screen.findByText(en.tenders.assistant.running)).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(RUN_POLL_MS + 10));
-    expect(list).toHaveBeenCalledWith("t1", "th1");
     expect(await screen.findByText("Beta Co excluded the lifts.")).toBeVisible();
-    expect(screen.queryByText(A.running)).toBeNull();
-    // Answered: no more polling.
-    await act(() => vi.advanceTimersByTimeAsync(RUN_POLL_MS * 3));
-    expect(list).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("button", { name: /p. 2/ }));
-    expect(screen.getByText("Lifts are excluded from our price.")).toBeVisible();
-    expect(screen.getByRole("textbox", { name: A.followUp })).toBeVisible();
+    expect(list).toHaveBeenCalledWith("t1", "th1");
   });
 
   it("shows a failed answer's reason", async () => {
@@ -189,49 +184,6 @@ describe("the tender assistant", () => {
     ]);
     wrap();
     expect(await screen.findByText(en.tenders.failed.empty_answer)).toBeVisible();
-  });
-
-  it("opens the latest thread; a follow-up names it; New thread starts fresh", async () => {
-    vi.spyOn(tendersApi, "listThreads").mockResolvedValue([thread()]);
-    vi.spyOn(tendersApi, "listQuestions").mockResolvedValue([question()]);
-    const ask = vi
-      .spyOn(tendersApi, "askQuestion")
-      .mockResolvedValue(question({ id: "q9", thread_id: "th9", question: "Fresh one" }));
-    wrap();
-
-    expect(await screen.findByText("Beta Co excluded the lifts.")).toBeVisible();
-    expect(screen.queryByTestId("suggestions")).toBeNull();
-    fireEvent.change(screen.getByRole("textbox", { name: A.followUp }), {
-      target: { value: "And the next?" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: A.newThread }));
-
-    expect(screen.queryByTestId("conversation")).toBeNull();
-    const fresh = await box();
-    expect(fresh).toHaveValue("");
-    expect(screen.getByTestId("suggestions")).toBeVisible();
-
-    fireEvent.change(fresh, { target: { value: "Fresh one" } });
-    fireEvent.click(screen.getByRole("button", { name: A.ask }));
-    expect(await screen.findByText("Fresh one")).toBeVisible();
-    expect(ask).toHaveBeenCalledWith("t1", "Fresh one", undefined);
-    expect(screen.getAllByTestId("question")).toHaveLength(1);
-  });
-
-  it("a follow-up is asked in the open thread", async () => {
-    vi.spyOn(tendersApi, "listThreads").mockResolvedValue([thread()]);
-    vi.spyOn(tendersApi, "listQuestions").mockResolvedValue([question()]);
-    const ask = vi
-      .spyOn(tendersApi, "askQuestion")
-      .mockResolvedValue(question({ id: "q2", question: "And the next?" }));
-    wrap();
-    fireEvent.change(await screen.findByRole("textbox", { name: A.followUp }), {
-      target: { value: "And the next?" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: A.ask }));
-    expect(await screen.findByText("And the next?")).toBeVisible();
-    expect(ask).toHaveBeenCalledWith("t1", "And the next?", "th1");
-    expect(screen.getAllByTestId("question")).toHaveLength(2);
   });
 
   it("switches threads from the list", async () => {
@@ -287,47 +239,7 @@ describe("the tender assistant", () => {
     wrap("ar");
     const text = await screen.findByText("Beta Co excluded the lifts.");
     expect(text.closest("[data-testid=answer]")).toHaveAttribute("dir", "ltr");
-    expect(screen.getByRole("button", { name: ar.tenders.assistant.newThread })).toBeVisible();
-  });
-
-  it("says a thread is still being answered (409 run_in_progress)", async () => {
-    vi.spyOn(tendersApi, "askQuestion").mockRejectedValue(
-      new ApiError(409, "already running", "run_in_progress"),
-    );
-    wrap();
-    fireEvent.change(await box(), { target: { value: "Anything?" } });
-    fireEvent.click(screen.getByRole("button", { name: A.ask }));
-    expect(await screen.findByText(en.tenders.errors.run_in_progress)).toBeVisible();
-    expect(await box()).toHaveValue("Anything?");
-  });
-
-  it("a suggested question fills the box", async () => {
-    wrap();
-    const suggestions = await screen.findByTestId("suggestions");
-    fireEvent.click(within(suggestions).getByRole("button", { name: A.suggestions.lowest }));
-    expect(await box()).toHaveValue(A.suggestions.lowest);
-    expect(within(suggestions).getAllByRole("button")).toHaveLength(5);
-  });
-
-  it("shows the estimate beside Ask, and none without a price", async () => {
-    wrap();
-    expect(await screen.findByTestId("estimate")).toHaveTextContent("≈ $0.40");
-  });
-
-  it("hides the estimate when the price is unknown", async () => {
-    const est = vi.spyOn(tendersApi, "getAiEstimate").mockResolvedValue(estimate(null));
-    wrap();
-    await box();
-    await act(async () => {});
-    expect(est).toHaveBeenCalledWith("t1");
-    expect(screen.queryByTestId("estimate")).toBeNull();
-  });
-
-  it("a decided tender still takes questions", async () => {
-    vi.spyOn(tendersApi, "getTender").mockResolvedValue(tender({ status: "awarded" }));
-    wrap();
-    fireEvent.change(await box(), { target: { value: "Why?" } });
-    expect(screen.getByRole("button", { name: A.ask })).toBeEnabled();
+    expect(screen.getByRole("heading", { name: ar.tenders.assistant.heading })).toBeVisible();
   });
 });
 

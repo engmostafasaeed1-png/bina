@@ -7,7 +7,7 @@ import { Suspense, use, useCallback, useContext, useEffect, useState } from "rea
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Notice } from "@/components/pmo/ui";
 import { PmoProjectContext } from "@/components/pmo/usePmoProject";
-import { AssistantTab } from "@/components/tenders/Assistant";
+import { AgentTab } from "@/components/tenders/Agent";
 import { FindingsTab } from "@/components/tenders/Findings";
 import { LevellingTab } from "@/components/tenders/Levelling";
 import { StatusPill, useCanEditTenders, useNumber } from "@/components/tenders/parts";
@@ -30,13 +30,16 @@ const TABS = [
   "levelling",
   "findings",
   "recommendation",
-  "assistant",
+  "agent",
 ] as const;
+
+/** Old addresses: the assistant tab became the agent tab. */
+const TAB_ALIASES: Record<string, (typeof TABS)[number]> = { assistant: "agent" };
 
 /**
  * One tender, its sections chosen by
- * `?tab=documents|boq|bids|levelling|findings|recommendation|assistant` (Documents & check by
- * default). The tender's title is the page's one `<h1>`.
+ * `?tab=documents|boq|bids|levelling|findings|recommendation|agent` (Documents & check by
+ * default; the old `?tab=assistant` opens the agent). The tender's title is the page's one `<h1>`.
  */
 export default function TenderPage({
   params,
@@ -80,7 +83,8 @@ function Tender({ projectId, tenderId }: { projectId: string; tenderId: string }
   }, [tenderId, version, toNotice]);
 
   const tabs = TABS.map((key) => ({ key, label: t(`tabs.${key}`) }));
-  const current = pickTab(tabs, search?.get("tab"));
+  const wanted = search?.get("tab");
+  const current = pickTab(tabs, (wanted && TAB_ALIASES[wanted]) ?? wanted);
   const back = (
     <Link
       href={projectHref(projectId, "tenders")}
@@ -140,7 +144,7 @@ function Tender({ projectId, tenderId }: { projectId: string; tenderId: string }
       {current === "recommendation" && (
         <RecommendationTab tender={tender} canEdit={canEdit} onTender={setTender} />
       )}
-      {current === "assistant" && <AssistantTab tenderId={tender.id} />}
+      {current === "agent" && <AgentTab tenderId={tender.id} canEdit={canEdit} />}
     </div>
   );
 }
