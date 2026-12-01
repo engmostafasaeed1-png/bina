@@ -244,6 +244,8 @@ async def queue_turn(
     sender's edit right (readers chat with the read tools only). Raises ``TurnInProgress``
     while a turn of the conversation runs, or when the tender has ``MAX_RUNNING_TURNS``."""
     conversation = await _lock(session, conversation_id)
+    # an action outcome the run hook missed goes in first; this turn comments on it
+    await reconcile_actions(session, conversation.id, follow_up=False)
     if await conversation_running(session, conversation.id):
         raise TurnInProgress
     if await tender_running(session, conversation.tender_id) >= MAX_RUNNING_TURNS:
@@ -493,6 +495,10 @@ def check_figures(text: str, backing: Backing) -> list[dict[str, Any]]:
 # --- the turn -------------------------------------------------------------------------------
 
 
+class _EventWriteFailed(Exception):
+    """Writing a text event failed (the database, not the model)."""
+
+
 @dataclass
 class _Loaded:
     message_id: uuid.UUID
@@ -659,8 +665,9 @@ class _Turn:
         cut = len(self._pending) if final else _held_from(self._pending)
         out = self._pending[:cut]
         self._pending = self._pending[cut:]
+        out = _RECOMMENDS.sub("", out)  # the tag line is stored, never shown
         if final:
-            out = _RECOMMENDS.sub("", out).rstrip()  # the tag line is stored, never shown
+            out = out.rstrip()
         self._flushed_at = time.monotonic()
         if out:
             await self.event("text", {"text": out})
@@ -724,7 +731,10 @@ class _Turn:
                 if isinstance(event, TextDelta):
                     self._partial.append(event.text)
                     if show and event.text:
-                        await self._text(event.text, first)
+                        try:
+                            await self._text(event.text, first)
+                        except Exception as exc:
+                            raise _EventWriteFailed from exc
                         first = False
                 elif isinstance(event, ToolCallEvent):
                     calls.append(event.call)
@@ -749,6 +759,8 @@ class _Turn:
                 return _Called("".join(self._partial), [], ConverseError("timeout"))
             except LeaseLost:
                 raise
+            except _EventWriteFailed as exc:  # our database, not the model: the turn fails
+                raise (exc.__cause__ or exc) from None
             except Exception as exc:  # a backend bug; its message may quote the history
                 logger.warning("Agent model call failed: %s", type(exc).__name__)
                 return _Called("".join(self._partial), [], ConverseError("ai_unavailable"))
@@ -1003,13 +1015,18 @@ class _Turn:
             backend=self.backend,
             store=self.store,
         )
+        pinned: str | None = None
         while True:
             if self.usd >= TURN_USD_CAP:
                 await self.finish(BUDGET_REACHED)
                 return
             called = await self.converse(
                 ConverseRequest(
-                    task=AGENT_TURN_TASK, system=system, messages=list(messages), tools=tools
+                    task=AGENT_TURN_TASK,
+                    system=system,
+                    messages=list(messages),
+                    tools=tools,
+                    pin_provider=pinned,
                 )
             )
             if isinstance(called.end, ConverseError):
@@ -1023,6 +1040,8 @@ class _Turn:
                     {"id": c.id, "name": c.name, "input": c.input} for c in called.calls
                 ],
             }
+            if pinned is None:  # every later step goes to the provider of the first one
+                pinned = called.end.provider
             if not called.calls:
                 self.steps.append(step)
                 if called.end.stop_reason == "max_tokens":
@@ -1212,55 +1231,135 @@ async def append_action_result(
     return message
 
 
+async def _has_outcome(session: AsyncSession, action: AgentPendingAction) -> bool:
+    found = (
+        await session.execute(
+            select(AgentMessage.id)
+            .where(
+                AgentMessage.role == "tool",
+                AgentMessage.content["action_id"].astext == str(action.id),
+            )
+            .limit(1)
+        )
+    ).first()
+    return found is not None
+
+
+async def _run_outcome(session: AsyncSession, action: AgentPendingAction) -> dict[str, Any] | None:
+    """The outcome of the action's run as users see it (a run whose job died is ``failed``,
+    ``interrupted``); None while it has not finished, or when the action has no run."""
+    if action.run_id is None:
+        return None
+    run = await session.get(TenderAiRun, action.run_id, populate_existing=True)
+    if run is None:
+        return None
+    status, code = await ai_jobs.shown(session, run)
+    if status not in FINAL_RUN_STATUSES:
+        return None
+    return {**run_outcome(action.tool, run), "status": status, "error_code": code}
+
+
+async def _apply_outcome(
+    session: AsyncSession,
+    action_id: uuid.UUID,
+    outcome: dict[str, Any] | None,
+    *,
+    follow_up: bool,
+) -> uuid.UUID | None:
+    """``continue_after_action`` inside the caller's transaction. Locks the tender, then the
+    conversation, then the action (the order every agent path uses)."""
+    message_id = (
+        await session.execute(
+            select(AgentPendingAction.message_id).where(AgentPendingAction.id == action_id)
+        )
+    ).scalar_one_or_none()
+    if message_id is None:
+        return None
+    head = (
+        await session.execute(select(AgentMessage).where(AgentMessage.id == message_id))
+    ).scalar_one()
+    conversation = await _lock(session, head.conversation_id)
+    action = (
+        await session.execute(
+            select(AgentPendingAction)
+            .where(AgentPendingAction.id == action_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    if action.status != "confirmed" or await _has_outcome(session, action):
+        return None
+    if outcome is None:
+        outcome = await _run_outcome(session, action)
+        if outcome is None:
+            return None
+    action.status = "done" if outcome.get("status") == "done" else "failed"
+    await append_action_result(session, action, outcome)
+    if not follow_up:
+        return None
+    if await conversation_running(session, conversation.id) or (
+        await tender_running(session, conversation.tender_id) >= MAX_RUNNING_TURNS
+    ):
+        logger.info("Follow-up of action %s not queued: turns are running", action.id)
+        return None
+    content = dict(head.content or {})
+    follow, _ = await _queue_head(
+        session,
+        conversation,
+        await _next_seq(session, conversation.id),
+        {
+            "user": content.get("user"),
+            "can_act": bool(content.get("can_act")),
+            "follow_up": str(action.id),
+        },
+    )
+    return follow.id
+
+
 async def continue_after_action(
     tenant_id: uuid.UUID, action_id: uuid.UUID, outcome: dict[str, Any] | None = None
 ) -> uuid.UUID | None:
-    """When a confirmed action's run has finished (``done`` or ``failed``): the action ends
-    ``done`` or ``failed``, its outcome is added as the result of the call that proposed it,
-    and a follow-up turn is queued so the agent comments on it (none while another turn of the
-    conversation runs). ``outcome`` is given for an action with no run (rules only). Returns
-    the follow-up turn's message id; None when nothing was due (the action is not confirmed,
-    its run has not finished) or no turn was queued. Safe to call twice."""
+    """When a confirmed action's run has finished (``done`` or ``failed``, a dead job counting
+    as ``failed``): the action ends ``done`` or ``failed``, its outcome is added as the result
+    of the call that proposed it, and a follow-up turn is queued so the agent comments on it
+    (none while another turn of the conversation runs or the tender has ``MAX_RUNNING_TURNS``;
+    the next turn then sees the outcome). ``outcome`` is given for an action with no run
+    (rules only). Returns the follow-up turn's message id; None when nothing was due. An
+    action gets its outcome once: a second call is a no-op."""
     async with tenant_session(tenant_id) as session:
-        action = (
-            await session.execute(
-                select(AgentPendingAction)
-                .where(AgentPendingAction.id == action_id)
-                .with_for_update()
+        return await _apply_outcome(session, action_id, outcome, follow_up=True)
+
+
+async def reconcile_actions(
+    session: AsyncSession, conversation_id: uuid.UUID, *, follow_up: bool = True
+) -> list[uuid.UUID]:
+    """Apply the outcome of every confirmed action of the conversation whose run has finished
+    but has none yet. The run hook is the fast path; this catches a hook that never ran (a
+    worker that died, a reaped job, a failed hook). Called when a conversation is read, and
+    before a turn is queued (``follow_up=False``: that turn comments on it). Returns the
+    follow-up turns queued."""
+    pending = (
+        await session.execute(
+            select(AgentPendingAction.id)
+            .join(
+                AgentMessage,
+                (AgentMessage.tenant_id == AgentPendingAction.tenant_id)
+                & (AgentMessage.id == AgentPendingAction.message_id),
             )
-        ).scalar_one_or_none()
-        if action is None or action.status != "confirmed":
-            return None
-        if outcome is None:
-            run = (
-                None
-                if action.run_id is None
-                else await session.get(TenderAiRun, action.run_id, populate_existing=True)
+            .where(
+                AgentMessage.conversation_id == conversation_id,
+                AgentPendingAction.status == "confirmed",
+                AgentPendingAction.run_id.is_not(None),
             )
-            if run is None or run.status not in FINAL_RUN_STATUSES:
-                return None
-            outcome = run_outcome(action.tool, run)
-        head = (
-            await session.execute(select(AgentMessage).where(AgentMessage.id == action.message_id))
-        ).scalar_one()
-        conversation = await _lock(session, head.conversation_id)
-        action.status = "done" if outcome.get("status") == "done" else "failed"
-        await append_action_result(session, action, outcome)
-        if await conversation_running(session, conversation.id):
-            logger.info("Follow-up of action %s not queued: a turn is running", action.id)
-            return None
-        content = dict(head.content or {})
-        follow, _ = await _queue_head(
-            session,
-            conversation,
-            await _next_seq(session, conversation.id),
-            {
-                "user": content.get("user"),
-                "can_act": bool(content.get("can_act")),
-                "follow_up": str(action.id),
-            },
+            .order_by(AgentPendingAction.created_at)
         )
-        return follow.id
+    ).scalars()
+    queued: list[uuid.UUID] = []
+    for action_id in list(pending):
+        follow = await _apply_outcome(session, action_id, None, follow_up=follow_up)
+        if follow is not None:
+            queued.append(follow)
+    return queued
 
 
 async def after_tender_run(job: ClaimedJob) -> None:

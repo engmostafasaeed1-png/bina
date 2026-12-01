@@ -4,11 +4,12 @@ follow-up after an action. No model is called."""
 
 import json
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from decimal import Decimal as D
 from typing import Any
 
 import pytest
+from sqlalchemy import event as sa_event
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -16,13 +17,14 @@ from app.ai.fake_backend import FakeBackend
 from app.ai.types import (
     ConverseError,
     ConverseEvent,
+    ConverseRequest,
     TextDelta,
     ToolCall,
     ToolCallEvent,
     ToolSpec,
     TurnEnd,
 )
-from app.db import tenant_session
+from app.db import get_engine, tenant_session
 from app.documents.storage import ObjectStore
 from app.tenders import agent
 from app.tenders.agent import (
@@ -36,6 +38,7 @@ from app.tenders.agent import (
     continue_after_action,
     neutral_history,
     queue_turn,
+    reconcile_actions,
     split_recommends,
 )
 from app.tenders.agent_models import (
@@ -50,13 +53,15 @@ from app.tenders.models import TenderAiRun
 from app.tenders.prompts import DATA_GUARD, SUMMARY_OPEN
 from app.worker.handlers import AFTER, HANDLERS, ON_SKIP
 from app.worker.main import run_job
-from app.worker.queue import ClaimedJob
+from app.worker.queue import ClaimedJob, enqueue
+from tests.ai.test_converse_openai_router import ConverseStub, _fit, _router
+from tests.ai.test_router import _provider, _route, platform_row, routing, secrets_key
 from tests.documents.conftest import store, tenants
 from tests.tenders.test_ai_jobs import ai_tenants, queued_job
 from tests.tenders.test_ai_jobs import ctx as worker_ctx
 from tests.tenders.test_models import Seeded, seed
 
-__all__ = ["ai_tenants", "store", "tenants"]
+__all__ = ["ai_tenants", "platform_row", "routing", "secrets_key", "store", "tenants"]
 
 Script = list[list[ConverseEvent]]
 
@@ -591,6 +596,7 @@ async def _confirm(
             )
         )
         await session.flush()
+        await enqueue(session, tenant, "tender_check", run_id)  # the run's job, queued
         action = (await session.execute(select(AgentPendingAction))).scalar_one()
         action.status, action.run_id, action.decided_by = "confirmed", run_id, "user-1"
         return action.id, run_id
@@ -815,3 +821,222 @@ async def test_a_skipped_turn_ends_with_an_error_event(ai_tenants: list[uuid.UUI
     assert [(r.type, r.data) for r in rows] == [
         ("error", {"code": "module_not_licensed", "incomplete": False})
     ]
+
+
+# --- reconciling action outcomes ------------------------------------------------------------
+
+
+async def _proposed(
+    owner_engine: AsyncEngine, store: ObjectStore, tenant: uuid.UUID
+) -> AgentMessage:
+    """A done turn that proposed run_check (call ``c7``)."""
+    queued, _ = await turn(
+        owner_engine, store, tenant, [[tool("c7", "run_check"), end("tool_use")]]
+    )
+    return await message(tenant, queued.message_id)
+
+
+async def _outcomes(tenant: uuid.UUID, cid: uuid.UUID) -> list[AgentMessage]:
+    async with tenant_session(tenant) as session:
+        return list(
+            (
+                await session.execute(
+                    select(AgentMessage)
+                    .where(AgentMessage.conversation_id == cid, AgentMessage.role == "tool")
+                    .order_by(AgentMessage.seq)
+                )
+            ).scalars()
+        )
+
+
+async def test_reconcile_applies_an_outcome_the_hook_missed_exactly_once(
+    ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = ai_tenants[0]
+    head = await _proposed(owner_engine, store, tenant)
+    cid = head.conversation_id
+    action_id, _ = await _confirm(tenant, await _tender_of(tenant, cid), "done")
+    # the run finished but its hook never ran (a worker died): reading the conversation fixes it
+    async with tenant_session(tenant) as session:
+        first = await reconcile_actions(session, cid)
+    async with tenant_session(tenant) as session:
+        second = await reconcile_actions(session, cid)
+    assert len(first) == 1 and second == []
+    assert len(await _outcomes(tenant, cid)) == 1
+    assert await continue_after_action(tenant, action_id) is None
+    assert await continue_after_action(tenant, action_id, {"status": "done"}) is None
+    # an outcome already stored is never added twice, even if the action looks confirmed
+    async with tenant_session(tenant) as session:
+        await session.execute(
+            update(AgentPendingAction)
+            .where(AgentPendingAction.id == action_id)
+            .values(status="confirmed")
+        )
+    assert await continue_after_action(tenant, action_id, {"status": "done"}) is None
+    async with tenant_session(tenant) as session:
+        assert await reconcile_actions(session, cid) == []
+    assert len(await _outcomes(tenant, cid)) == 1
+    follow = await message(tenant, first[0])
+    assert (follow.status, follow.content["follow_up"]) == ("streaming", str(action_id))
+
+
+async def test_a_run_whose_job_died_counts_as_failed(
+    ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = ai_tenants[0]
+    head = await _proposed(owner_engine, store, tenant)
+    cid = head.conversation_id
+    action_id, run_id = await _confirm(tenant, await _tender_of(tenant, cid), "running")
+    async with tenant_session(tenant) as session:
+        assert await reconcile_actions(session, cid) == []  # still running: nothing yet
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update jobs set status = 'failed' where ref_id = :r"), {"r": run_id}
+        )
+    async with tenant_session(tenant) as session:
+        assert len(await reconcile_actions(session, cid)) == 1
+        action = await session.get(AgentPendingAction, action_id)
+        assert action is not None and action.status == "failed"
+    (outcome,) = await _outcomes(tenant, cid)
+    data = json.loads(outcome.content["tool_results"][0]["content"])
+    assert (data["status"], data["error_code"]) == ("failed", "interrupted")
+
+
+async def test_a_new_message_takes_a_missed_outcome_in_first_without_a_follow_up(
+    ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = ai_tenants[0]
+    head = await _proposed(owner_engine, store, tenant)
+    cid = head.conversation_id
+    await _confirm(tenant, await _tender_of(tenant, cid), "done")
+    queued = await ask(tenant, cid, "What did the check find?")
+    async with tenant_session(tenant) as session:
+        later = (
+            await session.execute(
+                select(AgentMessage.role, AgentMessage.id)
+                .where(AgentMessage.conversation_id == cid, AgentMessage.seq > head.seq)
+                .order_by(AgentMessage.seq)
+            )
+        ).all()
+    assert [r.role for r in later] == ["tool", "user", "assistant"]
+    assert later[2].id == queued.message_id
+
+
+async def test_continue_after_action_locks_tender_then_conversation_then_action(
+    ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = ai_tenants[0]
+    head = await _proposed(owner_engine, store, tenant)
+    action_id, _ = await _confirm(tenant, await _tender_of(tenant, head.conversation_id), "done")
+    locked: list[str] = []
+
+    def spy(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        if "FOR UPDATE" in statement.upper():
+            locked.append(statement.upper().split("FROM", 1)[1].split()[0].lower())
+
+    engine = get_engine().sync_engine
+    sa_event.listen(engine, "before_cursor_execute", spy)
+    try:
+        assert await continue_after_action(tenant, action_id) is not None
+    finally:
+        sa_event.remove(engine, "before_cursor_execute", spy)
+    order = list(dict.fromkeys(locked))
+    assert order[:3] == ["tenders", "agent_conversations", "agent_pending_actions"]
+
+
+# --- one provider per turn, through the router ----------------------------------------------
+
+
+class Scripted(ConverseStub):
+    """A provider whose n-th call plays the n-th script."""
+
+    def __init__(self, *scripts: list[Any]) -> None:
+        super().__init__()
+        self.scripts = list(scripts)
+        self.requests: list[ConverseRequest] = []
+
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        self.requests.append(req)
+        script = self.scripts[self.calls]
+        self.calls += 1
+        for step in script:
+            yield step
+
+
+routed = pytest.mark.usefixtures("secrets_key", "platform_row", "routing")
+
+
+async def _two_providers(owner_engine: AsyncEngine) -> tuple[Any, Any]:
+    primary = await _provider(owner_engine)
+    fallback = await _provider(owner_engine, kind="claude", model="claude-x")
+    await _fit(owner_engine, primary)
+    await _route(owner_engine, "agent", primary, fallback)
+    return primary, fallback
+
+
+@routed
+async def test_a_later_step_never_falls_back_to_another_provider(
+    ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = ai_tenants[0]
+    primary, fallback = await _two_providers(owner_engine)
+    first = Scripted(
+        [TextDelta("Adding up. "), calc("c1", "1 + 1"), TurnEnd("tool_use", 10, 5, "m1")],
+        [ConverseError("ai_unavailable", retryable=True, model="m1")],  # down before any event
+    )
+    second = Scripted([TextDelta("from the fallback"), TurnEnd("end_turn", 1, 1, "claude-x")])
+    router = _router(tenant, {primary.name: first, fallback.name: second})
+    seeded = await seed(tenant)
+    queued = await ask(tenant, await conversation(tenant, seeded))
+    await run_turn(owner_engine, store, queued.message_id, router)
+    assert second.calls == 0
+    assert [r.pin_provider for r in first.requests] == [None, primary.name]
+    row = await message(tenant, queued.message_id)
+    assert (row.status, row.error_code, row.provider) == (
+        "incomplete",
+        "ai_unavailable",
+        primary.name,
+    )
+    assert row.content["text"] == "Adding up."
+
+
+@routed
+async def test_a_turn_whose_first_step_fell_back_stays_on_the_fallback(
+    ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = ai_tenants[0]
+    primary, fallback = await _two_providers(owner_engine)
+    first = Scripted(
+        [ConverseError("ai_unavailable", retryable=True, model="m1")],
+        [TextDelta("never"), TurnEnd("end_turn", 1, 1, "m1")],
+    )
+    second = Scripted(
+        [calc("c1", "1 + 1"), TurnEnd("tool_use", 3, 2, "claude-x")],
+        [TextDelta("It is 2."), TurnEnd("end_turn", 3, 2, "claude-x")],
+    )
+    router = _router(tenant, {primary.name: first, fallback.name: second})
+    seeded = await seed(tenant)
+    queued = await ask(tenant, await conversation(tenant, seeded))
+    await run_turn(owner_engine, store, queued.message_id, router)
+    assert first.calls == 1  # step 2 never went back to the primary
+    assert [r.pin_provider for r in second.requests] == [None, fallback.name]
+    row = await message(tenant, queued.message_id)
+    assert (row.status, row.provider, row.content["text"]) == ("done", fallback.name, "It is 2.")
+
+
+@routed
+async def test_a_pinned_provider_that_left_the_route_ends_the_step(
+    ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = ai_tenants[0]
+    primary, fallback = await _two_providers(owner_engine)
+    stubs = {primary.name: Scripted(), fallback.name: Scripted()}
+    request = ConverseRequest("agent_turn", "sys", [], [], pin_provider="t5-gone")
+    got = [e async for e in _router(tenant, stubs).converse(request)]  # type: ignore[arg-type]
+    assert len(got) == 1 and isinstance(got[0], ConverseError)
+    assert (got[0].code, got[0].retryable, got[0].provider) == (
+        "provider_changed",
+        False,
+        "t5-gone",
+    )
+    assert stubs[primary.name].calls == stubs[fallback.name].calls == 0

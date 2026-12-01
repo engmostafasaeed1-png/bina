@@ -217,6 +217,9 @@ class ConverseRequest:
     # PDFs sent with the first user message (Claude only; other providers read page text).
     documents: list[SourceDocument] = field(default_factory=list)
     max_tokens: int = 16000
+    # The display name of the provider that must answer (no fallback), set by the agent on the
+    # later steps of a turn so one turn never switches provider; honoured by the router.
+    pin_provider: str | None = None
 
 
 # Why a turn ended: an answer (``end_turn``), tool calls to run (``tool_use``) or the output limit

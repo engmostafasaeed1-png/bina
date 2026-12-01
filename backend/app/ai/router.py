@@ -56,6 +56,10 @@ differences:
   first event is a ``ConverseError`` flagged ``retryable`` (``tools_not_supported`` is), or the
   connector raised before yielding anything. Once any event was passed on, every later one is
   passed on as it comes and the turn never switches provider, whatever happens.
+- A request with ``pin_provider`` (the provider that answered an earlier step of the same
+  agent turn) goes to that provider only, with no fallback. When it is no longer usable on the
+  route (off, not passed, or no longer routed), the turn ends with a non-retryable
+  ``provider_changed``: an agent turn never mixes providers.
 - Events are passed on untouched, except the last (``TurnEnd`` or ``ConverseError``), which is
   stamped with the provider's name. A turn that stops without a last event, or raises after
   its first event, ends with a non-retryable ``ai_unavailable``.
@@ -465,6 +469,10 @@ def _retryable(result: Result) -> bool:
 # --- the router ----------------------------------------------------------------------------
 
 
+# An agent turn's later step found the provider of its first step no longer usable.
+PROVIDER_CHANGED: Final = "provider_changed"
+
+
 class RoutingBackend:
     """A customer company's backend in the ``settings`` mode: each call routed by its job.
     It does not own the clients: ``SettingsBackends`` closes them."""
@@ -515,12 +523,22 @@ class RoutingBackend:
                 gate_skipped = True
                 continue
             candidates.append(provider)
+        if req.pin_provider is not None:
+            # a later step of an agent turn: the provider of its first step only, or nothing
+            candidates = [p for p in candidates if p.name == req.pin_provider]
+            if not candidates:
+                yield ConverseError(PROVIDER_CHANGED, model=MODEL, provider=req.pin_provider)
+                return
         if not candidates:
             yield ConverseError(PROVIDER_NOT_PASSED if gate_skipped else PROVIDER_OFF, model=MODEL)
             return
         # Only a failure of the primary goes to the fallback: a pinned provider, or a fallback
         # used because the primary was skipped, has nothing behind it.
-        if route.pinned or candidates[0].id != route.providers[0].id:
+        if (
+            route.pinned
+            or req.pin_provider is not None
+            or candidates[0].id != route.providers[0].id
+        ):
             candidates = candidates[:1]
         for index, provider in enumerate(candidates):
             last = index == len(candidates) - 1
