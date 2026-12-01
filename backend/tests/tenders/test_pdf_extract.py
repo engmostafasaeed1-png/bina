@@ -437,6 +437,27 @@ async def test_a_scan_without_text_is_accepted_and_read_natively(
     assert len(drafts.json()) == 1
 
 
+async def test_a_file_that_is_not_a_pdf_is_refused_415(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    tid, bidder_id = await tender_with_bidder(client, tenant)
+    not_pdf = await client.post(
+        f"/bidders/{bidder_id}/bid-pdf",
+        files={"file": ("bid.pdf", b"not a pdf", "application/pdf")},
+        headers=bearer(tenant, CM),
+    )
+    assert (not_pdf.status_code, not_pdf.json()["code"]) == (415, "not_pdf")
+    assert await rows(owner_engine, "select id from documents where tenant_id = :t", t=tenant) == []
+    assert (
+        await rows(owner_engine, "select id from tender_ai_runs where tender_id = :t", t=tid) == []
+    )
+    assert [k for k in await store.keys(f"{tenant}/") if k.endswith(".pdf")] == []
+
+
 async def test_a_scan_with_a_quotes_provider_fails_no_text_layer(
     client: httpx.AsyncClient,
     ai_tenants: list[uuid.UUID],
