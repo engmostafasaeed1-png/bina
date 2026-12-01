@@ -13,6 +13,7 @@ from app.documents.storage import ObjectStore
 from app.licensing import jobs as licence_jobs
 from app.licensing.keys import require_release_keys
 from app.licensing.warnings import send_licence_warnings
+from app.logs import request_id_var, tenant_id_var
 from app.mail import SmtpMailer
 from app.notices.reminders import send_due_reminders
 from app.worker.ai_jobs import JobEndedError
@@ -26,13 +27,19 @@ logger = logging.getLogger(__name__)
 async def run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
     """Run one claimed job: skipped when its module is not licensed, else its handler, then
     complete it or record the failure (retried with backoff, or final). The kind's ``AFTER``
-    hook runs last, whatever happened."""
+    hook runs last, whatever happened. Its log lines carry ``job-<id>`` and the job's tenant."""
+    request_token = request_id_var.set(f"job-{job.id}")
+    tenant_token = tenant_id_var.set(str(job.tenant_id))
     try:
         await _run_job(job, ctx)
     finally:
-        after = AFTER.get(job.kind)
-        if after is not None:
-            await after(job)
+        try:
+            after = AFTER.get(job.kind)
+            if after is not None:
+                await after(job)
+        finally:
+            tenant_id_var.reset(tenant_token)
+            request_id_var.reset(request_token)
 
 
 async def _run_job(job: ClaimedJob, ctx: WorkerContext) -> None:

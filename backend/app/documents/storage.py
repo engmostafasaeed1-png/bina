@@ -72,6 +72,11 @@ class ObjectStore:
                 if code not in {"BucketAlreadyOwnedByYou", "BucketAlreadyExists"}:
                     raise
 
+    async def ping(self) -> None:
+        """A HEAD on the bucket (readiness check); raises if the store or bucket is unreachable."""
+        s3 = await self._s3()
+        await s3.head_bucket(Bucket=self.bucket)
+
     async def put(self, key: str, data: bytes, content_type: str) -> None:
         s3 = await self._s3()
         await s3.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType=content_type)

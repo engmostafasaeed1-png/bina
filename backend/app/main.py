@@ -14,10 +14,12 @@ from app.directory import KeycloakDirectory
 from app.directory import router as directory_router
 from app.documents.router import router as documents_router
 from app.documents.storage import ObjectStore
+from app.health import router as health_router
 from app.licensing.enforce import LicenceDenied, licence_denied_handler
 from app.licensing.keys import require_release_keys
 from app.licensing.router import me_router as me_router
 from app.licensing.router import router as licence_router
+from app.logs import RequestIdMiddleware, configure_logging, log_format
 from app.notices.router import router as notices_router
 from app.overview.api import router as overview_router
 from app.platform.ai_providers_api import router as platform_ai_providers_router
@@ -117,8 +119,11 @@ class RefuseNullInQuery:
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Bina", lifespan=lifespan)
-    install_log_redaction()  # no submission token in the access log
+    if log_format() == "json":  # BINA_LOG_FORMAT=json; development keeps uvicorn's text logs
+        configure_logging("json")
+    install_log_redaction()  # no submission token in the access log (whatever the format)
     app.add_middleware(RefuseNullInQuery)
+    app.add_middleware(RequestIdMiddleware)  # outermost: every answer carries X-Request-ID
     app.add_exception_handler(ForbiddenError, forbidden_handler)
     app.add_exception_handler(LicenceDenied, licence_denied_handler)
     app.add_exception_handler(PmoError, pmo_error_handler)
@@ -149,9 +154,7 @@ def create_app() -> FastAPI:
     app.include_router(market_signals_router)  # under module_guard("tender_analysis")
     # The one public route (no sign-in, no licence guard): a bidder's sealed submission link.
     app.include_router(submission_public_router)
-
-    @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    # Liveness and readiness for the load balancer: no sign-in, no licence guard.
+    app.include_router(health_router)
 
     return app

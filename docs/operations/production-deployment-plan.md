@@ -100,6 +100,11 @@ Internet ──► WAF + Load balancer (TLS, your domain)
   - S3 keys and the Anthropic key, which is entered in the AI console and encrypted.
 - Store them in the cloud secrets manager. Never commit them, never put them in images, and never reuse laptop values.
 - Set `BINA_EDITION=saas`, `BINA_AI_BACKEND=settings`, and `BINA_PUBLIC_APP_URL` to the real domain.
+- Set the run settings (not secrets) for the api and worker:
+  - `BINA_LOG_FORMAT=json` (one JSON object per line, with `request_id` and `tenant_id`);
+  - `BINA_WEB_WORKERS` (api processes per container, default 2);
+  - `BINA_FORWARDED_ALLOW_IPS` to Caddy's address, so uvicorn trusts only its forwarded headers;
+  - `BINA_TRUSTED_PROXIES` to the Caddy and load balancer ranges (submission rate limits).
 
 ### 4.6 Observability (about 3 days)
 
