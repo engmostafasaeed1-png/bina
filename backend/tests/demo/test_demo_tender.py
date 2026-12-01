@@ -29,7 +29,9 @@ from app.demo.seed import ADMIN_ROLES, in_process_drain
 from app.documents.storage import ObjectStore
 from app.mail import MemoryMailer
 from app.projects.models import Project
+from app.tenders import agent_api
 from app.tenders import api as tenders_api
+from app.tenders.agent_models import AgentMessage, AgentReview
 from app.tenders.ai_jobs import figures_text
 from app.tenders.levelling import run_rules
 from app.tenders.models import (
@@ -265,21 +267,13 @@ async def test_demo_tender_flags_add_up(owner_engine: AsyncEngine, store: Object
 @pytest.mark.real_licence
 @pytest.mark.usefixtures("demo_slot")
 async def test_demo_tender_shows_the_deep_ai(owner_engine: AsyncEngine, store: ObjectStore) -> None:
-    """A fresh demo tender has an assistant thread with an English and an Arabic answer, a
-    clarification draft and an exposure finding for the front-loaded bid, notes on its outliers
-    and a market-signals run with signals, all from the scripted backend (no tokens)."""
+    """A fresh demo tender has a clarification draft and an exposure finding for the front-loaded
+    bid, notes on its outliers and a market-signals run with signals, all from the scripted
+    backend (no tokens)."""
     report = await seed_demo(owner_engine, store)
     tenant_id, tender_id = report.tenant_id, report.tender_id
     assert tender_id is not None
     admin = CurrentUser(USERS.admin, tenant_id, "", ADMIN_ROLES)
-
-    questions = await tenders_api.list_questions(tender_id, admin)
-    assert [q.language for q in questions] == ["en", "ar"]
-    assert len({q.thread_id for q in questions}) == 1
-    for q in questions:
-        assert q.run.status == "done" and q.answer is not None and q.answer.parts
-        assert bool(_ARABIC.search(q.answer.parts[0].text)) == (q.language == "ar")
-    assert len(await tenders_api.list_threads(tender_id, admin)) == 1
 
     async with tenant_session(tenant_id) as session:
         front = next(
@@ -316,3 +310,54 @@ async def test_demo_tender_shows_the_deep_ai(owner_engine: AsyncEngine, store: O
     assert signals and all(s.url.startswith("https://example.com/") for s in signals)
     # Nothing the demo shows was paid for: the scripted backend answered every run.
     assert {r.model for r in runs} == {"scripted-demo"}
+
+
+@pytest.mark.real_licence
+@pytest.mark.usefixtures("demo_slot")
+async def test_demo_tender_has_an_agent_conversation(
+    owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    """The demo has one agent conversation of two turns: real tools ran (levelling, past rates,
+    calculator), its figures are all backed, the second turn left a proposed risk check, and each
+    answer has a second opinion (it agrees, then disagrees with a reason), at zero tokens."""
+    report = await seed_demo(owner_engine, store)
+    tenant_id, tender_id = report.tenant_id, report.tender_id
+    assert tender_id is not None
+    admin = CurrentUser(USERS.admin, tenant_id, "", ADMIN_ROLES)
+
+    conversations = await agent_api.list_conversations(tender_id, admin)
+    assert len(conversations) == 1
+    detail = await agent_api.get_conversation(conversations[0].id, admin)
+    assert [m.role for m in detail.messages] == ["user", "assistant", "user", "assistant"]
+    first, second = (m for m in detail.messages if m.role == "assistant")
+
+    for message in (first, second):
+        assert message.status == "done"
+        assert message.model == "scripted-demo"
+        assert message.figure_flags == []
+    steps = first.content["steps"]
+    called = [c["name"] for s in steps for c in s.get("tool_calls", [])]
+    assert called == ["get_levelling", "get_past_rates", "calculate"]
+    results = [r for s in steps for r in s.get("tool_results", [])]
+    assert len(results) == 3 and not any(r["is_error"] for r in results)
+    assert first.content["recommends"] == "none"
+    assert first.content["text"]
+
+    assert [a.tool for a in detail.actions] == ["run_risk_check"]
+    action = detail.actions[0]
+    assert action.status == "proposed" and action.message_id == second.id
+
+    assert [r.verdict for r in first.reviews] == ["agrees"]
+    assert [r.verdict for r in second.reviews] == ["disagrees"]
+    assert second.reviews[0].reasons
+
+    async with tenant_session(tenant_id) as session:
+        rows = list(
+            (
+                await session.execute(select(AgentMessage).where(AgentMessage.role == "assistant"))
+            ).scalars()
+        )
+        reviews = list((await session.execute(select(AgentReview))).scalars())
+    assert len(rows) == 2 and {r.model for r in rows} == {"scripted-demo"}
+    assert {(r.input_tokens, r.output_tokens, r.usd_estimate) for r in rows} == {(0, 0, Decimal(0))}
+    assert len(reviews) == 2 and {r.model for r in reviews} == {"scripted-demo"}
