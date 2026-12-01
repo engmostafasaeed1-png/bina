@@ -22,7 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app import auth
-from app.ai.jobs import JOBS, QV_PROMPT_VERSION
+from app.ai.jobs import JOBS, TOOL_JOBS, eval_version
 from app.config import get_settings
 from app.main import create_app
 from app.platform.secrets import encrypt
@@ -180,7 +180,7 @@ async def _passed(
                     "p": provider.id,
                     "m": model,
                     "j": job,
-                    "v": QV_PROMPT_VERSION,
+                    "v": eval_version(job),
                     "s": Decimal("0.99") if passed else Decimal("0.5"),
                     "ok": passed,
                 },
@@ -302,6 +302,7 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
             "primary_id": str(other.id),
             "fallback_id": str(claude.id),
             "cited": True,
+            "tools": False,
             "primary_ok": True,
             "fallback_ok": True,
         },
@@ -309,6 +310,7 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
             "primary_id": str(claude.id),
             "fallback_id": None,
             "cited": True,
+            "tools": False,
             "primary_ok": True,
             "fallback_ok": None,
         },
@@ -316,6 +318,7 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
             "primary_id": str(other.id),
             "fallback_id": None,
             "cited": True,
+            "tools": False,
             "primary_ok": True,
             "fallback_ok": None,
         },
@@ -323,6 +326,7 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
             "primary_id": str(links.id),
             "fallback_id": str(other.id),
             "cited": False,
+            "tools": False,
             "primary_ok": True,
             "fallback_ok": True,
         },
@@ -330,6 +334,31 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
             "primary_id": str(other.id),
             "fallback_id": None,
             "cited": True,
+            "tools": False,
+            "primary_ok": True,
+            "fallback_ok": None,
+        },
+        "agent": {
+            "primary_id": str(claude.id),
+            "fallback_id": None,
+            "cited": True,
+            "tools": True,
+            "primary_ok": True,
+            "fallback_ok": None,
+        },
+        "agent_fast": {
+            "primary_id": str(claude.id),
+            "fallback_id": None,
+            "cited": False,
+            "tools": False,
+            "primary_ok": True,
+            "fallback_ok": None,
+        },
+        "agent_review": {
+            "primary_id": str(claude.id),
+            "fallback_id": None,
+            "cited": True,
+            "tools": True,
             "primary_ok": True,
             "fallback_ok": None,
         },
@@ -340,6 +369,9 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
         "drafting": (other.id, None),
         "links": (links.id, other.id),
         "analysis": (other.id, None),
+        "agent": (claude.id, None),
+        "agent_fast": (claude.id, None),
+        "agent_review": (claude.id, None),
     }
     # Ids only: never a key, an address, a price or a model.
     assert KEY not in r.text and URL not in r.text
@@ -487,7 +519,7 @@ async def test_pin_repin_and_unpin_a_company(
 ) -> None:
     claude = await _provider(owner_engine, kind="claude")
     other = await _provider(owner_engine)
-    await _passed(owner_engine, other, "questions", "reading")
+    await _passed(owner_engine, other, "questions", "reading", "tools")
     company = state.companies[0]
 
     r = await _put(client, pins=[{"tenant_id": str(company), "provider_id": str(claude.id)}])
@@ -608,7 +640,7 @@ async def test_ok_flags_follow_the_providers_state(
     """Changing a provider's model voids its pass; switching it off turns it off. Only a report."""
     claude = await _provider(owner_engine, kind="claude")
     other = await _provider(owner_engine)
-    await _passed(owner_engine, other, "questions", "reading")
+    await _passed(owner_engine, other, "questions", "reading", "tools")
     company = str(state.companies[0])
     r = await _put(
         client,
@@ -638,7 +670,7 @@ async def test_ok_flags_follow_the_providers_state(
     assert (await _pins(owner_engine, [state.companies[0]])) == {state.companies[0]: other.id}
 
     # Passed again on the new model: ok again. Then switched off: not ok on any job.
-    await _passed(owner_engine, other, "questions", "reading", model="m2")
+    await _passed(owner_engine, other, "questions", "reading", "tools", model="m2")
     view = await _get(client)
     assert view["jobs"]["questions"]["primary_ok"] is True
     async with owner_engine.begin() as conn:
@@ -697,7 +729,7 @@ async def test_routing_view_asks_the_gate_once_per_provider_and_job(
     from app.ai.router import has_current_pass as real
 
     other = await _provider(owner_engine)
-    await _passed(owner_engine, other, "questions", "reading")
+    await _passed(owner_engine, other, "questions", "reading", "tools")
     extra = [uuid.uuid4() for _ in range(4)]
     async with owner_engine.begin() as conn:
         for tid in extra:
@@ -729,6 +761,123 @@ async def test_routing_view_asks_the_gate_once_per_provider_and_job(
                 text("delete from ai_company_pins where tenant_id = any(:t)"), {"t": extra}
             )
             await conn.execute(text("delete from tenants where id = any(:t)"), {"t": extra})
+
+
+# --- the tools check gate -------------------------------------------------------------------
+
+
+async def test_agent_jobs_need_a_tools_pass_on_a_provider_that_is_not_claude(
+    client: AsyncClient, owner_engine: AsyncEngine, state: State
+) -> None:
+    claude = await _provider(owner_engine, kind="claude")
+    other = await _provider(owner_engine)
+    await _passed(owner_engine, other, "questions", "reading")  # accuracy only: no tools pass
+    for job in sorted(TOOL_JOBS):
+        await _refused(
+            client,
+            owner_engine,
+            state,
+            "tools_check_required",
+            jobs=_jobs(claude, **{job: (other, None)}),
+        )
+        # The fallback is held to the same rule.
+        await _refused(
+            client,
+            owner_engine,
+            state,
+            "tools_check_required",
+            jobs=_jobs(claude, **{job: (claude, other)}),
+        )
+    # agent_fast calls no tools and is not cited: any provider that is on will do.
+    r = await _put(client, jobs=_jobs(claude, agent_fast=(other, None)))
+    assert r.status_code == 200, r.text
+
+    await _passed(owner_engine, other, "tools")
+    jobs = _jobs(claude, agent=(other, claude), agent_review=(other, None))
+    r = await _put(client, jobs=jobs)
+    assert r.status_code == 200, r.text
+    view = r.json()["jobs"]
+    assert (view["agent"]["primary_ok"], view["agent"]["tools"]) == (True, True)
+    assert view["agent_fast"]["tools"] is False
+
+
+async def test_the_accuracy_pass_does_not_stand_in_for_the_tools_pass(
+    client: AsyncClient, owner_engine: AsyncEngine, state: State
+) -> None:
+    """A tools pass alone does not make a cited job allowed: ``provider_not_passed`` comes first."""
+    claude = await _provider(owner_engine, kind="claude")
+    tools_only = await _provider(owner_engine)
+    await _passed(owner_engine, tools_only, "tools")
+    await _refused(
+        client,
+        owner_engine,
+        state,
+        "provider_not_passed",
+        jobs=_jobs(claude, agent=(tools_only, None)),
+    )
+
+
+async def test_a_failed_or_out_of_date_tools_result_does_not_count(
+    client: AsyncClient, owner_engine: AsyncEngine, state: State
+) -> None:
+    claude = await _provider(owner_engine, kind="claude")
+    other = await _provider(owner_engine)
+    await _passed(owner_engine, other, "questions", "reading")
+    await _passed(owner_engine, other, "tools", passed=False)
+    jobs = _jobs(claude, agent=(other, None))
+    await _refused(client, owner_engine, state, "tools_check_required", jobs=jobs)
+    # Passed on another model: not current.
+    await _passed(owner_engine, other, "tools", model="other-model")
+    await _refused(client, owner_engine, state, "tools_check_required", jobs=jobs)
+    # An older tools version: not current either.
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into ai_eval_results (provider_id, model, job, prompt_version, score, "
+                "passed, base_url) values (:p, 'm1', 'tools', 'old', 1, true, "
+                "(select base_url from ai_providers where id = :p))"
+            ),
+            {"p": other.id},
+        )
+    await _refused(client, owner_engine, state, "tools_check_required", jobs=jobs)
+    # The latest result is a current pass: allowed.
+    await _passed(owner_engine, other, "tools")
+    r = await _put(client, jobs=jobs)
+    assert r.status_code == 200, r.text
+
+
+async def test_a_pin_needs_the_tools_pass_too(
+    client: AsyncClient, owner_engine: AsyncEngine, state: State
+) -> None:
+    other = await _provider(owner_engine)
+    await _passed(owner_engine, other, "questions", "reading")
+    company = str(state.companies[0])
+    pin = [{"tenant_id": company, "provider_id": str(other.id)}]
+    await _refused(client, owner_engine, state, "tools_check_required", pins=pin)
+    await _passed(owner_engine, other, "tools")
+    r = await _put(client, pins=pin)
+    assert r.status_code == 200, r.text
+    assert [p["ok"] for p in r.json()["pins"] if p["tenant_id"] == company] == [True]
+    # The report follows a later fail: only a report, the pin stays.
+    await _passed(owner_engine, other, "tools", passed=False)
+    view = await _get(client)
+    assert [p["ok"] for p in view["pins"] if p["tenant_id"] == company] == [False]
+    assert [p["provider_id"] for p in view["pins"] if p["tenant_id"] == company] == [str(other.id)]
+
+
+async def test_the_view_reports_a_stored_agent_choice_without_a_tools_pass(
+    client: AsyncClient, owner_engine: AsyncEngine, state: State
+) -> None:
+    claude = await _provider(owner_engine, kind="claude")
+    other = await _provider(owner_engine)
+    await _passed(owner_engine, other, "questions", "reading", "tools")
+    r = await _put(client, jobs=_jobs(claude, agent=(other, None)))
+    assert r.status_code == 200, r.text
+    await _passed(owner_engine, other, "tools", passed=False)
+    view = await _get(client)
+    assert view["jobs"]["agent"]["primary_ok"] is False
+    assert view["jobs"]["agent_review"]["primary_ok"] is True  # still on Claude
+    assert view["jobs"]["reading"]["primary_ok"] is True
 
 
 # --- BINA_AI_BACKEND=claude: routing and pins are not used --------------------------------

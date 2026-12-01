@@ -12,7 +12,8 @@ counts as "no" unless ``--yes`` was given. Never the key or the address.
 
 A completed run stores one ``ai_eval_results`` row: the provider's model and address as read
 at the start (the row must still have both when the result is stored, or nothing is stored),
-the job, the score, whether it passed, ``QV_PROMPT_VERSION`` and ``detail``. ``detail`` holds
+the job, the score, whether it passed, the prompt version (``eval_version``: ``QV_PROMPT_VERSION``,
+or ``TOOLS_EVAL_VERSION`` for the tools check) and ``detail``. ``detail`` holds
 figures only (counts, rates, thresholds, tokens, the estimated cost as a decimal string):
 ``check_figures`` refuses any other text.
 
@@ -34,20 +35,23 @@ run on a custom set (not the bundled one) prints its figures and stores nothing
 import math
 import re
 import sys
-from collections.abc import Awaitable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Mapping
 from decimal import Decimal
-from typing import Any, Final, TextIO, TypeVar
+from typing import Any, Final, Literal, TextIO, TypeVar
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.addresses import check_address
-from app.ai.jobs import QV_PROMPT_VERSION, Job
+from app.ai.jobs import Job, eval_version
 from app.ai.pricing import estimate_usd
 from app.ai.router import ProviderClients, ProviderUnusable, build_backend
 from app.ai.types import (
     AskRequest,
     AskResult,
+    ConverseError,
+    ConverseEvent,
+    ConverseRequest,
     ExtractRequest,
     ExtractResult,
     MatchRequest,
@@ -55,6 +59,7 @@ from app.ai.types import (
     ModelBackend,
     ResearchRequest,
     ResearchResult,
+    TurnEnd,
 )
 from app.db import get_engine
 from app.platform.models import AiEvalResult, AiProvider
@@ -113,6 +118,9 @@ def not_recorded_custom_set(passed: bool) -> int:
 
 
 R = TypeVar("R", AskResult, ExtractResult, MatchResult, ResearchResult)
+
+# An eval job that gates something without being a routed job: the tools check.
+EvalJob = Literal["tools"]
 
 
 class ProviderRunError(Exception):
@@ -198,6 +206,22 @@ class MeteredBackend:
 
     async def research(self, req: ResearchRequest) -> ResearchResult:
         return await self._call(self.inner.research(req))
+
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        """The inner turn's events, passed on; the tokens of its last event are added, and a
+        ``ConverseError`` (or a raise) counts as a failure."""
+        self.calls += 1
+        try:
+            async for event in self.inner.converse(req):
+                if isinstance(event, TurnEnd | ConverseError):
+                    self.input_tokens += event.input_tokens
+                    self.output_tokens += event.output_tokens
+                    if isinstance(event, ConverseError):
+                        self.failures += 1
+                yield event
+        except Exception as exc:  # its message may quote the key, the address or a document
+            self.failures += 1
+            raise ProviderCallFailed(type(exc).__name__) from None
 
     async def aclose(self) -> None:
         await close_backend(self.inner)
@@ -306,7 +330,7 @@ def usage_figures(provider: AiProvider, backend: MeteredBackend) -> dict[str, An
 
 
 async def record_result(
-    provider: AiProvider, job: Job, score: Decimal, passed: bool, detail: dict[str, Any]
+    provider: AiProvider, job: Job | EvalJob, score: Decimal, passed: bool, detail: dict[str, Any]
 ) -> None:
     """Store one result for ``provider`` on ``job``, with the model and address it was run on
     and the present prompt version. Nothing is stored when the provider was removed, or its
@@ -332,7 +356,7 @@ async def record_result(
                 model=provider.model,
                 base_url=provider.base_url,
                 job=job,
-                prompt_version=QV_PROMPT_VERSION,
+                prompt_version=eval_version(job),
                 score=score.quantize(_SCORE_PLACES),
                 passed=passed,
                 detail=detail,
@@ -341,7 +365,7 @@ async def record_result(
 
 
 async def finish_run(
-    provider: AiProvider, job: Job, score: Decimal, passed: bool, detail: dict[str, Any]
+    provider: AiProvider, job: Job | EvalJob, score: Decimal, passed: bool, detail: dict[str, Any]
 ) -> int:
     """Store the result and say so; the exit code: 0 on a pass, 1 on a fail or when nothing
     could be stored."""
@@ -356,6 +380,6 @@ async def finish_run(
     print(
         f"recorded: provider {provider.name}, model {provider.model}, job {job}, "
         f"score {score.quantize(_SCORE_PLACES)}, {verdict} "
-        f"(prompt version {QV_PROMPT_VERSION})"
+        f"(prompt version {eval_version(job)})"
     )
     return 0 if passed else 1

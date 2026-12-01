@@ -82,6 +82,26 @@ longer documents cost more.
 - The score is the pass rate (questions), the lower of duty recall and precision (notices) and
   link recall over every kind (links).
 
+## Tools check (job `tools`, the tender agent)
+
+The agent's tool-calling jobs (`agent`, `agent_review`; not `agent_fast`, which only
+summarises) go to a provider that is not Claude only when it also holds a current pass on
+`tools`:
+
+    uv run python -m evals.tools.run --backend fake                 # plumbing only, records nothing
+    uv run python -m evals.tools.run --provider "<name>" [--yes]    # job tools: every case must pass
+
+Two short cases (EN, AR), each a two-turn conversation with one tool, `get_rate(item)`: the
+model must call it with the case's item and nothing else, then answer with the returned rate.
+Confirmation, cost, the stored row and the "current" rules are as above, except that the
+stored prompt version is `TOOLS_EVAL_VERSION` (bumped when this check changes), not
+`QV_PROMPT_VERSION`.
+
+The platform owner can also run it from the AI console (Providers tab, "Run tools check"): the console
+shows the estimated cost and asks first, then runs the same cases (`app/ai/tools_check.py`) and stores
+the same row. Routing and company pins refuse a provider without a current tools pass for the agent jobs
+(`tools_check_required`).
+
 ## Live pass rate
 
 | Date | Model | Cases | Pass rate | Wall time |

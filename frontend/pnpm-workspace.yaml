@@ -4,3 +4,5 @@ allowBuilds:
 overrides:
   # next@15 pins postcss 8.4.31 (GHSA-r28c-9q8g-f849 and another high advisory); force the patched line.
   postcss: ">=8.5.18"
+  # eslint pulls cross-spawn 7.0.x (GHSA-ghv9-86vm-4v8m, critical on Windows); force the patched line.
+  cross-spawn: ">=7.1.2 <8"

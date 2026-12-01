@@ -10,7 +10,7 @@ calls a real provider.
 
 import logging
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -36,6 +36,8 @@ from app.ai.types import (
     AnswerPart,
     AskRequest,
     AskResult,
+    ConverseEvent,
+    ConverseRequest,
     ExtractRequest,
     ExtractResult,
     MatchRequest,
@@ -296,6 +298,10 @@ class Stub:
         self.calls.append(req.task)
         return self.research_result or ResearchResult("done", [], self.model, 100, 20)
 
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        raise NotImplementedError
+        yield  # makes this an async generator
+
 
 class Stubs:
     """``ProviderClients``' build function: each provider name gets its stub."""
@@ -389,6 +395,28 @@ async def test_each_job_goes_to_its_primary(owner_engine: AsyncEngine, tenant: u
         _usd("0.5", "1.5", 100, 20),
         _usd(1, 2, 100, 20),
         Decimal(0),
+    ]
+
+
+async def test_agent_web_search_is_routed_as_analysis(
+    owner_engine: AsyncEngine, tenant: uuid.UUID
+) -> None:
+    """The agent's search_web (task ``agent_web_search``) reaches the analysis provider in
+    settings-style routing; it was once refused as an unknown task (``ai_unavailable``)."""
+    claude = await _provider(owner_engine, kind="claude", model="claude-sonnet-5-5")
+    await _route(owner_engine, "analysis", claude)
+    stubs = Stubs()
+    stubs.add(claude, Stub(research_result=ResearchResult("done", [], "m1", 100, 20, searches=2)))
+
+    result = await _router(tenant, stubs).research(
+        ResearchRequest(task="agent_web_search", question="q", instructions="i")
+    )
+
+    assert (result.status, result.error_code, result.provider) == ("done", None, claude.name)
+    assert stubs.called() == {claude.name: ["agent_web_search"]}
+    rows = await _usage(owner_engine, tenant)
+    assert [(r.provider, r.job, r.task, r.outcome) for r in rows] == [
+        (claude.name, "analysis", "agent_web_search", "answered")
     ]
 
 
@@ -554,6 +582,10 @@ class Raising(Stub):
 
     async def research(self, req: ResearchRequest) -> ResearchResult:
         raise RuntimeError(f"bug {KEY}")
+
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        raise NotImplementedError
+        yield  # makes this an async generator
 
 
 async def test_an_exception_from_a_backend_is_a_closed_failure(

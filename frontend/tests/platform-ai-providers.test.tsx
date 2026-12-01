@@ -13,6 +13,8 @@ import {
   type AiSettings,
   type Provider,
   type Routing,
+  type ToolsCheckEstimate,
+  type ToolsCheckRun,
 } from "@/lib/platform-api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
@@ -501,6 +503,138 @@ describe("AI console: providers", () => {
     await waitFor(() => expect(screen.queryByText("OpenRouter free")).toBeNull());
   });
 
+  it("Run tools check asks with the estimate first, then runs and shows the result", async () => {
+    mockApi();
+    const estimate: ToolsCheckEstimate = {
+      needed: true,
+      cases: 2,
+      input_tokens: 2400,
+      output_tokens: 600,
+      usd_estimate: "0.01",
+    };
+    const run: ToolsCheckRun = {
+      result: {
+        job: "tools",
+        passed: true,
+        score: "1.0000",
+        ran_at: "2026-12-01T09:00:00Z",
+        prompt_version: "1",
+        current: true,
+      },
+      cases: 2,
+      passed_cases: 2,
+      usd_estimate: "0.008100",
+    };
+    const ask = vi.spyOn(platformApi, "getToolsCheck").mockResolvedValue(estimate);
+    const go = vi.spyOn(platformApi, "runToolsCheck").mockResolvedValue(run);
+    const user = userEvent.setup();
+    wrap();
+    const button = await screen.findByRole("button", {
+      name: P.providers.toolsCheckNamed.replace("{name}", "OpenRouter free"),
+    });
+    // Claude needs none: no button on its row.
+    expect(
+      screen.queryByRole("button", {
+        name: P.providers.toolsCheckNamed.replace("{name}", "Claude"),
+      }),
+    ).toBeNull();
+    await user.click(button);
+    expect(ask).toHaveBeenCalledWith("p-or");
+    // The warning says what it sends and costs; nothing was run yet.
+    const group = await screen.findByRole("group", {
+      name: P.providers.toolsCheckNamed.replace("{name}", "OpenRouter free"),
+    });
+    expect(group).toHaveTextContent("2 short test conversations");
+    expect(group).toHaveTextContent("3,000 tokens");
+    expect(group).toHaveTextContent("$0.01");
+    expect(go).not.toHaveBeenCalled();
+
+    // Cancel runs nothing.
+    await user.click(within(group).getByRole("button", { name: P.providers.cancel }));
+    expect(go).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: /tools check/i })).toBeNull();
+
+    await user.click(button);
+    await user.click(await screen.findByRole("button", { name: P.providers.toolsYes }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith("p-or"));
+    expect(go).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByText(
+        P.providers.toolsPassed
+          .replace("{name}", "OpenRouter free")
+          .replace("{passed}", "2")
+          .replace("{cases}", "2")
+          .replace("{cost}", "$0.0081"),
+      ),
+    ).toBeInTheDocument();
+    // The accuracy column shows the new result beside the others.
+    const results = screen.getByRole("list", {
+      name: P.accuracy.listLabel.replace("{name}", "OpenRouter free"),
+    });
+    const tools = within(results)
+      .getAllByRole("listitem")
+      .find((li) => li.textContent?.includes(P.accuracy.toolsJob));
+    expect(tools).toHaveTextContent(P.accuracy.passed);
+    expect(tools).toHaveTextContent("100%");
+  });
+
+  it("a failed tools check is said as not passed, and a refusal in words", async () => {
+    mockApi();
+    vi.spyOn(platformApi, "getToolsCheck").mockResolvedValue({
+      needed: true,
+      cases: 2,
+      input_tokens: 2400,
+      output_tokens: 600,
+      usd_estimate: "0.01",
+    });
+    const go = vi
+      .spyOn(platformApi, "runToolsCheck")
+      .mockRejectedValueOnce(new ApiError(409, "running", "tools_check_running"))
+      .mockResolvedValueOnce({
+        result: {
+          job: "tools",
+          passed: false,
+          score: "0.5000",
+          ran_at: "2026-12-01T09:00:00Z",
+          prompt_version: "1",
+          current: true,
+        },
+        cases: 2,
+        passed_cases: 1,
+        usd_estimate: "0.004000",
+      });
+    const user = userEvent.setup();
+    wrap();
+    const button = await screen.findByRole("button", {
+      name: P.providers.toolsCheckNamed.replace("{name}", "OpenRouter free"),
+    });
+    await user.click(button);
+    await user.click(await screen.findByRole("button", { name: P.providers.toolsYes }));
+    expect(await screen.findByText(P.codes.tools_check_running)).toBeInTheDocument();
+    await user.click(button);
+    await user.click(await screen.findByRole("button", { name: P.providers.toolsYes }));
+    expect(
+      await screen.findByText(
+        P.providers.toolsFailed
+          .replace("{name}", "OpenRouter free")
+          .replace("{passed}", "1")
+          .replace("{cases}", "2")
+          .replace("{cost}", "$0.004"),
+      ),
+    ).toBeInTheDocument();
+    expect(go).toHaveBeenCalledTimes(2);
+  });
+
+  it("the tools check reads in Arabic", async () => {
+    mockApi();
+    wrap("ar");
+    expect(
+      await screen.findByRole("button", {
+        name: ar.platform.ai.providers.toolsCheckNamed.replace("{name}", "OpenRouter free"),
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("Test shows ok or the error type's sentence", async () => {
     mockApi();
     const test = vi
@@ -551,6 +685,7 @@ describe("AI console: providers", () => {
           primary_id: "p-claude",
           fallback_id: null,
           cited: true,
+          tools: false,
           primary_ok: true,
           fallback_ok: null,
         },
@@ -558,6 +693,7 @@ describe("AI console: providers", () => {
           primary_id: "p-or",
           fallback_id: "p-claude",
           cited: true,
+          tools: false,
           primary_ok: false,
           fallback_ok: true,
         },
@@ -565,6 +701,7 @@ describe("AI console: providers", () => {
           primary_id: "p-or",
           fallback_id: null,
           cited: true,
+          tools: false,
           primary_ok: false,
           fallback_ok: null,
         },
@@ -572,6 +709,31 @@ describe("AI console: providers", () => {
           primary_id: "p-or",
           fallback_id: null,
           cited: false,
+          tools: false,
+          primary_ok: true,
+          fallback_ok: null,
+        },
+        agent: {
+          primary_id: "p-spare",
+          fallback_id: null,
+          cited: true,
+          tools: true,
+          primary_ok: true,
+          fallback_ok: null,
+        },
+        agent_fast: {
+          primary_id: "p-spare",
+          fallback_id: null,
+          cited: false,
+          tools: false,
+          primary_ok: true,
+          fallback_ok: null,
+        },
+        agent_review: {
+          primary_id: "p-spare",
+          fallback_id: null,
+          cited: true,
+          tools: true,
           primary_ok: true,
           fallback_ok: null,
         },
@@ -579,6 +741,7 @@ describe("AI console: providers", () => {
           primary_id: "p-or",
           fallback_id: null,
           cited: true,
+          tools: false,
           primary_ok: false,
           fallback_ok: null,
         },

@@ -643,12 +643,11 @@ describe("a decided tender", () => {
     levelling.unmount();
   });
 
-  it("the assistant still takes questions", async () => {
+  it("the agent still takes messages", async () => {
     mockApi(awarded());
-    wrap("tab=assistant");
-    expect(
-      await screen.findByRole("button", { name: en.tenders.assistant.ask }),
-    ).toBeInTheDocument();
+    vi.spyOn(tendersApi, "listConversations").mockResolvedValue([]);
+    wrap("tab=agent");
+    expect(await screen.findByRole("button", { name: en.tenders.agent.send })).toBeInTheDocument();
   });
 });
 

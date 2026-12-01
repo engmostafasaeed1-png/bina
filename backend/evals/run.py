@@ -12,6 +12,7 @@ import asyncio
 import os
 import sys
 import uuid
+from collections.abc import AsyncGenerator
 from decimal import Decimal
 from pathlib import Path
 
@@ -24,6 +25,8 @@ from app.ai.types import (
     AskRequest,
     AskResult,
     Citation,
+    ConverseEvent,
+    ConverseRequest,
     ExtractRequest,
     ExtractResult,
     MatchRequest,
@@ -143,6 +146,10 @@ class OracleBackend:
 
     async def research(self, req: ResearchRequest) -> ResearchResult:
         raise NotImplementedError("the Q&A evals never research")
+
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        raise NotImplementedError
+        yield  # makes this an async generator
 
 
 def _build_backend(name: str, cases: list[Case]) -> ModelBackend:

@@ -40,7 +40,16 @@ export const PROVIDER_KINDS = ["claude", "openai_compatible"] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
 
 /** The jobs the AI does (backend `app/ai/jobs.py`). */
-export const AI_JOBS = ["questions", "reading", "drafting", "links", "analysis"] as const;
+export const AI_JOBS = [
+  "questions",
+  "reading",
+  "drafting",
+  "links",
+  "analysis",
+  "agent",
+  "agent_fast",
+  "agent_review",
+] as const;
 export type AiJob = (typeof AI_JOBS)[number];
 
 /** Presets that fill the address of an OpenAI-compatible provider. The owner can type any. */
@@ -128,12 +137,33 @@ export type ProviderTest =
   | { id: string }
   | { kind: ProviderKind; base_url?: string | null; model: string; api_key?: string | null };
 
+/** `GET /platform/ai/providers/{id}/tools-check`: what a run would use and cost (an estimate). */
+export type ToolsCheckEstimate = {
+  /** False for Claude: it needs no tools check. */
+  needed: boolean;
+  cases: number;
+  input_tokens: number;
+  output_tokens: number;
+  /** A decimal string in USD, never a float. */
+  usd_estimate: string;
+};
+
+/** `POST /platform/ai/providers/{id}/tools-check`: the stored result of the run. */
+export type ToolsCheckRun = {
+  result: ProviderResult;
+  cases: number;
+  passed_cases: number;
+  usd_estimate: string;
+};
+
 /** One job of `GET /platform/ai/routing`. `*_ok`: the choice is allowed right now (reports only). */
 export type RoutingJob = {
   /** Null only when the job has no routing row (a broken install). */
   primary_id: string | null;
   fallback_id: string | null;
   cited: boolean;
+  /** The job calls tools: a provider that is not Claude needs a passed tools check for it. */
+  tools: boolean;
   primary_ok: boolean;
   /** Null when the job has no fallback. */
   fallback_ok: boolean | null;
@@ -171,7 +201,23 @@ export type RoutingChange = {
 };
 
 /** Jobs whose answers carry citations (backend `CITED_JOBS`): their provider needs a pass. */
-export const CITED_JOBS: readonly AiJob[] = ["questions", "reading", "drafting", "analysis"];
+export const CITED_JOBS: readonly AiJob[] = [
+  "questions",
+  "reading",
+  "drafting",
+  "analysis",
+  "agent",
+  "agent_review",
+];
+
+/**
+ * Jobs that call tools (backend `TOOL_JOBS`): on a provider that is not Claude they also need a
+ * current pass on the tools check. The agent's history summaries call none.
+ */
+export const TOOL_JOBS: readonly AiJob[] = ["agent", "agent_review"];
+
+/** The eval job name of the tools check in a provider's results. */
+export const TOOLS_EVAL_JOB = "tools";
 
 /**
  * The job whose accuracy result gates a job (backend `GATE_JOB`): drafting and tender analysis
@@ -183,6 +229,9 @@ export const GATE_JOB: Record<AiJob, AiJob> = {
   drafting: "reading",
   links: "links",
   analysis: "reading",
+  agent: "reading",
+  agent_fast: "reading",
+  agent_review: "reading",
 };
 
 /** Whether the provider holds a current pass for the job's gate (from its accuracy results). */
@@ -191,22 +240,30 @@ function passed(p: Provider, job: AiJob): boolean {
   return !!r && r.current && r.passed;
 }
 
+/** Whether the provider holds a current pass on the tools check. */
+export function toolsPassed(p: Provider): boolean {
+  const r = p.results.find((x) => x.job === TOOLS_EVAL_JOB);
+  return !!r && r.current && r.passed;
+}
+
 /**
  * Why a provider may not do a job, by the router's rule: switched off, or (not Claude, on a
- * cited job) no current pass. `"pin"` asks for every cited job, since a pin sends all there.
- * Null when it may. The API re-checks on save.
+ * cited job) no current pass, or (not Claude, on a tools job) no current tools check. `"pin"`
+ * asks for every job, since a pin sends all there. Null when it may. The API re-checks on save.
  */
 export function blockReason(
   p: Provider,
   job: AiJob | "pin",
   cited: boolean,
-): "off" | "notPassed" | null {
+): "off" | "notPassed" | "toolsRequired" | null {
   if (!p.enabled) return "off";
   if (p.kind === "claude") return null;
   if (job === "pin") {
-    return AI_JOBS.every((j) => !CITED_JOBS.includes(j) || passed(p, j)) ? null : "notPassed";
+    if (!AI_JOBS.every((j) => !CITED_JOBS.includes(j) || passed(p, j))) return "notPassed";
+    return toolsPassed(p) ? null : "toolsRequired";
   }
-  return cited && !passed(p, job) ? "notPassed" : null;
+  if (cited && !passed(p, job)) return "notPassed";
+  return TOOL_JOBS.includes(job) && !toolsPassed(p) ? "toolsRequired" : null;
 }
 
 // Arabic-Indic (U+0660-0669) and Eastern Arabic-Indic (U+06F0-06F9) digits.
@@ -271,6 +328,12 @@ export const AI_CODES = [
   "scanned_needs_claude",
   "provider_not_passed",
   "provider_off",
+  "tools_check_required",
+  "tools_check_unconfirmed",
+  "tools_check_not_needed",
+  "tools_check_running",
+  "tools_check_timeout",
+  "provider_changed",
   "unknown_job",
   "primary_required",
   "same_provider",
@@ -459,6 +522,17 @@ export const platformApi = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+    });
+  },
+  getToolsCheck(id: string): Promise<ToolsCheckEstimate> {
+    return request(`/platform/ai/providers/${encodeURIComponent(id)}/tools-check`);
+  },
+  /** A paid call: only after the owner has read the estimate (`confirmed: true`). */
+  runToolsCheck(id: string): Promise<ToolsCheckRun> {
+    return request(`/platform/ai/providers/${encodeURIComponent(id)}/tools-check`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmed: true }),
     });
   },
   getRouting(): Promise<Routing> {

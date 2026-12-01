@@ -9,7 +9,7 @@ test, never with zero. No test calls the Anthropic API.
 """
 
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -38,12 +38,17 @@ from app.ai.router import RoutingBackend
 from app.ai.types import (
     AskRequest,
     AskResult,
+    ConverseError,
+    ConverseEvent,
+    ConverseRequest,
     ExtractRequest,
     ExtractResult,
     MatchRequest,
     MatchResult,
     ResearchRequest,
     ResearchResult,
+    TextDelta,
+    TurnEnd,
 )
 from app.ai.unavailable import AI_NOT_AVAILABLE_CODES, ROUTING_CODES, UnavailableBackend
 from app.ai.usage import UsageRecordingBackend, month_spend_usd
@@ -164,6 +169,16 @@ class Billed:
         self.calls.append(req.task)
         return ResearchResult("done", [], self.model, self.input_tokens, self.output_tokens)
 
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        self.calls.append(req.task)
+        yield TextDelta("Hi.")
+        if req.system == "raise":
+            raise RuntimeError("connector bug")
+        if req.system == "refuse":
+            yield ConverseError("refused", False, self.input_tokens, 10, self.model)
+            return
+        yield TurnEnd("end_turn", self.input_tokens, self.output_tokens, self.model)
+
 
 # --- choosing the backend ------------------------------------------------------------------
 
@@ -238,6 +253,59 @@ async def test_claude_mode_records_usage_per_call_with_estimate(
         ("ask_document", "claude-haiku-5-5", 1200, 300, expected),
         ("contract_register", "claude-haiku-5-5", 1200, 300, expected),
         ("pmo_link_match", "claude-haiku-5-5", 1200, 300, expected),
+    ]
+
+
+async def test_claude_mode_records_each_converse_turn(
+    owner_engine: AsyncEngine, test_tenants: list[uuid.UUID]
+) -> None:
+    """A converse turn is recorded once, from its last event, which is marked provider
+    Claude; the events before it pass through unchanged."""
+    customer = test_tenants[0]
+    claude = Billed(model="claude-haiku-5-5", input_tokens=1200, output_tokens=300)
+    backend = await FixedBackends(claude, record=True).for_tenant(customer)
+
+    def turn(system: str) -> ConverseRequest:
+        return ConverseRequest(task="agent_turn", system=system, messages=[], tools=[])
+
+    answered = [e async for e in backend.converse(turn("s"))]
+    refused = [e async for e in backend.converse(turn("refuse"))]
+
+    assert answered == [
+        TextDelta("Hi."),
+        TurnEnd("end_turn", 1200, 300, "claude-haiku-5-5", provider="Claude"),
+    ]
+    assert refused[-1] == ConverseError(
+        "refused", False, 1200, 10, "claude-haiku-5-5", provider="Claude"
+    )
+    prices = claude_default_prices("claude-haiku-5-5")
+    assert await _usage(owner_engine, customer) == [
+        ("agent_turn", "claude-haiku-5-5", 1200, 300, estimate_usd(*prices, 1200, 300)),
+        ("agent_turn", "claude-haiku-5-5", 1200, 10, estimate_usd(*prices, 1200, 10)),
+    ]
+
+
+async def test_claude_mode_records_a_turn_that_ends_without_a_last_event(
+    owner_engine: AsyncEngine, test_tenants: list[uuid.UUID]
+) -> None:
+    """A backend that raises, or a caller that stops reading, still leaves one error row."""
+    customer = test_tenants[0]
+    backend = await FixedBackends(Billed(), record=True).for_tenant(customer)
+
+    def turn(system: str) -> ConverseRequest:
+        return ConverseRequest(task="agent_turn", system=system, messages=[], tools=[])
+
+    with pytest.raises(RuntimeError):
+        async for _ in backend.converse(turn("raise")):
+            pass
+    stream = backend.converse(turn("s"))
+    assert isinstance(stream, AsyncGenerator)
+    assert await anext(stream) == TextDelta("Hi.")
+    await stream.aclose()  # stopped before the last event
+
+    assert await _usage(owner_engine, customer) == [
+        ("agent_turn", "unknown", 0, 0, Decimal(0)),
+        ("agent_turn", "unknown", 0, 0, Decimal(0)),
     ]
 
 

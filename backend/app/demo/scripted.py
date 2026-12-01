@@ -14,6 +14,10 @@ which do not exist when the pack is built (ruling F7):
   among the items offered, by activity code and by the element code its text starts with;
 - a notice letter draft (``notice_letter``) is a fixed demo draft in the language asked for;
 - a question gets a short cited answer for delays, notices or cost, else a hint of what to ask;
+- the tender agent (``converse``): a first message is answered in three steps with the real tools
+  (levelling and past rates, then the calculator, then a text quoting their figures); a second
+  proposes the risk check of the front-loaded bid; ``agent_review`` agrees, or disagrees on
+  an answer that proposed an action. Zero tokens, model ``scripted-demo``;
 - the tender jobs (``app.tenders.ai_jobs``): the demo tender's check (its documents named as the
   pack names them) gets the planted gap, conflict and risk clause, each citing the page of the
   conditions or specification it is on; a demo bidder's covering letter gets that letter's
@@ -39,16 +43,20 @@ which do not exist when the pack is built (ruling F7):
 
 import json
 import re
+from collections.abc import AsyncGenerator
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import lru_cache
-from typing import Any
+from typing import Any, cast
 
 from app.ai.types import (
     AnswerPart,
     AskRequest,
     AskResult,
     Citation,
+    ConverseEvent,
+    ConverseMessage,
+    ConverseRequest,
     ExtractedRecord,
     ExtractRequest,
     ExtractResult,
@@ -59,6 +67,12 @@ from app.ai.types import (
     ResearchRequest,
     ResearchResult,
     SourceDocument,
+    StopReason,
+    TextDelta,
+    ToolCall,
+    ToolCallEvent,
+    ToolResult,
+    TurnEnd,
     WebCitation,
 )
 from app.demo.pack import (
@@ -66,6 +80,7 @@ from app.demo.pack import (
     DEMO_SEED,
     DEVELOPER,
     EMPTY_TRUTH,
+    TENDER_FRONT,
     DemoCitedFinding,
     DemoTruth,
     build_demo_truth,
@@ -76,6 +91,9 @@ from app.notices.register import TASK as REGISTER_TASK
 from app.notices.sides import ROLE_PHRASE
 from app.pmo.prompts import LINK_MATCH_TASK
 from app.tenders.prompts import (
+    AGENT_REVIEW_TASK,
+    AGENT_SUMMARY_TASK,
+    ANSWER_LANGUAGE_LINE,
     BID_ANALYSIS_TASK,
     BID_CLARIFICATIONS_TASK,
     BID_MATCH_TASK,
@@ -86,6 +104,7 @@ from app.tenders.prompts import (
     MARKET_SIGNALS_TASK,
     OUTLIER_EXPLAIN_TASK,
     RECOMMENDATION_TASK,
+    RECOMMENDS_LINE,
     TENDER_CHECK_TASK,
     TENDER_QUESTION_TASK,
     candidate_ids,
@@ -795,6 +814,175 @@ class ScriptedDemoBackend:
             for material, price, title, url in DEMO_SIGNALS
         ]
         return ResearchResult("done", records, MODEL, 0, 0)
+
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        """The demo's agent: ``agent_review`` gets a fixed verdict, ``agent_summary`` a short
+        note, and a turn is scripted (``_agent_step``) from the tool results it already has."""
+        if req.task == AGENT_REVIEW_TASK:
+            events = _review_events(req)
+        elif req.task == AGENT_SUMMARY_TASK:
+            events = [TextDelta("Earlier turns: levelling and past rates were read."), _end()]
+        else:
+            events = _agent_step(req)
+        for event in events:
+            yield event
+
+
+def _end(stop: StopReason = "end_turn") -> TurnEnd:
+    return TurnEnd(stop, 0, 0, MODEL)
+
+
+# --- the demo agent (tender agent, spec 5.7) --------------------------------------------------
+
+_BID_LINE = re.compile(r"^(B\d+): (.+)$", re.MULTILINE)
+_REVIEW_ARABIC = "reasons in Arabic"
+
+
+def _arabic(system: str) -> bool:
+    return ANSWER_LANGUAGE_LINE.format(language="Arabic") in system
+
+
+def _head(content: str) -> dict[str, Any]:
+    """The JSON head of a tool result (its first line), or nothing when it is cut or not JSON."""
+    try:
+        head = json.loads(content.split("\n", 1)[0])
+    except ValueError:
+        return {}
+    return head if isinstance(head, dict) else {}
+
+
+def _current_results(messages: list[ConverseMessage]) -> list[ToolResult]:
+    """The tool results of the turn in progress: those after the last user message."""
+    results: list[ToolResult] = []
+    for message in reversed(messages):
+        if message.role == "user":
+            break
+        results[:0] = message.tool_results
+    return results
+
+
+def _front_ref(messages: list[ConverseMessage]) -> str | None:
+    """The bid ref (B<n>) of the front-loaded demo bidder in any earlier levelling result."""
+    for message in messages:
+        for result in message.tool_results:
+            for ref, name in cast(list[tuple[str, str]], _BID_LINE.findall(result.content)):
+                if name.strip() == TENDER_FRONT:
+                    return ref
+    return None
+
+
+def _agent_step(req: ConverseRequest) -> list[ConverseEvent]:
+    """One model step of the demo tender's agent. The first message of the person: step 1 reads
+    the levelling and the past rates, step 2 calculates the spread of the bids' corrected
+    totals, step 3 answers from those results. The second message: the risk check of the
+    front-loaded bid is proposed (an action ends the turn); the levelling is read first when it
+    is not in the history. Any later message gets a short answer."""
+    users = sum(m.role == "user" for m in req.messages)
+    results = _current_results(req.messages)
+    arabic = _arabic(req.system)
+    if users == 1:
+        return _first_turn(results, arabic)
+    if users == 2:
+        ref = _front_ref(req.messages)
+        if ref is None and not results:
+            return [ToolCallEvent(ToolCall("demo-lv", "get_levelling", {})), _end("tool_use")]
+        ref = ref or _front_ref([ConverseMessage("tool", tool_results=results)]) or "B1"
+        text = (
+            f"سأقترح فحص المخاطر لخطاب {TENDER_FRONT} ({ref}). يحتاج إلى تأكيد شخص."
+            if arabic
+            else f"I will propose the risk check of {TENDER_FRONT}'s letter ({ref}). "
+            "A person must confirm it."
+        )
+        return [
+            TextDelta(text),
+            ToolCallEvent(ToolCall("demo-rc", "run_risk_check", {"bid_id": ref})),
+            _end("tool_use"),
+        ]
+    return [TextDelta(f"{'تم.' if arabic else 'Done.'}\n{RECOMMENDS_LINE} none"), _end()]
+
+
+def _first_turn(results: list[ToolResult], arabic: bool) -> list[ConverseEvent]:
+    if not results:
+        return [
+            ToolCallEvent(ToolCall("demo-lv", "get_levelling", {})),
+            ToolCallEvent(ToolCall("demo-pr", "get_past_rates", {"query": "concrete"})),
+            _end("tool_use"),
+        ]
+    bids = [b for b in _head(results[0].content).get("bids") or [] if isinstance(b, dict)]
+    totals = [
+        (str(b["totals"]["corrected"]), str(b["id"]))
+        for b in bids
+        if (b.get("totals") or {}).get("corrected") is not None
+    ]
+    totals.sort(key=lambda t: Decimal(t[0]))
+    if len(results) == 2 and len(totals) >= 2:
+        low, high = totals[0][0], totals[-1][0]
+        expression = f"({high} - {low}) / {low} * 100"
+        return [
+            ToolCallEvent(ToolCall("demo-calc", "calculate", {"expression": expression})),
+            _end("tool_use"),
+        ]
+    return [TextDelta(_first_answer(results, totals, arabic)), _end()]
+
+
+def _first_answer(results: list[ToolResult], totals: list[tuple[str, str]], arabic: bool) -> str:
+    """The answer of step 3, quoting only figures the tool results hold."""
+    names = dict(_BID_LINE.findall(results[0].content))
+    rates = _head(results[1].content).get("rates") if len(results) > 1 else None
+    rate = rates[0] if isinstance(rates, list) and rates and isinstance(rates[0], dict) else None
+    calc = _head(results[2].content).get("result") if len(results) > 2 else None
+    lines: list[str] = []
+    if len(totals) >= 2:
+        (low, low_ref), (high, high_ref) = totals[0], totals[-1]
+        low_name, high_name = names.get(low_ref, low_ref), names.get(high_ref, high_ref)
+        lines.append(
+            f"أقل إجمالٍ مصحح هو {low} ({low_name}) وأعلاه {high} ({high_name})."
+            if arabic
+            else f"The lowest corrected total is {low} ({low_name}) and the highest is {high} "
+            f"({high_name})."
+        )
+    if calc is not None:
+        spread = format(Decimal(str(calc)).quantize(Decimal("0.1"), ROUND_HALF_UP), "f")
+        lines.append(
+            f"الفرق بينهما {spread}% من الأقل (محسوب بالآلة الحاسبة)."
+            if arabic
+            else f"The spread is {spread}% of the lowest (from the calculator)."
+        )
+    if rate is not None:
+        lines.append(
+            f"أقرب سعر سابق: {rate['rate']} {rate['currency']} لكل {rate['unit']}."
+            if arabic
+            else f"The nearest past rate is {rate['rate']} {rate['currency']} per {rate['unit']}."
+        )
+    lines.append(
+        f"أقترح تشغيل فحص المخاطر لخطاب {TENDER_FRONT}."
+        if arabic
+        else f"I suggest the risk check of {TENDER_FRONT}'s letter next."
+    )
+    lines.append(f"{RECOMMENDS_LINE} none")
+    return "\n".join(lines)
+
+
+def _review_events(req: ConverseRequest) -> list[ConverseEvent]:
+    """The second opinion: it agrees, except on an answer that proposed the risk check, where it
+    disagrees with a reason (so the demo shows a disagreement)."""
+    text = req.messages[0].text if req.messages else ""
+    arabic = _REVIEW_ARABIC in req.system
+    if "TOOL RESULT (run_risk_check)" in text:
+        reason = (
+            "الإجراء المقترح يعتمد على فحص لم يُشغَّل بعد، "
+            "ولا تثبت نتائج الأدوات أن هذا العرض هو الأولى بالفحص."
+            if arabic
+            else "The proposal rests on a check that has not run yet; the tool results do not "
+            "show that this bid is the one to check first."
+        )
+        return [TextDelta(f"VERDICT: disagrees\nREASONS: {reason}"), _end()]
+    reason = (
+        "الأرقام المذكورة مطابقة لنتائج الأدوات."
+        if arabic
+        else "The figures quoted match the tool results."
+    )
+    return [TextDelta(f"VERDICT: agrees\nREASONS: {reason}"), _end()]
 
 
 @lru_cache(maxsize=8)

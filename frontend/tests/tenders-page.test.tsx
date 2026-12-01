@@ -278,7 +278,7 @@ describe("the tender page", () => {
         .getAllByRole("link")
         .map((a) => a.getAttribute("href")),
     ).toEqual(
-      ["documents", "boq", "bids", "levelling", "findings", "recommendation", "assistant"].map(
+      ["documents", "boq", "bids", "levelling", "findings", "recommendation", "agent"].map(
         (k) => `/projects/p1/tenders/t1?tab=${k}`,
       ),
     );

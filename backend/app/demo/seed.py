@@ -105,8 +105,12 @@ from app.projects.router import (
     create_contract,
     create_project,
 )
+from app.tenders import agent_api
 from app.tenders import api as tenders_api
 from app.tenders import market as market_api
+from app.tenders.agent import TURN_RUNNING
+from app.tenders.agent_models import AgentMessage, AgentReview
+from app.tenders.agent_review import review_state
 from app.tenders.ai_jobs import RUNNING, shown
 from app.tenders.models import MarketSignalRun, TenderAiRun
 from app.worker.ai_jobs import shown_status
@@ -119,10 +123,11 @@ DEMO_COUNTRY = "SA"
 DEMO_SEATS = 5
 DEMO_MODULES = ("notices_claims", "pmo", "tender_analysis")
 LICENCE_DAYS = 365
-# The questions put to the demo tender's assistant, in one thread: English, then Arabic.
-DEMO_QUESTIONS = (
-    "Why does Gulf Horizon Builders rank where it does, and what should we ask it?",
-    "ما أبرز المخاطر في شروط العقد وكيف أثرت على أسعار مقدمي العطاءات؟",
+# The two messages put to the demo tender's agent, in one conversation: the first is answered from
+# the levelling, the past rates and the calculator; the second ends with a proposed risk check.
+DEMO_AGENT_MESSAGES = (
+    "How do the bids compare, and how do their rates sit against our past tenders?",
+    "Please check Gulf Horizon Builders' covering letter for risks.",
 )
 STEP_TIMEOUT_SECONDS = 600.0
 POLL_SECONDS = 2.0
@@ -726,8 +731,9 @@ class _Seeder:
 
     async def _deep_ai(self, tender_id: uuid.UUID, bid_id: uuid.UUID) -> None:
         """The deep AI the demo shows, through the same functions the API calls: a risk check and
-        a clarification draft on the front-loaded bid, a note on each open outlier, one assistant
-        thread with an English and an Arabic answer, and the market signals for the BOQ."""
+        a clarification draft on the front-loaded bid, a note on each open outlier, one agent
+        conversation with two turns and a second opinion on each, and the market signals for the
+        BOQ."""
         runs = [
             await tenders_api.run_bid_risk_check(bid_id, self.user),
             await tenders_api.run_clarifications(bid_id, self.user),
@@ -735,17 +741,64 @@ class _Seeder:
         ]
         for run in runs:
             await self.wait(f"The tender's {run.kind.replace('_', ' ')}", self._ran(run.id))
-        thread: uuid.UUID | None = None
-        for question in DEMO_QUESTIONS:
-            asked = await tenders_api.ask_question(
-                tender_id, tenders_api.QuestionIn(question=question, thread_id=thread), self.user
-            )
-            thread = asked.thread_id
-            await self.wait("The tender assistant's answer", self._ran(asked.run.id))
+        await self._agent_conversation(tender_id)
         market = await market_api.refresh_market_signals(
             self.user, market_api.RefreshBody(tender_id=tender_id)
         )
         await self.wait("The market signals", self._ran(market.id, market_run=True))
+
+    async def _agent_conversation(self, tender_id: uuid.UUID) -> None:
+        """One agent conversation, through the API's own functions and the queue: two turns (the
+        second proposes a risk check, left unconfirmed) and a second opinion on each answer."""
+        conversation = await agent_api.create_conversation(
+            tender_id, agent_api.ConversationIn(language="en"), self.user
+        )
+        answers = []
+        for text_ in DEMO_AGENT_MESSAGES:
+            queued = await agent_api.send_message(
+                conversation.id, agent_api.MessageIn(text=text_), self.user
+            )
+            await self.wait("The tender agent's answer", self._answered(queued.message_id))
+            answers.append(queued.message_id)
+        for message_id in answers:
+            await agent_api.request_review(message_id, self.user)
+            await self.wait("The second opinion", self._reviewed(message_id))
+
+    def _answered(self, message_id: uuid.UUID) -> Callable[[], Awaitable[bool]]:
+        async def finished() -> bool:
+            async with tenant_session(self.user.tenant_id) as session:
+                message = await session.get(AgentMessage, message_id)
+                assert message is not None
+                status, code = await shown_status(
+                    session,
+                    "agent_turn",
+                    message.id,
+                    message.status,
+                    message.error_code,
+                    TURN_RUNNING,
+                )
+            if status in ("error", "incomplete"):
+                raise SeedError(f"The tender agent's turn failed ({code or status}).")
+            return status == "done"
+
+        return finished
+
+    def _reviewed(self, message_id: uuid.UUID) -> Callable[[], Awaitable[bool]]:
+        async def finished() -> bool:
+            async with tenant_session(self.user.tenant_id) as session:
+                message = await session.get(AgentMessage, message_id)
+                assert message is not None
+                state = await review_state(session, message)
+                reviews = (
+                    await session.execute(
+                        select(AgentReview.id).where(AgentReview.message_id == message_id)
+                    )
+                ).all()
+            if state.error_code is not None:
+                raise SeedError(f"A second opinion failed ({state.error_code}).")
+            return not state.running and bool(reviews)
+
+        return finished
 
     def _ran(self, run_id: uuid.UUID, *, market_run: bool = False) -> Callable[[], Awaitable[bool]]:
         async def finished() -> bool:

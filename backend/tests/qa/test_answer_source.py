@@ -7,7 +7,7 @@ rows are never touched. This file's providers are named ``t6q-...`` and removed 
 """
 
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 from typing import Any
 
 import httpx
@@ -26,6 +26,8 @@ from app.ai.types import (
     AskRequest,
     AskResult,
     Citation,
+    ConverseEvent,
+    ConverseRequest,
     ExtractRequest,
     ExtractResult,
     MatchRequest,
@@ -162,6 +164,10 @@ class NativeClaude:
     async def research(self, req: ResearchRequest) -> ResearchResult:
         raise NotImplementedError
 
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        raise NotImplementedError
+        yield  # makes this an async generator
+
 
 def _client(store: ObjectStore, backend: ModelBackend) -> httpx.AsyncClient:
     app = create_app()
@@ -274,6 +280,10 @@ class UncitedClaude:
 
     async def research(self, req: ResearchRequest) -> ResearchResult:
         raise NotImplementedError
+
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        raise NotImplementedError
+        yield  # makes this an async generator
 
 
 async def test_no_source_answer_records_no_provider(

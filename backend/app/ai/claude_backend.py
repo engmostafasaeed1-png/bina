@@ -1,17 +1,22 @@
 import base64
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
 import anthropic
+from anthropic.types.beta import BetaCacheControlEphemeralParam
 
 from app.ai.types import (
     AnswerPart,
     AskRequest,
     AskResult,
     Citation,
+    ConverseError,
+    ConverseEvent,
+    ConverseMessage,
+    ConverseRequest,
     ExtractedRecord,
     ExtractRequest,
     ExtractResult,
@@ -23,6 +28,11 @@ from app.ai.types import (
     ResearchRequest,
     ResearchResult,
     SourceDocument,
+    StopReason,
+    TextDelta,
+    ToolCall,
+    ToolCallEvent,
+    TurnEnd,
     WebCitation,
 )
 
@@ -68,6 +78,15 @@ _ERROR_TYPE_BY_STATUS = {
     529: "overloaded_error",
 }
 _RECORD_RE = re.compile(r"@@record[^\n]*\n(.*?)@@end", re.DOTALL)
+# A prompt-cache breakpoint (5 minutes). A converse request uses four, the most allowed: the
+# last tool, the system prompt, the last document and the automatic one on the history's tail.
+CACHE_CONTROL: BetaCacheControlEphemeralParam = {"type": "ephemeral"}
+# A converse 400 whose message is about the request's size (the documents or the prompt).
+_TOO_LARGE_RE = re.compile(
+    r"too (large|long|big|many pages)|exceed|maximum (size|length|pages)", re.IGNORECASE
+)
+# A converse 400 whose message is about the thinking blocks sent back.
+_THINKING_REJECTED_RE = re.compile(r"thinking|block.binding|bound to", re.IGNORECASE)
 
 
 @dataclass
@@ -292,6 +311,135 @@ def _error_type(exc: anthropic.APIStatusError) -> str:
     return _ERROR_TYPE_BY_STATUS.get(exc.status_code, "api_error")
 
 
+def _error_detail(exc: anthropic.APIStatusError) -> str:
+    """The ``error.message`` of an API error body, for matching only: never logged or shown, as
+    it may quote the request."""
+    body = exc.body
+    error = body.get("error") if isinstance(body, dict) else None
+    found = error.get("message") if isinstance(error, dict) else None
+    return found if isinstance(found, str) else ""
+
+
+def _document_blocks(documents: list[SourceDocument]) -> list[dict[str, Any]]:
+    """The PDFs as base64 document blocks with page citations, sent before the text."""
+    return [
+        {
+            "type": "document",
+            "source": {
+                "type": "base64",
+                "media_type": "application/pdf",
+                "data": base64.b64encode(doc.pdf_bytes).decode("ascii"),
+            },
+            "title": doc.title,
+            "citations": {"enabled": True},
+        }
+        for doc in documents
+    ]
+
+
+@dataclass(frozen=True)
+class ClaudeTurnState:
+    """Claude's own content of one finished turn (thinking, text and ``tool_use`` blocks, as
+    returned), kept in memory as ``TurnEnd.provider_state``. ``model`` is the model the request
+    named: only a request to that model sends the content back."""
+
+    model: str
+    content: tuple[Any, ...]
+
+
+def _echo_content(content: list[Any]) -> list[Any]:
+    """Content as it may be sent back. After a server-side fallback, the ``thinking``,
+    ``redacted_thinking`` and ``tool_use`` blocks before the last ``fallback`` block belong to
+    the declined attempt and are left out; the ``fallback`` block stays where it was."""
+    last = max((n for n, block in enumerate(content) if block.type == "fallback"), default=-1)
+    return [
+        block
+        for n, block in enumerate(content)
+        if n >= last or block.type not in ("thinking", "redacted_thinking", "tool_use")
+    ]
+
+
+def _state_for(msg: ConverseMessage, model: str | None) -> ClaudeTurnState | None:
+    state = msg.provider_state
+    if model is not None and isinstance(state, ClaudeTurnState) and state.model == model:
+        return state
+    return None
+
+
+def converse_messages(
+    messages: list[ConverseMessage],
+    documents: list[SourceDocument],
+    model: str | None = None,
+) -> list[dict[str, Any]]:
+    """The neutral history as Anthropic messages. A user message is its text; an assistant
+    message its text and ``tool_use`` blocks; a tool message is a user message of
+    ``tool_result`` blocks. An assistant message whose ``provider_state`` came from a request to
+    ``model`` is sent as that content, unchanged (thinking included); without ``model``, none
+    is. The documents go first in the first user message, the last one marked for the prompt
+    cache. Messages of the same role in a row are merged (tool results first), and empty
+    messages are left out."""
+    out: list[dict[str, Any]] = []
+    docs_sent = not documents
+    for msg in messages:
+        role = "assistant" if msg.role == "assistant" else "user"
+        content: list[Any] = []
+        state = _state_for(msg, model) if msg.role == "assistant" else None
+        if state is not None:
+            content.extend(state.content)
+        elif msg.role == "tool":
+            content.extend(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": result.call_id,
+                    "content": result.content,
+                    "is_error": result.is_error,
+                }
+                for result in msg.tool_results
+            )
+        if state is None and msg.text:
+            content.append({"type": "text", "text": msg.text})
+        if state is None and msg.role == "assistant":
+            content.extend(
+                {"type": "tool_use", "id": call.id, "name": call.name, "input": call.input}
+                for call in msg.tool_calls
+            )
+        if role == "user" and not docs_sent:
+            docs = _document_blocks(documents)
+            docs[-1]["cache_control"] = CACHE_CONTROL
+            content = docs + content
+            docs_sent = True
+        if not content:
+            continue
+        if out and out[-1]["role"] == role:
+            out[-1]["content"].extend(content)
+        else:
+            out.append({"role": role, "content": content})
+    return out
+
+
+def converse_tool_calls(content: list[Any]) -> list[ToolCall]:
+    """The tool calls of a final message's content, inputs whole. After a server-side fallback,
+    the blocks before the last ``fallback`` block belong to the declined attempt: not run."""
+    start = 0
+    for n, block in enumerate(content):
+        if block.type == "fallback":
+            start = n + 1
+    return [
+        ToolCall(id=block.id, name=block.name, input=dict(block.input))
+        for block in content[start:]
+        if block.type == "tool_use"
+    ]
+
+
+_TURN_STOPS: dict[str, StopReason] = {
+    "end_turn": "end_turn",
+    "stop_sequence": "end_turn",
+    "tool_use": "tool_use",
+    "max_tokens": "max_tokens",
+    "model_context_window_exceeded": "max_tokens",
+}
+
+
 class ClaudeBackend:
     """The only place that talks to the Anthropic API."""
 
@@ -340,19 +488,7 @@ class ClaudeBackend:
         ``pause_turn`` is continued, at most ``MAX_PAUSE_CONTINUATIONS`` times, by sending the
         content so far back as the assistant turn. The result then holds every part's content
         and the tokens of all the calls; a failure keeps the tokens already spent."""
-        content: list[dict[str, Any]] = [
-            {
-                "type": "document",
-                "source": {
-                    "type": "base64",
-                    "media_type": "application/pdf",
-                    "data": base64.b64encode(doc.pdf_bytes).decode("ascii"),
-                },
-                "title": doc.title,
-                "citations": {"enabled": True},
-            }
-            for doc in documents
-        ]
+        content = _document_blocks(documents)
         content.append({"type": "text", "text": user_text})
         user: dict[str, Any] = {"role": "user", "content": content}
         extra: dict[str, Any] = {"tools": tools} if tools else {}
@@ -581,3 +717,117 @@ class ClaudeBackend:
             uncited_count=uncited,
             searches=searches,
         )
+
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        """One model turn, streamed: the text as ``TextDelta``s, then each tool call whole, then
+        ``TurnEnd``; or a ``ConverseError``. Thinking (adaptive) is not returned as text; the
+        turn's own content, thinking included, is ``TurnEnd.provider_state``, and an assistant
+        message carrying it is sent back unchanged to the same model. If the API rejects that
+        (a 400 about the thinking blocks) before anything streamed, the turn is retried once
+        from the neutral history alone. A ``pause_turn`` is continued here, at most
+        ``MAX_PAUSE_CONTINUATIONS`` times, by sending the content so far back as the assistant
+        turn. The tools, the system prompt, the documents and the history are prompt-cached."""
+        tools = [
+            {"name": t.name, "description": t.description, "input_schema": t.input_schema}
+            for t in req.tools
+        ]
+        if tools:
+            tools[-1]["cache_control"] = CACHE_CONTROL
+        extra: dict[str, Any] = {"tools": tools} if tools else {}
+        if req.system:
+            extra["system"] = [{"type": "text", "text": req.system, "cache_control": CACHE_CONTROL}]
+        use_state = any(_state_for(m, self._model) for m in req.messages)
+        streamed = False  # a TextDelta was yielded: the turn can no longer be retried
+        paused: list[Any] = []  # the content of the parts answered so far (thinking included)
+        model: str | None = None
+        input_tokens = output_tokens = continuations = 0
+        while True:
+            messages = converse_messages(
+                req.messages, req.documents, self._model if use_state else None
+            )
+            sent: list[Any] = list(messages)
+            if paused:
+                sent.append({"role": "assistant", "content": list(paused)})
+            try:
+                async with self._client.beta.messages.stream(
+                    model=self._model,
+                    max_tokens=req.max_tokens,
+                    thinking={"type": "adaptive"},
+                    output_config={"effort": "high"},
+                    betas=[FALLBACK_BETA],
+                    fallbacks="default",
+                    cache_control=CACHE_CONTROL,  # the automatic breakpoint: the history's tail
+                    messages=sent,
+                    **extra,
+                ) as stream:
+                    async for event in stream:
+                        if event.type == "text" and event.text:
+                            streamed = True
+                            yield TextDelta(event.text)
+                    message = await stream.get_final_message()
+            except anthropic.APIStatusError as exc:
+                # The type and status only: the provider's message may quote the request.
+                error_type = _error_type(exc)
+                detail = _error_detail(exc)
+                if (
+                    exc.status_code == 400
+                    and use_state
+                    and not streamed
+                    and _THINKING_REJECTED_RE.search(detail)
+                ):
+                    logger.warning(
+                        "Claude rejected the replayed thinking (%s); retrying without it",
+                        error_type,
+                    )
+                    use_state = False
+                    paused = []
+                    continuations = 0
+                    continue
+                logger.error(
+                    "Claude converse failed with status %s (%s)", exc.status_code, error_type
+                )
+                if exc.status_code == 413 or (
+                    exc.status_code == 400 and _TOO_LARGE_RE.search(detail)
+                ):
+                    code = "document_too_large"
+                elif exc.status_code == 400:
+                    code = "bad_request"
+                else:
+                    code = "ai_unavailable"
+                retryable = exc.status_code == 429 or exc.status_code >= 500
+                yield ConverseError(code, retryable, input_tokens, output_tokens, model)
+                return
+            except anthropic.APIConnectionError as exc:  # APITimeoutError included
+                logger.error("Claude converse failed: %s", type(exc).__name__)
+                yield ConverseError("ai_unavailable", True, input_tokens, output_tokens, model)
+                return
+            model = message.model
+            input_tokens += message.usage.input_tokens
+            output_tokens += message.usage.output_tokens
+            if message.stop_reason != "pause_turn":
+                break
+            if continuations >= MAX_PAUSE_CONTINUATIONS:
+                logger.warning("Claude converse still paused after %d continuations", continuations)
+                yield ConverseError("answer_cut_off", False, input_tokens, output_tokens, model)
+                return
+            continuations += 1
+            paused = _echo_content([*paused, *message.content])
+
+        if message.stop_reason == "refusal":
+            yield ConverseError("refused", False, input_tokens, output_tokens, model)
+            return
+        stop = _TURN_STOPS.get(message.stop_reason or "")
+        if stop is None:
+            logger.warning("Claude converse stopped with %s", message.stop_reason)
+            yield ConverseError("answer_cut_off", False, input_tokens, output_tokens, model)
+            return
+        content = [*paused, *message.content]
+        if stop == "max_tokens":
+            # A call cut off at the limit may have a partial input: no calls, and no content to
+            # send back (a tool_use without its result would be rejected).
+            yield TurnEnd(stop, input_tokens, output_tokens, message.model)
+            return
+        for call in converse_tool_calls(content):
+            yield ToolCallEvent(call)
+        state = ClaudeTurnState(self._model, tuple(_echo_content(content)))
+        yield TurnEnd(stop, input_tokens, output_tokens, message.model, provider_state=state)

@@ -85,8 +85,10 @@ async def mark_row_failed(
     status_column: InstrumentedAttribute[Any],
     running: tuple[str, ...],
     code: str,
+    failed: str = "failed",
 ) -> None:
-    """Set the job's subject row (``id = job.ref_id``) to ``failed`` with ``error_code=code``.
+    """Set the job's subject row (``id = job.ref_id``) to ``failed`` (a row whose failed status
+    is spelled otherwise passes it, e.g. ``error``) with ``error_code=code``.
 
     The row's table must have ``id`` and ``error_code`` columns. Only a row still in one of the
     ``running`` statuses changes, so a finished row is never overwritten.
@@ -96,7 +98,7 @@ async def mark_row_failed(
         await session.execute(
             update(model)
             .where(model.id == job.ref_id, status_column.in_(running))
-            .values({status_column.key: "failed", "error_code": code})
+            .values({status_column.key: failed, "error_code": code})
         )
 
 

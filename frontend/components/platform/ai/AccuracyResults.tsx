@@ -4,7 +4,13 @@ import { useLocale, useTranslations } from "next-intl";
 
 import { Pill } from "@/components/ui/Pill";
 import { formatDualTimestamp } from "@/lib/hijri";
-import { AI_JOBS, decimalInput, type Provider, type ProviderResult } from "@/lib/platform-api";
+import {
+  AI_JOBS,
+  decimalInput,
+  TOOLS_EVAL_JOB,
+  type Provider,
+  type ProviderResult,
+} from "@/lib/platform-api";
 
 const JOBS: readonly string[] = AI_JOBS;
 
@@ -43,7 +49,13 @@ export function AccuracyResults({ provider }: { provider: Provider }) {
           const v = verdict(r);
           return (
             <li key={r.job} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span>{JOBS.includes(r.job) ? t(`jobs.${r.job}`) : r.job}</span>
+              <span>
+                {JOBS.includes(r.job)
+                  ? t(`jobs.${r.job}`)
+                  : r.job === TOOLS_EVAL_JOB
+                    ? t("accuracy.toolsJob")
+                    : r.job}
+              </span>
               <Pill tone={TONE[v]}>{t(`accuracy.${v}`)}</Pill>
               <span className="tabular-nums">{percent.format(decimalInput(r.score))}</span>
               <span className="text-xs text-muted">

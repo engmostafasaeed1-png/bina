@@ -16,7 +16,7 @@ from app.licensing.warnings import send_licence_warnings
 from app.mail import SmtpMailer
 from app.notices.reminders import send_due_reminders
 from app.worker.ai_jobs import JobEndedError
-from app.worker.handlers import HANDLERS, ON_SKIP, WorkerContext
+from app.worker.handlers import AFTER, HANDLERS, ON_SKIP, WorkerContext
 from app.worker.heartbeat import write_heartbeat
 from app.worker.queue import ClaimedJob, claim, complete, fail, skip
 
@@ -25,7 +25,17 @@ logger = logging.getLogger(__name__)
 
 async def run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
     """Run one claimed job: skipped when its module is not licensed, else its handler, then
-    complete it or record the failure (retried with backoff, or final)."""
+    complete it or record the failure (retried with backoff, or final). The kind's ``AFTER``
+    hook runs last, whatever happened."""
+    try:
+        await _run_job(job, ctx)
+    finally:
+        after = AFTER.get(job.kind)
+        if after is not None:
+            await after(job)
+
+
+async def _run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
     reason = await licence_jobs.job_skip_reason(job.tenant_id, job.kind)
     if reason is not None:
         # The module is not licensed (or the licence is read-only): the model is never called.

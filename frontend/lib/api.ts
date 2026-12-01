@@ -159,6 +159,12 @@ export async function requestBlob(path: string, init: RequestInit = {}): Promise
   return (await send(path, init)).blob();
 }
 
+/** Like `request`, for a streamed response (for example server-sent events): the caller reads
+ * the body. A non-2xx response throws an `ApiError`, as for `request`. */
+export function requestResponse(path: string, init: RequestInit = {}): Promise<Response> {
+  return send(path, init);
+}
+
 async function send(path: string, init: RequestInit): Promise<Response> {
   const headers = new Headers(init.headers);
   let token: string;

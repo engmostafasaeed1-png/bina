@@ -34,14 +34,26 @@ def test_unknown_task_raises() -> None:
 
 
 def test_job_constants() -> None:
-    assert JOBS == ("questions", "reading", "drafting", "links", "analysis")
-    assert CITED_JOBS == {"questions", "reading", "drafting", "analysis"}
+    assert JOBS == (
+        "questions",
+        "reading",
+        "drafting",
+        "links",
+        "analysis",
+        "agent",
+        "agent_fast",
+        "agent_review",
+    )
+    assert CITED_JOBS == {"questions", "reading", "drafting", "analysis", "agent", "agent_review"}
     assert GATE_JOB == {
         "questions": "questions",
         "reading": "reading",
         "drafting": "reading",
         "links": "links",
         "analysis": "reading",
+        "agent": "reading",
+        "agent_fast": "reading",
+        "agent_review": "reading",
     }
 
 

@@ -1,5 +1,6 @@
 import json
 import uuid
+from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,8 @@ from app.ai.types import (
     AnswerPart,
     AskResult,
     Citation,
+    ConverseEvent,
+    ConverseRequest,
     ExtractResult,
     MatchResult,
     ResearchResult,
@@ -219,6 +222,10 @@ class _Boom:
 
     async def research(self, req: object) -> ResearchResult:
         raise RuntimeError("network down")
+
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        raise NotImplementedError
+        yield  # makes this an async generator
 
 
 async def test_backend_exception_is_a_failed_case_and_run_continues(

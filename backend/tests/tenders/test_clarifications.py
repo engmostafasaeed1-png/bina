@@ -15,7 +15,8 @@ from app.db import tenant_session
 from app.demo.pack import EMPTY_TRUTH
 from app.demo.scripted import CLARIFICATIONS_AR, CLARIFICATIONS_EN, ScriptedDemoBackend
 from app.documents.storage import ObjectStore
-from app.tenders.deep_jobs import _numbers, bid_clarifications, check_draft
+from app.tenders.deep_jobs import bid_clarifications, check_draft
+from app.tenders.figures import numbers as _numbers
 from app.tenders.models import Tender, TenderFinding
 from app.tenders.prompts import DATA_GUARD, bid_clarifications_instructions
 from app.worker.handlers import HANDLERS

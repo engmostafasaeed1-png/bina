@@ -1,10 +1,13 @@
 import re
+from collections.abc import AsyncGenerator
 
 from app.ai.types import (
     AnswerPart,
     AskRequest,
     AskResult,
     Citation,
+    ConverseEvent,
+    ConverseRequest,
     ExtractedRecord,
     ExtractRequest,
     ExtractResult,
@@ -13,6 +16,8 @@ from app.ai.types import (
     ResearchRecord,
     ResearchRequest,
     ResearchResult,
+    TextDelta,
+    TurnEnd,
     WebCitation,
 )
 
@@ -22,6 +27,9 @@ FAKE_SIGNALS: tuple[tuple[str, str, str], ...] = (
     ("Rebar 16 mm", "Fake: SAR 2,750 per tonne", "https://example.com/fake/rebar"),
 )
 
+
+# The fixed second opinion of an agent answer (task ``agent_review``) on the fake backend.
+FAKE_REVIEW = "VERDICT: agrees\nREASONS: Fake review: the figures match the tool results."
 
 # A candidate's id line in a checking pass prompt (``app.tenders.prompts.CANDIDATE_ID_LINE``).
 _CANDIDATE_ID = re.compile(r"^- id: (C\d+) \|", re.MULTILINE)
@@ -38,11 +46,16 @@ class FakeBackend:
         extract_script: dict[str, ExtractResult] | None = None,
         match_script: dict[str, MatchResult] | None = None,
         research_script: dict[str, ResearchResult] | None = None,
+        converse_script: list[list[ConverseEvent]] | None = None,
     ) -> None:
         self.script = script or {}
         self.extract_script = extract_script or {}
         self.match_script = match_script or {}
         self.research_script = research_script or {}
+        # The events of each converse call, by call index (0 is the first call); a call
+        # past the end gets the default answer.
+        self.converse_script = converse_script or []
+        self.converse_requests: list[ConverseRequest] = []
         self.research_requests: list[ResearchRequest] = []
         self.extract_requests: list[ExtractRequest] = []
         self.match_requests: list[MatchRequest] = []
@@ -273,3 +286,16 @@ class FakeBackend:
             for material, price, url in FAKE_SIGNALS
         ]
         return ResearchResult("done", records, "fake", 0, 0)
+
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        """The scripted events of this call (by call index); by default the text "Fake answer."
+        and an ``end_turn``."""
+        index = len(self.converse_requests)
+        self.converse_requests.append(req)
+        if index < len(self.converse_script):
+            for event in self.converse_script[index]:
+                yield event
+            return
+        # a second opinion gets a fixed, readable verdict
+        yield TextDelta(FAKE_REVIEW if req.task == "agent_review" else "Fake answer.")
+        yield TurnEnd("end_turn", 0, 0, "fake")

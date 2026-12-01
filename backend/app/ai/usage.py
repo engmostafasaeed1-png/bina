@@ -14,6 +14,7 @@ every provider in the current calendar month (UTC).
 
 import logging
 import uuid
+from collections.abc import AsyncGenerator
 from dataclasses import replace
 from decimal import Decimal
 from typing import Final, Literal
@@ -26,6 +27,9 @@ from app.ai.pricing import claude_default_prices, estimate_usd
 from app.ai.types import (
     AskRequest,
     AskResult,
+    ConverseError,
+    ConverseEvent,
+    ConverseRequest,
     ExtractRequest,
     ExtractResult,
     MatchRequest,
@@ -33,6 +37,7 @@ from app.ai.types import (
     ModelBackend,
     ResearchRequest,
     ResearchResult,
+    TurnEnd,
 )
 from app.db import get_engine
 
@@ -112,14 +117,18 @@ async def record_usage(
     )
 
 
-async def record_call(
+async def _record_row(
     tenant_id: uuid.UUID,
     task: str,
-    result: Result,
     *,
     provider: str,
+    model: str,
+    in_tokens: int,
+    out_tokens: int,
+    outcome: str,
     price_in: Decimal,
     price_out: Decimal,
+    searches: int = 0,
 ) -> None:
     """Record one call in its own short transaction. A failure to record is logged, not raised:
     the answer is already paid for, and losing it to a retry would cost twice. The next call's
@@ -131,16 +140,69 @@ async def record_call(
                 tenant_id,
                 task,
                 provider=provider,
-                model=result.model,
-                in_tokens=result.input_tokens,
-                out_tokens=result.output_tokens,
-                outcome=outcome_of(result),
+                model=model,
+                in_tokens=in_tokens,
+                out_tokens=out_tokens,
+                outcome=outcome,
                 price_in=price_in,
                 price_out=price_out,
-                searches=result.searches if isinstance(result, ResearchResult) else 0,
+                searches=searches,
             )
     except Exception as exc:
         logger.warning("Could not record AI usage for %s: %s", task, type(exc).__name__)
+
+
+async def record_call(
+    tenant_id: uuid.UUID,
+    task: str,
+    result: Result,
+    *,
+    provider: str,
+    price_in: Decimal,
+    price_out: Decimal,
+) -> None:
+    """Record one call (see ``_record_row``)."""
+    await _record_row(
+        tenant_id,
+        task,
+        provider=provider,
+        model=result.model,
+        in_tokens=result.input_tokens,
+        out_tokens=result.output_tokens,
+        outcome=outcome_of(result),
+        price_in=price_in,
+        price_out=price_out,
+        searches=result.searches if isinstance(result, ResearchResult) else 0,
+    )
+
+
+async def record_turn(
+    tenant_id: uuid.UUID,
+    task: str,
+    end: TurnEnd | ConverseError,
+    *,
+    model: str,
+    provider: str,
+    price_in: Decimal,
+    price_out: Decimal,
+) -> None:
+    """Record one converse turn from its last event: ``answered`` for a ``TurnEnd``,
+    ``refused`` or ``error`` for a ``ConverseError`` (see ``_record_row``)."""
+    if isinstance(end, TurnEnd):
+        outcome = "answered"
+    else:
+        outcome = "refused" if end.code == "refused" else "error"
+    await _record_row(
+        tenant_id,
+        task,
+        provider=provider,
+        model=model,
+        in_tokens=end.input_tokens,
+        out_tokens=end.output_tokens,
+        outcome=outcome,
+        price_in=price_in,
+        price_out=price_out,
+    )
 
 
 class UsageRecordingBackend:
@@ -185,3 +247,35 @@ class UsageRecordingBackend:
         result = replace(await self.inner.research(req), provider=CLAUDE_PROVIDER)
         await self._record(req.task, result)
         return result
+
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        """The inner turn's events, passed on; its last event (``TurnEnd`` or ``ConverseError``)
+        is marked provider ``Claude`` and recorded before it is passed on. A turn that ends
+        without one (the backend raised, or the caller stopped reading) is recorded as an error
+        with no tokens, as its use is unknown."""
+        recorded = False
+
+        async def record(end: TurnEnd | ConverseError) -> None:
+            nonlocal recorded
+            recorded = True
+            model = end.model or "unknown"  # a failure before any answer
+            price_in, price_out = claude_default_prices(model)
+            await record_turn(
+                self.tenant_id,
+                req.task,
+                end,
+                model=model,
+                provider=CLAUDE_PROVIDER,
+                price_in=price_in,
+                price_out=price_out,
+            )
+
+        try:
+            async for event in self.inner.converse(req):
+                if isinstance(event, TurnEnd | ConverseError):
+                    event = replace(event, provider=CLAUDE_PROVIDER)
+                    await record(event)
+                yield event
+        finally:
+            if not recorded:
+                await record(ConverseError("ai_unavailable", provider=CLAUDE_PROVIDER))

@@ -1,5 +1,7 @@
 """The scripted demo backend: answers from the pack's truth, through the product's own mapping."""
 
+import json
+import re
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -9,12 +11,26 @@ import pytest
 from app.ai.pricing import claude_default_prices
 from app.ai.types import (
     AskRequest,
+    ConverseEvent,
+    ConverseMessage,
+    ConverseRequest,
     ExtractRequest,
     MatchItem,
     MatchRequest,
     SourceDocument,
+    TextDelta,
+    ToolCallEvent,
+    ToolResult,
+    TurnEnd,
 )
-from app.demo.pack import CONTRACTOR, DEVELOPER, EMPTY_TRUTH, LINK_PAIRS, build_demo_truth
+from app.demo.pack import (
+    CONTRACTOR,
+    DEVELOPER,
+    EMPTY_TRUTH,
+    LINK_PAIRS,
+    TENDER_FRONT,
+    build_demo_truth,
+)
 from app.demo.scripted import (
     COST,
     DEFAULT_ANSWER,
@@ -32,6 +48,7 @@ from app.notices.sides import owed_by_for
 from app.pmo.links import element_text
 from app.pmo.prompts import LINK_MATCH_INSTRUCTIONS, LINK_MATCH_TASK
 from app.projects.models import ContractRole
+from app.tenders.prompts import ANSWER_LANGUAGE_LINE
 
 TODAY = date(2026, 11, 26)
 TRUTH = build_demo_truth(TODAY)
@@ -231,3 +248,77 @@ def test_demo_backend_rebuilds_the_truth_from_the_seed() -> None:
     assert backend.truth == TRUTH
     assert demo_backend(TODAY, 7).truth is backend.truth  # cached in the process
     assert demo_backend(None, None).truth == EMPTY_TRUTH
+
+
+async def _events(req: ConverseRequest) -> list[ConverseEvent]:
+    return [e async for e in ScriptedDemoBackend(EMPTY_TRUTH).converse(req)]
+
+
+def _turn(system: str, *messages: ConverseMessage) -> ConverseRequest:
+    return ConverseRequest("agent_turn", system, list(messages), [])
+
+
+async def test_scripted_agent_turn_steps_by_tool_results() -> None:
+    """Step 1 reads the levelling and the past rates, step 2 calculates, step 3 answers with the
+    figures of those results; the second message proposes the risk check of the front bid."""
+    ask = ConverseMessage("user", "How do the bids compare?")
+    levelling = {
+        "bids": [
+            {"id": "B1", "totals": {"corrected": "1000.00"}},
+            {"id": "B2", "totals": {"corrected": "1250.50"}},
+        ]
+    }
+    names = f"B1: Al\nB2: {TENDER_FRONT}"
+    results = [
+        ToolResult("c1", json.dumps(levelling) + f"\n<<<BIDDER TEXT\n{names}\nBIDDER TEXT>>>"),
+        ToolResult(
+            "c2", json.dumps({"rates": [{"rate": "320.00", "currency": "SAR", "unit": "m3"}]})
+        ),
+    ]
+    first = await _events(_turn("", ask))
+    assert [e.call.name for e in first if isinstance(e, ToolCallEvent)] == [
+        "get_levelling",
+        "get_past_rates",
+    ]
+    second = await _events(_turn("", ask, ConverseMessage("tool", tool_results=results)))
+    calls = [e.call for e in second if isinstance(e, ToolCallEvent)]
+    assert [(c.name, c.input) for c in calls] == [
+        ("calculate", {"expression": "(1250.50 - 1000.00) / 1000.00 * 100"})
+    ]
+    calc = ToolResult("c3", json.dumps({"expression": "x", "result": "25.05"}))
+    done = await _events(
+        _turn(
+            ANSWER_LANGUAGE_LINE.format(language="Arabic"),
+            ask,
+            ConverseMessage("tool", tool_results=[*results, calc]),
+        )
+    )
+    text = "".join(e.text for e in done if isinstance(e, TextDelta))
+    assert "1250.50" in text and "25.1" in text and "320.00" in text and TENDER_FRONT in text
+    assert re.search(r"[؀-ۿ]", text) and text.rstrip().endswith("RECOMMENDS: none")
+    assert isinstance(done[-1], TurnEnd) and (done[-1].model, done[-1].input_tokens) == (MODEL, 0)
+
+    again = ConverseMessage("user", "Check the letter.")
+    history = [ask, ConverseMessage("tool", tool_results=results), again]
+    proposal = await _events(_turn("", *history))
+    assert [(e.call.name, e.call.input) for e in proposal if isinstance(e, ToolCallEvent)] == [
+        ("run_risk_check", {"bid_id": "B2"})
+    ]
+
+
+async def test_scripted_review_agrees_then_disagrees() -> None:
+    def review(text: str, system: str = "") -> ConverseRequest:
+        return ConverseRequest("agent_review", system, [ConverseMessage("user", text)], [])
+
+    agree = "".join(
+        e.text
+        for e in await _events(review("TOOL RESULT (get_levelling): x"))
+        if isinstance(e, TextDelta)
+    )
+    assert agree.startswith("VERDICT: agrees\nREASONS: ")
+    disagree = "".join(
+        e.text
+        for e in await _events(review("TOOL RESULT (run_risk_check): wait", "reasons in Arabic"))
+        if isinstance(e, TextDelta)
+    )
+    assert disagree.startswith("VERDICT: disagrees\nREASONS: ") and re.search(r"[؀-ۿ]", disagree)
