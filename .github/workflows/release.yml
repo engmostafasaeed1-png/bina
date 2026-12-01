@@ -47,12 +47,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The frontend build downloads the Google fonts (next/font); one retry rides out a network blip.
       - name: Build
-        run: >
-          docker build ${{ matrix.build_args }}
-          --label org.opencontainers.image.revision=${{ github.sha }}
-          --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          -t "$LOCAL_IMAGE" ${{ matrix.context }}
+        run: |
+          build() {
+            docker build ${{ matrix.build_args }}               --label org.opencontainers.image.revision=${{ github.sha }}               --label org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}               -t "$LOCAL_IMAGE" ${{ matrix.context }}
+          }
+          build || { echo "::warning::image build failed once, retrying"; sleep 15; build; }
 
       # The same gate as ci.yml's release-image job, on the very image that is pushed.
       - name: No dev key or dev build flag in any layer
