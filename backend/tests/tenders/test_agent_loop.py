@@ -905,6 +905,36 @@ async def test_older_turns_are_summarised_past_the_token_limit(
     assert [m.text for m in sent[1:]] == ["And B2?", "B2 is fine too.", "Thanks"]
 
 
+async def test_the_summary_calls_model_is_not_shown_as_the_turns(
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = ai_tenants[0]
+    seeded = await seed(tenant)
+    cid = await conversation(tenant, seeded)
+    first = await ask(tenant, cid, "Tell me about B1. " * 20)
+    await run_turn(
+        owner_engine,
+        store,
+        first.message_id,
+        FakeBackend(converse_script=[[TextDelta("B1 is fine. " * 20), end()]]),
+    )
+    monkeypatch.setattr(agent, "SUMMARY_OVER_TOKENS", 50)
+    monkeypatch.setattr(agent, "KEEP_RECENT_TOKENS", 10)
+    second = await ask(tenant, cid, "And B2?")
+    backend = FakeBackend(
+        converse_script=[
+            [TextDelta("They asked about B1."), end(model="fast-model")],
+            [ConverseError("refused")],  # the answer's first step ends with no model
+        ]
+    )
+    await run_turn(owner_engine, store, second.message_id, backend)
+    row = await message(tenant, second.message_id)
+    assert row.status == "error" and row.model != "fast-model"
+
+
 async def test_a_turn_started_by_a_dead_attempt_ends_interrupted(
     ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
 ) -> None:

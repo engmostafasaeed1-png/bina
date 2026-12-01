@@ -757,11 +757,15 @@ class _Turn:
             self._prices[key] = found
         return found
 
-    async def _count(self, end: TurnEnd | ConverseError) -> None:
+    async def _count(self, end: TurnEnd | ConverseError, *, answering: bool = True) -> None:
+        """Add the call's tokens and cost to the turn. Only the answer's own calls
+        (``answering``), not the summary's, name the model and provider shown on the turn."""
         price_in, price_out = await self._price(end.provider, end.model)
         self.usd += estimate_usd(price_in, price_out, end.input_tokens, end.output_tokens)
         self.input_tokens += end.input_tokens
         self.output_tokens += end.output_tokens
+        if not answering:
+            return
         if end.model:
             self.model = end.model
         if end.provider:
@@ -816,7 +820,7 @@ class _Turn:
         called = await _while_held(self.job, call())
         if show:
             await self._flush(final=True)
-        await self._count(called.end)
+        await self._count(called.end, answering=request.task != AGENT_SUMMARY_TASK)
         return called
 
     # history --------------------------------------------------------------------------------
