@@ -41,7 +41,10 @@ export default defineConfig({
       timeout: 60_000,
     },
     {
-      command: "pnpm dev",
+      // CI builds the frontend first and runs the production server, so the speed budgets
+      // (e2e/speed.spec.ts) measure the app, not `next dev`'s on-demand compiling. Locally the
+      // dev server is used, and a running one is reused.
+      command: process.env.CI ? "pnpm start" : "pnpm dev",
       url: "http://localhost:3000",
       reuseExistingServer: true,
       timeout: 120_000,

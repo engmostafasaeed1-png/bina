@@ -12,7 +12,9 @@ import { apiAs, expect, test } from "./fixtures";
 //   - GET /api/overview/portfolio/table answers within 300 ms.
 //
 // The budgets are not to be raised: when one fails, find the cause (backend/app/overview/api.py
-// reads once per request; frontend/lib/cache.ts keeps what screens repeat).
+// reads once per request; frontend/lib/cache.ts keeps what screens repeat). CI measures a
+// production build (`pnpm start`); under `next dev` locally the timings are looser, as the dev
+// server compiles on demand and does not prefetch links.
 
 const PORTFOLIO_MS = 1000;
 const TOOL_SWITCH_MS = 500;

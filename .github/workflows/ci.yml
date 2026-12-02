@@ -197,6 +197,14 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
+      # The specs run against a production build (`pnpm start`, see playwright.config.ts), as
+      # users get it: `next dev` compiles on demand and does not prefetch links, so its timings
+      # swing by hundreds of milliseconds and the speed budgets in e2e/speed.spec.ts would
+      # measure the dev server. next/font downloads the Google fonts at build time; one retry
+      # rides out a network blip.
+      - name: Production build of the frontend
+        working-directory: frontend
+        run: pnpm build || { echo "::warning::build failed once (fonts download?), retrying"; sleep 15; pnpm build; }
       - name: Playwright
         working-directory: frontend
         run: pnpm e2e
