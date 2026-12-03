@@ -60,6 +60,10 @@ Internet ──► WAF + Load balancer (TLS, your domain)
 - **Phase 2 (growth):** Helm charts on managed Kubernetes (CCE), as in the master spec, when scaling, zero-downtime upgrades or a dedicated single-tenant edition need it.
 - **Environments:** `staging` (one small VM plus a small DB, the same images) and `production`. Every release goes to staging first.
 
+### 3.1 Customer installs on Oracle Cloud (added 2026-12-04)
+
+The first customer runs Project 3D AI in **their own OCI tenancy** as a dedicated install (`BINA_EDITION=on_premise`), not on our Huawei SaaS. It uses the same architecture and the same run kit (`deploy/production`), with OCI Terraform in `deploy/terraform-oci/`: a flexible load balancer with WAF, OCI Database with PostgreSQL 16, Object Storage through its S3 API, OCIR, OCI Vault and OCI Bastion. Design: `docs/specs/2026-12-04-oci-on-premise-design.md`. Step-by-step install, upgrades, backups and handover: [`oci-customer-install.md`](oci-customer-install.md).
+
 ## 4. Work to do
 
 ### 4.1 Release build and images (about 3 days)
