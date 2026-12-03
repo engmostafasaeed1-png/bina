@@ -98,6 +98,11 @@ def _renamed(page: str, renames: tuple[tuple[str, str], ...]) -> str:
     return text
 
 
+def missing_renames(texts: list[str], renames: tuple[tuple[str, str], ...]) -> list[str]:
+    """The names in ``renames`` that none of ``texts`` contains (a rename that matched nothing)."""
+    return [old for old, _ in renames if not any(old in t for t in texts)]
+
+
 def demo_contract_pdfs(cases_dir: Path) -> dict[str, bytes]:
     """The demo company's contract PDFs (``app.demo.pack.CONTRACT_DOCUMENTS``) by file name:
     each project's notices eval contract case with the demo's names (English, core font)."""
@@ -106,6 +111,7 @@ def demo_contract_pdfs(cases_dir: Path) -> dict[str, bytes]:
 
     contracts = {c.id: c for c in load_cases(cases_dir).contracts}
     out: dict[str, bytes] = {}
+    texts: dict[str, list[str]] = {project: [] for project in CONTRACT_DOCUMENTS}
     for project, documents in CONTRACT_DOCUMENTS.items():
         case = contracts[CONTRACT_SOURCES[project]]
         for demo in documents:
@@ -113,6 +119,10 @@ def demo_contract_pdfs(cases_dir: Path) -> dict[str, bytes]:
             assert source.pages is not None
             pages = [_renamed(p, CONTRACT_RENAMES[project]) for p in source.pages]
             out[demo.filename] = render_pdf(pages, "en", None)
+            texts[project] += [_renamed(p, ()) for p in source.pages]
+        missing = missing_renames(texts[project], CONTRACT_RENAMES[project])
+        if missing:
+            raise ValueError(f"{project} contract renames matched nothing: {missing}")
     return out
 
 

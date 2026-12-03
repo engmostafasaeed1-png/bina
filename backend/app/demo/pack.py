@@ -74,6 +74,11 @@ EMPLOYER = "Red Sea Coast Developments"
 SUPPLIER = "Desert Steel Trading"
 DEVELOPER_CONTRACTOR = "Najd Build Co."
 DEVELOPER_SCHEDULE_SEED_OFFSET = 11  # the developer's P6 series differs from the contractor's
+# The demo's developer contract differs from the employer eval case in two planned ways (Plan
+# 10): its Notice of Claim period is the 28 days of the General Conditions (the eval case's
+# Particular Conditions say 14; the demo's PDF copy is rewritten to match), and it has the
+# Engineer's 42-day determination (3.7.2), which a received Notice of Claim proposes.
+DEVELOPER_PERIOD_OVERRIDES: Mapping[str, int] = {"20.2.1": 28}
 
 
 @dataclass(frozen=True)
@@ -147,7 +152,10 @@ CONTRACT_RENAMES: Mapping[ProjectKey, tuple[tuple[str, str], ...]] = {
         ("Northgate Health Holding", "Al-Rimal Residences Company"),
         # The Notice of Claim period of the demo's Particular Conditions is the contract's 28
         # days (the demo's late notice is 9 days late against it).
-        ("within 14 days after it became aware", "within 28 days after it became aware"),
+        (
+            "within 14 days after it became aware",
+            f"within {DEVELOPER_PERIOD_OVERRIDES['20.2.1']} days after it became aware",
+        ),
         ("Sandline Building Contracting", DEVELOPER_CONTRACTOR),
     ),
 }
@@ -311,12 +319,22 @@ CONTRACTOR_DUTIES: tuple[DemoDuty, ...] = (
     ),
 )  # fmt: skip
 
+# (the second planned difference, DEVELOPER_EXTRA_DUTIES, is below with the duties)
+DEVELOPER_EXTRA_DUTIES: tuple[DemoDuty, ...] = (
+    DemoDuty(
+        "3.7.2", "Engineer's determination of a matter or claim", "reply_to_received",
+        "the Engineer receives the claim or the matter to be determined", 42, "calendar_days",
+        None, "engineer", follow_on="3.7.5",
+    ),
+)  # fmt: skip
+
 # The employer case's expected duties (synthetic_contract_fidic2017_employer.yaml), read for
 # the developer: a notice or claim both Parties give is one record owed by "either" party.
 DEVELOPER_DUTIES: tuple[DemoDuty, ...] = (
     DemoDuty(
-        "20.2.1", "Notice of Claim", "notice_to_send", _CLAIMING, 28, "calendar_days", None,
-        "either", follow_on="20.2.4, 3.7.2",
+        "20.2.1", "Notice of Claim", "notice_to_send", _CLAIMING,
+        DEVELOPER_PERIOD_OVERRIDES["20.2.1"], "calendar_days", None, "either",
+        follow_on="20.2.4, 3.7.2",
     ),
     DemoDuty(
         "20.2.2", "Engineer's initial response", "reply_to_received",
@@ -324,13 +342,6 @@ DEVELOPER_DUTIES: tuple[DemoDuty, ...] = (
     ),
     DemoDuty(
         "20.2.4", "Fully detailed Claim", "claim", _CLAIMING, 84, "calendar_days", None, "either",
-    ),
-    # The Engineer's reply period to a claim (fidic_2017.yaml, 3.7.2): ours to manage on the
-    # developer's side; a received Notice of Claim proposes it, counted from its receipt.
-    DemoDuty(
-        "3.7.2", "Engineer's determination of a matter or claim", "reply_to_received",
-        "the Engineer receives the claim or the matter to be determined", 42, "calendar_days",
-        None, "engineer", follow_on="3.7.5",
     ),
     DemoDuty(
         "3.7.5", "Notice of dissatisfaction with a determination", "notice_to_send",
@@ -360,6 +371,7 @@ DEVELOPER_DUTIES: tuple[DemoDuty, ...] = (
         "16.1", "Notice of suspension by the Contractor", "notice_to_send",
         "the Employer fails to pay a certified amount", 21, "calendar_days", None, "contractor",
     ),
+    *DEVELOPER_EXTRA_DUTIES,
 )  # fmt: skip
 
 

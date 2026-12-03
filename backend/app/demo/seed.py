@@ -15,11 +15,10 @@ functions the API uses, in-process (no HTTP):
 4. each project's contract with its Particular and General Conditions, the register reading
    started and waited for, every proposed duty with a period confirmed (one without, such as
    "as soon as practicable", cannot be confirmed as read and stays for review);
-5. the developer's six P6 updates, then the contractor's imports through ``create_import``,
-   one after the other, each waited for
+5. the contractor's imports through ``create_import``, one after the other, each waited for
    until ``done`` (a stop at ``needs_mapping`` confirms the proposed mapping and goes on): six
    P6 updates (the first is the baseline), the Aconex register with its PDFs, the Unifier
-   change orders and the three Fusion exports;
+   change orders and the three Fusion exports; then the developer's own six P6 updates;
 6. the link proposals waited for (the rules and the model's step) and every proposed link
    confirmed;
 7. the letters filed against each main contract and read; every event they propose confirmed,
@@ -137,7 +136,7 @@ POLL_SECONDS = 2.0
 MAX_MAPPING_ROUNDS = 3
 ADMIN_EMAIL = "demo-admin@manara.local"
 ADMIN_ROLES = frozenset({"admin", "contracts_manager"})
-PROJECT_CODES: Mapping[ProjectKey, str] = {"contractor": "C2-MARINE", "developer": "WNR-RESORT"}
+PROJECT_CODES: Mapping[ProjectKey, str] = {"contractor": "C2-MARINE", "developer": "AR-P1"}
 CONTRACT_TITLES: Mapping[ProjectKey, str] = {
     "contractor": "Main contract — Package C2 Marine Works and Villas",
     "developer": "Main contract — Al-Rimal Residences Phase 1",

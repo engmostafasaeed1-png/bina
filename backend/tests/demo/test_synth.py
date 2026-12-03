@@ -12,12 +12,15 @@ import pytest
 from pypdf import PdfReader
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+import app.demo.pack as pack_module
 import app.demo.synth as demo_synth
 import evals.pmo.synth as eval_synth
 from app.demo.pack import (
     CONTRACT_DOCUMENTS,
     CONTRACTOR,
     DEVELOPER,
+    DEVELOPER_EXTRA_DUTIES,
+    DEVELOPER_PERIOD_OVERRIDES,
     LATE_NOTICE_DAYS_LATE,
     DemoPack,
     awaiting_reply,
@@ -208,15 +211,24 @@ def test_demo_duties_match_the_eval_contract_cases() -> None:
             for d in case.duties
         )  # fmt: skip
         if project == DEVELOPER:
-            # The demo's developer contract differs from the eval case in two planned ways
-            # (Plan 10): its Notice of Claim period is the 28 days of the General Conditions (the
-            # demo PDF's Particular Conditions are rewritten to say so), and it has the
-            # Engineer's 42-day determination (3.7.2), which a received claim proposes.
+            # The planned differences, named in pack.py (the demo is not the 14-day eval case).
             expected = sorted(
-                (ref, kind, 28 if ref == "20.2.1" else value, *rest)
-                for ref, kind, value, *rest in expected
-            ) + [("3.7.2", "reply_to_received", 42, "calendar_days", None, "us")]
-            expected.sort()
+                [
+                    (ref, kind, DEVELOPER_PERIOD_OVERRIDES.get(ref, value), *rest)
+                    for ref, kind, value, *rest in expected
+                ]
+                + [
+                    (
+                        d.clause_ref,
+                        d.kind,
+                        d.period_value,
+                        d.period_unit,
+                        d.month_calendar,
+                        owed_by_for(case.contract_role, d.owing_party),
+                    )  # type: ignore[arg-type]
+                    for d in DEVELOPER_EXTRA_DUTIES
+                ]  # fmt: skip
+            )
         got = []
         for d in truth.duties[project]:
             if d.owing_party == "either" and d.kind in SPLIT_EITHER_KINDS:
@@ -335,3 +347,22 @@ def test_letter_text_is_all_on_the_page(pack: DemoPack) -> None:
     for raw in (long, longer):
         lines = [seg for seg in raw.split(b"(")[1:]]
         assert all(len(seg.split(b")")[0]) <= demo_synth.WRAP_CHARACTERS for seg in lines)
+
+
+def test_a_demo_contract_rename_that_matches_nothing_is_an_error() -> None:
+    from evals.notices.build_pdfs import demo_contract_pdfs, missing_renames
+
+    assert missing_renames(
+        ["Jeddah Office Tower"], (("Jeddah Office Tower", "X"), ("Nowhere", "Y"))
+    ) == ["Nowhere"]
+    demo_contract_pdfs(CASES)  # every rename of the committed setup finds its text
+    stale = {
+        **pack_module.CONTRACT_RENAMES,
+        DEVELOPER: (*pack_module.CONTRACT_RENAMES[DEVELOPER], ("Absent name", "x")),
+    }
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        pytest.raises(ValueError, match="Absent name"),
+    ):
+        patch.setattr(pack_module, "CONTRACT_RENAMES", stale)
+        demo_contract_pdfs(CASES)
