@@ -207,6 +207,16 @@ def test_demo_duties_match_the_eval_contract_cases() -> None:
              d.duty.month_calendar, d.duty.owed_by)
             for d in case.duties
         )  # fmt: skip
+        if project == DEVELOPER:
+            # The demo's developer contract differs from the eval case in two planned ways
+            # (Plan 10): its Notice of Claim period is the 28 days of the General Conditions (the
+            # demo PDF's Particular Conditions are rewritten to say so), and it has the
+            # Engineer's 42-day determination (3.7.2), which a received claim proposes.
+            expected = sorted(
+                (ref, kind, 28 if ref == "20.2.1" else value, *rest)
+                for ref, kind, value, *rest in expected
+            ) + [("3.7.2", "reply_to_received", 42, "calendar_days", None, "us")]
+            expected.sort()
         got = []
         for d in truth.duties[project]:
             if d.owing_party == "either" and d.kind in SPLIT_EITHER_KINDS:
@@ -228,8 +238,8 @@ def test_the_developer_has_a_late_contractor_notice() -> None:
         for e in events
         if e.kind == "other_side_notice" and e.aware_on is not None
     ]
-    assert 14 + LATE_NOTICE_DAYS_LATE in gaps  # late against the 14 days of 20.2.1
-    assert any(gap <= 14 for gap in gaps)  # and one in time
+    assert 28 + LATE_NOTICE_DAYS_LATE in gaps  # late against the 28 days of 20.2.1
+    assert any(gap <= 28 for gap in gaps)  # and one in time
 
 
 def test_letters_are_titled_with_their_mail_number(pack: DemoPack) -> None:

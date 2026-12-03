@@ -15,15 +15,17 @@ functions the API uses, in-process (no HTTP):
 4. each project's contract with its Particular and General Conditions, the register reading
    started and waited for, every proposed duty with a period confirmed (one without, such as
    "as soon as practicable", cannot be confirmed as read and stays for review);
-5. the contractor's imports through ``create_import``, one after the other, each waited for
+5. the developer's six P6 updates, then the contractor's imports through ``create_import``,
+   one after the other, each waited for
    until ``done`` (a stop at ``needs_mapping`` confirms the proposed mapping and goes on): six
    P6 updates (the first is the baseline), the Aconex register with its PDFs, the Unifier
    change orders and the three Fusion exports;
 6. the link proposals waited for (the rules and the model's step) and every proposed link
    confirmed;
 7. the letters filed against each main contract and read; every event they propose confirmed,
-   the other side's Notice of Claim from the awareness date it states, so CBB-0231 shows as
-   late (a watching clock with a positive ``late_by_days``);
+   the other side's Notice of Claim from the awareness date it states, so NBC-0112 shows as
+   late (a watching clock with a positive ``late_by_days``) and, on the developer project,
+   each such notice opens a claim (NBC-0112 claims 45 days, NBC-0127 12);
 8. the demo tender on the developer project (``app.demo.pack``), through the
    tender API's own functions: the market price list uploaded to the rate library; the two
    earlier tenders entered (BOQ, their one bidder and its priced BOQ) and awarded, which adds
@@ -69,6 +71,7 @@ from app.demo.pack import BP_TYPE as UNIFIER_BP_TYPE
 from app.demo.pack import (
     CONTRACTOR,
     DEMO_SEED,
+    DEVELOPER,
     ERP_PROJECT,
     FUSION_PROFILES,
     OWN_ORGANISATION,
@@ -137,7 +140,7 @@ ADMIN_ROLES = frozenset({"admin", "contracts_manager"})
 PROJECT_CODES: Mapping[ProjectKey, str] = {"contractor": "C2-MARINE", "developer": "WNR-RESORT"}
 CONTRACT_TITLES: Mapping[ProjectKey, str] = {
     "contractor": "Main contract — Package C2 Marine Works and Villas",
-    "developer": "Main contract — Wadi Al-Noor Resort",
+    "developer": "Main contract — Al-Rimal Residences Phase 1",
 }
 ALREADY_SEEDED = "The demo company is already seeded, use reset."
 RESET_ACTOR = "demo-reset"  # the platform log's actor for the reset's wipe
@@ -213,6 +216,7 @@ class SeedReport:
     tenant_id: uuid.UUID
     projects: dict[str, uuid.UUID] = field(default_factory=dict)
     imports: int = 0
+    developer_updates: int = 0
     duties_confirmed: int = 0
     links_confirmed: int = 0
     events_confirmed: int = 0
@@ -553,6 +557,25 @@ class _Seeder:
         steps += [_ImportStep("erp", pack.fusion[key], profile_key=key) for key in FUSION_PROFILES]
         return steps
 
+    async def developer_imports(self) -> None:
+        """The developer project's P6 updates (the first is the baseline), one after the other:
+        the schedule its claims' activities are read against."""
+        for n, update in enumerate(self.pack.developer_p6_updates):
+            created = await pmo_api.create_import(
+                project_id=self.projects[DEVELOPER],
+                user=self.user,
+                store=self.store,
+                source_kind="p6_xer",
+                file=_upload(update),
+                attachments=None,
+                profile_key=None,
+                is_baseline="true" if n == 0 else None,
+                bp_type=None,
+                bp_category=None,
+            )
+            await self._finish_import(created.import_id, "The developer's P6 import")
+            self.report.developer_updates += 1
+
     async def imports(self) -> None:
         project_id = self.projects[CONTRACTOR]
         for step in self._pmo_imports():
@@ -874,6 +897,7 @@ async def seed(
     await seeder.create_projects()
     await seeder.contracts_and_registers()
     await seeder.imports()
+    await seeder.developer_imports()
     await seeder.links()
     await seeder.letters()
     await seeder.tender()

@@ -9,8 +9,10 @@
   mails in 60 threads (15 awaiting our reply, 5 of them overdue) with a zip of their PDFs, 40
   Unifier change orders, Oracle Fusion budget, commitment and actual exports, and four letters
   to file;
-- *developer* ("Wadi Al-Noor Resort (Developer view)", contract role employer): its contract
-  and two Contractor's Notices of Claim to file, one of them late.
+- *developer* ("Al-Rimal Residences — Phase 1", contract role employer; the same demo company,
+  whose other side is "Najd Build Co."): its contract, six P6 updates of its own (a series
+  distinct from the contractor's) and two Contractor's Notices of Claim to file, each claiming
+  days and naming activities of that schedule: NBC-0112 late and NBC-0127 in time.
 
 ``truth`` is what the scripted demo backend (``app.demo.scripted``) answers from: the register
 duties of each contract (with their owing party), the events of each letter by its mail number,
@@ -33,12 +35,14 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
 from openpyxl import Workbook
 
 from app.demo.synth import (
+    HOURS_PER_DAY,
     PlantedDelay,
     SynthMail,
     SynthMailSet,
@@ -68,7 +72,8 @@ OWN_ORGANISATION = "Wadi Al-Noor Contracting"
 ENGINEER = "Coastal Engineering Consultants"
 EMPLOYER = "Red Sea Coast Developments"
 SUPPLIER = "Desert Steel Trading"
-DEVELOPER_CONTRACTOR = "Coral Bay Builders"
+DEVELOPER_CONTRACTOR = "Najd Build Co."
+DEVELOPER_SCHEDULE_SEED_OFFSET = 11  # the developer's P6 series differs from the contractor's
 
 
 @dataclass(frozen=True)
@@ -82,7 +87,7 @@ class DemoProject:
 
 PROJECTS: tuple[DemoProject, ...] = (
     DemoProject(CONTRACTOR, "Package C2 — Marine Works & Villas", "contractor", "oracle_fusion"),
-    DemoProject(DEVELOPER, "Wadi Al-Noor Resort (Developer view)", "employer", None),
+    DemoProject(DEVELOPER, "Al-Rimal Residences — Phase 1", "employer", None),
 )
 
 
@@ -115,7 +120,7 @@ CONTRACT_DOCUMENTS: Mapping[ProjectKey, tuple[DemoContractDocument, ...]] = {
     DEVELOPER: (
         DemoContractDocument(
             "particular_conditions",
-            "Particular Conditions - Wadi Al-Noor Resort",
+            "Particular Conditions - Al-Rimal Residences",
             "resort-particular-conditions.pdf",
         ),
         DemoContractDocument(
@@ -138,8 +143,11 @@ CONTRACT_RENAMES: Mapping[ProjectKey, tuple[tuple[str, str], ...]] = {
         ("Sandline Building Contracting", OWN_ORGANISATION),
     ),
     DEVELOPER: (
-        ("Jeddah Office Tower", "Wadi Al-Noor Resort"),
-        ("Northgate Health Holding", "Wadi Al-Noor Resort Company"),
+        ("Jeddah Office Tower", "Al-Rimal Residences"),
+        ("Northgate Health Holding", "Al-Rimal Residences Company"),
+        # The Notice of Claim period of the demo's Particular Conditions is the contract's 28
+        # days (the demo's late notice is 9 days late against it).
+        ("within 14 days after it became aware", "within 28 days after it became aware"),
         ("Sandline Building Contracting", DEVELOPER_CONTRACTOR),
     ),
 }
@@ -307,8 +315,8 @@ CONTRACTOR_DUTIES: tuple[DemoDuty, ...] = (
 # the developer: a notice or claim both Parties give is one record owed by "either" party.
 DEVELOPER_DUTIES: tuple[DemoDuty, ...] = (
     DemoDuty(
-        "20.2.1", "Notice of Claim", "notice_to_send", _CLAIMING, 14, "calendar_days", None,
-        "either", follow_on="20.2.4",
+        "20.2.1", "Notice of Claim", "notice_to_send", _CLAIMING, 28, "calendar_days", None,
+        "either", follow_on="20.2.4, 3.7.2",
     ),
     DemoDuty(
         "20.2.2", "Engineer's initial response", "reply_to_received",
@@ -316,6 +324,13 @@ DEVELOPER_DUTIES: tuple[DemoDuty, ...] = (
     ),
     DemoDuty(
         "20.2.4", "Fully detailed Claim", "claim", _CLAIMING, 84, "calendar_days", None, "either",
+    ),
+    # The Engineer's reply period to a claim (fidic_2017.yaml, 3.7.2): ours to manage on the
+    # developer's side; a received Notice of Claim proposes it, counted from its receipt.
+    DemoDuty(
+        "3.7.2", "Engineer's determination of a matter or claim", "reply_to_received",
+        "the Engineer receives the claim or the matter to be determined", 42, "calendar_days",
+        None, "engineer", follow_on="3.7.5",
     ),
     DemoDuty(
         "3.7.5", "Notice of dissatisfaction with a determination", "notice_to_send",
@@ -358,12 +373,26 @@ class _PlannedLetter:
     age_days: int  # the letter is dated this many days before the seed day
     events: tuple[tuple[str, str, Literal["ours", "theirs"], str], ...]  # kind, clause, side, what
     aware_days_before: int | None = None  # a Notice of Claim: awareness before the letter date
+    # A claim letter (Plan 10): the days it claims and the activities it names, as roles that
+    # ``claim_codes`` resolves against the developer's schedule: "critical" and "critical_last"
+    # are critical-path activities of the newest update, "float" one with at least
+    # ``FLOAT_DAYS`` of float in the update before awareness.
+    claimed_days: int | None = None
+    code_roles: tuple[str, ...] = ()
 
 
-# Days of the Contractor's late Notice of Claim: the letter says it became aware 23 days
-# before it wrote, the 14 days of 20.2.1 (as the Particular Conditions amend it) plus 9.
-LATE_NOTICE_AWARE_DAYS = 23
+# Days of the Contractor's late Notice of Claim (NBC-0112): the letter says it became aware 37
+# days before it wrote, the 28 days of 20.2.1 plus 9.
+LATE_NOTICE_AWARE_DAYS = 37
 LATE_NOTICE_DAYS_LATE = 9
+# The Contractor's Notice of Claim in time (NBC-0127): aware 10 days before it wrote. It is 31
+# days old, so the Engineer's 42 days to determine it (3.7.2, counted from its receipt) end 11
+# days after the seed day.
+IN_TIME_AWARE_DAYS = 10
+IN_TIME_AGE_DAYS = 31
+ENGINEER_DETERMINATION_DAYS = 42
+DETERMINATION_DUE_IN_DAYS = ENGINEER_DETERMINATION_DAYS - IN_TIME_AGE_DAYS  # 11
+FLOAT_DAYS = 20  # the float a "float" activity has in the update before awareness
 
 # The contractor's letters are mails of the Aconex register (placed in the mail set under these
 # numbers); the developer's come from its Contractor, outside the register.
@@ -393,26 +422,28 @@ _LETTERS: tuple[_PlannedLetter, ...] = (
           "The Engineer's determination of claim CL-02 on access to the breakwater"),),
     ),
     _PlannedLetter(
-        DEVELOPER, "CBB-0231", "Letter", DEVELOPER_CONTRACTOR,
-        "Notice of Claim - late access to the villa podium", 2,
+        DEVELOPER, "NBC-0112", "Letter", DEVELOPER_CONTRACTOR,
+        "Notice of Claim - late access to the Block A podium", 6,
         (
             ("other_side_notice", "20.2.1", "theirs",
-             "Contractor's Notice of Claim CBB-0231 for late access to the villa podium"),
+             "Contractor's Notice of Claim NBC-0112 for late access to the Block A podium"),
             ("received_notice", "20.2.2", "ours",
-             "Notice of Claim CBB-0231 received, which the Engineer may answer under 20.2.2"),
+             "Notice of Claim NBC-0112 received, which the Engineer may answer under 20.2.2"),
         ),
         aware_days_before=LATE_NOTICE_AWARE_DAYS,
+        claimed_days=45,
+        code_roles=("critical", "float"),
     ),
     _PlannedLetter(
-        DEVELOPER, "CBB-0244", "Letter", DEVELOPER_CONTRACTOR,
-        "Notice of Claim - relocation of the tower crane", 5,
+        DEVELOPER, "NBC-0127", "Letter", DEVELOPER_CONTRACTOR,
+        "Notice of Claim - revised facade design information", IN_TIME_AGE_DAYS,
         (
             ("other_side_notice", "20.2.1", "theirs",
-             "Contractor's Notice of Claim CBB-0244 for relocating the tower crane"),
-            ("received_notice", "20.2.2", "ours",
-             "Notice of Claim CBB-0244 received, which the Engineer may answer under 20.2.2"),
+             "Contractor's Notice of Claim NBC-0127 for the revised facade design information"),
         ),
-        aware_days_before=7,
+        aware_days_before=IN_TIME_AWARE_DAYS,
+        claimed_days=12,
+        code_roles=("critical_last",),
     ),
 )  # fmt: skip
 
@@ -426,6 +457,50 @@ LINK_PAIRS: tuple[tuple[str, str], ...] = (
 )
 
 
+def claim_codes(planned: _PlannedLetter, today: date, seed: int = DEMO_SEED) -> tuple[str, ...]:
+    """The activity codes a claim letter names (``code_roles``), picked from the developer's
+    schedule so the schedule's own figures back them: a "critical" one is on the critical path
+    with float <= 0 in the newest update (the first such code of the two chains), "critical_last"
+    the last of them, and a "float" one has at least ``FLOAT_DAYS`` of float in the update
+    before awareness (the first such open activity)."""
+    if not planned.code_roles:
+        return ()
+    schedule = developer_schedule(today, seed)
+    latest = schedule[-1]
+    chains = [code for chain in chain_codes(ACTIVITIES) for code in chain]
+    open_critical = [
+        code
+        for code, sched in latest.schedule.items()
+        if sched.critical
+        and sched.status != "complete"
+        and sched.original_hours > 0
+        and sched.total_float_hours is not None
+        and sched.total_float_hours <= 0
+    ]
+    critical = [c for c in chains if c in open_critical] or sorted(open_critical)
+    aware_on = today - timedelta(days=planned.age_days + (planned.aware_days_before or 0))
+    earlier = [u for u in schedule if u.data_date is not None and u.data_date.date() <= aware_on]
+    spare: list[str] = []
+    if earlier:
+        spare = sorted(
+            code
+            for code, sched in earlier[-1].schedule.items()
+            if sched.status != "complete"
+            and sched.original_hours > 0
+            and sched.total_float_hours is not None
+            and sched.total_float_hours >= FLOAT_DAYS * HOURS_PER_DAY
+        )
+    pools = {"critical": critical[:1], "critical_last": critical[-1:], "float": spare[:1]}
+    codes = []
+    for role in planned.code_roles:
+        if not pools[role]:
+            raise ValueError(
+                f"the developer schedule has no {role!r} activity for {planned.mail_number}"
+            )
+        codes.append(pools[role][0])
+    return tuple(codes)
+
+
 def build_demo_truth(today: date, seed: int = DEMO_SEED) -> DemoTruth:
     """The pack's ground truth (``seed`` is accepted for symmetry: the truth does not depend on
     it, only the files' incidental values do)."""
@@ -437,10 +512,16 @@ def build_demo_truth(today: date, seed: int = DEMO_SEED) -> DemoTruth:
             if letter.aware_days_before is None
             else on - timedelta(days=letter.aware_days_before)
         )
+        codes = claim_codes(letter, today, seed)
         events[letter.mail_number] = tuple(
-            DemoEvent(kind, clause, side, what, on, aware if kind == "other_side_notice" else None)
+            DemoEvent(
+                kind, clause, side, what, on,
+                aware if kind == "other_side_notice" else None,
+                letter.claimed_days if kind == "other_side_notice" else None,
+                codes if kind == "other_side_notice" else (),
+            )
             for kind, clause, side, what in letter.events
-        )
+        )  # fmt: skip
     chain, branch = chain_codes(ACTIVITIES)
     names = _activity_names()
     return DemoTruth(
@@ -492,6 +573,9 @@ class DemoPack:
     letters: tuple[DemoLetter, ...]
     truth: DemoTruth
     tender: "DemoTender"
+    # The developer project's own six P6 updates (the first the baseline), and their XER files.
+    developer_schedule: tuple[SynthUpdate, ...] = ()
+    developer_p6_updates: tuple[DemoFile, ...] = ()
 
 
 ERP_PROJECT = "C2-1001"
@@ -558,7 +642,48 @@ def _activity_names() -> dict[str, str]:
     return dict(zip(codes, ACTIVITY_NAMES, strict=True))
 
 
+# The developer's activities (39 and the completion milestone): a residential job, the last six
+# being the two blocks' finishing chains (the critical chain and the near-critical branch).
+DEVELOPER_ACTIVITY_NAMES = (
+    "Mobilisation", "Site survey and setting out", "Temporary site offices", "Site clearance",
+    "Bulk excavation", "Dewatering", "Piling rig set-up", "Pile caps", "Basement raft",
+    "Basement walls", "Basement waterproofing", "Podium slab formwork", "Podium slab concrete",
+    "Utility connections", "Block A foundations", "Precast yard", "Block B foundations",
+    "Block A core walls", "Block A frame levels 1-5", "Block A frame levels 6-10",
+    "Block B core walls", "Block B frame", "Roof slabs", "Facade brackets", "Podium curtain wall",
+    "External blockwork", "Roof waterproofing", "MEP risers", "Internal partitions",
+    "Mechanical plant room", "Electrical switchrooms", "Fire-fighting systems",
+    "Landscaping and pool", "Block A facade installation", "Block A internal finishes",
+    "Block A lift commissioning", "Block B facade installation", "Block B internal finishes",
+    "Block B lift commissioning",
+)  # fmt: skip
+
+
 def _schedule(today: date, seed: int) -> list[SynthUpdate]:
+    return _series(today, seed, ACTIVITY_NAMES, ("C2-MW", "Package C2 Marine Works and Villas"))
+
+
+@lru_cache(maxsize=4)
+def _developer_series(today: date, seed: int) -> tuple[SynthUpdate, ...]:
+    return tuple(
+        _series(
+            today,
+            seed + DEVELOPER_SCHEDULE_SEED_OFFSET,
+            DEVELOPER_ACTIVITY_NAMES,
+            ("AR-P1", "Al-Rimal Residences Phase 1"),
+        )
+    )
+
+
+def developer_schedule(today: date, seed: int = DEMO_SEED) -> list[SynthUpdate]:
+    """The developer project's six P6 updates: the same shape as the contractor's (data dates
+    28 days apart, the last a week before ``today``) from a seed of its own."""
+    return list(_developer_series(today, seed))
+
+
+def _series(
+    today: date, seed: int, activity_names: tuple[str, ...], root: tuple[str, str]
+) -> list[SynthUpdate]:
     # The planted slip: the first activity of the critical chain takes 4 days longer from the
     # third update on. The series' own switch (update 4: the branch's middle activity takes 5
     # days longer) and a later slip of the branch's last activity (update 5, 3 days) then make
@@ -572,8 +697,8 @@ def _schedule(today: date, seed: int) -> list[SynthUpdate]:
         seed=seed,
         start=series_start(today),
     )
-    names = _activity_names()
-    root = ("C2-MW", "Package C2 Marine Works and Villas")
+    codes = (f"A{i + 1:03d}" for i in range(len(activity_names)))
+    names = dict(zip(codes, activity_names, strict=True))
     out = []
     for update in series:
         acts = [replace(a, name=names.get(a.code, a.name)) for a in update.activities]
@@ -901,7 +1026,7 @@ def _fusion(today: date, seed: int, schedule: list[SynthUpdate]) -> dict[str, by
     return out
 
 
-def letter_paragraphs(planned: _PlannedLetter, on: date) -> list[str]:
+def letter_paragraphs(planned: _PlannedLetter, on: date, codes: tuple[str, ...] = ()) -> list[str]:
     """The letter's text, paragraph by paragraph (``wrapped_pdf_bytes`` keeps it on the page)."""
     to = OWN_ORGANISATION if planned.project == CONTRACTOR else "The Engineer"
     paragraphs = [
@@ -913,11 +1038,16 @@ def letter_paragraphs(planned: _PlannedLetter, on: date) -> list[str]:
     if planned.aware_days_before is not None:
         aware = on - timedelta(days=planned.aware_days_before)
         paragraphs.append(f"The Contractor became aware of the event on {aware:%d %B %Y}.")
+    if planned.claimed_days is not None:
+        named = f", affecting activities {', '.join(codes)}" if codes else ""
+        paragraphs.append(
+            f"The Contractor claims an extension of time of {planned.claimed_days} days{named}."
+        )
     return paragraphs
 
 
-def _letter_pdf(planned: _PlannedLetter, on: date) -> bytes:
-    return wrapped_pdf_bytes(letter_paragraphs(planned, on))
+def _letter_pdf(planned: _PlannedLetter, on: date, codes: tuple[str, ...] = ()) -> bytes:
+    return wrapped_pdf_bytes(letter_paragraphs(planned, on, codes))
 
 
 def _file(path: Path, write: Callable[[Path], object]) -> DemoFile:
@@ -928,6 +1058,7 @@ def _file(path: Path, write: Callable[[Path], object]) -> DemoFile:
 def build_demo_pack(today: date, seed: int = DEMO_SEED) -> DemoPack:
     """Every file of the demo company's two projects, dated relative to ``today``."""
     schedule = _schedule(today, seed)
+    developer = developer_schedule(today, seed)
     mailset = demo_mail_set(today, seed)
     records = _records(mailset, today, seed)
     with tempfile.TemporaryDirectory(prefix="manara-demo-") as tmp:
@@ -936,6 +1067,10 @@ def build_demo_pack(today: date, seed: int = DEMO_SEED) -> DemoPack:
         for update in schedule:
             path = write_xer(folder / f"c2-update-{update.index + 1}.xer", update)
             updates.append(DemoFile(path.name, path.read_bytes()))
+        developer_updates = []
+        for update in developer:
+            path = write_xer(folder / f"al-rimal-update-{update.index + 1}.xer", update)
+            developer_updates.append(DemoFile(path.name, path.read_bytes()))
         register = _file(folder / "c2-aconex-register.csv", lambda p: aconex_register(p, mailset))
         archive = _file(folder / "c2-aconex-pdfs.zip", lambda p: aconex_zip(p, mailset))
         unifier = _file(
@@ -953,7 +1088,7 @@ def build_demo_pack(today: date, seed: int = DEMO_SEED) -> DemoPack:
                 planned.mail_number,
                 f"{planned.mail_number} {planned.subject}",
                 on,
-                _letter_pdf(planned, on),
+                _letter_pdf(planned, on, claim_codes(planned, today, seed)),
             )
         )
     return DemoPack(
@@ -971,6 +1106,8 @@ def build_demo_pack(today: date, seed: int = DEMO_SEED) -> DemoPack:
         letters=tuple(letters),
         truth=build_demo_truth(today, seed),
         tender=build_demo_tender(today),
+        developer_schedule=tuple(developer),
+        developer_p6_updates=tuple(developer_updates),
     )
 
 
@@ -1292,7 +1429,7 @@ _C40_QUOTE = "shall be grade C40 with sulphate-resisting cement"
 _FIRE_ALARM_QUOTE = "Provide an addressable fire detection and alarm system with voice evacuation"
 _CONDITIONS_PAGES: tuple[tuple[str, ...], ...] = (
     (
-        "Wadi Al-Noor Resort - Main works Phase 1. Conditions of Contract.",
+        "Al-Rimal Residences - Main works Phase 1. Conditions of Contract.",
         f"Employer: {EMPLOYER}. The Conditions of Contract are the General Conditions of the "
         "FIDIC Conditions of Contract for Construction, Second Edition 2017, as amended by "
         "these Particular Conditions.",
@@ -1313,7 +1450,7 @@ _CONDITIONS_PAGES: tuple[tuple[str, ...], ...] = (
 )
 _SPECIFICATION_PAGES: tuple[tuple[str, ...], ...] = (
     (
-        "Wadi Al-Noor Resort - Main works Phase 1. Technical Specification.",
+        "Al-Rimal Residences - Main works Phase 1. Technical Specification.",
         "Section 03 30 00 Cast-in-place concrete. 3.2 Concrete to foundations, neck columns "
         f"and ground beams {_C40_QUOTE}, to SBC 304.",
         "3.3 Concrete to the superstructure shall be grade C35, to SBC 304.",
@@ -1337,7 +1474,7 @@ def _letter_pages(bidder: str, on: date) -> list[list[str]]:
     """The covering letter: one page, or for TENDER_FRONT a second page of qualifications."""
     head = [
         f"From: {bidder}. To: {EMPLOYER}. Date: {on:%d %B %Y}.",
-        "Subject: Tender for the Main works - Phase 1, Wadi Al-Noor Resort.",
+        "Subject: Tender for the Main works - Phase 1, Al-Rimal Residences.",
         "We are pleased to submit our offer for the Main works - Phase 1, with our priced bill "
         "of quantities attached.",
     ]
@@ -1500,7 +1637,7 @@ def _bill(
     bill with its grand total: the sums of the amounts as written."""
     priced = rates is not None
     rows: list[tuple[_Cell, ...]] = [
-        (f"Wadi Al-Noor Resort - {title}",),
+        (f"Al-Rimal Residences - {title}",),
         (f"Priced bill of quantities - {bidder}" if priced else "Bill of quantities",),
         ("Rates in SAR",),
         (),

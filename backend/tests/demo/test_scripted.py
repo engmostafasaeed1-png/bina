@@ -128,6 +128,34 @@ async def test_scripted_letter_events_by_mail_number() -> None:
     assert (none.status, none.records) == ("done", [])
 
 
+async def test_scripted_letter_fields_carry_the_claim() -> None:
+    backend = ScriptedDemoBackend(TRUTH)
+    duties = [
+        letters.LetterDuty(
+            uuid.uuid4(), d.clause_ref, d.title, d.kind, d.trigger, None, "other_side"
+        )
+        for d in TRUTH.duties[DEVELOPER]
+    ]
+
+    async def fields(title: str) -> list[dict[str, str]]:
+        loaded = _letter_input(title, "employer", duties)
+        result = await backend.extract(letters.build_request(loaded, b"%PDF-"))
+        return [record.fields for record in result.records]
+
+    claim = next(
+        f for f in await fields("NBC-0112 Some subject") if f["kind"] == "other_side_notice"
+    )
+    wanted = next(e for e in TRUTH.letter_events["NBC-0112"] if e.kind == "other_side_notice")
+    assert claim["claimed_days"] == "45"
+    assert claim["activity_codes"] == ", ".join(wanted.activity_codes) != ""
+    # An event without a claim has no days or codes; an unknown letter has no event.
+    own_side = next(
+        f for f in await fields("NBC-0112 Some subject") if f["kind"] != "other_side_notice"
+    )
+    assert (own_side["claimed_days"], own_side["activity_codes"]) == ("", "")
+    assert await fields("MOM-019 Progress meeting") == []
+
+
 async def test_scripted_match_only_among_offered() -> None:
     backend = ScriptedDemoBackend(TRUTH)
     (a1, e1), (a2, e2), *_ = LINK_PAIRS
