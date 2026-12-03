@@ -18,7 +18,9 @@ from app.auth import CurrentUser
 from app.db import tenant_session
 from app.pmo.reasons import PmoError
 from app.pmo.schedule import (
+    ACTIVITY_CALENDAR_JOIN,
     DEFAULT_HOURS_PER_DAY,
+    TOTAL_FLOAT_DAYS_SQL,
     UpdateView,
     latest_update,
     list_updates,
@@ -93,13 +95,12 @@ _COLUMNS = (
     "a.original_duration_hours, a.remaining_duration_hours, a.percent_complete, a.percent_type, "
     "a.early_start, a.early_finish, a.late_start, a.late_finish, a.actual_start, "
     "a.actual_finish, a.target_start, a.target_finish, "
-    "a.total_float_hours / coalesce(nullif(c.hours_per_day, 0), :hpd) as total_float_days"
+    f"{TOTAL_FLOAT_DAYS_SQL} as total_float_days"
 )
 _FROM = (
     "from schedule_activities a "
     "left join schedule_wbs w on w.update_id = a.update_id and w.source_id = a.wbs_source_id "
-    "left join schedule_calendars c on c.update_id = a.update_id "
-    "and c.source_id = a.calendar_source_id"
+    f"{ACTIVITY_CALENDAR_JOIN}"
 )
 _ORDER = "order by a.early_start nulls last, a.code"
 # The WBS element with this path code and every element below it. A short code is only unique

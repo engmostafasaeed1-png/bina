@@ -61,6 +61,13 @@ from app.pmo.sources.xer import XerEncoding, read_xer
 BATCH: int = 2000  # rows per insert and items between heartbeats
 MAX_BUFFERED: Final = 10_000  # items that may come before the project
 DEFAULT_HOURS_PER_DAY: Final = 8
+# An activity's total float in days of its own calendar: ``a`` is the activity, ``c`` its
+# calendar (joined by ``ACTIVITY_CALENDAR_JOIN``); bind ``:hpd`` to DEFAULT_HOURS_PER_DAY.
+TOTAL_FLOAT_DAYS_SQL: Final = "a.total_float_hours / coalesce(nullif(c.hours_per_day, 0), :hpd)"
+ACTIVITY_CALENDAR_JOIN: Final = (
+    "left join schedule_calendars c on c.update_id = a.update_id "
+    "and c.source_id = a.calendar_source_id"
+)
 XER_ENCODINGS: Final[tuple[XerEncoding, ...]] = ("auto", "utf-8", "cp1252", "cp1256")
 
 _STAGE = Table(

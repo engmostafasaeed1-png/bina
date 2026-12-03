@@ -70,6 +70,7 @@ async def tenants(
     yield job_tenants
     async with owner_engine.begin() as conn:
         ids = {"ids": job_tenants}
+        await conn.execute(text("delete from claims where tenant_id = any(:ids)"), ids)
         await conn.execute(text("delete from clocks where tenant_id = any(:ids)"), ids)
         await conn.execute(text("delete from projects where tenant_id = any(:ids)"), ids)
         for table in ("documents", "audit_events", "licence_seats", "licences", "licence_clock"):
