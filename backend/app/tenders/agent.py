@@ -1418,10 +1418,14 @@ async def reconcile_actions(
     but has none yet. The run hook is the fast path; this catches a hook that never ran (a
     worker that died, a reaped job, a failed hook). Called when a conversation is read, and
     before a turn is queued (``follow_up=False``: that turn comments on it). Returns the
-    follow-up turns queued."""
+    follow-up turns queued.
+
+    Locks only what is due: an action is first checked without locks (its run has finished and
+    it has no outcome yet), so reading a conversation whose action is still running takes no
+    lock on the tender or the conversation. ``_apply_outcome`` checks again under its locks."""
     pending = (
         await session.execute(
-            select(AgentPendingAction.id)
+            select(AgentPendingAction)
             .join(
                 AgentMessage,
                 (AgentMessage.tenant_id == AgentPendingAction.tenant_id)
@@ -1436,8 +1440,10 @@ async def reconcile_actions(
         )
     ).scalars()
     queued: list[uuid.UUID] = []
-    for action_id in list(pending):
-        follow = await _apply_outcome(session, action_id, None, follow_up=follow_up)
+    for action in list(pending):
+        if await _has_outcome(session, action) or await _run_outcome(session, action) is None:
+            continue
+        follow = await _apply_outcome(session, action.id, None, follow_up=follow_up)
         if follow is not None:
             queued.append(follow)
     return queued

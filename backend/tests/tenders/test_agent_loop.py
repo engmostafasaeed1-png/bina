@@ -1088,6 +1088,30 @@ async def test_a_run_whose_job_died_counts_as_failed(
     assert (data["status"], data["error_code"]) == ("failed", "interrupted")
 
 
+async def test_reading_a_conversation_whose_action_still_runs_takes_no_lock(
+    ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    """Every poll of the conversation reconciles; while the action's run is still running that
+    must not lock the tender or the conversation (a turn holding them would block the read)."""
+    tenant = ai_tenants[0]
+    head = await _proposed(owner_engine, store, tenant)
+    cid = head.conversation_id
+    tender_id = await _tender_of(tenant, cid)
+    await _confirm(tenant, tender_id, "running")
+    async with owner_engine.connect() as holder:
+        await holder.begin()
+        await holder.execute(
+            text("select id from tenders where id = :t for update"), {"t": tender_id}
+        )
+        await holder.execute(
+            text("select id from agent_conversations where id = :c for update"), {"c": cid}
+        )
+        async with tenant_session(tenant) as session:
+            await session.execute(text("set local lock_timeout = '500ms'"))
+            assert await reconcile_actions(session, cid) == []
+        await holder.rollback()
+
+
 async def test_a_new_message_takes_a_missed_outcome_in_first_without_a_follow_up(
     ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
 ) -> None:

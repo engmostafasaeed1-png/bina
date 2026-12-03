@@ -123,6 +123,34 @@ async def test_a_reclaimed_run_does_not_flip_a_done_run_to_failed(
     assert (run.status, run.error_code, run.result) == ("done", None, {"en": "theirs"})
 
 
+async def test_a_stale_attempt_cannot_fail_the_run_a_newer_attempt_holds(
+    client: httpx.AsyncClient, ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    """A ``JobEndedError`` (e.g. ``verify_failed``) from an attempt that lost its job: the
+    failure is not written, the run stays with the attempt that holds the job."""
+    _, run_id = await queue_recommendation(client, ai_tenants[0])
+    job = await queued_job(owner_engine, run_id)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update tender_ai_runs set status = 'running' where id = :r"), {"r": run_id}
+        )
+    await reclaim(owner_engine, run_id)
+    await ai_jobs.mark_failed(job, "verify_failed")
+    run = await run_row(owner_engine, run_id)
+    assert (run.status, run.error_code, run.finished_at) == ("running", None, None)
+
+
+async def test_the_attempt_that_holds_the_job_fails_its_run(
+    client: httpx.AsyncClient, ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    _, run_id = await queue_recommendation(client, ai_tenants[0])
+    job = await queued_job(owner_engine, run_id)
+    await ai_jobs.mark_failed(job, "verify_failed")
+    run = await run_row(owner_engine, run_id)
+    assert (run.status, run.error_code) == ("failed", "verify_failed")
+    assert run.finished_at is not None
+
+
 async def test_a_lease_lost_during_a_call_cancels_it(
     client: httpx.AsyncClient,
     ai_tenants: list[uuid.UUID],
