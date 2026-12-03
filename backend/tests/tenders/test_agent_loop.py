@@ -2,6 +2,7 @@
 drives multi-step turns; messages, events, limits, failures, the figure check, actions and the
 follow-up after an action. No model is called."""
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -14,7 +15,9 @@ from sqlalchemy import event as sa_event
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.ai.cut_turn import cut_turn_tokens
 from app.ai.fake_backend import FakeBackend
+from app.ai.pricing import estimate_usd
 from app.ai.types import (
     ConverseError,
     ConverseEvent,
@@ -28,7 +31,7 @@ from app.ai.types import (
 )
 from app.db import get_engine, tenant_session
 from app.documents.storage import ObjectStore
-from app.tenders import agent, agent_tools
+from app.tenders import agent, agent_tools, ai_jobs
 from app.tenders.agent import (
     MAX_RUNNING_TURNS,
     MAX_STEPS,
@@ -54,12 +57,12 @@ from app.tenders.agent_tools import TOOLS, WEB_SEARCH_TASK, AgentTool, ToolOutpu
 from app.tenders.estimate import Price
 from app.tenders.figures import Backing, numbers
 from app.tenders.models import TenderAiRun
-from app.tenders.prompts import DATA_GUARD, SUMMARY_OPEN
+from app.tenders.prompts import AGENT_PROMPT_VERSION, DATA_GUARD, SUMMARY_OPEN
 from app.worker.handlers import AFTER, HANDLERS, ON_SKIP
 from app.worker.main import run_job
 from app.worker.queue import ClaimedJob, enqueue
 from tests.ai.test_converse_openai_router import ConverseStub, _fit, _router
-from tests.ai.test_router import _provider, _route, platform_row, routing, secrets_key
+from tests.ai.test_router import _provider, _route, _usage, platform_row, routing, secrets_key
 from tests.documents.conftest import store, tenants
 from tests.tenders.test_ai_jobs import ai_tenants, queued_job
 from tests.tenders.test_ai_jobs import ctx as worker_ctx
@@ -319,6 +322,7 @@ async def test_a_multi_step_turn_stores_its_steps_and_events_in_order(
     assert row.content["recommends"] == "none"
     assert row.content["stop"] == "end_turn"
     assert row.content["can_act"] is True
+    assert row.content["prompt_version"] == AGENT_PROMPT_VERSION
     steps = row.content["steps"]
     assert [list(s) for s in steps] == [
         ["text", "tool_calls"],
@@ -1208,6 +1212,64 @@ async def test_a_later_step_never_falls_back_to_another_provider(
         primary.name,
     )
     assert row.content["text"] == "Adding up."
+
+
+class _Stalls(Scripted):
+    """A provider that writes some text, then stalls past the model timeout."""
+
+    async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
+        self.requests.append(req)
+        self.calls += 1
+        yield TextDelta("Partial answer")
+        await asyncio.sleep(30)
+        yield TurnEnd("end_turn", 1, 1, "m1")
+
+
+@routed
+async def test_a_timed_out_call_counts_its_estimated_use(
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = ai_tenants[0]
+    primary, fallback = await _two_providers(owner_engine)
+    monkeypatch.setattr(ai_jobs, "MODEL_TIMEOUT_SECONDS", 0.5)
+    stalls = _Stalls()
+    router = _router(tenant, {primary.name: stalls, fallback.name: Scripted()})
+    seeded = await seed(tenant)
+    queued = await ask(tenant, await conversation(tenant, seeded))
+    await run_turn(owner_engine, store, queued.message_id, router)
+
+    # the provider may have billed the call: the request and the text received are estimated,
+    # the same tokens on the turn and in ai_usage
+    tokens_in, tokens_out = cut_turn_tokens(stalls.requests[0], len("Partial answer"))
+    row = await message(tenant, queued.message_id)
+    assert row.error_code == "timeout"
+    assert (row.input_tokens, row.output_tokens) == (tokens_in, tokens_out)
+    usage = [u for u in await _usage(owner_engine, tenant) if u.task == "agent_turn"]
+    assert [(u.provider, u.outcome, u.input_tokens, u.output_tokens) for u in usage] == [
+        (primary.name, "error", tokens_in, tokens_out)
+    ]
+    # the turn's own estimate prices a call it cut itself at no lower than the recorded price
+    assert row.usd_estimate is not None and row.usd_estimate >= usage[0].usd_estimate
+    assert usage[0].usd_estimate == estimate_usd(D(1), D(2), tokens_in, tokens_out)
+
+
+@routed
+async def test_a_turn_is_priced_at_the_prices_its_calls_are_recorded_at(
+    ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = ai_tenants[0]
+    primary, fallback = await _two_providers(owner_engine)
+    first = Scripted([TextDelta("Done."), TurnEnd("end_turn", 100_000, 50_000, "m1")])
+    router = _router(tenant, {primary.name: first, fallback.name: Scripted()})
+    seeded = await seed(tenant)
+    queued = await ask(tenant, await conversation(tenant, seeded))
+    await run_turn(owner_engine, store, queued.message_id, router)
+    row = await message(tenant, queued.message_id)
+    usage = [u for u in await _usage(owner_engine, tenant) if u.task == "agent_turn"]
+    assert row.usd_estimate == usage[0].usd_estimate == D("0.2")  # 1 and 2 USD per million
 
 
 @routed

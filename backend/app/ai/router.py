@@ -92,6 +92,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.addresses import check_address
 from app.ai.claude_backend import UNAVAILABLE_MESSAGE, ClaudeBackend
+from app.ai.cut_turn import cut_turn_tokens
 from app.ai.jobs import (
     CITED_JOBS,
     GATE_JOB,
@@ -116,6 +117,7 @@ from app.ai.types import (
     ModelBackend,
     ResearchRequest,
     ResearchResult,
+    TextDelta,
     TurnEnd,
 )
 from app.ai.unavailable import (
@@ -570,15 +572,18 @@ class RoutingBackend:
         self, provider: AiProvider, req: ConverseRequest
     ) -> AsyncGenerator[ConverseEvent, None]:
         """One turn on ``provider``: its events, ending with exactly one ``TurnEnd`` or
-        ``ConverseError`` stamped with the provider's name; recorded when it reached the
-        provider. A raise before the first event is a retryable ``ai_unavailable``. A turn the
-        caller stopped reading after its first event is recorded as a zero-token error."""
+        ``ConverseError`` stamped with the provider's name and prices; recorded when it reached
+        the provider. A raise before the first event is a retryable ``ai_unavailable``. A turn
+        cut short after its first event (the backend raised or ended without a last event, or
+        the caller stopped reading: a timeout) is recorded as an error with the estimated
+        tokens of ``app.ai.cut_turn``, as the provider may have billed it."""
         try:
             backend = await self._clients.backend_for(provider)
         except ProviderUnusable as exc:
             yield ConverseError(exc.code, model=MODEL, provider=provider.name)
             return
         started = recorded = False
+        answered = 0  # characters of answer text received
 
         async def record(end: TurnEnd | ConverseError) -> None:
             nonlocal recorded
@@ -586,8 +591,16 @@ class RoutingBackend:
             await self._record_turn(provider, req.task, end)
 
         def failure(retryable: bool = False) -> ConverseError:
+            tokens_in, tokens_out = cut_turn_tokens(req, answered) if started else (0, 0)
             return ConverseError(
-                AI_UNAVAILABLE, retryable=retryable, model=provider.model, provider=provider.name
+                AI_UNAVAILABLE,
+                retryable=retryable,
+                input_tokens=tokens_in,
+                output_tokens=tokens_out,
+                model=provider.model,
+                provider=provider.name,
+                price_in_usd=provider.price_in_usd,
+                price_out_usd=provider.price_out_usd,
             )
 
         stream = backend.converse(req)
@@ -596,9 +609,16 @@ class RoutingBackend:
             try:
                 async for event in stream:
                     if isinstance(event, TurnEnd | ConverseError):
-                        end = replace(event, provider=provider.name)
+                        end = replace(
+                            event,
+                            provider=provider.name,
+                            price_in_usd=provider.price_in_usd,
+                            price_out_usd=provider.price_out_usd,
+                        )
                         break
                     started = True
+                    if isinstance(event, TextDelta):
+                        answered += len(event.text)
                     yield event
             except Exception as exc:  # a connector bug; its message may quote the key or history
                 logger.error(

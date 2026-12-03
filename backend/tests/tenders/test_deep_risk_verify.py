@@ -2,6 +2,7 @@
 (``bid_risk_check``, ``app.tenders.deep_jobs``) against the fake backend. No model is called."""
 
 import uuid
+from pathlib import Path
 
 import httpx
 import pytest
@@ -44,6 +45,8 @@ from tests.tenders.test_api import CM, bearer, client, new_tender
 __all__ = ["ai_tenants", "client", "oidc_patched", "store", "tenants"]
 
 pytestmark = pytest.mark.usefixtures("oidc_patched")
+
+SCANNED = (Path(__file__).resolve().parent.parent / "fixtures/contract_ar_scanned.pdf").read_bytes()
 
 
 def cited(*documents: uuid.UUID, **fields: str) -> ExtractedRecord:
@@ -388,3 +391,26 @@ async def test_the_demo_backend_answers_the_risk_check_and_the_checking_pass() -
     candidates = [_candidate("A", contract.document_id), _candidate("B", letter.document_id)]
     kept, unverified = await verify_findings(demo, candidates, [contract, letter])
     assert (len(kept), unverified) == (2, 0)
+
+
+async def test_risk_check_of_a_scan_with_a_quotes_provider_fails_no_text_layer(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    tid, ids, letter, _ = await _bid_ready(client, store, tenant)
+    cm = bearer(tenant, CM)
+    conditions = await document(store, tenant, "Scanned conditions")
+    await store.put(f"{tenant}/{conditions}.pdf", SCANNED, "application/pdf")
+    await attach(client, tid, conditions, "contract", cm)
+    queued = (await client.post(f"/bids/{ids['A']}/risk-check", headers=cm)).json()
+    result = done(cited(conditions, letter, kind="exposure", severity="high", title="X"))
+    result.verification = "quotes"
+    backend = FakeBackend(extract_script={"bid_risk_check": result})
+    await run_queued(owner_engine, store, queued["id"], backend)
+    failed = await run_row(owner_engine, queued["id"])
+    assert (failed.status, failed.error_code) == ("failed", "no_text_layer")
+    assert [r.task for r in backend.extract_requests] == ["bid_risk_check"]  # no checking pass
+    assert (await client.get(f"/tenders/{tid}/findings?bid={ids['A']}", headers=cm)).json() == []

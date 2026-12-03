@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.ai import gateway
 from app.ai.claude_backend import ClaudeBackend
+from app.ai.cut_turn import cut_turn_tokens
 from app.ai.fake_backend import FakeBackend
 from app.ai.gateway import (
     FixedBackends,
@@ -303,10 +304,15 @@ async def test_claude_mode_records_a_turn_that_ends_without_a_last_event(
     assert await anext(stream) == TextDelta("Hi.")
     await stream.aclose()  # stopped before the last event
 
-    assert await _usage(owner_engine, customer) == [
-        ("agent_turn", "unknown", 0, 0, Decimal(0)),
-        ("agent_turn", "unknown", 0, 0, Decimal(0)),
-    ]
+    # the provider may have billed both: each is recorded with its estimated use (it errs high,
+    # at the highest price, as the model is unknown)
+    price_in, price_out = claude_default_prices("unknown")
+    expected = []
+    for system in ("raise", "s"):
+        tokens_in, tokens_out = cut_turn_tokens(turn(system), len("Hi."))
+        usd = estimate_usd(price_in, price_out, tokens_in, tokens_out)
+        expected.append(("agent_turn", "unknown", tokens_in, tokens_out, usd))
+    assert await _usage(owner_engine, customer) == expected
 
 
 def test_prices_and_estimates() -> None:

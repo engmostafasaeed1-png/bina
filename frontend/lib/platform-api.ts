@@ -212,9 +212,10 @@ export const CITED_JOBS: readonly AiJob[] = [
 
 /**
  * Jobs that call tools (backend `TOOL_JOBS`): on a provider that is not Claude they also need a
- * current pass on the tools check. The agent's history summaries call none.
+ * current pass on the tools check. The agent's history summaries and its second opinion call
+ * none.
  */
-export const TOOL_JOBS: readonly AiJob[] = ["agent", "agent_review"];
+export const TOOL_JOBS: readonly AiJob[] = ["agent"];
 
 /** The eval job name of the tools check in a provider's results. */
 export const TOOLS_EVAL_JOB = "tools";

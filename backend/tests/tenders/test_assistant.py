@@ -34,7 +34,7 @@ from app.worker.handlers import HANDLERS
 from tests.documents.conftest import oidc_patched, store, tenants
 from tests.tenders.test_ai_jobs import ai_tenants, document, run_queued, run_row
 from tests.tenders.test_api import CM, bearer, client, new_tender
-from tests.tenders.test_deep_risk_verify import attach
+from tests.tenders.test_deep_risk_verify import SCANNED, attach
 
 __all__ = ["ai_tenants", "client", "oidc_patched", "store", "tenants"]
 
@@ -321,3 +321,26 @@ async def test_another_tenant_cannot_read_a_thread(
         f"/tenders/{their_tid}/questions", params={"thread_id": thread}, headers=theirs
     )
     assert listed.json() == []
+
+
+async def test_a_scan_with_a_quotes_provider_fails_no_text_layer(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    tid = await new_tender(client, tenant)
+    cm = bearer(tenant, CM)
+    conditions = await document(store, tenant, "Scanned conditions")
+    await store.put(f"{tenant}/{conditions}.pdf", SCANNED, "application/pdf")
+    await attach(client, tid, conditions, "contract", cm)
+    view = await ask(tenant, tid, "Who carries the ground risk?")
+    result = answer(("The contractor.", [conditions]))
+    result.verification = "quotes"
+    await run_queued(
+        owner_engine, store, view["run"]["id"], FakeBackend(script={"tender_question": result})
+    )
+    (stored,) = (await client.get(f"/tenders/{tid}/questions", headers=cm)).json()
+    assert stored["answer"] is None
+    assert (stored["run"]["status"], stored["run"]["error_code"]) == ("failed", "no_text_layer")

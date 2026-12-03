@@ -733,7 +733,7 @@ describe("AI console: providers", () => {
           primary_id: "p-spare",
           fallback_id: null,
           cited: true,
-          tools: true,
+          tools: false,
           primary_ok: true,
           fallback_ok: null,
         },

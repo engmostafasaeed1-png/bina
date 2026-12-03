@@ -737,7 +737,9 @@ def market_signals_question(materials: Sequence[str]) -> str:
 # --- Tender agent (``task="agent_turn"`` and ``task="agent_summary"``) ---
 
 # The agent's prompts have their own version (spec 5.8.1): they are not part of
-# ``FEATURE_PROMPTS_SHA256``. Bump it when the agent's prompts change.
+# ``FEATURE_PROMPTS_SHA256``. Bump it when the agent's prompts change. Every answer records the
+# version it was written with (``content["prompt_version"]`` of the assistant message), so a
+# change in answers can be traced to a prompt change.
 AGENT_PROMPT_VERSION: Final = "1"
 AGENT_TURN_TASK: Final = "agent_turn"
 AGENT_SUMMARY_TASK: Final = "agent_summary"

@@ -41,7 +41,7 @@ Found in this review:
   counts one; the cost shown is about half. (The pre-branch `tender_recommendation` has the same
   shape.) Fix: a `TWO_CALL_KINDS = {"bid_clarifications", "tender_recommendation"}` doubled like
   `CHECKED_KINDS`.
-- **Open (owner)** **Question answers and outlier notes are not figure-checked.** The prompts forbid invented
+- **Done for notes (branch `tender-owner-followups`)** **Question answers and outlier notes are not figure-checked.** The prompts forbid invented
   figures, but only the clarification pack runs `check_draft`. Answers carry citations and notes
   are labelled "AI explanation, not a fact", so this is acceptable for now; later, run the same
   check on notes (which should hold no figures at all).
@@ -51,7 +51,7 @@ Found in this review:
 - **Done (95c2782)** **Web research never falls back to Claude** — `router.py:105` makes `not_supported` final, so a
   company with OpenAI primary and Claude fallback cannot refresh. The worded error says what to
   do; later, treat it like `SCANNED_NEEDS_CLAUDE` (go to the Claude provider).
-- **Open** **Scans in the deep jobs with a quotes-verifying provider** — risk check, outlier explain and
+- **Done (branch `tender-owner-followups`)** **Scans in the deep jobs with a quotes-verifying provider** — risk check, outlier explain and
   questions do not apply the `_lacks_text` check, so with OpenAI a scan yields only uncited
   records (dropped, counted) instead of `no_text_layer`. Safe, but the message is less clear.
 - **Done (906f71c)** **`question_language`** treats Arabic-Indic digits or punctuation as Arabic (`U+0600-06FF`).
@@ -105,3 +105,20 @@ paid question runs, and closing the regex hole in the clarification pack's figur
   nothing when this attempt no longer holds the job. Every tender run kind (and a skipped job)
   goes through it. Tests: `test_a_stale_attempt_cannot_fail_the_run_a_newer_attempt_holds`
   (fails with the guard removed) and `test_the_attempt_that_holds_the_job_fails_its_run`.
+
+## Status 2026-12-03 (branch `tender-owner-followups`)
+
+The owner asked to finish the remaining items. These are Claude's calls.
+
+- **Scans in the risk check, outlier explanation and questions.** These jobs now use the same
+  rule as the tender check. When the provider verifies quotes against page text and a PDF sent
+  has a page with no text layer, the run fails `no_text_layer`. The worded message is already in
+  `tenders.failed`. The risk check makes no checking call in that case.
+- **Figure check on outlier notes.** A note may write a figure only when it is on the facts
+  sheet or in the words the note quotes (a clause number, say). Ids such as F2 are not figures.
+  Any other figure makes the note invalid (dropped and counted in `invalid_count`), like the
+  clarification pack's check.
+- **Question answers stay unchecked.** Every part cites its source, and the Assistant is
+  read-only now: the Agent took over new questions and has its own figure check. Dropping parts
+  of a cited answer would break its sentences.
+

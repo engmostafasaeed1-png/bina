@@ -358,7 +358,7 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
             "primary_id": str(claude.id),
             "fallback_id": None,
             "cited": True,
-            "tools": True,
+            "tools": False,
             "primary_ok": True,
             "fallback_ok": None,
         },
@@ -791,6 +791,10 @@ async def test_agent_jobs_need_a_tools_pass_on_a_provider_that_is_not_claude(
     # agent_fast calls no tools and is not cited: any provider that is on will do.
     r = await _put(client, jobs=_jobs(claude, agent_fast=(other, None)))
     assert r.status_code == 200, r.text
+    # agent_review calls no tools either: the reading pass is enough.
+    r = await _put(client, jobs=_jobs(claude, agent_review=(other, None)))
+    assert r.status_code == 200, r.text
+    assert r.json()["jobs"]["agent_review"]["tools"] is False
 
     await _passed(owner_engine, other, "tools")
     jobs = _jobs(claude, agent=(other, claude), agent_review=(other, None))

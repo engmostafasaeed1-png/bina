@@ -50,6 +50,7 @@ from app.ai.types import (
     AnswerPart,
     AskRequest,
     AskResult,
+    Citation,
     ExtractRequest,
     ExtractResult,
     ModelBackend,
@@ -71,6 +72,8 @@ from app.tenders.ai_jobs import (
     _finding,
     _finish,
     _keep_lease,
+    _lacks_text,
+    _no_text_layer,
     _pdfs,
     _replace_findings,
     _Sorted,
@@ -235,6 +238,9 @@ async def _risk_check(job: ClaimedJob, ctx: "WorkerContext") -> None:
         result: ExtractResult = await _call(backend.extract(request))
         if result.status != "done":
             return result, _Sorted()
+        # A model that checks quotes against page text cannot read a scan without text.
+        if result.verification == "quotes" and await _lacks_text(pdfs):
+            return _no_text_layer(result), _Sorted()
         sorted_ = sort_exposures(result, loaded)
         sorted_.found, sorted_.unverified = await _checked(
             job, backend, sorted_.found, request.documents
@@ -372,11 +378,22 @@ class _Notes:
     invalid: int = 0
 
 
+def _unbacked_figures(note: str, sheet: set[str], citations: list[Citation]) -> bool:
+    """True when ``note`` writes a figure that is neither on the facts sheet nor in the words it
+    quotes. The prompt forbids stating totals, rates and differences; a figure the note may
+    keep is one copied from the sheet or from its own quotes (a clause number, say). Ids such
+    as F2 are not figures."""
+    backing = sheet | set().union(*(_numbers(c.cited_text) for c in citations))
+    return not _numbers(_ID_TOKEN.sub(" ", note.translate(_DIGITS))) <= backing
+
+
 def sort_explanations(result: ExtractResult, loaded: _ExplainInput) -> _Notes:
     """The cited explanations by finding id. A record naming an id that is not an outlier on the
-    sheet (or one already explained), or with no explanation, is invalid; one citing no document
-    sent is uncited."""
+    sheet (or one already explained), with no explanation, or whose explanation writes a figure
+    found neither on the sheet nor in its quotes, is invalid; one citing no document sent is
+    uncited."""
     sent = {d.document_id for d in loaded.documents}
+    sheet = _numbers(loaded.facts)
     sorted_ = _Notes()
     for record in result.records:
         cited = _cited(record, sent)
@@ -386,7 +403,12 @@ def sort_explanations(result: ExtractResult, loaded: _ExplainInput) -> _Notes:
         key = (_blank(cited.fields.get("finding")) or "").upper()
         note = _blank(cited.fields.get("explanation"))
         finding_id = loaded.outliers.get(key)
-        if finding_id is None or note is None or finding_id in sorted_.notes:
+        if (
+            finding_id is None
+            or note is None
+            or finding_id in sorted_.notes
+            or _unbacked_figures(note, sheet, cited.citations)
+        ):
             sorted_.invalid += 1
             continue
         sorted_.notes[finding_id] = (
@@ -406,6 +428,9 @@ async def _explain(job: ClaimedJob, ctx: "WorkerContext") -> None:
 
     async def call() -> ExtractResult:
         result: ExtractResult = await _call(backend.extract(request))
+        # A model that checks quotes against page text cannot read a scan without text.
+        if result.status == "done" and result.verification == "quotes" and await _lacks_text(pdfs):
+            return _no_text_layer(result)
         return result
 
     result = await _while_held(job, call())
@@ -623,6 +648,20 @@ async def _answer(job: ClaimedJob, ctx: "WorkerContext") -> None:
 
     async def call() -> AskResult:
         result: AskResult = await _call(backend.ask(request))
+        # A model that checks quotes against page text cannot read a scan without text.
+        if (
+            result.status == "answered"
+            and result.verification == "quotes"
+            and await _lacks_text(pdfs)
+        ):
+            return AskResult(
+                "error",
+                [],
+                result.model,
+                result.input_tokens,
+                result.output_tokens,
+                error_code="no_text_layer",
+            )
         return result
 
     result = await _while_held(job, call())
