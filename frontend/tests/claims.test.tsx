@@ -202,6 +202,33 @@ describe("Claims tab", () => {
   });
 });
 
+describe("Claim review on a supervision project", () => {
+  it("the Engineer's evidence line replaces the one that sends the decision to the Engineer, in both languages", async () => {
+    for (const locale of ["en", "ar"] as const) {
+      for (const role of ["employer_agent", "employer"] as const) {
+        vi.spyOn(noticesApi, "getClaim").mockResolvedValue(review());
+        const { unmount } = wrap(
+          inProject(role, <ClaimReview projectId="p1" claimId="cl1" />),
+          "",
+          locale,
+        );
+        const words = (locale === "ar" ? ar : en).claims.review;
+        const line = await screen.findByTestId("claim-evidence-line");
+        expect(line).toHaveTextContent(
+          role === "employer_agent" ? words.evidenceLineEngineer : words.evidenceLine,
+        );
+        expect(line.textContent).not.toMatch(VERDICTS);
+        unmount();
+        vi.restoreAllMocks();
+        vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+      }
+    }
+    expect(en.claims.review.evidenceLineEngineer).toBe(
+      "Dates and float are evidence. As the Engineer, you make the determination under the contract.",
+    );
+  });
+});
+
 describe("Claim review", () => {
   it('the review shows the timing, the evidence per update and the evidence line, never "time-barred"', async () => {
     for (const locale of ["en", "ar"] as const) {
@@ -441,6 +468,14 @@ describe("Launchpad claims function", () => {
     unmount();
 
     wrap(<Launchpad ent={entitlements()} projects={[project("p1", "employer")]} />);
+    await userEvent.click(await screen.findByTestId("module-contract"));
+    await screen.findByRole("link", { name: en.home.functions.contract.letters });
+    expect(links()).toHaveLength(1);
+  });
+
+  it("is shown on an employer agent (supervision) project", async () => {
+    window.localStorage.setItem("manara.recentProjects", JSON.stringify(["p1"]));
+    wrap(<Launchpad ent={entitlements()} projects={[project("p1", "employer_agent")]} />);
     await userEvent.click(await screen.findByTestId("module-contract"));
     await screen.findByRole("link", { name: en.home.functions.contract.letters });
     expect(links()).toHaveLength(1);

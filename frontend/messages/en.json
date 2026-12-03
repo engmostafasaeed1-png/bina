@@ -641,6 +641,7 @@
       "late": "Days after the end of their period",
       "claimed": "Claimed days",
       "evidenceLine": "Dates and float are evidence. The decision is yours and your Engineer's.",
+      "evidenceLineEngineer": "Dates and float are evidence. As the Engineer, you make the determination under the contract.",
       "clocks": "Our clocks",
       "noClocks": "No response clock of ours follows this claim.",
       "evidence": "Schedule evidence",
@@ -2628,7 +2629,11 @@
       "costManager": "Cost manager",
       "planningManager": "Planning manager",
       "documentController": "Document controller",
-      "admin": "Administrator"
+      "admin": "Administrator",
+      "residentEngineer": "Resident engineer",
+      "contractsEngineer": "Contracts and claims engineer",
+      "planningEngineer": "Planning engineer",
+      "quantitySurveyor": "Quantity surveyor"
     },
     "modules": {
       "portfolio": {

@@ -641,6 +641,7 @@
       "late": "الأيام بعد نهاية مهلتهم",
       "claimed": "الأيام المطالب بها",
       "evidenceLine": "التواريخ والفائض الكلي أدلة. القرار لك ولمهندسك.",
+      "evidenceLineEngineer": "التواريخ والفائض الكلي أدلة. بصفتك المهندس، أنت من يصدر القرار وفق العقد.",
       "clocks": "مهلنا",
       "noClocks": "لا توجد مهلة رد من جانبنا تتبع هذه المطالبة.",
       "evidence": "أدلة الجدول الزمني",
@@ -2628,7 +2629,11 @@
       "costManager": "مدير التكاليف",
       "planningManager": "مدير التخطيط",
       "documentController": "مراقب الوثائق",
-      "admin": "مسؤول النظام"
+      "admin": "مسؤول النظام",
+      "residentEngineer": "المهندس المقيم",
+      "contractsEngineer": "مهندس العقود والمطالبات",
+      "planningEngineer": "مهندس التخطيط",
+      "quantitySurveyor": "مهندس الكميات"
     },
     "modules": {
       "portfolio": {

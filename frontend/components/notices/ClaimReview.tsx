@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 
 import { CitationList } from "@/components/documents/CitationList";
 import { SignInAgainButton } from "@/components/documents/SignInAgainButton";
@@ -11,6 +11,7 @@ import { useNoticesAccess } from "@/components/licence/useAccess";
 import { DeadlineSummary } from "@/components/notices/DeadlineList";
 import { STATUS_TONE } from "@/components/notices/ClaimsList";
 import { DualDate } from "@/components/pmo/DualDate";
+import { PmoProjectContext } from "@/components/pmo/usePmoProject";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Field } from "@/components/ui/Field";
@@ -253,6 +254,8 @@ export function ClaimReview({ projectId, claimId }: { projectId: string; claimId
   const toNotice = useEventError();
   const names = useOwnerNames();
   const { decide } = useNoticesAccess();
+  // On a supervision project the user is the Engineer, not the one who asks the Engineer.
+  const isEngineer = useContext(PmoProjectContext)?.project?.contract_role === "employer_agent";
   const [claim, setClaim] = useState<ClaimReviewData | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
 
@@ -329,7 +332,7 @@ export function ClaimReview({ projectId, claimId }: { projectId: string; claimId
               </Fact>
             </dl>
             <p data-testid="claim-evidence-line" className="text-sm text-muted">
-              {tr("evidenceLine")}
+              {tr(isEngineer ? "evidenceLineEngineer" : "evidenceLine")}
             </p>
           </Panel>
 

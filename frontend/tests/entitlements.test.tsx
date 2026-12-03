@@ -15,7 +15,8 @@ import { api } from "@/lib/api";
 import { pmoApi } from "@/lib/pmo-api";
 import { getAccessToken } from "@/lib/auth";
 import { canMarkSent, canWrite, canWriteCore, isReadable } from "@/lib/entitlements";
-import { JOB_ROLES, loadRole } from "@/lib/launchpad";
+import { clearCache } from "@/lib/cache";
+import { JOB_ROLES, jobRoleKeys, loadRole } from "@/lib/launchpad";
 import {
   noticesApi,
   type ClockDetail,
@@ -523,7 +524,7 @@ describe("home", () => {
   });
 
   it("the home roles are the developer roles, and an old saved role falls back to all modules", async () => {
-    expect(Object.keys(JOB_ROLES)).toEqual([
+    expect(jobRoleKeys([project])).toEqual([
       "developmentDirector",
       "projectDirector",
       "contractsClaims",
@@ -543,6 +544,76 @@ describe("home", () => {
       );
     }
     expect(screen.getAllByTestId(/^module-/)[0]).toHaveAttribute("data-testid", "module-portfolio");
+  });
+
+  const SUPERVISION = [
+    "residentEngineer",
+    "contractsEngineer",
+    "planningEngineer",
+    "quantitySurveyor",
+  ];
+  const supervised = { ...project, id: "p-2", contract_role: "employer_agent" };
+
+  it("the supervision roles show only when a project is supervised", async () => {
+    const { unmount } = renderHome(entitlements(), [
+      project,
+      { ...project, id: "p-3", contract_role: "employer" },
+    ]);
+    await screen.findByTestId("launchpad");
+    expect(screen.getAllByRole("radio")).toHaveLength(8); // all modules + the 7 developer roles
+    for (const k of SUPERVISION) {
+      expect(
+        screen.queryByRole("radio", { name: en.home.roles[k as keyof typeof en.home.roles] }),
+      ).toBeNull();
+    }
+    unmount();
+    clearCache(); // the shell keeps the project list for 30 seconds
+
+    renderHome(entitlements(), [project, supervised]);
+    await screen.findByTestId("launchpad");
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(12));
+    fireEvent.click(screen.getByRole("radio", { name: en.home.roles.quantitySurveyor }));
+    expect(
+      screen
+        .getAllByTestId(/^module-/)
+        .slice(0, 3)
+        .map((el) => el.dataset.testid),
+    ).toEqual(["module-cost", "module-changeRecords", "module-contract"]);
+    expect(window.localStorage.getItem("manara.home.role")).toBe("quantitySurveyor");
+  });
+
+  it("the supervision roles' modules are the Engineer's, and a saved one is ignored without a supervised project", async () => {
+    expect(JOB_ROLES.residentEngineer).toEqual([
+      "schedule",
+      "documents",
+      "correspondence",
+      "contract",
+    ]);
+    expect(JOB_ROLES.contractsEngineer).toEqual([
+      "contract",
+      "correspondence",
+      "changeRecords",
+      "documents",
+    ]);
+    expect(JOB_ROLES.planningEngineer).toEqual(["schedule", "integrations", "projects"]);
+    expect(JOB_ROLES.quantitySurveyor).toEqual(["cost", "changeRecords", "contract"]);
+    window.localStorage.setItem("manara.home.role", "residentEngineer");
+    expect(loadRole()).toBe("residentEngineer");
+    renderHome(entitlements());
+    await screen.findByTestId("launchpad");
+    expect(screen.getByRole("radio", { name: en.home.roles.all })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(screen.getAllByTestId(/^module-/)[0]).toHaveAttribute("data-testid", "module-portfolio");
+  });
+
+  it("the home roles have the same keys in both languages", () => {
+    expect(Object.keys(ar.home.roles).sort()).toEqual(Object.keys(en.home.roles).sort());
+    expect(Object.keys(en.home.roles)).toEqual(["all", ...Object.keys(JOB_ROLES)]);
+    for (const k of SUPERVISION) {
+      expect(ar.home.roles[k as keyof typeof ar.home.roles]).toMatch(/[؀-ۿ]/);
+    }
   });
 
   it("shows nothing until the entitlements load", () => {

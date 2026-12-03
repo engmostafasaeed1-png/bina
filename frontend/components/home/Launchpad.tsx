@@ -12,9 +12,9 @@ import { Pill } from "@/components/ui/Pill";
 import { Link } from "@/i18n/navigation";
 import type { Entitlements } from "@/lib/entitlements";
 import {
-  JOB_ROLE_KEYS,
   functionHref,
   functionShown,
+  jobRoleKeys,
   launchModules,
   loadRole,
   orderForRole,
@@ -52,7 +52,10 @@ export function Launchpad({
     setProjectId(recentProjects([...projects], readRecent())[0]?.id ?? null);
   }, [projects, projectId]);
 
-  const modules = useMemo(() => orderForRole(launchModules(ent), role), [ent, role]);
+  const roleKeys = useMemo(() => jobRoleKeys(projects), [projects]);
+  // A saved role that is not on offer (no supervised project) shows all modules.
+  const activeRole = role && roleKeys.includes(role) ? role : null;
+  const modules = useMemo(() => orderForRole(launchModules(ent), activeRole), [ent, activeRole]);
   const selected = modules.find((m) => m.module.key === chosen) ?? modules[0];
 
   const pickRole = (next: JobRole | null) => {
@@ -82,8 +85,8 @@ export function Launchpad({
         className="flex flex-wrap items-center gap-2"
       >
         <span className="me-1 text-sm text-muted">{t("roleLabel")}</span>
-        {[null, ...JOB_ROLE_KEYS].map((r) => {
-          const on = role === r;
+        {[null, ...roleKeys].map((r) => {
+          const on = activeRole === r;
           return (
             <button
               key={r ?? "all"}

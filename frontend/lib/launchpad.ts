@@ -142,9 +142,28 @@ export const JOB_ROLES = {
   planningManager: ["schedule", "integrations", "projects"],
   documentController: ["documents", "correspondence", "contract"],
   admin: ["admin", "integrations", "projects"],
+  // Supervision roles: shown only to a company that supervises contractors for a developer.
+  residentEngineer: ["schedule", "documents", "correspondence", "contract"],
+  contractsEngineer: ["contract", "correspondence", "changeRecords", "documents"],
+  planningEngineer: ["schedule", "integrations", "projects"],
+  quantitySurveyor: ["cost", "changeRecords", "contract"],
 } as const satisfies Record<string, readonly string[]>;
 export type JobRole = keyof typeof JOB_ROLES;
 export const JOB_ROLE_KEYS = Object.keys(JOB_ROLES) as JobRole[];
+
+/** The roles for supervising contractors on a developer's behalf. */
+export const SUPERVISION_ROLE_KEYS: readonly JobRole[] = [
+  "residentEngineer",
+  "contractsEngineer",
+  "planningEngineer",
+  "quantitySurveyor",
+];
+
+/** The roles on offer: the developer ones, plus the supervision ones when a project is supervised. */
+export function jobRoleKeys(projects: readonly { contract_role?: string }[]): JobRole[] {
+  const supervises = projects.some((p) => p.contract_role === "employer_agent");
+  return JOB_ROLE_KEYS.filter((k) => supervises || !SUPERVISION_ROLE_KEYS.includes(k));
+}
 
 export function isJobRole(value: unknown): value is JobRole {
   return typeof value === "string" && (JOB_ROLE_KEYS as string[]).includes(value);
