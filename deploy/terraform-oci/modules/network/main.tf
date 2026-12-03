@@ -164,7 +164,9 @@ resource "oci_core_subnet" "data" {
 # app subnet and is the only source allowed to reach port 22 (NSG rules below).
 resource "oci_bastion_bastion" "this" {
   compartment_id               = var.compartment_id
-  bastion_type                 = "standard"
+  bastion_type                 = "STANDARD"
+  # Dynamic port forwarding (SOCKS5) sessions need the bastion's DNS proxy.
+  dns_proxy_status             = "ENABLED"
   name                         = replace("${var.name_prefix}-bastion", "-", "")
   target_subnet_id             = oci_core_subnet.app.id
   client_cidr_block_allow_list = var.bastion_client_cidrs

@@ -4,6 +4,7 @@
 
 locals {
   name_prefix = "${var.project}-${var.install_name}"
+  bucket_name = coalesce(var.bucket_name, "${var.project}-${var.install_name}-files")
   tags = {
     project    = var.project
     install    = var.install_name
@@ -82,11 +83,12 @@ module "storage" {
   source = "../../modules/storage"
 
   compartment_id          = var.compartment_ocid
-  bucket_name             = coalesce(var.bucket_name, "${local.name_prefix}-files")
+  bucket_name             = local.bucket_name
   kms_key_id              = var.bucket_encrypt_with_vault_key ? module.vault.key_id : null
   noncurrent_version_days = var.bucket_noncurrent_version_days
   tags                    = local.tags
 
+  # The lifecycle policy needs the Object Storage service statement in the iam policy first.
   depends_on = [module.iam]
 }
 
@@ -106,6 +108,9 @@ module "iam" {
   region               = var.region
   name_prefix          = local.name_prefix
   instance_ids         = module.compute.all_instance_ids
+  create_dynamic_group = var.create_dynamic_group
+  dynamic_group_name   = coalesce(var.dynamic_group_name, "${local.name_prefix}-vms")
+  bucket_name          = local.bucket_name
   vault_id             = module.vault.vault_id
   db_admin_secret_id   = var.db_admin_password_from_vault ? module.vault.secret_ids["db-admin-password"] : null
   objectstorage_key_id = var.bucket_encrypt_with_vault_key ? module.vault.key_id : null

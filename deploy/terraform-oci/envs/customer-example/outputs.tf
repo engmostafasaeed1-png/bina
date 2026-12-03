@@ -95,3 +95,8 @@ output "secret_prefix" {
 output "dynamic_group_name" {
   value = module.iam.dynamic_group_name
 }
+
+output "dynamic_group_matching_rule" {
+  description = "Give this rule to the customer's admin to create (or update) the dynamic group."
+  value       = module.iam.matching_rule
+}

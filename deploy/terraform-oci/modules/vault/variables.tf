@@ -29,7 +29,7 @@ variable "secret_names" {
     "db-admin-password",
     # OCIR auth token of the pull-only user, for `oci-fetch-env.sh --docker-login`.
     "ocir-pull-token",
-    # Keycloak master-realm admin, for `python -m app.licensing install` (KEYCLOAK_ADMIN_PASSWORD).
+    # The named Keycloak master-realm admin (kcadm.sh, keycloak-harden.sh).
     "keycloak-admin-password",
   ]
 }

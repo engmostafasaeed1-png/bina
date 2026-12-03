@@ -3,8 +3,8 @@ output "load_balancer_id" {
 }
 
 output "public_ip" {
-  description = "Load balancer public address (the A record target)."
-  value       = try([for ip in oci_load_balancer_load_balancer.this.ip_address_details : ip.ip_address if ip.is_public][0], null)
+  description = "Load balancer public address, reserved (the A record target)."
+  value       = oci_core_public_ip.lb.ip_address
 }
 
 output "backend_set_name" {

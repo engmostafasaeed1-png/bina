@@ -194,6 +194,20 @@ variable "vault_key_protection_mode" {
   default = "HSM"
 }
 
+# ---------------------------------------------------------------- identity
+
+variable "create_dynamic_group" {
+  description = "false (default): the customer's admin creates the dynamic group (output dynamic_group_matching_rule). true: Terraform creates it, which needs manage dynamic-groups in tenancy."
+  type        = bool
+  default     = false
+}
+
+variable "dynamic_group_name" {
+  description = "Dynamic group name. Null = <project>-<install_name>-vms."
+  type        = string
+  default     = null
+}
+
 # ---------------------------------------------------------------- edge
 
 variable "app_domain" {

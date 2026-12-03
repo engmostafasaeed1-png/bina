@@ -25,5 +25,9 @@ certificate_ocid = "ocid1.certificate.oc1.me-riyadh-1.<id>" # OCI Certificates (
 # db_instance_count = 2
 # db_config_id = "ocid1.psqlconfiguration.oc1.<id>"   # if vector must be allowed in a config
 
+# The customer's admin creates the dynamic group (default). Only with their consent and
+# `manage dynamic-groups in tenancy`:
+# create_dynamic_group = true
+
 enable_waf = true
 waf_block  = false # detect only for the first week

@@ -1,5 +1,6 @@
 terraform {
-  required_version = ">= 1.6.0"
+  # 1.6.3 or later: the S3 backend's skip_s3_checksum (backend.hcl) needs it.
+  required_version = ">= 1.6.3"
 
   required_providers {
     oci = {

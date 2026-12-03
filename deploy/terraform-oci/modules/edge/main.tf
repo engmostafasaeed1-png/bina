@@ -7,6 +7,20 @@
 #                         are a new version there, the listener follows)
 #   lb_certificate_name   a certificate uploaded to this load balancer by hand (console)
 
+# A reserved public IP: recreating the load balancer keeps the address, so the DNS A record stays.
+resource "oci_core_public_ip" "lb" {
+  compartment_id = var.compartment_id
+  display_name   = "${var.name_prefix}-lb-ip"
+  lifetime       = "RESERVED"
+  freeform_tags  = var.tags
+
+  lifecycle {
+    prevent_destroy = true
+    # The load balancer attaches the address; Terraform must not detach it.
+    ignore_changes = [private_ip_id]
+  }
+}
+
 resource "oci_load_balancer_load_balancer" "this" {
   compartment_id             = var.compartment_id
   display_name               = "${var.name_prefix}-lb"
@@ -15,6 +29,10 @@ resource "oci_load_balancer_load_balancer" "this" {
   is_private                 = false
   network_security_group_ids = [var.lb_nsg_id]
   freeform_tags              = var.tags
+
+  reserved_ips {
+    id = oci_core_public_ip.lb.id
+  }
 
   shape_details {
     minimum_bandwidth_in_mbps = var.min_bandwidth_mbps

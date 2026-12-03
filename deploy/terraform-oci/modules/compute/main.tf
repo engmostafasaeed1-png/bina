@@ -26,7 +26,8 @@ locals {
       role = "app", index = i, nsg_id = var.app_nsg_id, ocpus = var.app_ocpus, memory_gb = var.app_memory_gb
     } },
     { for i in range(var.worker_count) : format("worker-%02d", i + 1) => {
-      role = "worker", index = i, nsg_id = var.worker_nsg_id, ocpus = var.worker_ocpus, memory_gb = var.worker_memory_gb
+      # Offset by app_count so worker-01 does not share a fault domain with app-01.
+      role = "worker", index = i + var.app_count, nsg_id = var.worker_nsg_id, ocpus = var.worker_ocpus, memory_gb = var.worker_memory_gb
     } },
   )
 }

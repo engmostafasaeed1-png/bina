@@ -18,9 +18,11 @@ deploy/terraform-oci/
     storage/   private Object Storage bucket, versioning, old versions expire
     registry/  private OCIR repositories manara-backend and manara-frontend (immutable tags)
     vault/     vault, master key, secrets as placeholders (values set by the operator)
-    edge/      flexible LB: HTTPS 443 (OCI Certificates or uploaded cert), 80 -> 443, health
+    edge/      flexible LB with a reserved public IP: HTTPS 443 (OCI Certificates or uploaded cert), 80 -> 443, health
                check /api/health/ready, optional WAF policy (detect-only first)
-    iam/       dynamic group of this install's VMs + policy: read this vault's secrets, pull OCIR
+    iam/       policy for the VMs' dynamic group (read this vault's secrets, pull OCIR) and for
+               Object Storage (bucket lifecycle); the customer's admin creates the dynamic
+               group unless create_dynamic_group = true
   envs/
     customer-example/   copy to envs/<customer> per install
 ```
