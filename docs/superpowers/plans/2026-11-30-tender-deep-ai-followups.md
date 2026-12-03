@@ -9,7 +9,7 @@ Parked items from the ledger:
   (outlier explain), `:654` (questions). `DATA_GUARD` explicitly covers titles, the titles are
   set by the company's users at upload, and tender_check (`prompts.py:110`, pre-branch) does the
   same. Later: pass titles through a `_one_line`-style cleaner and quote them.
-- **Open** **Non-retryable verify failure without the `_finish` lock** (Task 4 parked) —
+- **Done (branch `tender-followups-locks`)** **Non-retryable verify failure without the `_finish` lock** (Task 4 parked) —
   `ai_jobs.py` `verify_findings` raises `JobEndedError` inside `_while_held`; `run_ai_job` then
   marks the run failed without checking that this attempt still holds the job. `mark_row_failed`
   only touches a running row, the window (between heartbeats, after a reclaim) is tiny, and the
@@ -93,10 +93,15 @@ paid question runs, and closing the regex hole in the clarification pack's figur
   region), the lists have accessible names, a disabled Send is described by "wait for the
   answer". The polling stop is covered by the agent's lost-turn test.
 - Still open, with why:
-  - verify failure without the `_finish` lock: the fix touches all three checked handlers
-    (tender check, bid analysis, risk check) to return a failed result to `_finish`; low risk
-    (tiny window, `mark_row_failed` only touches a running row), left for its own change.
   - `_lacks_text` in risk check / outlier explain / questions: safe as is (records dropped and
     counted); a clearer message is a product wording choice per job.
   - figure check on question answers and outlier notes: a product call on what "no figures"
     means for notes.
+
+## Status 2026-12-03 (branch `tender-followups-locks`)
+
+- Verify failure without the `_finish` lock: done in one place instead of three handlers.
+  `mark_failed` now takes the job row under the same `_HELD` lock as `_finish` and changes
+  nothing when this attempt no longer holds the job. Every tender run kind (and a skipped job)
+  goes through it. Tests: `test_a_stale_attempt_cannot_fail_the_run_a_newer_attempt_holds`
+  (fails with the guard removed) and `test_the_attempt_that_holds_the_job_fails_its_run`.

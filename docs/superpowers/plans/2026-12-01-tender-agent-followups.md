@@ -18,7 +18,7 @@ From the final whole-branch review (2026-12-01). None block merging.
   - **Done (78b7238)** N+1 queries in `GET /agent/conversations/{cid}`: per message `shown_status`, `review_state`, and `_action_view` runs;
   - **Done (9819c48)** a silent cut at 60k in `agent_review_message` (now marked).
 
-  Also, `reconcile_actions` takes `FOR UPDATE` on the tender on every GET of a conversation that has a confirmed action still running (contention while the UI polls).
+  - **Done (branch `tender-followups-locks`)** `reconcile_actions` took `FOR UPDATE` on the tender on every GET of a conversation that has a confirmed action still running (contention while the UI polls).
 - **Open (owner)** **`AGENT_PROMPT_VERSION` is unused.** It is defined but nothing reads it. Wire it into anything versioned, or drop it.
 - **Done (1890ffc)** **Stale docstring.** `tools_check.py`'s docstring names `app.platform.ai_providers_api` as the console route; it is `ai_tools_check_api`.
 
@@ -66,5 +66,11 @@ Still open, with why:
   release-notes decisions.
 - `AGENT_PROMPT_VERSION`: spec 5.8.1 wants it; where to record it (usage rows, messages) needs a
   decision and a migration.
-- `reconcile_actions` `FOR UPDATE` on every GET: needs a design change (reconcile in the worker
-  or a skip-locked read).
+
+## Status 2026-12-03 (branch `tender-followups-locks`)
+
+- `reconcile_actions` `FOR UPDATE` on every GET: done without moving it to the worker. It first
+  reads, without locks, whether each pending action already has its outcome or whether its run
+  has ended; only an action that is due goes on to `_apply_outcome` and its locks. Test:
+  `test_reading_a_conversation_whose_action_still_runs_takes_no_lock` (tender and conversation
+  rows held by another connection, `lock_timeout` 500 ms; the read returns at once).
