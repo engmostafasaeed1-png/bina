@@ -511,7 +511,11 @@ export const noticesApi = {
   listProjects(): Promise<ProjectView[]> {
     return request("/projects");
   },
-  createProject(body: { name: string; code: string }): Promise<ProjectView> {
+  createProject(body: {
+    name: string;
+    code: string;
+    contract_role?: ContractRole;
+  }): Promise<ProjectView> {
     return written(request("/projects", json("POST", body)), OVERVIEW_PREFIX, PROJECTS_PREFIX);
   },
   listContracts(projectId: string): Promise<ContractView[]> {

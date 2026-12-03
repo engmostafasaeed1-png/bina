@@ -135,10 +135,11 @@ export const LAUNCH_MODULES: readonly LaunchModule[] = [
 
 /** Job roles, each with its modules in the order that role reaches for them. */
 export const JOB_ROLES = {
-  projectManager: ["portfolio", "projects", "schedule", "cost", "changeRecords", "contract"],
-  planner: ["schedule", "projects", "integrations"],
-  costController: ["cost", "changeRecords", "integrations"],
-  contracts: ["contract", "tenders", "correspondence", "changeRecords", "documents"],
+  developmentDirector: ["portfolio", "cost", "contract", "projects"],
+  projectDirector: ["portfolio", "schedule", "contract", "changeRecords"],
+  contractsClaims: ["contract", "correspondence", "documents", "changeRecords"],
+  costManager: ["cost", "changeRecords", "integrations"],
+  planningManager: ["schedule", "integrations", "projects"],
   documentController: ["documents", "correspondence", "contract"],
   admin: ["admin", "integrations", "projects"],
 } as const satisfies Record<string, readonly string[]>;

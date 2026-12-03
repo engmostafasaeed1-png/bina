@@ -22,6 +22,7 @@ import { projectHref } from "@/lib/nav";
 import { formatDualTimestamp } from "@/lib/hijri";
 import { noticesApi, useNoticeError, type ProjectView } from "@/lib/notices-api";
 import { overviewApi, isUnavailable } from "@/lib/overview-api";
+import type { ContractRole } from "@/lib/pmo-api";
 import {
   PROJECT_FILTERS,
   filterProjects,
@@ -35,10 +36,12 @@ type FormProps = { onCreated: (p: ProjectView) => void; onCancel: () => void };
 
 function NewProjectForm({ onCreated, onCancel }: FormProps) {
   const t = useTranslations("projects");
+  const tRoles = useTranslations("projectOverview");
   const toNotice = useNoticeError();
   const formId = useId();
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
+  const [role, setRole] = useState<ContractRole>("employer");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const ready = name.trim() !== "" && code.trim() !== "";
@@ -53,7 +56,13 @@ function NewProjectForm({ onCreated, onCancel }: FormProps) {
           setBusy(true);
           setError(null);
           try {
-            onCreated(await noticesApi.createProject({ name: name.trim(), code: code.trim() }));
+            onCreated(
+              await noticesApi.createProject({
+                name: name.trim(),
+                code: code.trim(),
+                contract_role: role,
+              }),
+            );
           } catch (err) {
             setError(toNotice(err));
           } finally {
@@ -79,6 +88,18 @@ function NewProjectForm({ onCreated, onCancel }: FormProps) {
           onChange={(e) => setCode(e.target.value)}
           wrapperClassName="min-w-48 flex-1"
         />
+        <Field
+          as="select"
+          id={`${formId}-role`}
+          label={t("form.role")}
+          value={role}
+          onChange={(e) => setRole(e.target.value as ContractRole)}
+          wrapperClassName="min-w-48"
+        >
+          <option value="employer">{tRoles("roles.employer")}</option>
+          <option value="employer_agent">{tRoles("roles.employer_agent")}</option>
+          <option value="contractor">{tRoles("roles.contractor")}</option>
+        </Field>
         <Button kind="brass" type="submit" disabled={!ready || busy}>
           {busy ? t("form.saving") : t("form.submit")}
         </Button>

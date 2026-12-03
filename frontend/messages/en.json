@@ -314,6 +314,7 @@
       "code": "Project code",
       "submit": "Create project",
       "cancel": "Cancel",
+      "role": "Our role on this project",
       "saving": "Saving…"
     },
     "notFound": "This project was not found.",
@@ -782,7 +783,7 @@
     "empty": "No running deadlines. A clock starts when a contracts manager confirms an event.",
     "needsConfirmation": "Needs confirmation",
     "needConfirmationCount": "{count, plural, one {# needs confirmation} other {# need confirmation}}",
-    "needsConfirmationHint": "Follow-on clocks proposed when a notice was marked sent. None of them runs until a contracts manager confirms it.",
+    "needsConfirmationHint": "Follow-on clocks proposed when a notice was marked sent or received. None of them runs until a contracts manager confirms it.",
     "urgency": {
       "overdue": "Overdue",
       "le7": "Due within 7 days",
@@ -2618,10 +2619,11 @@
     "noProject": "Create or open a project first to use the functions of one project.",
     "roles": {
       "all": "All modules",
-      "projectManager": "Project manager",
-      "planner": "Planner",
-      "costController": "Cost controller",
-      "contracts": "Contracts and claims",
+      "developmentDirector": "Development director",
+      "projectDirector": "Project director",
+      "contractsClaims": "Contracts and claims manager",
+      "costManager": "Cost manager",
+      "planningManager": "Planning manager",
       "documentController": "Document controller",
       "admin": "Administrator"
     },
