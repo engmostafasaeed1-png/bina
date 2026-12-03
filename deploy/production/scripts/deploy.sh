@@ -17,8 +17,9 @@
 #   6. record the deployed tag (each VM's /etc/manara/release-history, and MANARA_DEPLOY_LOG here)
 #
 # Settings (environment; put them in a file and `set -a; . ./deploy.conf; set +a`):
-#   MANARA_REGISTRY      SWR registry host, e.g. swr.<region-id>.myhuaweicloud.com   (required)
-#   MANARA_ORG           SWR organisation                                            (required)
+#   MANARA_REGISTRY      registry host (required): Huawei SWR swr.<region-id>.myhuaweicloud.com,
+#                        or OCI OCIR <region>.ocir.io
+#   MANARA_ORG           SWR organisation, or on OCIR <namespace>/<repo prefix>       (required)
 #   MANARA_APP_HOSTS     app VMs' private addresses, space-separated (not with --local)
 #   MANARA_WORKER_HOSTS  worker VMs' private addresses, space-separated
 #   MANARA_SSH_USER      ssh user with passwordless sudo on the VMs (default: manara)
@@ -26,7 +27,8 @@
 #   MANARA_REMOTE_KIT    the kit's directory on the VMs (default: /opt/manara/kit)
 #   MANARA_PUBLIC_URL    e.g. https://app.example.sa, for the smoke test
 #   MANARA_DRAIN_CMD     optional: run with the VM's address before it restarts (e.g. set its ELB
-#   MANARA_UNDRAIN_CMD   backend weight to 0 with hcloud), and after it is ready again
+#   MANARA_UNDRAIN_CMD   backend weight to 0 with hcloud, or drain its OCI LB backend with
+#                        `oci lb backend update`), and after it is ready again
 #   MANARA_DEPLOY_LOG    local record of deployments (default: $HOME/.manara-deploys.log)
 set -eu
 
@@ -45,7 +47,7 @@ while [ $# -gt 0 ]; do
 	--skip-migrate) MIGRATE=0 ;;
 	--no-smoke) SMOKE=0 ;;
 	-h | --help)
-		sed -n '2,34p' "$0"
+		sed -n '2,32p' "$0"
 		exit 0
 		;;
 	-*)
