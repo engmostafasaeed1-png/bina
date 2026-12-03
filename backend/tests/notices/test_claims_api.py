@@ -105,15 +105,18 @@ async def claim_of(
     watched_from: date | None = START,
     codes: tuple[str, ...] = ("A1040", "A2110"),
     confirm_reply: bool = True,
+    dated: bool | None = None,
 ) -> uuid.UUID:
     """Their notice claiming 45 days for ``codes``, received on ``received_on`` by the clock
-    watching their 20.2.1 from ``watched_from`` (None: no clock, and the notice is undated),
-    with our 20.2.2 confirmed; returns the claim id."""
+    watching their 20.2.1 from ``watched_from`` (None: no clock, and the notice is undated
+    unless ``dated``), with our 20.2.2 confirmed; returns the claim id."""
     tenant = project.seeded.tenant_id
     if watched_from is not None:
         await confirm(tenant, await add_event(owner_engine, project.seeded, project.theirs, START))
+    if dated is None:
+        dated = watched_from is not None
     event_id = await their_notice(
-        owner_engine, project.seeded, project.theirs, None if watched_from is None else received_on
+        owner_engine, project.seeded, project.theirs, received_on if dated else None
     )
     async with owner_engine.begin() as conn:
         await conn.execute(
@@ -376,6 +379,50 @@ async def test_unknown_awareness_gives_no_late_figure(
         [direct] = await activity_evidence(session, project.seeded.project_id, ["A1040"], None)
     assert direct.before is None
     assert direct.latest is not None and direct.latest.found is True
+
+
+async def test_letter_date_is_not_their_awareness(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """Their notice is dated, but no clock watched their period: the received clock has no
+    start. The letter's date is not when they became aware, so awareness stays unknown."""
+    tenant = register_tenants[0]
+    project = await developer(owner_engine, store, tenant)
+    await add_schedule(
+        owner_engine, project.seeded, [(datetime(2027, 2, 15), [("A1040", True, 0)])]
+    )
+    claim_id = await claim_of(
+        owner_engine, project, date(2027, 4, 5), watched_from=None, dated=True
+    )
+    async with owner_engine.connect() as conn:
+        event_date = (
+            await conn.execute(
+                text(
+                    "select e.event_date from possible_events e "
+                    "join claims c on c.notice_event_id = e.id where c.id = :c"
+                ),
+                {"c": claim_id},
+            )
+        ).scalar_one()
+    assert event_date == date(2027, 4, 5)  # the letter's date is known
+
+    r = await client.get(f"/claims/{claim_id}", headers=auth(tenant, "viewer"))
+
+    assert r.status_code == 200, r.text
+    review = r.json()
+    assert review["aware_on"] is None
+    assert review["late_by_days"] is None
+    assert review["evidence"][0]["before"] is None
+    assert review["evidence"][0]["latest"]["found"] is True
+    r = await client.get(
+        f"/projects/{project.seeded.project_id}/claims", headers=auth(tenant, "viewer")
+    )
+    assert r.status_code == 200, r.text
+    [row] = r.json()
+    assert (row["aware_on"], row["late_by_days"]) == (None, None)
 
 
 async def audit_of(owner_engine: AsyncEngine, claim_id: uuid.UUID) -> list[tuple[str, dict]]:

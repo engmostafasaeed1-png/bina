@@ -145,7 +145,7 @@ class PossibleEvent(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     dismiss_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    # What the other side's letter claims (migration 0034): the extension in days, when
+    # What the other side's letter claims (migration 0037_claims): the extension in days, when
     # stated, and the activity codes it blames (empty when none are named).
     claimed_days: Mapped[int | None]
     activity_codes: Mapped[list[str]] = mapped_column(
@@ -227,7 +227,7 @@ class Claim(Base):
     notice (an ``other_side_notice`` event) on an employer or employer_agent project.
 
     One per confirmed event; it points at the clock that received the notice. Tenant-scoped by
-    row-level security (migration 0034).
+    row-level security (migration 0037_claims).
     """
 
     __tablename__ = "claims"

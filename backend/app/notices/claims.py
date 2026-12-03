@@ -128,11 +128,12 @@ async def ensure_claim(
 class ClaimSummary(BaseModel):
     """A claim's row in the project's list: its timing and our next deadline on it.
 
-    ``received_on`` is when their notice came; ``aware_on`` the start of their period (else the
-    notice event's date); ``limit_date`` the end of their period; ``late_by_days`` how many
-    calendar days after it their notice came (negative: before; None: not known). ``next_due``
-    is the earliest due date of our running or proposed follow-on clocks, ``next_due_days`` the
-    days left.
+    ``received_on`` is when their notice came; ``aware_on`` the start of their period, the day
+    they (the claiming party) became aware, as the received clock records it (None when it is
+    not stated: the notice event's date is their letter's, not their awareness);
+    ``limit_date`` the end of their period; ``late_by_days`` how many calendar days after it
+    their notice came (negative: before; None: not known). ``next_due`` is the earliest due
+    date of our running or proposed follow-on clocks, ``next_due_days`` the days left.
     """
 
     id: uuid.UUID
@@ -221,7 +222,6 @@ def _next_due_clock(follow_ons: list[tuple[Clock, NoticeDuty]]) -> Clock | None:
 def _summary_data(
     claim: Claim,
     received: Clock,
-    event_date: date | None,
     follow_ons: list[tuple[Clock, NoticeDuty]],
     on: date,
 ) -> dict[str, Any]:
@@ -233,7 +233,7 @@ def _summary_data(
         "status": claim.status,
         "claimed_days": claim.claimed_days,
         "received_on": received.received_on,
-        "aware_on": received.start_date if received.start_date is not None else event_date,
+        "aware_on": received.start_date,
         "limit_date": received.due_date,
         "late_by_days": clocks.late_by_days(received),
         "next_due": next_due,
@@ -241,13 +241,9 @@ def _summary_data(
     }
 
 
-def _claim_rows() -> Select[Claim, Clock, date | None]:
-    """Claims with the clock that received their notice and the notice event's date."""
-    return (
-        select(Claim, Clock, PossibleEvent.event_date)
-        .join(Clock, Clock.id == Claim.received_clock_id)
-        .join(PossibleEvent, PossibleEvent.id == Claim.notice_event_id)
-    )
+def _claim_rows() -> Select[Claim, Clock]:
+    """Claims with the clock that received their notice."""
+    return select(Claim, Clock).join(Clock, Clock.id == Claim.received_clock_id)
 
 
 async def list_claims(session: AsyncSession, project_id: uuid.UUID) -> list[ClaimSummary]:
@@ -267,19 +263,18 @@ async def list_claims(session: AsyncSession, project_id: uuid.UUID) -> list[Clai
             .order_by(Claim.created_at.desc(), Claim.id.desc())
         )
     )
-    follow_ons = await _follow_ons(session, {clock.id for _, clock, _ in rows})
+    follow_ons = await _follow_ons(session, {clock.id for _, clock in rows})
     on = await clocks.company_today(session, tenant_id)
     return [
         ClaimSummary.model_validate(
             _summary_data(
                 claim,
                 clock,
-                event_date,
                 [(c, d) for c, d in follow_ons if c.parent_clock_id == clock.id],
                 on,
             )
         )
-        for claim, clock, event_date in rows
+        for claim, clock in rows
     ]
 
 
@@ -364,10 +359,10 @@ async def claim_review(session: AsyncSession, claim_id: uuid.UUID) -> ClaimRevie
     row = (await session.execute(_claim_rows().where(Claim.id == claim_id))).one_or_none()
     if row is None:
         raise LookupError(f"claim {claim_id} not found")
-    claim, received, event_date = row
+    claim, received = row
     follow_ons = await _follow_ons(session, [received.id])
     on = await clocks.company_today(session, claim.tenant_id)
-    summary = _summary_data(claim, received, event_date, follow_ons, on)
+    summary = _summary_data(claim, received, follow_ons, on)
     duty = await session.get(NoticeDuty, received.duty_id)
     failed = await _failed_reminders(session, [c.id for c, _ in follow_ons])
     soonest = _next_running(follow_ons)
