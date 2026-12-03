@@ -46,6 +46,8 @@ async function createProject(page: Page, name: string): Promise<string> {
   const project = await apiAs(page).post<{ id: string }>("/projects", {
     name: `${name} ${TAG}`,
     code: `PMO-${TAG}-${name.slice(0, 3).toUpperCase()}`,
+    // the contractor's side; "developer fit" switches the role on the Settings screen
+    contract_role: "contractor",
   });
   return project.id;
 }
@@ -314,7 +316,9 @@ test("screenshots of Imports, Schedule, Correspondence, Cost and Links in EN and
   }
 });
 
-test("vic (viewer) sees every screen but Cost, and no upload or confirm button", async ({ browser }) => {
+test("vic (viewer) sees every screen but Cost, and no upload or confirm button", async ({
+  browser,
+}) => {
   test.setTimeout(180_000);
   const vic = await signIn(browser, "vic");
   const { page } = vic;
