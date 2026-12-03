@@ -136,7 +136,18 @@ function EvidenceRow({ item, awareOn }: { item: ActivityEvidence; awareOn: strin
   );
 }
 
-/** The claim's status and claimed days, for a contracts manager or admin. */
+/** Activity codes typed as a list: split on commas and white space, each once, in order. */
+function parseActivityCodes(text: string): string[] {
+  return [...new Set(text.split(/[\s,،]+/).filter((code) => code !== ""))];
+}
+
+const sameCodes = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((code, i) => code === b[i]);
+
+/**
+ * The claim's status, claimed days and schedule activity codes, for a contracts manager or
+ * admin. The saved claim comes back with its evidence read again for the codes.
+ */
 function ClaimEdit({
   claim,
   onSaved,
@@ -149,13 +160,17 @@ function ClaimEdit({
   const toNotice = useEventError();
   const [status, setStatus] = useState<ClaimStatus>(claim.status);
   const [days, setDays] = useState(claim.claimed_days === null ? "" : String(claim.claimed_days));
+  const [codesText, setCodesText] = useState(claim.activity_codes.join(", "));
+  const codes = parseActivityCodes(codesText);
+  const codesChanged = !sameCodes(codes, claim.activity_codes);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const valid = days === "" || /^\d+$/.test(days);
   const changed =
     status !== claim.status ||
-    days !== (claim.claimed_days === null ? "" : String(claim.claimed_days));
+    days !== (claim.claimed_days === null ? "" : String(claim.claimed_days)) ||
+    codesChanged;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -169,6 +184,7 @@ function ClaimEdit({
         ...(days !== (claim.claimed_days === null ? "" : String(claim.claimed_days))
           ? { claimed_days: days === "" ? null : Number(days) }
           : {}),
+        ...(codesChanged ? { activity_codes: codes } : {}),
       });
       onSaved(updated);
       setSaved(true);
@@ -201,6 +217,16 @@ function ClaimEdit({
           value={days}
           onChange={(e) => setDays(e.target.value.trim())}
           error={valid ? undefined : t("daysInvalid")}
+        />
+        <Field
+          label={t("codes")}
+          hint={t("codesHint")}
+          dir="ltr"
+          autoComplete="off"
+          spellCheck={false}
+          value={codesText}
+          onChange={(e) => setCodesText(e.target.value)}
+          wrapperClassName="sm:col-span-2"
         />
       </div>
       {error && <Alert notice={error} />}
@@ -350,7 +376,15 @@ export function ClaimReview({ projectId, claimId }: { projectId: string; claimId
                 {tr("openDraft")}
               </Link>
             ) : (
-              <p className="text-muted">{tr("noResponseClock")}</p>
+              <>
+                <p className="text-muted">{tr("noResponseClock")}</p>
+                {/* The next due date comes from a proposed clock: it must be confirmed first. */}
+                {claim.next_due && (
+                  <p data-testid="claim-confirm-first" className="text-sm text-muted">
+                    {tr("confirmFirst")}
+                  </p>
+                )}
+              </>
             )}
           </Panel>
 

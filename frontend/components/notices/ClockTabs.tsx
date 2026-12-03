@@ -1,6 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
+import { useSearchParams } from "next/navigation";
 import { useId, useState } from "react";
 
 import { CitationList } from "@/components/documents/CitationList";
@@ -36,15 +37,21 @@ type Props = {
   draftPanel: React.ReactNode;
 };
 
-/** The clock detail tabs: General, Evidence, Letter draft and History. */
+/**
+ * The clock detail tabs: General, Evidence, Letter draft and History. `?tab=<name>` in the
+ * address opens on that tab when the clock shows it (a claim's "Open the reply draft" links to
+ * `?tab=draft`); otherwise on General.
+ */
 export function ClockTabs({ clock, duty, event, ownerNames, draftPanel }: Props) {
   const t = useTranslations("clock.tabs");
   const baseId = useId();
-  const [tab, setTab] = useState<ClockTab>("general");
   // A watching clock (the other side's notice) has no letter of ours to draft.
   const tabs: readonly ClockTab[] = isTheirs(clock)
     ? CLOCK_TABS.filter((name) => name !== "draft")
     : CLOCK_TABS;
+  // Null outside the app router's context (some tests render the tabs bare).
+  const asked = useSearchParams()?.get("tab");
+  const [tab, setTab] = useState<ClockTab>(() => tabs.find((name) => name === asked) ?? "general");
 
   function onKeyDown(e: React.KeyboardEvent) {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];

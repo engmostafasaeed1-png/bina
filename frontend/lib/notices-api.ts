@@ -451,7 +451,10 @@ export type ClaimSummary = {
   claimed_days: number | null;
   /** When their notice came. */
   received_on: string | null;
-  /** When we became aware (the start of their period, else the notice event's date). */
+  /**
+   * When they (the claiming party) became aware: the start of their period as the received
+   * clock records it (null: not stated; their letter's date is not used for it).
+   */
   aware_on: string | null;
   /** The end of their period. */
   limit_date: string | null;
@@ -473,7 +476,7 @@ export type UpdateFigure = {
   finished: boolean | null;
 };
 
-/** An activity the claim names: the update when we became aware, and the newest update. */
+/** An activity the claim names: the update when they became aware, and the newest update. */
 export type ActivityEvidence = {
   code: string;
   name: string | null;

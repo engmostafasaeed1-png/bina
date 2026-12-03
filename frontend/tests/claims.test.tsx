@@ -295,6 +295,77 @@ describe("Claim review", () => {
     await userEvent.click(screen.getByRole("button", { name: en.claims.edit.save }));
     await waitFor(() => expect(patch).toHaveBeenCalledWith("cl1", { status: "under_review" }));
   });
+
+  it("a contracts manager corrects the activity codes, and the evidence is read again", async () => {
+    vi.spyOn(noticesApi, "getClaim").mockResolvedValue(review());
+    const patch = vi.spyOn(noticesApi, "updateClaim").mockResolvedValue(
+      review({
+        activity_codes: ["A1010", "B3030", "C4040"],
+        evidence: [
+          { code: "A1010", name: "Foundations", before: figure(), latest: figure() },
+          { code: "B3030", name: "Roof slab", before: figure(), latest: figure() },
+          { code: "C4040", name: null, before: null, latest: null },
+        ],
+      }),
+    );
+    signedInAs("contracts_manager");
+    wrap(<ClaimReview projectId="p1" claimId="cl1" />);
+    const field = await screen.findByLabelText(en.claims.edit.codes);
+    expect(field).toHaveValue("A1010, A2020");
+    expect(screen.getByRole("button", { name: en.claims.edit.save })).toBeDisabled();
+
+    await userEvent.clear(field);
+    await userEvent.type(field, " A1010,B3030  C4040, ,");
+    await userEvent.click(screen.getByRole("button", { name: en.claims.edit.save }));
+
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith("cl1", { activity_codes: ["A1010", "B3030", "C4040"] }),
+    );
+    expect(await screen.findByText("Roof slab")).toBeInTheDocument();
+    expect(screen.getAllByTestId("claim-activity")).toHaveLength(3);
+  });
+
+  it("unchanged codes are not sent with another change", async () => {
+    vi.spyOn(noticesApi, "getClaim").mockResolvedValue(review());
+    const patch = vi
+      .spyOn(noticesApi, "updateClaim")
+      .mockResolvedValue(review({ claimed_days: 20 }));
+    signedInAs("admin");
+    wrap(<ClaimReview projectId="p1" claimId="cl1" />);
+    const days = await screen.findByLabelText(en.claims.edit.days);
+    await userEvent.clear(days);
+    await userEvent.type(days, "20");
+    await userEvent.click(screen.getByRole("button", { name: en.claims.edit.save }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith("cl1", { claimed_days: 20 }));
+  });
+
+  it("a response due on a proposed clock asks for it to be confirmed first", async () => {
+    for (const locale of ["en", "ar"] as const) {
+      vi.spyOn(noticesApi, "getClaim").mockResolvedValue(
+        review({ draft_clock_id: null, next_due: "2027-04-10", next_due_days: 20 }),
+      );
+      const { unmount } = wrap(<ClaimReview projectId="p1" claimId="cl1" />, "", locale);
+      const words = locale === "ar" ? ar.claims : en.claims;
+      expect(await screen.findByText(words.review.confirmFirst)).toBeInTheDocument();
+      expect(screen.getByText(words.review.noResponseClock)).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("no hint to confirm when nothing is due or the draft can be opened", async () => {
+    vi.spyOn(noticesApi, "getClaim").mockResolvedValue(
+      review({ draft_clock_id: null, next_due: null, next_due_days: null }),
+    );
+    const first = wrap(<ClaimReview projectId="p1" claimId="cl1" />);
+    await screen.findByText(en.claims.review.noResponseClock);
+    expect(screen.queryByTestId("claim-confirm-first")).toBeNull();
+    first.unmount();
+
+    vi.spyOn(noticesApi, "getClaim").mockResolvedValue(review());
+    wrap(<ClaimReview projectId="p1" claimId="cl1" />);
+    await screen.findByRole("link", { name: en.claims.review.openDraft });
+    expect(screen.queryByTestId("claim-confirm-first")).toBeNull();
+  });
 });
 
 const VERDICTS = /time-barred|rejected|\bvalid\b|ساقط|سقوط الحق|مرفوض|مرفوضة|صحيحة|باطلة/i;

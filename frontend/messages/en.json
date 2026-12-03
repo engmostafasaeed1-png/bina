@@ -636,7 +636,7 @@
       "loading": "Loading the claim…",
       "timing": "Timing",
       "received": "Their notice received",
-      "aware": "We became aware",
+      "aware": "They became aware (start of their period)",
       "limit": "End of their period",
       "late": "Days after the end of their period",
       "claimed": "Claimed days",
@@ -649,10 +649,11 @@
       "noCitations": "No clause is cited for this notice.",
       "response": "Response",
       "openDraft": "Open the draft of our response",
-      "noResponseClock": "No response clock is running."
+      "noResponseClock": "No response clock is running.",
+      "confirmFirst": "Our response clock is still proposed. Confirm it in Deadlines first; then its draft opens here."
     },
     "evidence": {
-      "before": "When we became aware",
+      "before": "When they became aware",
       "latest": "Newest update",
       "update": "Update {n}",
       "notInUpdate": "This activity is not in update {n}.",
@@ -662,14 +663,16 @@
       "driving": "Driving path",
       "finished": "Finished",
       "noSchedule": "No schedule update has been imported for this project.",
-      "noAwareDate": "The date we became aware is not stated, so no update is chosen.",
-      "noUpdateBefore": "No update is dated on or before the date we became aware."
+      "noAwareDate": "The date they became aware is not stated, so no update is chosen.",
+      "noUpdateBefore": "No update is dated on or before the date they became aware."
     },
     "edit": {
       "title": "Review",
       "status": "Status",
       "days": "Claimed days",
       "daysInvalid": "Enter a whole number of days, or leave it empty.",
+      "codes": "Schedule activity codes",
+      "codesHint": "Separate the codes with commas, as in A1040, A2110.",
       "saved": "Saved.",
       "saving": "Saving…",
       "save": "Save"
