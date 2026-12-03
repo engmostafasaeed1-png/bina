@@ -140,7 +140,6 @@ from app.tenders.prompts import (
 from app.worker.ai_jobs import (
     JobEndedError,
     JobStepError,
-    mark_row_failed,
     run_ai_job,
     shown_status,
 )
@@ -1513,9 +1512,24 @@ async def bid_pdf_extract(job: ClaimedJob, ctx: "WorkerContext") -> None:
 
 
 async def mark_failed(job: ClaimedJob, code: str) -> None:
-    """Mark the job's run failed (the final attempt, or a skipped job: the licence reason)."""
-    await mark_row_failed(job, TenderAiRun.status, RUNNING, code)
+    """Mark the job's run failed (the final attempt, a ``JobEndedError`` such as
+    ``verify_failed``, or a skipped job: the licence reason). Under the same job-row lock as
+    ``_finish``: an attempt that no longer holds its job (its lease was lost and another attempt
+    runs the run) changes nothing, so it cannot fail the run the newer attempt is working on."""
     async with tenant_session(job.tenant_id) as session:
-        run = await session.get(TenderAiRun, job.ref_id)
-        if run is not None and run.status == "failed" and run.finished_at is None:
-            run.finished_at = datetime.now(UTC)
+        held = (await session.execute(_HELD, {"id": job.id, "attempts": job.attempts})).first()
+        if held is None:
+            logger.warning(
+                "Job %s attempt %d no longer holds its job; run %s not marked failed",
+                job.id,
+                job.attempts,
+                job.ref_id,
+            )
+            return
+        run = (
+            await session.execute(
+                select(TenderAiRun).where(TenderAiRun.id == job.ref_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if run is not None and run.status in RUNNING:
+            _fail_now(run, code)
