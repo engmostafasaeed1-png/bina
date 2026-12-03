@@ -14,6 +14,7 @@ import type { Entitlements } from "@/lib/entitlements";
 import {
   JOB_ROLE_KEYS,
   functionHref,
+  functionShown,
   launchModules,
   loadRole,
   orderForRole,
@@ -168,34 +169,41 @@ export function Launchpad({
                   <ProjectPicker projects={projects} value={projectId} onChange={setProjectId} />
                 )}
                 <ul className="divide-y divide-line">
-                  {selected.module.functions.map((f) => {
-                    const href = functionHref(f, projectId);
-                    const label = t(`functions.${selected.module.key}.${f.key}`);
-                    return (
-                      <li key={f.key}>
-                        {href ? (
-                          <Link
-                            href={href}
-                            className="group flex min-h-11 items-center justify-between gap-2 py-2 font-medium text-text hover:text-lapis focus-visible:outline-2 focus-visible:outline-lapis"
-                          >
-                            {label}
-                            <ChevronRight
-                              size={16}
-                              aria-hidden="true"
-                              className="flex-none text-muted group-hover:text-lapis rtl:rotate-180"
-                            />
-                          </Link>
-                        ) : (
-                          <span
-                            aria-disabled="true"
-                            className="flex min-h-11 items-center py-2 text-muted"
-                          >
-                            {label}
-                          </span>
-                        )}
-                      </li>
-                    );
-                  })}
+                  {selected.module.functions
+                    .filter((f) =>
+                      functionShown(
+                        f,
+                        projects.find((p) => p.id === projectId),
+                      ),
+                    )
+                    .map((f) => {
+                      const href = functionHref(f, projectId);
+                      const label = t(`functions.${selected.module.key}.${f.key}`);
+                      return (
+                        <li key={f.key}>
+                          {href ? (
+                            <Link
+                              href={href}
+                              className="group flex min-h-11 items-center justify-between gap-2 py-2 font-medium text-text hover:text-lapis focus-visible:outline-2 focus-visible:outline-lapis"
+                            >
+                              {label}
+                              <ChevronRight
+                                size={16}
+                                aria-hidden="true"
+                                className="flex-none text-muted group-hover:text-lapis rtl:rotate-180"
+                              />
+                            </Link>
+                          ) : (
+                            <span
+                              aria-disabled="true"
+                              className="flex min-h-11 items-center py-2 text-muted"
+                            >
+                              {label}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
                 </ul>
                 {!projectId && selected.module.functions.some((f) => f.tool) && (
                   <p className="text-sm text-muted">{t("noProject")}</p>

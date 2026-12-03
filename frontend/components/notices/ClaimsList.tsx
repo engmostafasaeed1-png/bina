@@ -51,7 +51,10 @@ export const STATUS_TONE: Record<ClaimStatus, Tone> = {
 
 const isLate = (c: ClaimSummary) => c.late_by_days !== null && c.late_by_days > 0;
 const isDueSoon = (c: ClaimSummary) =>
-  c.next_due_days !== null && c.next_due_days >= 0 && c.next_due_days <= DUE_SOON_DAYS;
+  (c.status === "open" || c.status === "under_review") &&
+  c.next_due_days !== null &&
+  c.next_due_days >= 0 &&
+  c.next_due_days <= DUE_SOON_DAYS;
 
 /** The claims a list's filters keep: title search, status, notified late, response due soon. */
 export function filterClaims(
@@ -182,7 +185,7 @@ export function ClaimsList({ projectId }: { projectId: string }) {
         ) : c.late_by_days > 0 ? (
           <Pill tone="amber">{t("daysLate", { count: c.late_by_days })}</Pill>
         ) : (
-          <span>{t("days", { count: c.late_by_days })}</span>
+          <span>{t("daysEarly", { count: Math.abs(c.late_by_days) })}</span>
         ),
       cellClass: "tabular-nums",
       sortValue: (c) => c.late_by_days,

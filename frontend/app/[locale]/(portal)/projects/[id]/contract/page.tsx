@@ -18,8 +18,8 @@ import { projectHref } from "@/lib/nav";
 /**
  * Contract & letters: Documents (the project's contracts and their documents), Register (the
  * contract's duties), Letters and, on a developer project (employer or employer agent), Claims,
- * chosen by `?tab=documents|register|letters|claims` (Documents by default); `?contract=<id>` chooses the Register tab's contract. The register and the letters
- * keep their own addresses too (`contracts/[id]/register`, `letters/[id]`).
+ * chosen by `?tab=documents|register|letters|claims` (Documents by default); `?contract=<id>` chooses the Register tab's
+ * contract. The register and the letters keep their own addresses too (`contracts/[id]/register`, `letters/[id]`).
  */
 export default function ContractPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);

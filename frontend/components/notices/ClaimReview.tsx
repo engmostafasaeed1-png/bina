@@ -293,7 +293,7 @@ export function ClaimReview({ projectId, claimId }: { projectId: string; claimId
                 ) : claim.late_by_days > 0 ? (
                   <Pill tone="amber">{t("daysLate", { count: claim.late_by_days })}</Pill>
                 ) : (
-                  t("days", { count: claim.late_by_days })
+                  t("daysEarly", { count: Math.abs(claim.late_by_days) })
                 )}
               </Fact>
               <Fact label={tr("claimed")}>

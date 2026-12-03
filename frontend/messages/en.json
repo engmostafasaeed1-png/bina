@@ -597,6 +597,7 @@
     "tableCaption": "Claims of this project with date received, days late, claimed days, next response due and status",
     "days": "{count, plural, one {# day} other {# days}}",
     "daysLate": "{count, plural, one {# day late} other {# days late}}",
+    "daysEarly": "{count, plural, =0 {On the last day of their period} one {# day before the end of their period} other {# days before the end of their period}}",
     "statuses": {
       "open": "Open",
       "under_review": "Under review",

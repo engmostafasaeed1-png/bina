@@ -6,6 +6,8 @@ import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ContractPage from "@/app/[locale]/(portal)/projects/[id]/contract/page";
+import { Launchpad } from "@/components/home/Launchpad";
+import { ClaimsList } from "@/components/notices/ClaimsList";
 import { ClaimReview } from "@/components/notices/ClaimReview";
 import { PmoProjectContext } from "@/components/pmo/usePmoProject";
 import { getAccessToken } from "@/lib/auth";
@@ -17,7 +19,7 @@ import {
   type DeadlineView,
   type UpdateFigure,
 } from "@/lib/notices-api";
-import type { ContractRole } from "@/lib/pmo-api";
+import type { ContractRole, PmoProjectView } from "@/lib/pmo-api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
 
@@ -292,6 +294,85 @@ describe("Claim review", () => {
     await userEvent.selectOptions(select, "under_review");
     await userEvent.click(screen.getByRole("button", { name: en.claims.edit.save }));
     await waitFor(() => expect(patch).toHaveBeenCalledWith("cl1", { status: "under_review" }));
+  });
+});
+
+const VERDICTS = /time-barred|rejected|\bvalid\b|ساقط|سقوط الحق|مرفوض|مرفوضة|صحيحة|باطلة/i;
+
+describe("Arabic day counts and wording", () => {
+  const cases: [number, string][] = [
+    [-2, "قبل نهاية المهلة بيومين"],
+    [0, "في آخر يوم من المهلة"],
+    [9, "تأخر 9 أيام"],
+  ];
+
+  it("the list says days before the limit with the absolute number", async () => {
+    for (const [late, text] of cases) {
+      vi.spyOn(noticesApi, "listClaims").mockResolvedValue([claim({ late_by_days: late })]);
+      const { unmount } = wrap(<ClaimsList projectId="p1" />, "", "ar");
+      const table = await screen.findByRole("table");
+      const cell = within(table).getAllByRole("row")[1].querySelectorAll("td")[2];
+      expect(cell.textContent?.trim()).toBe(text);
+      expect(screen.queryByText(VERDICTS)).toBeNull();
+      unmount();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("the review says days before the limit with the absolute number", async () => {
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    for (const [late, text] of cases) {
+      vi.spyOn(noticesApi, "getClaim").mockResolvedValue(review({ late_by_days: late }));
+      const { unmount } = wrap(<ClaimReview projectId="p1" claimId="cl1" />, "", "ar");
+      const fact = (await screen.findByText(ar.claims.review.late)).parentElement as HTMLElement;
+      expect(fact.querySelector("dd")?.textContent?.trim()).toBe(text);
+      expect(screen.queryByText(VERDICTS)).toBeNull();
+      unmount();
+      vi.restoreAllMocks();
+      vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    }
+  });
+
+  it("the due card counts only open and under review claims", async () => {
+    vi.spyOn(noticesApi, "listClaims").mockResolvedValue([
+      claim({ next_due_days: 3 }),
+      claim({ id: "b", status: "under_review", next_due_days: 5 }),
+      claim({ id: "c", status: "closed", next_due_days: 2 }),
+      claim({ id: "d", status: "responded", next_due_days: 2 }),
+    ]);
+    wrap(<ClaimsList projectId="p1" />);
+    const card = await screen.findByRole("button", { name: /Responses due in 7 days/ });
+    expect(card).toHaveTextContent("2");
+    await userEvent.click(card);
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(3);
+  });
+});
+
+describe("Launchpad claims function", () => {
+  const project = (id: string, role: ContractRole): PmoProjectView => ({
+    id,
+    name: `Project ${id}`,
+    code: id,
+    contract_role: role,
+    created_at: "2026-01-01T00:00:00Z",
+  });
+  const links = () =>
+    screen.queryAllByRole("link").filter((a) => a.getAttribute("href")?.includes("tab=claims"));
+
+  it("is hidden on a contractor project and shown on an employer project", async () => {
+    window.localStorage.setItem("manara.recentProjects", JSON.stringify(["p1"]));
+    const { unmount } = wrap(
+      <Launchpad ent={entitlements()} projects={[project("p1", "contractor")]} />,
+    );
+    await userEvent.click(await screen.findByTestId("module-contract"));
+    await screen.findByRole("link", { name: en.home.functions.contract.letters });
+    expect(links()).toHaveLength(0);
+    unmount();
+
+    wrap(<Launchpad ent={entitlements()} projects={[project("p1", "employer")]} />);
+    await userEvent.click(await screen.findByTestId("module-contract"));
+    await screen.findByRole("link", { name: en.home.functions.contract.letters });
+    expect(links()).toHaveLength(1);
   });
 });
 

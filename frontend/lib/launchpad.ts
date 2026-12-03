@@ -15,6 +15,8 @@ export type LaunchFunction = {
   /** …a screen of the chosen project, with what follows its address (`?tab=…`). */
   tool?: ProjectTool;
   rest?: string;
+  /** Only for a developer project (employer or employer agent) once its role is known. */
+  developerOnly?: boolean;
 };
 
 export type LaunchModule = {
@@ -75,7 +77,7 @@ export const LAUNCH_MODULES: readonly LaunchModule[] = [
       { key: "deadlines", href: "/notices" },
       { key: "register", tool: "contract", rest: "?tab=register" },
       { key: "letters", tool: "contract", rest: "?tab=letters" },
-      { key: "claims", tool: "contract", rest: "?tab=claims" },
+      { key: "claims", tool: "contract", rest: "?tab=claims", developerOnly: true },
       { key: "contractDocs", tool: "contract", rest: "?tab=documents" },
     ],
   },
@@ -180,6 +182,15 @@ export function orderForRole<T extends { module: LaunchModule }>(
     .map((m, i) => ({ m, i }))
     .sort((a, b) => rank(a.m) - rank(b.m) || a.i - b.i)
     .map(({ m }) => ({ ...m, forRole: mine.includes(m.module.key) }));
+}
+
+/** Whether a function shows for the chosen project: a developer-only one hides on a known contractor project. */
+export function functionShown(
+  f: LaunchFunction,
+  project: { contract_role?: string } | null | undefined,
+): boolean {
+  if (!f.developerOnly || !project?.contract_role) return true;
+  return project.contract_role === "employer" || project.contract_role === "employer_agent";
 }
 
 /** Where a function goes: its company screen, or its screen of the project (null without one). */
