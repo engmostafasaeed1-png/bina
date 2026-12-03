@@ -425,7 +425,9 @@ async def test_letter_date_is_not_their_awareness(
     assert (row["aware_on"], row["late_by_days"]) == (None, None)
 
 
-async def audit_of(owner_engine: AsyncEngine, claim_id: uuid.UUID) -> list[tuple[str, dict]]:
+async def audit_of(
+    owner_engine: AsyncEngine, claim_id: uuid.UUID
+) -> list[tuple[str, dict[str, object]]]:
     async with owner_engine.connect() as conn:
         return [
             (row.action, row.data)

@@ -224,8 +224,8 @@ def test_demo_duties_match_the_eval_contract_cases() -> None:
                         d.period_value,
                         d.period_unit,
                         d.month_calendar,
-                        owed_by_for(case.contract_role, d.owing_party),
-                    )  # type: ignore[arg-type]
+                        owed_by_for(case.contract_role, d.owing_party),  # type: ignore[arg-type]
+                    )
                     for d in DEVELOPER_EXTRA_DUTIES
                 ]  # fmt: skip
             )

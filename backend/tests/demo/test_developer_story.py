@@ -124,6 +124,7 @@ async def test_seeded_developer_story_adds_up(
     then = evidence[float_code].before
     assert then is not None and then.found
     assert then.total_float_days is not None and then.total_float_days >= FLOAT_DAYS
+    assert late.aware_on is not None
     assert then.data_date.date() <= late.aware_on  # an update from before awareness
     # the pack and the seed agree on the codes
     named = next(e for e in pack.truth.letter_events["NBC-0112"] if e.activity_codes)
