@@ -104,6 +104,7 @@ async def claim_of(
     *,
     watched_from: date | None = START,
     codes: tuple[str, ...] = ("A1040", "A2110"),
+    confirm_reply: bool = True,
 ) -> uuid.UUID:
     """Their notice claiming 45 days for ``codes``, received on ``received_on`` by the clock
     watching their 20.2.1 from ``watched_from`` (None: no clock, and the notice is undated),
@@ -135,7 +136,7 @@ async def claim_of(
                 {"d": project.our_reply},
             )
         ).scalar_one_or_none()
-    if reply is not None:
+    if reply is not None and confirm_reply:
         async with tenant_session(tenant) as session:
             await clocks.confirm_proposed(
                 session, make_user(tenant), reply, directory=owners(tenant)
@@ -227,6 +228,40 @@ async def test_list_shows_days_late_and_next_due(
     assert reply_due == date(2027, 5, 19)  # 7 Apr + 42 days
     assert claim["next_due"] == reply_due.isoformat()
     assert claim["next_due_days"] == (reply_due - NOW.date()).days
+
+
+async def test_next_due_counts_a_proposed_follow_on_clock(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """A follow-on clock still proposed carries the contract deadline: next due counts it, but
+    a reply draft is offered only on a running clock."""
+    tenant = register_tenants[0]
+    project = await developer(owner_engine, store, tenant)
+    claim_id = await claim_of(owner_engine, project, date(2027, 4, 7), confirm_reply=False)
+    async with owner_engine.connect() as conn:
+        reply_due = (
+            await conn.execute(
+                text("select due_date from clocks where duty_id = :d and status = 'proposed'"),
+                {"d": project.our_reply},
+            )
+        ).scalar_one()
+    assert reply_due == date(2027, 5, 19)
+
+    listed = await client.get(
+        f"/projects/{project.seeded.project_id}/claims", headers=auth(tenant, "viewer")
+    )
+    review = await client.get(f"/claims/{claim_id}", headers=auth(tenant, "viewer"))
+
+    assert listed.status_code == 200, listed.text
+    [claim] = listed.json()
+    assert claim["next_due"] == reply_due.isoformat()
+    assert claim["next_due_days"] == (reply_due - NOW.date()).days
+    assert review.status_code == 200, review.text
+    assert review.json()["next_due"] == reply_due.isoformat()
+    assert review.json()["draft_clock_id"] is None
 
 
 async def test_review_reports_float_before_and_latest(

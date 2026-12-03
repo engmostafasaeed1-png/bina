@@ -131,7 +131,8 @@ class ClaimSummary(BaseModel):
     ``received_on`` is when their notice came; ``aware_on`` the start of their period (else the
     notice event's date); ``limit_date`` the end of their period; ``late_by_days`` how many
     calendar days after it their notice came (negative: before; None: not known). ``next_due``
-    is the earliest due date of our running follow-on clocks, ``next_due_days`` the days left.
+    is the earliest due date of our running or proposed follow-on clocks, ``next_due_days`` the
+    days left.
     """
 
     id: uuid.UUID
@@ -200,11 +201,21 @@ async def _follow_ons(
     return [(clock, duty) for clock, duty in rows]
 
 
+def _soonest(follow_ons: list[tuple[Clock, NoticeDuty]], statuses: tuple[str, ...]) -> Clock | None:
+    """Our follow-on clock in ``statuses`` due soonest (the list is soonest due first)."""
+    return next((c for c, _ in follow_ons if c.status in statuses and c.due_date is not None), None)
+
+
 def _next_running(follow_ons: list[tuple[Clock, NoticeDuty]]) -> Clock | None:
-    """Our running follow-on clock due soonest (the list is soonest due first)."""
-    return next(
-        (c for c, _ in follow_ons if c.status == "running" and c.due_date is not None), None
-    )
+    """Our running follow-on clock due soonest: the one a reply draft is written on (a draft
+    can only be requested for a running or sent clock)."""
+    return _soonest(follow_ons, ("running",))
+
+
+def _next_due_clock(follow_ons: list[tuple[Clock, NoticeDuty]]) -> Clock | None:
+    """Our running or proposed follow-on clock due soonest. A proposed one already carries the
+    contract's deadline, so the claim's next due date counts it (Ruling R4)."""
+    return _soonest(follow_ons, ("running", "proposed"))
 
 
 def _summary_data(
@@ -214,7 +225,7 @@ def _summary_data(
     follow_ons: list[tuple[Clock, NoticeDuty]],
     on: date,
 ) -> dict[str, Any]:
-    soonest = _next_running(follow_ons)
+    soonest = _next_due_clock(follow_ons)
     next_due = None if soonest is None else soonest.due_date
     return {
         "id": claim.id,
