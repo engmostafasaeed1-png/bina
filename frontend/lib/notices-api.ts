@@ -438,6 +438,68 @@ export type DraftEditIn = { addressee: string; subject: string; body: string };
 /** Clock statuses a letter can be drafted for (backend drafting.DRAFTABLE). */
 export const DRAFTABLE: readonly ClockStatus[] = ["running", "sent"];
 
+// --- Claims of a developer project (backend/app/notices/claims.py) ------------------------
+
+export const CLAIM_STATUSES = ["open", "under_review", "responded", "closed"] as const;
+export type ClaimStatus = (typeof CLAIM_STATUSES)[number];
+
+/** A claim's row in the project's list. Dates and day counts are evidence, never a verdict. */
+export type ClaimSummary = {
+  id: string;
+  title: string;
+  status: ClaimStatus;
+  claimed_days: number | null;
+  /** When their notice came. */
+  received_on: string | null;
+  /** When we became aware (the start of their period, else the notice event's date). */
+  aware_on: string | null;
+  /** The end of their period. */
+  limit_date: string | null;
+  /** Calendar days after the limit that their notice came (negative: before; null: unknown). */
+  late_by_days: number | null;
+  /** Our soonest running or proposed follow-on clock, and the days left on it. */
+  next_due: string | null;
+  next_due_days: number | null;
+};
+
+/** One activity as one schedule update has it; `found` false: the update lacks the activity. */
+export type UpdateFigure = {
+  update_number: number;
+  data_date: string;
+  found: boolean;
+  total_float_days: number | null;
+  is_critical: boolean | null;
+  driving_path: boolean | null;
+  finished: boolean | null;
+};
+
+/** An activity the claim names: the update when we became aware, and the newest update. */
+export type ActivityEvidence = {
+  code: string;
+  name: string | null;
+  before: UpdateFigure | null;
+  latest: UpdateFigure | null;
+};
+
+export type ClaimReview = ClaimSummary & {
+  contract_id: string;
+  received_clock_id: string;
+  activity_codes: string[];
+  /** Our follow-on clocks of the claim, soonest due first. */
+  clocks: DeadlineView[];
+  citations: Citation[];
+  /** Our running follow-on clock to draft the reply on; null when none is running. */
+  draft_clock_id: string | null;
+  evidence: ActivityEvidence[];
+};
+
+/** What a contracts manager may change; only the fields present are applied. */
+export type ClaimChanges = {
+  claimed_days?: number | null;
+  activity_codes?: string[];
+  status?: ClaimStatus;
+};
+
 const id = encodeURIComponent;
 const json = (method: string, body: unknown): RequestInit => ({
   method,
@@ -555,6 +617,15 @@ export const noticesApi = {
     if (projectId) query.set("project_id", projectId);
     const qs = query.toString();
     return request(qs ? `/deadlines?${qs}` : "/deadlines");
+  },
+  listClaims(projectId: string): Promise<ClaimSummary[]> {
+    return request(`/projects/${id(projectId)}/claims`);
+  },
+  getClaim(claimId: string): Promise<ClaimReview> {
+    return request(`/claims/${id(claimId)}`);
+  },
+  updateClaim(claimId: string, patch: ClaimChanges): Promise<ClaimReview> {
+    return written(request(`/claims/${id(claimId)}`, json("PATCH", patch)), OVERVIEW_PREFIX);
   },
   getClock(clockId: string): Promise<ClockDetail> {
     return request(`/clocks/${id(clockId)}`);

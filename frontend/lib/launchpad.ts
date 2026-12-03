@@ -75,6 +75,7 @@ export const LAUNCH_MODULES: readonly LaunchModule[] = [
       { key: "deadlines", href: "/notices" },
       { key: "register", tool: "contract", rest: "?tab=register" },
       { key: "letters", tool: "contract", rest: "?tab=letters" },
+      { key: "claims", tool: "contract", rest: "?tab=claims" },
       { key: "contractDocs", tool: "contract", rest: "?tab=documents" },
     ],
   },

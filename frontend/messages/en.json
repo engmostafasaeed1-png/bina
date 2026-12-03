@@ -587,6 +587,92 @@
       "decideHint": "{events} events waiting · click to list"
     }
   },
+  "claims": {
+    "title": "Claims",
+    "intro": "Notices the other side has sent on this project. Each one shows its dates, the days after the limit that it came, and our clocks to respond.",
+    "loading": "Loading claims…",
+    "empty": "No claims yet. A claim is opened when you confirm the other side's notice on a letter.",
+    "notStated": "Not stated",
+    "noResponseDue": "No response clock",
+    "tableCaption": "Claims of this project with date received, days late, claimed days, next response due and status",
+    "days": "{count, plural, one {# day} other {# days}}",
+    "daysLate": "{count, plural, one {# day late} other {# days late}}",
+    "statuses": {
+      "open": "Open",
+      "under_review": "Under review",
+      "responded": "Responded",
+      "closed": "Closed"
+    },
+    "columns": {
+      "title": "Claim",
+      "received": "Received",
+      "late": "Days late",
+      "claimed": "Claimed days",
+      "next": "Our next response due",
+      "status": "Status"
+    },
+    "summary": {
+      "label": "Claims at a glance",
+      "open": "Open",
+      "openHint": "Not yet taken up · click to list",
+      "late": "Notified late",
+      "lateHint": "Came after the end of their period · click to list",
+      "due": "Responses due in {days} days",
+      "dueHint": "Click to list",
+      "days": "Claimed days",
+      "daysHint": "Total over the claims shown"
+    },
+    "filters": {
+      "search": "Search claims by title",
+      "late": "Only notified late",
+      "noMatch": "No claims match these filters.",
+      "shown": "{shown} of {total} claims"
+    },
+    "review": {
+      "notFound": "This claim was not found.",
+      "back": "All claims of the project",
+      "loading": "Loading the claim…",
+      "timing": "Timing",
+      "received": "Their notice received",
+      "aware": "We became aware",
+      "limit": "End of their period",
+      "late": "Days after the end of their period",
+      "claimed": "Claimed days",
+      "evidenceLine": "Dates and float are evidence. The decision is yours and your Engineer's.",
+      "clocks": "Our clocks",
+      "noClocks": "No response clock of ours follows this claim.",
+      "evidence": "Schedule evidence",
+      "noActivities": "This claim names no schedule activity.",
+      "basis": "Contract basis",
+      "noCitations": "No clause is cited for this notice.",
+      "response": "Response",
+      "openDraft": "Open the draft of our response",
+      "noResponseClock": "No response clock is running."
+    },
+    "evidence": {
+      "before": "When we became aware",
+      "latest": "Newest update",
+      "update": "Update {n}",
+      "notInUpdate": "This activity is not in update {n}.",
+      "noFloat": "Total float not stated",
+      "float": "{count, plural, one {Total float {days} day} other {Total float {days} days}}",
+      "critical": "Critical",
+      "driving": "Driving path",
+      "finished": "Finished",
+      "noSchedule": "No schedule update has been imported for this project.",
+      "noAwareDate": "The date we became aware is not stated, so no update is chosen.",
+      "noUpdateBefore": "No update is dated on or before the date we became aware."
+    },
+    "edit": {
+      "title": "Review",
+      "status": "Status",
+      "days": "Claimed days",
+      "daysInvalid": "Enter a whole number of days, or leave it empty.",
+      "saved": "Saved.",
+      "saving": "Saving…",
+      "save": "Save"
+    }
+  },
   "events": {
     "kinds": {
       "trigger": "Triggering event",
@@ -2333,7 +2419,8 @@
       "label": "Contract screens",
       "documents": "Documents",
       "register": "Register",
-      "letters": "Letters"
+      "letters": "Letters",
+      "claims": "Claims"
     },
     "picker": "Contract",
     "noContract": "This project has no contract yet. Add one under Documents to read its register."
@@ -2607,6 +2694,7 @@
         "deadlines": "Deadlines",
         "register": "Notice register",
         "letters": "Letters",
+        "claims": "Claims",
         "contractDocs": "Contract documents"
       },
       "tenders": {
@@ -2856,6 +2944,10 @@
       "letters": "letters",
       "lettersPerMonth": "Letters per month",
       "lettersByContract": "Letters by contract",
+      "claimsByStatus": "Claims by status",
+      "claims": "claims",
+      "claimsDaysLate": "Days late, by claim",
+      "claimsDueByWeek": "Our responses due, next 8 weeks",
       "mailThisMonth": "Mail this month, in and out",
       "mailReplies": "Replies",
       "deadlinesByDue": "Our deadlines by due date",

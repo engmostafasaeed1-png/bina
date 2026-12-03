@@ -1,0 +1,311 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NextIntlClientProvider } from "next-intl";
+import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
+import { Suspense } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import ContractPage from "@/app/[locale]/(portal)/projects/[id]/contract/page";
+import { ClaimReview } from "@/components/notices/ClaimReview";
+import { PmoProjectContext } from "@/components/pmo/usePmoProject";
+import { getAccessToken } from "@/lib/auth";
+import { formatDual } from "@/lib/hijri";
+import {
+  noticesApi,
+  type ClaimReview as ClaimReviewData,
+  type ClaimSummary,
+  type DeadlineView,
+  type UpdateFigure,
+} from "@/lib/notices-api";
+import type { ContractRole } from "@/lib/pmo-api";
+import ar from "@/messages/ar.json";
+import en from "@/messages/en.json";
+
+import { entitlements, withEntitlements } from "./helpers/entitlements";
+
+vi.mock("@/i18n/navigation", () => ({
+  Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
+    <a href={href as string} {...rest}>
+      {children}
+    </a>
+  ),
+  usePathname: () => "/projects/p1/contract",
+  useRouter: () => ({ push: vi.fn() }),
+}));
+vi.mock("@/lib/auth", () => ({
+  getAccessToken: vi.fn(async () => "test-token"),
+  signIn: vi.fn(async () => {}),
+}));
+
+/** A thenable React reads synchronously, so the page does not suspend. */
+const thenable = <T,>(value: T) =>
+  Object.assign(Promise.resolve(value), { status: "fulfilled", value });
+
+/** An unsigned JWT carrying Keycloak realm roles; the UI only reads the payload. */
+function tokenWithRoles(...roles: string[]): string {
+  const part = (value: object) =>
+    btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `${part({ alg: "none" })}.${part({ realm_access: { roles } })}.sig`;
+}
+const signedInAs = (...roles: string[]) =>
+  vi.mocked(getAccessToken).mockImplementation(async () => tokenWithRoles(...roles));
+
+function wrap(ui: React.ReactElement, query = "", locale: "en" | "ar" = "en") {
+  return render(
+    <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
+      <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+        {withEntitlements(<Suspense fallback={null}>{ui}</Suspense>, entitlements())}
+      </SearchParamsContext.Provider>
+    </NextIntlClientProvider>,
+  );
+}
+
+const inProject = (role: ContractRole, ui: React.ReactElement) => (
+  <PmoProjectContext.Provider
+    value={{
+      project: {
+        id: "p1",
+        name: "Al-Rimal Residences",
+        code: "AR",
+        contract_role: role,
+        created_at: "2026-01-01T00:00:00Z",
+      },
+      setProject: () => {},
+      error: null,
+    }}
+  >
+    {ui}
+  </PmoProjectContext.Provider>
+);
+
+const claim = (over: Partial<ClaimSummary> = {}): ClaimSummary => ({
+  id: "cl1",
+  title: "Extension of time for late handover",
+  status: "open",
+  claimed_days: 14,
+  received_on: "2027-03-20",
+  aware_on: "2027-03-01",
+  limit_date: "2027-03-15",
+  late_by_days: 5,
+  next_due: "2027-04-10",
+  next_due_days: 20,
+  ...over,
+});
+
+const figure = (over: Partial<UpdateFigure> = {}): UpdateFigure => ({
+  update_number: 2,
+  data_date: "2027-02-28T00:00:00",
+  found: true,
+  total_float_days: 5,
+  is_critical: false,
+  driving_path: false,
+  finished: false,
+  ...over,
+});
+
+const clock = (over: Partial<DeadlineView> = {}): DeadlineView => ({
+  id: "k1",
+  contract_id: "c1",
+  duty_id: "d1",
+  clause_ref: "20.2.4",
+  title: "Respond to the Contractor's notice",
+  kind: "reply_to_received",
+  event_id: null,
+  parent_clock_id: "k0",
+  status: "running",
+  start_date: "2027-03-20",
+  start_reason: "Their notice received",
+  due_date: "2027-04-10",
+  owner_user_id: "kc-ali",
+  days_left: 20,
+  urgency: "later",
+  due_dual_en: formatDual("2027-04-10", "en"),
+  due_dual_ar: formatDual("2027-04-10", "ar"),
+  explanation_en: "notice 20 Mar 2027 + 21 calendar days",
+  explanation_ar: "الإشعار 20 مارس 2027م + 21 يومًا تقويميًا",
+  falls_on_non_working_day: false,
+  ...over,
+});
+
+const review = (over: Partial<ClaimReviewData> = {}): ClaimReviewData => ({
+  ...claim(),
+  contract_id: "c1",
+  received_clock_id: "k0",
+  activity_codes: ["A1010", "A2020"],
+  clocks: [clock()],
+  citations: [],
+  draft_clock_id: "k1",
+  evidence: [
+    {
+      code: "A1010",
+      name: "Foundations",
+      before: figure({ total_float_days: 5 }),
+      latest: figure({ update_number: 4, total_float_days: -2.5, is_critical: true }),
+    },
+  ],
+  ...over,
+});
+
+beforeEach(() => {
+  vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+  signedInAs("project_user");
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("Claims tab", () => {
+  it("the claims tab lists claims with days late, and the late card filters to them", async () => {
+    const list = vi
+      .spyOn(noticesApi, "listClaims")
+      .mockResolvedValue([
+        claim(),
+        claim({ id: "cl2", title: "Payment delay", late_by_days: -2, next_due_days: 3 }),
+        claim({ id: "cl3", title: "Unknown awareness", late_by_days: null, status: "closed" }),
+      ]);
+    wrap(inProject("employer", <ContractPage params={thenable({ id: "p1" })} />), "tab=claims");
+    const table = await screen.findByRole("table");
+    expect(list).toHaveBeenCalledWith("p1");
+    expect(within(table).getAllByRole("row")).toHaveLength(4);
+    expect(within(table).getByText("5 days late")).toBeInTheDocument();
+    expect(within(table).getByRole("link", { name: "Payment delay" })).toHaveAttribute(
+      "href",
+      "/projects/p1/claims/cl2",
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Notified late/ }));
+    const filtered = screen.getByRole("table");
+    expect(within(filtered).getAllByRole("row")).toHaveLength(2);
+    expect(
+      within(filtered).getByRole("link", { name: "Extension of time for late handover" }),
+    ).toBeInTheDocument();
+    expect(within(filtered).queryByText("Payment delay")).toBeNull();
+  });
+
+  it("a contractor project has no claims tab", async () => {
+    const list = vi.spyOn(noticesApi, "listClaims").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listProjects").mockResolvedValue([]);
+    vi.spyOn(noticesApi, "listContracts").mockResolvedValue([]);
+    wrap(inProject("contractor", <ContractPage params={thenable({ id: "p1" })} />), "tab=claims");
+    await screen.findByRole("navigation", { name: en.contract.tabs.label });
+    expect(screen.queryByRole("link", { name: en.contract.tabs.claims })).toBeNull();
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("an employer project shows the claims tab", async () => {
+    vi.spyOn(noticesApi, "listClaims").mockResolvedValue([]);
+    wrap(
+      inProject("employer_agent", <ContractPage params={thenable({ id: "p1" })} />),
+      "tab=claims",
+    );
+    expect(await screen.findByRole("link", { name: en.contract.tabs.claims })).toBeInTheDocument();
+    expect(await screen.findByText(en.claims.empty)).toBeInTheDocument();
+  });
+});
+
+describe("Claim review", () => {
+  it('the review shows the timing, the evidence per update and the evidence line, never "time-barred"', async () => {
+    for (const locale of ["en", "ar"] as const) {
+      vi.spyOn(noticesApi, "getClaim").mockResolvedValue(review());
+      const { unmount } = wrap(<ClaimReview projectId="p1" claimId="cl1" />, "", locale);
+      const words = locale === "ar" ? ar.claims : en.claims;
+      expect(await screen.findByText(words.review.evidenceLine)).toBeInTheDocument();
+      expect(screen.getByText(formatDual("2027-03-20", locale))).toBeInTheDocument();
+      const rows = screen.getAllByTestId("claim-activity");
+      expect(rows).toHaveLength(1);
+      // before: float 5 (update 2); latest: float -2.5 (update 4)
+      expect(within(rows[0]).getByText(/(?<![\d.-])5(?![\d.])/)).toBeInTheDocument();
+      expect(within(rows[0]).getByText(/-2\.5/)).toBeInTheDocument();
+      expect(screen.queryByText(/time-barred/i)).toBeNull();
+      expect(screen.queryByText(/rejected|\bvalid\b/i)).toBeNull();
+      // the five panels, in order
+      const panels = screen.getAllByRole("region").map((r) => r.getAttribute("aria-labelledby"));
+      expect(panels).toEqual([
+        "claim-timing",
+        "claim-clocks",
+        "claim-evidence",
+        "claim-basis",
+        "claim-response",
+      ]);
+      expect(screen.getByRole("link", { name: words.review.openDraft })).toHaveAttribute(
+        "href",
+        "/notices/k1?tab=draft",
+      );
+      unmount();
+      vi.restoreAllMocks();
+      vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    }
+  });
+
+  it("a missing activity and no schedule are stated", async () => {
+    vi.spyOn(noticesApi, "getClaim").mockResolvedValue(
+      review({
+        draft_clock_id: null,
+        evidence: [
+          {
+            code: "A1010",
+            name: null,
+            before: figure({ found: false, total_float_days: null }),
+            latest: figure({ found: false, update_number: 4, total_float_days: null }),
+          },
+          { code: "A2020", name: null, before: null, latest: null },
+        ],
+      }),
+    );
+    wrap(<ClaimReview projectId="p1" claimId="cl1" />);
+    expect(await screen.findByText("This activity is not in update 2.")).toBeInTheDocument();
+    expect(screen.getByText("This activity is not in update 4.")).toBeInTheDocument();
+    expect(screen.getAllByText(en.claims.evidence.noSchedule)).toHaveLength(2);
+    expect(screen.getByText(en.claims.review.noResponseClock)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: en.claims.review.openDraft })).toBeNull();
+  });
+
+  it("an unknown awareness date shows not stated and no days-late figure", async () => {
+    vi.spyOn(noticesApi, "getClaim").mockResolvedValue(
+      review({
+        aware_on: null,
+        limit_date: null,
+        late_by_days: null,
+        evidence: [{ code: "A1010", name: null, before: null, latest: figure() }],
+      }),
+    );
+    wrap(<ClaimReview projectId="p1" claimId="cl1" />);
+    await screen.findByText(en.claims.review.evidenceLine);
+    expect(screen.getAllByText(en.claims.notStated).length).toBeGreaterThanOrEqual(3);
+    expect(screen.queryByText(/days late/)).toBeNull();
+    expect(screen.getByText(en.claims.evidence.noAwareDate)).toBeInTheDocument();
+  });
+
+  it("only a contracts manager sees the status control", async () => {
+    vi.spyOn(noticesApi, "getClaim").mockResolvedValue(review());
+    const patch = vi
+      .spyOn(noticesApi, "updateClaim")
+      .mockResolvedValue(review({ status: "under_review" }));
+
+    signedInAs("project_user");
+    const first = wrap(<ClaimReview projectId="p1" claimId="cl1" />);
+    await screen.findByText(en.claims.review.evidenceLine);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByLabelText(en.claims.edit.status)).toBeNull();
+    first.unmount();
+
+    signedInAs("contracts_manager");
+    wrap(<ClaimReview projectId="p1" claimId="cl1" />);
+    const select = await screen.findByLabelText(en.claims.edit.status);
+    await userEvent.selectOptions(select, "under_review");
+    await userEvent.click(screen.getByRole("button", { name: en.claims.edit.save }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith("cl1", { status: "under_review" }));
+  });
+});
+
+describe("claims words", () => {
+  it("the claims words exist in both languages", () => {
+    const keys = (value: unknown, prefix = ""): string[] =>
+      value !== null && typeof value === "object"
+        ? Object.entries(value).flatMap(([k, v]) => keys(v, `${prefix}${k}.`))
+        : [prefix];
+    expect(keys(ar.claims).sort()).toEqual(keys(en.claims).sort());
+    expect(keys(en.claims).length).toBeGreaterThan(50);
+    for (const k of Object.keys(en.charts.titles).filter((k) => k.startsWith("claims"))) {
+      expect(ar.charts.titles).toHaveProperty(k);
+    }
+    expect(ar.contract.tabs.claims).toBeTruthy();
+  });
+});

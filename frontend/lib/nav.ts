@@ -26,6 +26,11 @@ export function registerHref(projectId: string, contractId: string): string {
   return `${projectHref(projectId, "contract")}?tab=register&contract=${encodeURIComponent(contractId)}`;
 }
 
+/** One claim's review page (a developer project's claim). */
+export function claimHref(projectId: string, claimId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}/claims/${encodeURIComponent(claimId)}`;
+}
+
 export type NavItem = {
   key: string;
   label: string;
