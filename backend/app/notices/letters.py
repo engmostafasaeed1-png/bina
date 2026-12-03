@@ -440,6 +440,26 @@ def _event_date(raw: str | None, raw_text: str | None) -> date | None:
     return parse_hijri_text(raw_text) if raw_text else None
 
 
+MAX_CLAIMED_DAYS = 100_000  # a larger number is a misreading, and must fit the column
+MAX_ACTIVITY_CODES = 20
+
+
+def _claimed_days(raw: str | None) -> int | None:
+    """A whole, non-negative number of days as text; anything else is not stated."""
+    text = ascii_digits(raw).strip() if raw else ""
+    if not re.fullmatch(r"[0-9]+", text):
+        return None
+    days = int(text)
+    return days if days <= MAX_CLAIMED_DAYS else None
+
+
+def _activity_codes(raw: str | None) -> list[str]:
+    """Comma-separated activity IDs, stripped, empty ones dropped, at most 20."""
+    if raw is None:
+        return []
+    return [c for c in (part.strip() for part in raw.split(",")) if c][:MAX_ACTIVITY_CODES]
+
+
 def _citation_json(c: Citation) -> dict[str, Any]:
     return {**asdict(c), "document_id": str(c.document_id)}
 
@@ -476,6 +496,8 @@ def _event(
         event_date=_event_date(_blank(f.get("event_date")), date_text),
         event_date_text=date_text,
         confidence=confidence,
+        claimed_days=_claimed_days(_blank(f.get("claimed_days"))),
+        activity_codes=_activity_codes(_blank(f.get("activity_codes"))),
         citations=[_citation_json(c) for c in citations],
         source="ai",
         status="proposed",

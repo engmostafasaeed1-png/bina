@@ -151,6 +151,9 @@ LETTER_KEY_ORDER = (
     "event_date",
     "event_date_text",
     "confidence",
+    # Asked only for an employer-side project's other_side_notice that claims time.
+    "claimed_days",
+    "activity_codes",
 )
 LETTER_KEYS = frozenset(LETTER_KEY_ORDER)
 
@@ -223,6 +226,20 @@ def _duty_lines(duties: list[LetterDutyLine]) -> str:
     return "\n".join(lines)
 
 
+# Asked only on the employer's side (the developer, or the Engineer acting for it): when the
+# contractor's letter claims time, the days and activities it names open the claim review.
+# The contractor's prompt does not carry it.
+CLAIM_FIELD_INSTRUCTIONS = """\
+Claimed time. When an other_side_notice is the other side's claim for more time, add two more \
+lines to its record, after confidence:
+claimed_days: the number of days of extension the letter claims, as a whole number only (for \
+example 45); leave it empty when the letter gives no number of days
+activity_codes: the programme activity IDs the letter names as delayed, separated by commas (for \
+example A1040, A2110); leave it empty when the letter names none
+Write them only for such a claim, only from words you cite in the letter, and never guess a \
+number or an activity ID. For any other record, leave both empty or omit them."""
+
+
 def letter_instructions(duties: list[LetterDutyLine], role: ContractRole = "contractor") -> str:
     """The full system prompt for reading a letter for a project of ``role``.
 
@@ -230,6 +247,11 @@ def letter_instructions(duties: list[LetterDutyLine], role: ContractRole = "cont
     period text, owed_by) tuples.
     """
     rules = LETTER_INSTRUCTIONS.replace("{our_side}", ROLE_PHRASE[role])
+    if role != "contractor":
+        rules = rules.replace(
+            "\nWrite nothing outside the records.\n",
+            "\n" + CLAIM_FIELD_INSTRUCTIONS + "\n\nWrite nothing outside the records.\n",
+        )
     parts = [rules, "Confirmed notice duties of the contract:", _duty_lines(duties)]
     return "\n\n".join(parts) + "\n"
 

@@ -175,6 +175,10 @@ class DemoEvent:
     # The day the letter says its writer became aware (a Notice of Claim): the start the seed
     # enters when it confirms the event, so the notice is late or in time as planted.
     aware_on: date | None = None
+    # What a contractor's claim letter claims (Plan 10): the extension in days and the
+    # activities it names; the scripted reading returns them as the letter's fields.
+    claimed_days: int | None = None
+    activity_codes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
