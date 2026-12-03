@@ -49,12 +49,12 @@ def _days_ar(n: int) -> str:
 
 def subject_for(step: Step, facts: WarningFacts) -> str:
     if step in ("d30", "d14", "d7"):
-        return f"Bina licence ends in {_days_en(max(facts.days_left, 1))}"
+        return f"Project 3D AI licence ends in {_days_en(max(facts.days_left, 1))}"
     if step == "d0":
-        return "Bina licence ends today"
+        return "Project 3D AI licence ends today"
     if step == "grace_start":
-        return f"Bina licence has ended: {facts.grace_days}-day grace period started"
-    return "Bina is now read-only: new deadlines are no longer tracked"
+        return f"Project 3D AI licence has ended: {facts.grace_days}-day grace period started"
+    return "Project 3D AI is now read-only: new deadlines are no longer tracked"
 
 
 def _lines_en(step: Step, facts: WarningFacts) -> list[str]:
@@ -62,22 +62,30 @@ def _lines_en(step: Step, facts: WarningFacts) -> list[str]:
     last = format_dual(facts.grace_last_day, "en")
     grace = f"{facts.grace_days}-day grace period"
     read_only = (
-        "When the licence has ended and the grace period is over, Bina becomes read-only. "
+        "When the licence has ended and the grace period is over, Project 3D AI becomes read-only. "
         f"{NEW_DEADLINES_EN} Reminders for existing deadlines keep arriving, you can still mark "
         "notices as sent, and your data is kept."
     )
     if step in ("d30", "d14", "d7"):
-        first = f"Your Bina licence ends on {ends} ({_days_en(max(facts.days_left, 1))} left)."
+        first = (
+            f"Your Project 3D AI licence ends on {ends} ({_days_en(max(facts.days_left, 1))} left)."
+        )
     elif step == "d0":
-        first = f"Your Bina licence ends today, {ends}."
+        first = f"Your Project 3D AI licence ends today, {ends}."
     elif step == "grace_start":
-        first = f"Your Bina licence ended on {ends}. The {grace} has started and runs until {last}."
+        first = (
+            f"Your Project 3D AI licence ended on {ends}. "
+            f"The {grace} has started and runs until {last}."
+        )
     else:
-        first = f"Your Bina licence ended on {ends} and the {grace} is over (it ended on {last})."
+        first = (
+            f"Your Project 3D AI licence ended on {ends} "
+            f"and the {grace} is over (it ended on {last})."
+        )
     if step == "grace_end":
         return [
             first,
-            f"Bina is now read-only. {NEW_DEADLINES_EN} Reminders for existing deadlines "
+            f"Project 3D AI is now read-only. {NEW_DEADLINES_EN} Reminders for existing deadlines "
             "keep arriving, you can still mark notices as sent, and your data is kept.",
             "Upload a renewed licence on the Licence screen to restore full access.",
         ]
@@ -92,18 +100,22 @@ def _lines_ar(step: Step, facts: WarningFacts) -> list[str]:
     last = format_dual(facts.grace_last_day, "ar")
     grace = f"فترة سماح مدتها {_days_ar(facts.grace_days)}"
     kept = "تستمر تذكيرات المواعيد الحالية، ويمكنك تسجيل الإشعارات كمرسلة، وتبقى بياناتك محفوظة."
-    read_only = f"بعد انتهاء الترخيص وفترة السماح يصبح Bina للقراءة فقط. {NEW_DEADLINES_AR} {kept}"
+    read_only = (
+        f"بعد انتهاء الترخيص وفترة السماح يصبح Project 3D AI للقراءة فقط. {NEW_DEADLINES_AR} {kept}"
+    )
     if step in ("d30", "d14", "d7"):
-        first = f"ينتهي ترخيص Bina في {ends} (المتبقي {_days_ar(max(facts.days_left, 1))})."
+        first = (
+            f"ينتهي ترخيص Project 3D AI في {ends} (المتبقي {_days_ar(max(facts.days_left, 1))})."
+        )
     elif step == "d0":
-        first = f"ينتهي ترخيص Bina اليوم، {ends}."
+        first = f"ينتهي ترخيص Project 3D AI اليوم، {ends}."
     elif step == "grace_start":
-        first = f"انتهى ترخيص Bina في {ends}. بدأت {grace} وتستمر حتى {last}."
+        first = f"انتهى ترخيص Project 3D AI في {ends}. بدأت {grace} وتستمر حتى {last}."
     else:
-        first = f"انتهى ترخيص Bina في {ends} وانتهت {grace} (في {last})."
+        first = f"انتهى ترخيص Project 3D AI في {ends} وانتهت {grace} (في {last})."
     renew = "ارفع ترخيصًا مجددًا من شاشة الترخيص."
     if step == "grace_end":
-        return [first, f"Bina الآن للقراءة فقط. {NEW_DEADLINES_AR} {kept}", renew]
+        return [first, f"Project 3D AI الآن للقراءة فقط. {NEW_DEADLINES_AR} {kept}", renew]
     if step == "grace_start":
         return [first, read_only, renew]
     return [first, f"بعد {ends} تبدأ {grace} (حتى {last}) ويستمر كل شيء بالعمل.", read_only, renew]

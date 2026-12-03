@@ -118,7 +118,7 @@ class RefuseNullInQuery:
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Bina", lifespan=lifespan)
+    app = FastAPI(title="Project 3D AI", lifespan=lifespan)
     if log_format() == "json":  # BINA_LOG_FORMAT=json; development keeps uvicorn's text logs
         configure_logging("json")
     install_log_redaction()  # no submission token in the access log (whatever the format)

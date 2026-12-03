@@ -275,6 +275,9 @@ ErrorCode = Literal[
     "action_not_pending",
     "message_not_found",
     "not_reviewable",
+    "message_empty",
+    "action_not_found",
+    "action_not_runnable",
     PlugErrorCode,
 ]
 MESSAGES: Final[dict[ErrorCode, str]] = {
@@ -337,6 +340,9 @@ MESSAGES: Final[dict[ErrorCode, str]] = {
     "action_not_pending": "This action has already been confirmed or cancelled.",
     "message_not_found": "This message can't be found.",
     "not_reviewable": "Only a finished answer of the assistant can get a second opinion.",
+    "message_empty": "Write a message first.",
+    "action_not_found": "This action can't be found.",
+    "action_not_runnable": "This action can't be run.",
 }
 MESSAGES.update({code: text for code, text in IMPORT_MESSAGES.items()})
 MESSAGES.update({code: text for code, text in PLUG_MESSAGES.items()})
@@ -383,6 +389,9 @@ _STATUS: Final[dict[ErrorCode, int]] = {
     "action_not_pending": 409,
     "message_not_found": 404,
     "not_reviewable": 409,
+    "message_empty": 422,
+    "action_not_found": 404,
+    "action_not_runnable": 422,
     **dict.fromkeys(PLUG_CONFLICTS, 409),
 }
 
@@ -2440,13 +2449,13 @@ async def get_ai_estimate(
 @router.get("/tenders/{tender_id}/ai-runs")
 async def list_ai_runs(tender_id: uuid.UUID, user: Readers) -> list[RunView]:
     """The latest run of each kind (for bid analyses of each bid, for PDF extractions of each
-    bidder), newest first."""
+    bidder), newest first. Question runs are left out: each is shown with its question."""
     async with tenant_session(user.tenant_id) as session:
         await _tender_or_404(session, tender_id)
         runs = (
             await session.execute(
                 select(TenderAiRun)
-                .where(TenderAiRun.tender_id == tender_id)
+                .where(TenderAiRun.tender_id == tender_id, TenderAiRun.kind != "tender_question")
                 .order_by(TenderAiRun.created_at.desc(), TenderAiRun.id.desc())
             )
         ).scalars()
@@ -2483,10 +2492,9 @@ class ThreadView(BaseModel):
     last_at: datetime
 
 
-async def _question_view(session: AsyncSession, row: TenderQuestion) -> QuestionView:
-    run = (
-        await session.execute(select(TenderAiRun).where(TenderAiRun.id == row.run_id))
-    ).scalar_one()
+async def _question_view(
+    session: AsyncSession, row: TenderQuestion, run: TenderAiRun
+) -> QuestionView:
     return QuestionView(
         id=row.id,
         thread_id=row.thread_id,
@@ -2514,13 +2522,18 @@ async def list_questions(
     ``thread_id``)."""
     async with tenant_session(user.tenant_id) as session:
         await _tender_or_404(session, tender_id)
-        statement = select(TenderQuestion).where(TenderQuestion.tender_id == tender_id)
+        # The runs come with the questions (one query, not one per question).
+        statement = (
+            select(TenderQuestion, TenderAiRun)
+            .join(TenderAiRun, TenderAiRun.id == TenderQuestion.run_id)
+            .where(TenderQuestion.tender_id == tender_id)
+        )
         if thread_id is not None:
             statement = statement.where(TenderQuestion.thread_id == thread_id)
         rows = (
             await session.execute(statement.order_by(TenderQuestion.created_at, TenderQuestion.id))
-        ).scalars()
-        return [await _question_view(session, row) for row in rows]
+        ).all()
+        return [await _question_view(session, row, run) for row, run in rows]
 
 
 @router.get("/tenders/{tender_id}/threads")

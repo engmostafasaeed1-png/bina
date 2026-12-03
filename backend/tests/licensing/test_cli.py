@@ -212,7 +212,7 @@ async def test_install_output_has_no_secrets(
     shown = out.out + out.err
     assert code == 0
     created_tenants.append(uuid.UUID(shown.split("Tenant id: ")[1].split()[0]))
-    assert "Send this tenant id to your Bina vendor to receive your licence file." in shown
+    assert "Send this tenant id to your Project 3D AI vendor to receive your licence file." in shown
     assert ADMIN_PASSWORD not in shown
     assert ADMIN_TOKEN not in shown
 

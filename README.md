@@ -1,4 +1,4 @@
-# Bina - AI construction platform
+# Project 3D AI - AI construction platform
 
 FastAPI backend (`backend/`), Next.js frontend (later), local services via Docker Compose.
 

@@ -304,7 +304,6 @@ export function AgentMessage({
       <div
         lang={lang}
         dir={lang === "ar" ? "rtl" : "ltr"}
-        aria-live="polite"
         aria-busy={streaming}
         className="space-y-2 border-s-2 border-s-lapis ps-3"
         data-testid="answer"

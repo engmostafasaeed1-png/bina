@@ -124,17 +124,17 @@ MESSAGES: Final[dict[str, str]] = {
     "p6_project_mismatch": "The file is from a different P6 project than the earlier updates.",
     "no_data_date": "The file has no data date. Enter the data date to import it.",
     "data_date_exists": "A schedule update with this data date was already imported.",
-    "unexpected_table_order": "The tables of the file are in an order Bina cannot read.",
+    "unexpected_table_order": "The tables of the file are in an order Project 3D AI cannot read.",
     "period_overlaps": "The period of the file overlaps a period that was already imported.",
     "period_required": "Enter the period that this file covers.",
     "mode_conflict": (
         "Lines of this kind were imported before with line ids in one way and by period in the "
         "other. Import them the same way as before."
     ),
-    "not_tabular": "The file is not a table Bina can read.",
+    "not_tabular": "The file is not a table Project 3D AI can read.",
     "no_header": "No header row was found in the file.",
     "link_exists": "This link already exists.",
-    "internal_error": "The import failed because of an error in Bina. Try again later.",
+    "internal_error": "The import failed because of an error in Project 3D AI. Try again later.",
     "interrupted": "The import was interrupted before it finished. Upload the file again.",
     # warnings: the import finished, but check this
     "decoded_cp1256": "The file was not in UTF-8 and was read as Windows-1256 (Arabic).",
@@ -179,7 +179,7 @@ MESSAGES: Final[dict[str, str]] = {
     # requests refused before an import exists
     "invalid_currency": "The currency must be three capital letters, such as SAR.",
     "invalid_erp_system": "The ERP system must be oracle_fusion, sap_s4hana or sap_b1.",
-    "invalid_source_kind": "The kind of import is not one Bina knows.",
+    "invalid_source_kind": "The kind of import is not one Project 3D AI knows.",
     "invalid_option": "An import option has a value Bina cannot read.",
     "missing_file": "Attach the file to import.",
     "project_not_found": "Project not found.",

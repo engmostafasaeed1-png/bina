@@ -30,7 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.tenders.levelling import LevellingItem, LevellingView, levelling_view
-from app.tenders.models import MarketSignal, TenderFinding
+from app.tenders.models import MarketSignal, MarketSignalRun, TenderFinding
 
 BLOCK_OPEN = "<<<BIDDER TEXT"
 BLOCK_CLOSE = "BIDDER TEXT>>>"
@@ -145,12 +145,12 @@ def render_facts(
         rank = "-" if score.rank is None else score.rank
         lines.append(
             f"{bidder_ids[col.bid_id]}: {_num(totals.stated)} | {_num(totals.computed)} | "
-            f"{totals.corrected} | {totals.normalised} | {_num(score.commercial)} | "
+            f"{_num(totals.corrected)} | {_num(totals.normalised)} | {_num(score.commercial)} | "
             f"{_num(score.technical)} | {_num(score.overall)} | {rank}"
         )
     if bid_id is not None and view.totals:
         lowest = min(view.totals.values(), key=lambda t: t.corrected).corrected
-        lines.append(f"lowest corrected total of all {len(view.totals)} bids: {lowest}")
+        lines.append(f"lowest corrected total of all {len(view.totals)} bids: {_num(lowest)}")
 
     flagged = _flagged(view, in_scope)
     shown_items = flagged[:MAX_ITEMS]
@@ -228,10 +228,27 @@ async def tender_facts(
     view = await levelling_view(session, tender_id)
     if findings is None:
         findings = await open_findings(session, tender_id)
+    signals = [
+        FactSignal(r.material, r.price_text, r.url, r.retrieved_at)
+        for r in await latest_signals(session)
+    ]
+    return render_facts(view, findings, signals, bid_id=bid_id)
+
+
+async def latest_signals(session: AsyncSession, limit: int = MAX_SIGNALS) -> list[MarketSignal]:
+    """The signals of the latest market-signals run that finished (newest first), as the rate
+    library shows them; none when no run has finished."""
+    latest_done = (
+        select(MarketSignalRun.id)
+        .where(MarketSignalRun.status == "done")
+        .order_by(MarketSignalRun.created_at.desc(), MarketSignalRun.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
     rows = await session.execute(
         select(MarketSignal)
+        .where(MarketSignal.run_id == latest_done)
         .order_by(MarketSignal.retrieved_at.desc(), MarketSignal.id)
-        .limit(MAX_SIGNALS)
+        .limit(limit)
     )
-    signals = [FactSignal(r.material, r.price_text, r.url, r.retrieved_at) for r in rows.scalars()]
-    return render_facts(view, findings, signals, bid_id=bid_id)
+    return list(rows.scalars())

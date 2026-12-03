@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Manara preview: analytics and predictions</title>
+<title>Project 3D AI preview: analytics and predictions</title>
 <style>
-/* Layout: app shell — top bar with hazard stripe, tab strip, one working view at a time; Manara tokens */
+/* Layout: app shell — top bar with hazard stripe, tab strip, one working view at a time; Project 3D AI tokens */
 :root{
   --ink:#14181b; --safety:#f5b301; --steel:#1d4e89; --urgent:#c62f2f; --soon:#e07b24; --done:#2f8f5b;
   --bg:#e9e8e4; --surface:#ffffff; --text:#14181b; --muted:#5b6168; --line:#d4d2cb; --tint:#f3f2ee;
@@ -144,7 +144,7 @@ header.top{position:static}
 <header class="top">
   <div class="hazard"></div>
   <div class="wrap topbar">
-    <div class="brand"><svg width="34" height="34" viewBox="0 0 128 128" aria-hidden="true"><rect width="128" height="128" rx="28" fill="#20262b"/><path d="M24 80 C24 50 42 30 64 30 C86 30 104 50 104 80 Z" fill="#ffffff"/><path d="M56 31.5 C58 30.6 61 30 64 30 C67 30 70 30.6 72 31.5 L72 80 L56 80 Z" fill="#e9e8e4"/><rect x="14" y="80" width="100" height="11" rx="5.5" fill="#ffffff"/><path d="M64 40 L73 70 L64 63 L55 70 Z" fill="#f5b301"/><path d="M64 40 L64 63 L55 70 Z" fill="#d99c00"/><rect x="40" y="102" width="48" height="4" rx="2" fill="#f5b301"/></svg><span id="brandName">Manara</span></div>
+    <div class="brand"><svg width="34" height="34" viewBox="0 0 128 128" aria-hidden="true"><rect width="128" height="128" rx="28" fill="#20262b"/><path d="M24 80 C24 50 42 30 64 30 C86 30 104 50 104 80 Z" fill="#ffffff"/><path d="M56 31.5 C58 30.6 61 30 64 30 C67 30 70 30.6 72 31.5 L72 80 L56 80 Z" fill="#e9e8e4"/><rect x="14" y="80" width="100" height="11" rx="5.5" fill="#ffffff"/><path d="M64 40 L73 70 L64 63 L55 70 Z" fill="#f5b301"/><path d="M64 40 L64 63 L55 70 Z" fill="#d99c00"/><rect x="40" y="102" width="48" height="4" rx="2" fill="#f5b301"/></svg><span id="brandName">Project 3D AI</span></div>
     <div class="proj"><b id="projName"></b><span id="projSub"></span></div>
     <div class="spacer"></div>
     <span class="pill-demo" id="demoPill"></span>
@@ -155,12 +155,12 @@ header.top{position:static}
 <script>
 (function(){
 const T={
- en:{brand:"Manara",proj:"Wadi Al-Noor Resort — Package C2 (Marine Works & Villas)",projSub:"Employer: Noor Coast Development Co. · FIDIC Yellow Book 2017 · SAR 1.86 bn",demo:"Sample data",lang:"العربية",
+ en:{brand:"Project 3D AI",proj:"Wadi Al-Noor Resort — Package C2 (Marine Works & Villas)",projSub:"Employer: Noor Coast Development Co. · FIDIC Yellow Book 2017 · SAR 1.86 bn",demo:"Sample data",lang:"العربية",
   banner:"Preview of features in development, on sample data. Not your project's figures.",
-  foot:"Manara — AI for contractors and developers. Sample data; every figure is illustrative. Arabic wording to be reviewed by a native speaker before customer use."},
- ar:{brand:"منارة",proj:"منتجع وادي النور — الحزمة C2 (الأعمال البحرية والفلل)",projSub:"المالك: شركة ساحل النور للتطوير · فيديك الكتاب الأصفر 2017 · 1.86 مليار ريال",demo:"بيانات نموذجية",lang:"English",
+  foot:"Project 3D AI — AI for contractors and developers. Sample data; every figure is illustrative. Arabic wording to be reviewed by a native speaker before customer use."},
+ ar:{brand:"Project 3D AI",proj:"منتجع وادي النور — الحزمة C2 (الأعمال البحرية والفلل)",projSub:"المالك: شركة ساحل النور للتطوير · فيديك الكتاب الأصفر 2017 · 1.86 مليار ريال",demo:"بيانات نموذجية",lang:"English",
   banner:"معاينة لميزات قيد التطوير، على بيانات نموذجية. ليست أرقام مشروعكم.",
-  foot:"منارة — ذكاء اصطناعي للمقاولين والمطورين. بيانات نموذجية، وجميع الأرقام توضيحية. تُراجع الصياغة العربية من متحدث أصلي قبل الاستخدام مع العملاء."}
+  foot:"Project 3D AI — ذكاء اصطناعي للمقاولين والمطورين. بيانات نموذجية، وجميع الأرقام توضيحية. تُراجع الصياغة العربية من متحدث أصلي قبل الاستخدام مع العملاء."}
 };
 const INFO={};
 let state={lang:"en"};
@@ -226,7 +226,7 @@ function analyticsView(){
     <p class="t-muted" style="font-size:12.5px;margin:10px 0 0">${ar?"62% من التأخير من مخاطر المالك وقابل للمطالبة.":"62% of the delay is at the Employer's risk and claimable."}</p></div>
    <div class="panel tbl"><h2>${ar?"مؤشرات إنذار مبكر (آخر 6 أسابيع)":"Early-warning indicators (last 6 weeks)"}</h2><table><tbody>${leading.map(l=>`<tr><td>${tx(l[0])}</td><td>${spark(l[1],l[2])}</td><td class="num mono">${l[1][5]}</td><td><span class="chip ${l[2]}">${tx(l[3])}</span></td></tr>`).join("")}</tbody></table></div></div>
   <div class="panel tbl" style="margin-top:14px"><h2>${ar?"هل نثق بالتنبؤات؟ مقارنة بالتوقعات السابقة":"Can you trust the forecast? Past forecasts against today"}</h2><table><tbody>${backtest.map(b=>`<tr><td>${tx(b[0])}</td><td>${tx(b[1])}</td><td>${tx(b[2])}</td><td><span class="chip ${b[3]}">${b[3]==="ok"?(ar?"قريب":"Close"):(ar?"بعيد":"Missed")}</span></td></tr>`).join("")}</tbody></table>
-   <p class="t-muted" style="font-size:12.5px;margin:8px 0 0">${ar?"تنبؤ منارة الاحتمالي قبل 3 أشهر كان أقرب للواقع من التاريخ الحتمي في P6، الذي افترض عدم حدوث أي تأخير.":"Manara's probability forecast from three months ago was close to today's position; P6's single date assumed no further delay."}</p></div>${methodPanel()}${modelsPanel()}`;
+   <p class="t-muted" style="font-size:12.5px;margin:8px 0 0">${ar?"تنبؤ Project 3D AI الاحتمالي قبل 3 أشهر كان أقرب للواقع من التاريخ الحتمي في P6، الذي افترض عدم حدوث أي تأخير.":"Project 3D AI's probability forecast from three months ago was close to today's position; P6's single date assumed no further delay."}</p></div>${methodPanel()}${modelsPanel()}`;
 }
 const METHODS = [
  {n:L("Completion date and final cost range","نطاق تاريخ الإنجاز والتكلفة النهائية"),

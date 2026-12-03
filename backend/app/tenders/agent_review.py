@@ -61,7 +61,6 @@ from app.worker.ai_jobs import (
     INTERNAL_ERROR,
     INTERRUPTED,
     JobEndedError,
-    latest_job_failed,
     run_ai_job,
 )
 from app.worker.queue import ClaimedJob, enqueue
@@ -79,8 +78,11 @@ REVIEW_MAX_TOKENS: Final = 1_500
 EMPTY_ANSWER: Final = "empty_answer"
 ERROR_KEY: Final = "review_error"
 
+# The word must stand alone: an echoed template line ("VERDICT: agrees|disagrees|unsure") is
+# not a verdict, so a reply that repeats the instructions is never read as a yes.
 _VERDICT = re.compile(
-    r"^[ \t>*#_-]*VERDICT[ \t*_]*:[ \t*_]*([A-Za-z]+)", re.IGNORECASE | re.MULTILINE
+    r"^[ \t>*#_-]*VERDICT[ \t*_]*:[ \t*_]*([A-Za-z]+)(?![A-Za-z]|[ \t]*[|/])",
+    re.IGNORECASE | re.MULTILINE,
 )
 _REASONS = re.compile(r"^[ \t>*#_-]*REASONS?[ \t*_]*:[ \t*_]*", re.IGNORECASE | re.MULTILINE)
 
@@ -141,24 +143,37 @@ async def review_running(session: AsyncSession, message_id: uuid.UUID) -> bool:
 
 async def review_state(session: AsyncSession, message: AgentMessage) -> ReviewState:
     """What the UI shows of the latest review run: running, or why it failed."""
-    if await review_running(session, message.id):
+    latest = await latest_review_jobs(session, [message.id])
+    return review_state_of(message, latest.get(message.id))
+
+
+async def latest_review_jobs(
+    session: AsyncSession, message_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """The status of the latest review job of each message that has one, in one query."""
+    if not message_ids:
+        return {}
+    rows = await session.execute(
+        text(
+            "select distinct on (ref_id) ref_id, status from jobs "
+            "where kind = 'agent_review' and ref_id = any(:ids) "
+            "order by ref_id, created_at desc"
+        ),
+        {"ids": message_ids},
+    )
+    return {r.ref_id: r.status for r in rows}
+
+
+def review_state_of(message: AgentMessage, latest_job: str | None) -> ReviewState:
+    """``review_state`` from the status of the message's latest review job (None: no job)."""
+    if latest_job in REVIEW_RUNNING:
         return ReviewState(True, None)
     stored = (message.content or {}).get(ERROR_KEY)
     if isinstance(stored, dict) and stored.get("code"):
         return ReviewState(False, str(stored["code"]))
-    if await _latest_failed(session, message.id):
+    if latest_job in ("failed", "skipped"):  # a job that ended without its outcome
         return ReviewState(False, INTERRUPTED)
     return ReviewState(False, None)
-
-
-async def _latest_failed(session: AsyncSession, message_id: uuid.UUID) -> bool:
-    exists = (
-        await session.execute(
-            text("select 1 from jobs where kind = 'agent_review' and ref_id = :r limit 1"),
-            {"r": message_id},
-        )
-    ).first()
-    return exists is not None and await latest_job_failed(session, "agent_review", message_id)
 
 
 def _clear_error(message: AgentMessage) -> None:

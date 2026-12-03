@@ -721,7 +721,7 @@
     "reminderFailed": "{count, plural, one {A reminder could not be sent — check History} other {# reminders could not be sent — check History}}",
     "ours": "Our deadlines",
     "theirs": "Watching the other side",
-    "theirsHint": "Periods the other side must keep under the contract. Manara sends no reminders for them.",
+    "theirsHint": "Periods the other side must keep under the contract. Project 3D AI sends no reminders for them.",
     "theirsReceived": "Their notice received",
     "project": "Project: {name}",
     "clearProject": "Show every project",
@@ -919,7 +919,7 @@
       "no_start": "No start date known",
       "received_follow_on": "Their notice under {clause} received"
     },
-    "watching": "The other side owes this notice. Manara watches their period: it sends no reminders, and there is nothing of yours to draft, sign or mark sent.",
+    "watching": "The other side owes this notice. Project 3D AI watches their period: it sends no reminders, and there is nothing of yours to draft, sign or mark sent.",
     "received": {
       "legend": "Record the other side's notice",
       "receivedOn": "Date received",
@@ -1893,11 +1893,11 @@
       },
       "openSettings": "Open the project settings",
       "notReady": "Finish step 2 to import.",
-      "next": "Manara reads the file in the background. The report shows what was imported, and Last sync updates when it finishes."
+      "next": "Project 3D AI reads the file in the background. The report shows what was imported, and Last sync updates when it finishes."
     }
   },
   "platform": {
-    "ownerOnly": "This page is for the Manara platform owner.",
+    "ownerOnly": "This page is for the Project 3D AI platform owner.",
     "ai": {
       "title": "AI settings",
       "intro": "The AI that every customer company on this installation uses: its providers, which provider does each job, and the tokens used. Keys are saved encrypted and never shown again.",
@@ -2288,7 +2288,7 @@
       "wipeThis": "Wipe command",
       "commands": {
         "title": "Commands",
-        "intro": "Run these in PowerShell in the Manara laptop folder. Replace the values in angle brackets. Passwords are asked for at the prompt, never typed into the command.",
+        "intro": "Run these in PowerShell in the Project 3D AI laptop folder. Replace the values in angle brackets. Passwords are asked for at the prompt, never typed into the command.",
         "create": "Create a company and its first administrator",
         "addUser": "Add a user to a company",
         "list": "List the companies",
@@ -2669,12 +2669,12 @@
       "s1": "Upload the contract",
       "s1Body": "Add the Particular and General Conditions on Contracts.",
       "s2": "Confirm the notice duties",
-      "s2Body": "Check the clauses and periods Manara reads from the contract in its notice register.",
+      "s2Body": "Check the clauses and periods Project 3D AI reads from the contract in its notice register.",
       "s3": "Start clocks from events",
       "s3Body": "When a letter or an event triggers a clause, confirm it and its deadline appears here."
     },
     "documents": {
-      "value": "Your contracts and their documents, read by Manara so you can ask questions and track duties.",
+      "value": "Your contracts and their documents, read by Project 3D AI so you can ask questions and track duties.",
       "expect": "Each contract with its documents, and answers to your questions with the clause they come from.",
       "s1": "Upload the documents",
       "s1Body": "Add the conditions, specifications and appendices as PDF files.",
@@ -2686,7 +2686,7 @@
     "register": {
       "value": "Every notice the contract requires, in one register: what to notify, by whom and how soon.",
       "expect": "Each clause with its period, who owes it (us or the other side) and whether it is confirmed.",
-      "s1": "Let Manara read the contract",
+      "s1": "Let Project 3D AI read the contract",
       "s1Body": "The register fills in once the contract's conditions are uploaded.",
       "s2": "Confirm each duty",
       "s2Body": "Check the period and calendar, then confirm it or reject it.",
@@ -2711,7 +2711,7 @@
       "s2": "Upload it on Imports",
       "s2Body": "Choose the P6 source and add the file.",
       "s3": "Compare updates",
-      "s3Body": "Upload each new update; Manara shows what changed since the last one."
+      "s3Body": "Upload each new update; Project 3D AI shows what changed since the last one."
     },
     "cost": {
       "value": "See budget, actual cost and CPI from your ERP, in the project's currency.",
@@ -2744,14 +2744,14 @@
       "s3Body": "Filter for letters waiting on you and open each thread."
     },
     "imports": {
-      "value": "Bring the project's data from P6, Aconex, Unifier and your ERP into Manara in a few clicks.",
+      "value": "Bring the project's data from P6, Aconex, Unifier and your ERP into Project 3D AI in a few clicks.",
       "expect": "Each upload with its result: rows imported, updated or skipped, and the reason for each skip.",
       "s1": "Check the project settings",
       "s1Body": "Cost files need the currency and ERP system; schedules match on the P6 code.",
       "s2": "Choose the source and add files",
       "s2Body": "Pick the system the file comes from, add the export and its options.",
       "s3": "Review the report",
-      "s3Body": "If a column is unclear, confirm the mapping once; Manara remembers it next time."
+      "s3Body": "If a column is unclear, confirm the mapping once; Project 3D AI remembers it next time."
     },
     "contract": {
       "value": "The project's contract, its letters and its notice register, together.",
@@ -2759,7 +2759,7 @@
       "s1": "Attach the contract",
       "s1Body": "Upload the main contract's conditions, or link a contract you already added.",
       "s2": "Add letters as they come",
-      "s2Body": "Upload each letter sent or received; Manara reads what it notifies.",
+      "s2Body": "Upload each letter sent or received; Project 3D AI reads what it notifies.",
       "s3": "Confirm the events",
       "s3Body": "Confirm the events a letter raises to start the right deadlines."
     },
@@ -2777,7 +2777,7 @@
       "value": "Know what your company can use, and who has a seat.",
       "expect": "Your licence, its end date, its modules and the seats in use.",
       "s1": "Upload the licence file",
-      "s1Body": "Add the licence file you received from Manara.",
+      "s1Body": "Add the licence file you received from Project 3D AI.",
       "s2": "Give people seats",
       "s2Body": "Turn on a seat for each person who needs to change things in a module; viewers need none.",
       "s3": "Renew in time",
@@ -2797,7 +2797,7 @@
       "value": "See every company on this installation at a glance, and the exact commands to manage them.",
       "expect": "Each company with its users, projects and licence, and ready-to-copy commands.",
       "s1": "Create a company",
-      "s1Body": "Copy the create command and run it in PowerShell in the Manara folder.",
+      "s1Body": "Copy the create command and run it in PowerShell in the Project 3D AI folder.",
       "s2": "Add its people",
       "s2Body": "Use the add-user command; each person sets their own password.",
       "s3": "Check its licence",
@@ -2805,7 +2805,7 @@
     },
     "importCheck": {
       "value": "Test a customer's cost file before they import it, without saving anything.",
-      "expect": "Whether Manara can read the file, the columns it found, and the rows it would skip and why.",
+      "expect": "Whether Project 3D AI can read the file, the columns it found, and the rows it would skip and why.",
       "s1": "Pick the profile",
       "s1Body": "Choose the ERP export the file comes from.",
       "s2": "Add the file",
@@ -3242,7 +3242,10 @@
       "conversation_not_found": "This conversation can't be found.",
       "action_not_pending": "This action has already been confirmed or cancelled.",
       "message_not_found": "This message can't be found.",
-      "not_reviewable": "Only a finished answer of the assistant can get a second opinion."
+      "not_reviewable": "Only a finished answer of the assistant can get a second opinion.",
+      "message_empty": "Write a message first.",
+      "action_not_found": "This action can't be found.",
+      "action_not_runnable": "This action can't be run."
     },
     "benchmark": {
       "history": "History",
@@ -3445,6 +3448,7 @@
       "intro": "Questions asked of the tender assistant before the agent. They are kept here to read; ask new questions in a conversation above.",
       "threads": "Threads",
       "threadCount": "{count, plural, one {# question} other {# questions}}",
+      "questionsLabel": "Questions and answers",
       "queued": "Waiting to start…",
       "running": "Writing the answer…",
       "aiAnswer": "AI answer — check the cited pages"
@@ -3460,6 +3464,9 @@
       "placeholder": "For example: why is the lowest bid the lowest?",
       "send": "Send",
       "suggested": "Suggested questions",
+      "messagesLabel": "Messages",
+      "announceDone": "The agent's answer is ready.",
+      "announceFailed": "The agent's turn ended without a full answer.",
       "suggestions": {
         "lowest": "Why is the lowest bid the lowest?",
         "excluded": "Which bidders excluded items or added qualifications?",

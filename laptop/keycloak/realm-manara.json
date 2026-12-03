@@ -1,6 +1,6 @@
 {
   "realm": "manara",
-  "displayName": "Manara",
+  "displayName": "Project 3D AI",
   "enabled": true,
   "sslRequired": "external",
   "registrationAllowed": false,
@@ -33,7 +33,7 @@
   "clients": [
     {
       "clientId": "bina-web",
-      "name": "Manara Web",
+      "name": "Project 3D AI Web",
       "enabled": true,
       "publicClient": true,
       "protocol": "openid-connect",
@@ -81,7 +81,7 @@
     },
     {
       "clientId": "bina-directory",
-      "name": "Manara user directory (read-only)",
+      "name": "Project 3D AI user directory (read-only)",
       "description": "Backend service account: lists users of a tenant. realm-management view-users and query-users only.",
       "enabled": true,
       "publicClient": false,
@@ -95,7 +95,7 @@
     },
     {
       "clientId": "manara-provisioning",
-      "name": "Manara provisioning (CLI only)",
+      "name": "Project 3D AI provisioning (CLI only)",
       "description": "Service account for the one-off CLI containers: creates users and grants roles. realm-management manage-users, view-users, query-users, and view-realm (reading a realm role to grant it).",
       "enabled": true,
       "publicClient": false,

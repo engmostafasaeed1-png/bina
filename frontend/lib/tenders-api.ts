@@ -1245,6 +1245,9 @@ export const TENDER_ERROR_CODES = [
   "action_not_pending",
   "message_not_found",
   "not_reviewable",
+  "message_empty",
+  "action_not_found",
+  "action_not_runnable",
 ] as const;
 const TENDER_CODES: readonly string[] = TENDER_ERROR_CODES;
 

@@ -1024,9 +1024,9 @@ describe("wording", () => {
     }
   });
 
-  it("new user-facing text names the product Manara", () => {
-    expect(lookup(en, "clock.watching")).toContain("Manara");
-    expect(lookup(ar, "clock.watching")).toContain("منارة");
+  it("new user-facing text names the product Project 3D AI", () => {
+    expect(lookup(en, "clock.watching")).toContain("Project 3D AI");
+    expect(lookup(ar, "clock.watching")).toContain("Project 3D AI");
   });
 
   it("every plural form keeps its number", () => {

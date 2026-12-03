@@ -56,7 +56,14 @@ from app.db import tenant_session
 from app.documents.models import Document
 from app.documents.storage import ObjectStore
 from app.tenders.estimate import resolve_price, tender_estimate
-from app.tenders.facts import BLOCK_CLOSE, BLOCK_OPEN, _clean, _split_figures, open_findings
+from app.tenders.facts import (
+    BLOCK_CLOSE,
+    BLOCK_OPEN,
+    _clean,
+    _split_figures,
+    latest_signals,
+    open_findings,
+)
 from app.tenders.levelling import LevellingView, json_safe, levelling_view
 from app.tenders.models import (
     FINDING_KINDS,
@@ -64,7 +71,6 @@ from app.tenders.models import (
     Bid,
     Bidder,
     BoqItem,
-    MarketSignal,
     RateLibraryItem,
     Tender,
     TenderDocument,
@@ -1242,15 +1248,7 @@ async def search_web(ctx: AgentToolContext, args: dict[str, Any]) -> ToolOutput:
 async def get_market_signals(ctx: AgentToolContext, args: dict[str, Any]) -> ToolOutput:
     async with ctx.session_factory(ctx.tenant_id) as session:
         await _tender(session, ctx)
-        rows = list(
-            (
-                await session.execute(
-                    select(MarketSignal)
-                    .order_by(MarketSignal.retrieved_at.desc(), MarketSignal.id)
-                    .limit(MAX_SIGNALS)
-                )
-            ).scalars()
-        )
+        rows = await latest_signals(session, MAX_SIGNALS)
     data = {
         "signals": [
             {"id": f"W{n}", "retrieved": s.retrieved_at.date()} for n, s in enumerate(rows, 1)

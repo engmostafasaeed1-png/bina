@@ -140,12 +140,20 @@ async def test_each_step_sent_once_to_admins(
     ctx = context(admins(tenant), mailer)
     await licence_ending_2026(tenant, monkeypatch)
     expected = [
-        (D30, "d30", "Bina licence ends in 30 days"),
-        (D14, "d14", "Bina licence ends in 14 days"),
-        (D7, "d7", "Bina licence ends in 7 days"),
-        (D0, "d0", "Bina licence ends today"),
-        (GRACE_START, "grace_start", "Bina licence has ended: 30-day grace period started"),
-        (GRACE_END, "grace_end", "Bina is now read-only: new deadlines are no longer tracked"),
+        (D30, "d30", "Project 3D AI licence ends in 30 days"),
+        (D14, "d14", "Project 3D AI licence ends in 14 days"),
+        (D7, "d7", "Project 3D AI licence ends in 7 days"),
+        (D0, "d0", "Project 3D AI licence ends today"),
+        (
+            GRACE_START,
+            "grace_start",
+            "Project 3D AI licence has ended: 30-day grace period started",
+        ),
+        (
+            GRACE_END,
+            "grace_end",
+            "Project 3D AI is now read-only: new deadlines are no longer tracked",
+        ),
     ]
     for count, (day, step, subject) in enumerate(expected, start=1):
         set_today(monkeypatch, day)
@@ -172,7 +180,7 @@ async def test_only_latest_missed_step_sent_others_skipped(
     set_today(monkeypatch, late)
     assert await run(ctx, late) == 1
     assert [m.subject for m in mailer.sent] == [
-        "Bina licence has ended: 30-day grace period started"
+        "Project 3D AI licence has ended: 30-day grace period started"
     ]
     recorded = await notices(tenant)
     assert recorded["grace_start"] == ("sent", None)
@@ -271,7 +279,7 @@ async def test_smtp_failure_retried_next_run(
     assert "d14" not in await notices(tenant)  # the claim was released: nothing says it went out
     mailer.failure = None
     assert await run(ctx, D14) == 1
-    assert [m.subject for m in mailer.sent] == ["Bina licence ends in 14 days"]
+    assert [m.subject for m in mailer.sent] == ["Project 3D AI licence ends in 14 days"]
     assert (await notices(tenant))["d14"][0] == "sent"
 
 
@@ -290,7 +298,7 @@ async def test_failed_send_keeps_superseded_steps_skipped_and_retries_the_latest
     }
     mailer.failure = None
     assert await run(ctx, D7) == 1
-    assert [m.subject for m in mailer.sent] == ["Bina licence ends in 7 days"]
+    assert [m.subject for m in mailer.sent] == ["Project 3D AI licence ends in 7 days"]
 
 
 async def test_ambiguous_send_failure_counts_as_sent_and_is_not_repeated(
@@ -456,7 +464,7 @@ async def test_worker_dying_after_the_claim_is_recovered_after_the_lease(
     await expire_claims(owner_engine, tenant)
     assert await run(ctx, D7) == 1
     assert await run(ctx, D7) == 0
-    assert [m.subject for m in mailer.sent] == ["Bina licence ends in 7 days"]
+    assert [m.subject for m in mailer.sent] == ["Project 3D AI licence ends in 7 days"]
     assert (await notices(tenant))["d7"] == ("sent", "resent after interruption")
 
 
@@ -473,7 +481,7 @@ async def test_cancelled_send_is_recovered_after_the_lease(
     ctx = context(admins(tenant), mailer)
     await expire_claims(owner_engine, tenant)
     assert await run(ctx, D0) == 1
-    assert [m.subject for m in mailer.sent] == ["Bina licence ends today"]
+    assert [m.subject for m in mailer.sent] == ["Project 3D AI licence ends today"]
     assert (await notices(tenant))["d0"] == ("sent", "resent after interruption")
 
 
@@ -511,7 +519,7 @@ async def test_expired_claim_of_an_earlier_step_is_superseded_by_a_later_one(
     mailer = MemoryMailer()
     set_today(monkeypatch, D7)
     assert await run(context(admins(tenant), mailer), D7) == 1
-    assert [m.subject for m in mailer.sent] == ["Bina licence ends in 7 days"]
+    assert [m.subject for m in mailer.sent] == ["Project 3D AI licence ends in 7 days"]
     recorded = await notices(tenant)
     assert recorded["d14"] == ("skipped", "superseded by a later step")
     assert recorded["d7"][0] == "sent"
@@ -562,7 +570,7 @@ async def test_pending_renewal_with_a_gap_keeps_the_warnings_going(
     )
     set_today(monkeypatch, D7)
     assert await run(ctx, D7) == 1
-    assert [m.subject for m in mailer.sent] == ["Bina licence ends in 7 days"]
+    assert [m.subject for m in mailer.sent] == ["Project 3D AI licence ends in 7 days"]
 
 
 async def test_a_warning_run_leaves_other_tenants_licence_clocks_alone(

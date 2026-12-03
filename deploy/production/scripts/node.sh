@@ -56,7 +56,7 @@ check_env() {
 	for f in $files; do
 		[ -f "$f" ] || die "$f is missing (see deploy/production/env/ and README.md)"
 		# The templates' placeholders are <...> without an @ (a sender such as
-		# "Manara <no-reply@example.sa>" is a real value).
+		# "Project 3D AI <no-reply@example.sa>" is a real value).
 		if grep -v '^[[:space:]]*#' "$f" | grep -Eq '<[^<>@]*>'; then
 			die "$f still holds a <placeholder> value"
 		fi

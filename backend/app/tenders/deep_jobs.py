@@ -471,11 +471,12 @@ async def outlier_explain(job: ClaimedJob, ctx: "WorkerContext") -> None:
 
 MAX_QUESTION_DOCUMENTS: Final = 20
 MAX_HISTORY: Final = 6  # earlier exchanges of the thread sent with a question
-_ARABIC: Final = re.compile("[؀-ۿ]")
+# Arabic letters only: Arabic-Indic digits and Arabic punctuation (U+060C, U+061F) do not count.
+_ARABIC: Final = re.compile("[ء-يٱ-ۓۺ-ۼ]")
 
 
 def question_language(question: str) -> QuestionLanguage:
-    """``ar`` when the question has an Arabic letter (U+0600 to U+06FF), else ``en``."""
+    """``ar`` when the question has an Arabic letter, else ``en``."""
     return "ar" if _ARABIC.search(question) else "en"
 
 
@@ -703,7 +704,7 @@ class _ClarifyInput:
     bid_id: uuid.UUID
     facts: str
     letter: _Doc | None
-    listed: set[str]  # the F<n> ids the sheet lists
+    listed: set[str]  # the F<n> ids the bid-scoped sheet lists
 
 
 async def _load_clarify(job: ClaimedJob) -> _ClarifyInput | None:
@@ -729,7 +730,13 @@ async def _load_clarify(job: ClaimedJob) -> _ClarifyInput | None:
         letter = None if row is None else _Doc(row.id, row.title, row.storage_key, "letter")
         findings = await open_findings(session, run.tender_id)
         facts = await tender_facts(session, run.tender_id, bid_id=bid.id, findings=findings)
-        return _ClarifyInput(run.tender_id, bid.id, facts, letter, set(finding_ids(findings)))
+        # only the ids the bid-scoped sheet shows: this bid's findings and the tender-level ones
+        listed = {
+            fid
+            for fid, f in zip(finding_ids(findings), findings, strict=True)
+            if f.bid_id in (None, bid.id)
+        }
+        return _ClarifyInput(run.tender_id, bid.id, facts, letter, listed)
 
 
 def clarify_request(loaded: _ClarifyInput, pdfs: list[bytes], language: Language) -> AskRequest:

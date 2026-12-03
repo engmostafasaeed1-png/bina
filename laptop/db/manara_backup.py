@@ -111,7 +111,7 @@ def encrypt(
 
 def _header(src: BinaryIO) -> tuple[bytes, dict[str, object]]:
     if _read(src, len(MAGIC)) != MAGIC:
-        raise BackupError("not a Manara backup file")
+        raise BackupError("not a Project 3D AI backup file")
     raw_length = _read(src, 4)
     if len(raw_length) != 4:
         raise BackupError("the backup file is truncated")

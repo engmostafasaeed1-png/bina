@@ -200,6 +200,14 @@ class DemoUsers:
         ]
 
 
+def _turn_done(status: str, code: str | None) -> bool:
+    """Whether an agent turn has answered; a turn that ended otherwise, or whose job died
+    (``failed``, from ``shown_status``), stops the seed at once instead of at the timeout."""
+    if status in ("error", "incomplete", "failed"):
+        raise SeedError(f"The tender agent's turn failed ({code or status}).")
+    return status == "done"
+
+
 @dataclass
 class SeedReport:
     tenant_id: uuid.UUID
@@ -777,9 +785,7 @@ class _Seeder:
                     message.error_code,
                     TURN_RUNNING,
                 )
-            if status in ("error", "incomplete"):
-                raise SeedError(f"The tender agent's turn failed ({code or status}).")
-            return status == "done"
+            return _turn_done(status, code)
 
         return finished
 

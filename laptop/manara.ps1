@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Manara on this laptop: set up, run, back up and provision companies with one command.
+    Project 3D AI on this laptop: set up, run, back up and provision companies with one command.
 
 .DESCRIPTION
     Runs the laptop stack (laptop/docker-compose.laptop.yml, project "manara-laptop") behind
@@ -487,7 +487,7 @@ function Get-CliInvocation([string]$Module, [string[]]$Arguments = @(), [switch]
        value such as  x" --country EG "y  would be split into extra arguments (review M-4). The
        arguments therefore travel as JSON in MANARA_CLI_ARGS (docker compose run -e NAME reads
        it from this process); the docker command line holds constants only. #>
-    if ($Module -notin @('app.platform', 'app.demo')) { throw "Not a Manara CLI module: $Module" }
+    if ($Module -notin @('app.platform', 'app.demo')) { throw "Not a Project 3D AI CLI module: $Module" }
     $json = ConvertTo-Json -InputObject @($Arguments | ForEach-Object { [string]$_ }) -Compress
     if ($Arguments.Count -eq 0) { $json = '[]' }
     $runner = "import json, os, runpy, sys; sys.argv = ['$Module'] + json.loads(os.environ['MANARA_CLI_ARGS']); runpy.run_module('$Module', run_name='__main__', alter_sys=True)"
@@ -518,9 +518,9 @@ function Add-FirewallRule {
         Write-Host "Firewall rule '$($rule.DisplayName)' exists already."
         return
     }
-    Write-Host 'Customer devices on the same Wi-Fi or LAN reach Manara on TCP port 443.'
+    Write-Host 'Customer devices on the same Wi-Fi or LAN reach Project 3D AI on TCP port 443.'
     if (-not (Confirm-Action "Add the Windows Firewall rule '$($rule.DisplayName)' (inbound, Private networks only)?")) {
-        Write-Host 'Skipped. Run manara.ps1 firewall later, or only this laptop can open Manara.'
+        Write-Host 'Skipped. Run manara.ps1 firewall later, or only this laptop can open Project 3D AI.'
         return
     }
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -629,7 +629,7 @@ function Show-Status {
     Invoke-Compose ps --all --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
     $origin = $envLocal['MANARA_ORIGIN']
     Write-Host ''
-    Write-Host "Open Manara:        $origin" -ForegroundColor Green
+    Write-Host "Open Project 3D AI: $origin" -ForegroundColor Green
     Write-Host "CA certificate:     $origin/manara-ca.crt  (also laptop\.state\manara-ca.crt)"
     Write-Host '  Customer devices either install that certificate as a trusted root, or accept'
     Write-Host '  the browser warning on the first visit.'
@@ -675,7 +675,7 @@ function Invoke-Restore([string]$Folder) {
     $name = Split-Path -Leaf $Folder.TrimEnd('\', '/')
     $dir = Join-Path $root $name
     if (-not (Test-Path (Join-Path $dir 'bina.dump.mbk'))) {
-        throw "No Manara backup in $dir (restore reads backups from $root)."
+        throw "No Project 3D AI backup in $dir (restore reads backups from $root)."
     }
     Write-Host "This replaces ALL current data (companies, users, files) and laptop\.env.local with the backup $name." -ForegroundColor Yellow
     if ((Read-Host 'Type RESTORE to go on') -cne 'RESTORE') { Write-Host 'Nothing changed.'; return }
@@ -697,7 +697,7 @@ function Invoke-Restore([string]$Folder) {
         if ($stopped) {
             Write-Host 'The restore did not complete; the services stay stopped. Fix the cause and run restore again.' -ForegroundColor Red
         } else {
-            Write-Host 'Nothing was changed; Manara keeps running.' -ForegroundColor Red
+            Write-Host 'Nothing was changed; Project 3D AI keeps running.' -ForegroundColor Red
         }
         throw
     } finally {

@@ -15,8 +15,9 @@ Then:
 4. Otherwise the primary, then the fallback. A provider that is off, or one that has not passed
    a cited job, is skipped; with none left the call fails with ``provider_not_passed`` when one
    was skipped for the gate, else ``provider_off``.
-5. ``scanned_needs_claude`` goes once to the first enabled ``claude`` provider among the
-   primary and the fallback not yet tried. A failure of the primary flagged ``retryable`` by
+5. ``scanned_needs_claude``, and ``not_supported`` (web research on a provider without a search
+   tool), go once to the first enabled ``claude`` provider among the primary and the fallback
+   not yet tried. A failure of the primary flagged ``retryable`` by
    its connector (connection, timeout, 429, 5xx) goes once to the fallback; that is the only
    rule, for every kind. A refusal, ``answer_not_verified``, ``answer_cut_off`` or
    ``document_too_large`` never does, nor a provider that could not be used at all (a refused
@@ -41,8 +42,8 @@ tokens were used (a connection error, a 5xx) is still a zero-token ``error`` row
 recorded when the router refused before invoking a connector (switch, cap, unknown task, a
 skipped or unusable provider), when the connector's own checks stopped it before sending
 (``scanned_needs_claude``, ``document_too_large`` or ``not_supported``, with no tokens), or when
-the connector raised. ``not_supported`` (web research on a provider without a search tool) is
-final, like a refusal: it never goes to the fallback.
+the connector raised. ``not_supported`` goes to Claude like a scan (rule 5), never to a fallback
+of another kind; with no Claude provider on the route it is the answer.
 
 Conversation turns (``converse``, the tender agent) follow the same route, with these
 differences:
@@ -139,6 +140,8 @@ logger = logging.getLogger(__name__)
 CLAUDE: Final = "claude"
 OPENAI_COMPATIBLE: Final = "openai_compatible"
 SCANNED_NEEDS_CLAUDE: Final = "scanned_needs_claude"
+# What only a Claude provider can do: such a failure goes to the route's Claude provider.
+_NEEDS_CLAUDE: Final = frozenset({SCANNED_NEEDS_CLAUDE, NOT_SUPPORTED})
 # Checks the connector makes before it sends anything: such a failure, with no tokens, never
 # reached the provider and is not recorded.
 _BEFORE_SENDING: Final = frozenset({SCANNED_NEEDS_CLAUDE, "document_too_large", NOT_SUPPORTED})
@@ -705,14 +708,14 @@ class RoutingBackend:
 
         first = usable[0]
         result, reached = await self._attempt(first, task, call, fail)
-        if result.status == "error" and result.error_code == SCANNED_NEEDS_CLAUDE:
+        if result.status == "error" and result.error_code in _NEEDS_CLAUDE:
             claude = next(
                 (p for p in route.providers if p.kind == CLAUDE and p.enabled and p.id != first.id),
                 None,
             )
             if claude is None:
                 return result
-            logger.info("Scanned document: job %s goes to provider %s", route.job, claude.name)
+            logger.info("%s: job %s goes to provider %s", result.error_code, route.job, claude.name)
             result, _ = await self._attempt(claude, task, call, fail)
             return result
         primary_tried = first.id == route.providers[0].id

@@ -135,13 +135,15 @@ def test_the_language_follows_arabic_letters() -> None:
     assert question_language("What is the lowest bid?") == "en"
     assert question_language("ما هو أقل عطاء؟") == "ar"
     assert question_language("Is بند 4.12 excluded?") == "ar"
+    # Arabic-Indic digits and Arabic punctuation are not letters
+    assert question_language("Is item ٤٫١٢ excluded؟") == "en"
 
 
 def test_the_prompt_keeps_the_facts_and_the_history_in_their_blocks() -> None:
     text = tender_question_instructions([("Spec", "specification")], "FACTS\nB1: x\n", "ar")
     assert DATA_GUARD in text and ARABIC_LINE in text and ENGLISH_LINE not in text
     assert BLOCK_OPEN in text and HISTORY_OPEN in text  # the rules name both blocks
-    assert "Spec (specification)" in text and text.rstrip().endswith("B1: x")
+    assert '"Spec" (specification)' in text and text.rstrip().endswith("B1: x")
 
     assert tender_question_message([], " What? ") == "The question:\nWhat?"
     message = tender_question_message(
@@ -262,6 +264,9 @@ async def test_the_threads_and_their_questions_are_listed(
         await client.get(f"/tenders/{tid}/questions", params={"thread_id": thread}, headers=cm)
     ).json()
     assert [q["question"] for q in in_thread] == ["First?", "And then?"]
+    # question runs are shown with their questions, not among the tender's AI runs
+    runs = (await client.get(f"/tenders/{tid}/ai-runs", headers=cm)).json()
+    assert all(r["kind"] != "tender_question" for r in runs)
 
 
 async def test_the_history_sent_is_capped_and_each_answer_keeps_its_language(

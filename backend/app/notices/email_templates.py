@@ -93,8 +93,11 @@ def render_reminder(clock_summary: ReminderContext, lang: Lang) -> tuple[str, st
             ("المدة", days),
             ("المسؤول", one_line(ctx.owner_name)),
         ]
-        open_label = "افتح الموعد في Bina"
-        footer = "لا يحتوي هذا التذكير على نص العقد أو الخطابات. Bina لا يرسل الإشعارات نيابة عنك."
+        open_label = "افتح الموعد في Project 3D AI"
+        footer = (
+            "لا يحتوي هذا التذكير على نص العقد أو الخطابات. "
+            "Project 3D AI لا يرسل الإشعارات نيابة عنك."
+        )
         direction = "rtl"
     else:
         kind = _KIND_EN.get(ctx.step, "Reminder")
@@ -105,9 +108,10 @@ def render_reminder(clock_summary: ReminderContext, lang: Lang) -> tuple[str, st
             ("Time", days),
             ("Owner", one_line(ctx.owner_name)),
         ]
-        open_label = "Open the deadline in Bina"
+        open_label = "Open the deadline in Project 3D AI"
         footer = (
-            "This reminder holds no contract or letter text. Bina never sends a notice for you."
+            "This reminder holds no contract or letter text. "
+            "Project 3D AI never sends a notice for you."
         )
         direction = "ltr"
 

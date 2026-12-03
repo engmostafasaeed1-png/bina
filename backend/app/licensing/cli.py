@@ -26,7 +26,7 @@ from app.licensing.envelope import LicenceFileError
 from app.licensing.store import AcceptedLicence, accept_licence
 
 OPERATOR_ID = "operator:cli"
-SEND_TO_VENDOR = "Send this tenant id to your Bina vendor to receive your licence file."
+SEND_TO_VENDOR = "Send this tenant id to your Project 3D AI vendor to receive your licence file."
 _TIMEOUT_SECONDS = 15.0
 
 

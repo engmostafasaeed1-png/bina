@@ -161,6 +161,41 @@ async def test_a_bid_without_a_letter_sends_no_document_and_bad_lines_are_droppe
     assert listed["run"]["invalid_count"] == 4
 
 
+async def test_another_bids_finding_id_is_dropped(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """The bid-scoped sheet does not show another bid's findings, so their ids are not valid."""
+    tenant = ai_tenants[0]
+    tid, ids, _, _ = await _bid_ready(client, store, tenant)
+    cm = bearer(tenant, CM)
+    async with tenant_session(tenant) as session:
+        session.add(
+            TenderFinding(
+                tenant_id=tenant,
+                tender_id=uuid.UUID(tid),
+                bid_id=ids["A"],
+                kind="arithmetic",
+                severity="high",
+                source="rule",
+                figures={"stated": "10"},
+                title="Bid A only",
+            )
+        )
+    run = (await client.post(f"/bids/{ids['B']}/clarifications", headers=cm)).json()
+    backend = _Drafting(
+        "Clarification questions\n1. Confirm the scope.\n2. Explain F1.",
+        "أسئلة التوضيح\n1. أكّد النطاق.\n2. اشرح F1.",
+    )
+    await run_queued(owner_engine, store, run["id"], backend)
+    assert "F1:" not in backend.requests[0].instructions  # not on bid B's sheet
+    finished = await run_row(owner_engine, run["id"])
+    assert (finished.status, finished.invalid_count) == ("done", 2)
+    assert finished.result["en"] == "Clarification questions\n1. Confirm the scope."
+
+
 def test_check_draft_keeps_sheet_figures_in_any_digits_and_drops_the_rest() -> None:
     sheet = _numbers("B1: 1,250.50 | 3\nF2: x | 12.5")
     listed = {"F1", "F2"}

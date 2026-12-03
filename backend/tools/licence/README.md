@@ -1,4 +1,4 @@
-# Bina vendor licence tool
+# Project 3D AI vendor licence tool
 
 For the vendor only. It is not part of the release image. It needs no `.env`, no database and no
 network. Run it from `backend/` (on Windows hosts that block compiled wheels, run it in Docker

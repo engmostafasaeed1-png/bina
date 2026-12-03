@@ -229,7 +229,7 @@ async def test_check_saves_cited_findings_and_rerun_keeps_decided(
     assert {d.document_id for d in request.documents} == {conditions, spec}
     assert all(d.pdf_bytes == PDF for d in request.documents)
     assert "Concrete C40 in raft" in request.instructions
-    assert "Particular conditions (contract)" in request.instructions
+    assert '"Particular conditions" (contract)' in request.instructions
     assert "FIDIC" in request.instructions and "developer" in request.instructions
 
     finished = await run_row(owner_engine, run["id"])

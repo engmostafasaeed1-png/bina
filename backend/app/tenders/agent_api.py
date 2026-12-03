@@ -119,15 +119,13 @@ class ConversationIn(BaseModel):
 class MessageIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    text: Annotated[str, Field(min_length=1, max_length=QUESTION_MAX_LENGTH)]
+    # blank is refused by the route with a worded code (``message_empty``), not a raw 422
+    text: Annotated[str, Field(max_length=QUESTION_MAX_LENGTH)]
 
     @field_validator("text")
     @classmethod
-    def _not_blank(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("The message is empty.")
-        return value
+    def _stripped(cls, value: str) -> str:
+        return value.strip()
 
 
 class ConversationView(BaseModel):
@@ -250,10 +248,10 @@ async def _reviews(
     return found
 
 
-async def _review_run(session: AsyncSession, message: AgentMessage) -> ReviewRunView:
+def _review_run(message: AgentMessage, latest_job: str | None) -> ReviewRunView:
     if message.role != "assistant":
         return ReviewRunView(running=False, error_code=None)
-    state = await review.review_state(session, message)
+    state = review.review_state_of(message, latest_job)
     return ReviewRunView(running=state.running, error_code=state.error_code)
 
 
@@ -272,8 +270,18 @@ async def _conversation_view(
     )
 
 
-async def _action_view(session: AsyncSession, action: AgentPendingAction) -> ActionView:
-    run = None if action.run_id is None else await session.get(TenderAiRun, action.run_id)
+async def _action_view(
+    session: AsyncSession,
+    action: AgentPendingAction,
+    runs: dict[uuid.UUID, TenderAiRun] | None = None,
+) -> ActionView:
+    """The action with its run; ``runs`` (by id) when the caller loaded them all at once."""
+    if action.run_id is None:
+        run = None
+    elif runs is not None:
+        run = runs.get(action.run_id)
+    else:
+        run = await session.get(TenderAiRun, action.run_id)
     return ActionView(
         id=action.id,
         message_id=action.message_id,
@@ -305,7 +313,7 @@ async def _locked_action(
         )
     ).one_or_none()
     if found is None:
-        raise HTTPException(status_code=404, detail="Action not found.")
+        raise TenderError("action_not_found")
     conversation = await agent._lock(session, found.conversation_id)
     tender = await _tender_or_404(session, conversation.tender_id, lock=True)
     action = (
@@ -437,14 +445,27 @@ async def get_conversation(conversation_id: uuid.UUID, user: Readers) -> Convers
                 )
             ).scalars()
         )
-        actions = (
-            await session.execute(
-                select(AgentPendingAction)
-                .where(AgentPendingAction.message_id.in_([m.id for m in messages]))
-                .order_by(AgentPendingAction.created_at, AgentPendingAction.id)
-            )
-        ).scalars()
+        actions = list(
+            (
+                await session.execute(
+                    select(AgentPendingAction)
+                    .where(AgentPendingAction.message_id.in_([m.id for m in messages]))
+                    .order_by(AgentPendingAction.created_at, AgentPendingAction.id)
+                )
+            ).scalars()
+        )
+        # one query each for the actions' runs, the reviews and the review jobs (not per row)
+        run_ids = [a.run_id for a in actions if a.run_id is not None]
+        runs = {
+            r.id: r
+            for r in (
+                await session.execute(select(TenderAiRun).where(TenderAiRun.id.in_(run_ids)))
+            ).scalars()
+        }
         reviews = await _reviews(session, [m.id for m in messages])
+        review_jobs = await review.latest_review_jobs(
+            session, [m.id for m in messages if m.role == "assistant"]
+        )
         views: list[MessageView] = []
         for message in messages:
             status, code = await _message_status(session, message)
@@ -461,13 +482,13 @@ async def get_conversation(conversation_id: uuid.UUID, user: Readers) -> Convers
                     provider=message.provider,
                     created_at=message.created_at,
                     reviews=reviews.get(message.id, []),
-                    review=await _review_run(session, message),
+                    review=_review_run(message, review_jobs.get(message.id)),
                 )
             )
         return ConversationDetail(
             conversation=await _conversation_view(session, conversation),
             messages=views,
-            actions=[await _action_view(session, a) for a in actions],
+            actions=[await _action_view(session, a, runs) for a in actions],
         )
 
 
@@ -475,9 +496,11 @@ async def get_conversation(conversation_id: uuid.UUID, user: Readers) -> Convers
 async def send_message(conversation_id: uuid.UUID, body: MessageIn, user: Readers) -> QueuedView:
     """Add the person's message and queue the agent's turn (every reader: a reader's turn has
     the read tools only). 409 ``run_in_progress`` while a turn of the conversation runs, or
-    while the tender has three running."""
+    while the tender has three running; 422 ``message_empty`` for a blank message."""
     async with tenant_session(user.tenant_id) as session:
         await _conversation_or_404(session, conversation_id)
+        if not body.text:
+            raise TenderError("message_empty")
         try:
             queued = await agent.queue_turn(
                 session,
@@ -578,7 +601,7 @@ async def stream_events(
             )
         ).scalar_one_or_none()
     if found is None:
-        raise HTTPException(status_code=404, detail="Message not found.")
+        raise TenderError("message_not_found")
     if last_event_id is not None and last_event_id.strip().isdigit():
         after = int(last_event_id.strip())
     return StreamingResponse(
@@ -621,7 +644,7 @@ async def confirm_action(action_id: uuid.UUID, user: Editors) -> ActionView:
         else:
             queuer = QUEUERS.get(action.tool)
             if queuer is None:
-                raise HTTPException(status_code=422, detail="This action can't be run.")
+                raise TenderError("action_not_runnable")
             action.run_id = (await queuer(session, user, tender, action)).id
         action.status = "confirmed"
         action.decided_by = user.user_id

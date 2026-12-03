@@ -5,6 +5,7 @@ follow-up after an action. No model is called."""
 import json
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 from typing import Any
 
@@ -38,6 +39,7 @@ from app.tenders.agent import (
     check_figures,
     continue_after_action,
     neutral_history,
+    prune_events,
     queue_turn,
     reconcile_actions,
     split_recommends,
@@ -266,6 +268,37 @@ def test_the_history_merges_an_action_outcome_and_drops_unfinished_turns() -> No
     ]
     assert history[2].tool_results[0].content == '{"status": "done"}'
     assert all(m.provider_state is None for m in history)
+
+
+def test_a_nameless_tool_call_is_not_replayed_nor_its_result() -> None:
+    rows = [
+        stored(1, "user", {"text": "Scores?"}),
+        stored(
+            2,
+            "assistant",
+            {
+                "steps": [
+                    {
+                        "text": "Looking.",
+                        "tool_calls": [
+                            {"id": "c1", "name": "", "input": {}},
+                            {"id": "c2", "name": "get_scores", "input": {}},
+                        ],
+                    },
+                    {
+                        "tool_results": [
+                            {"call_id": "c1", "name": "", "content": "unknown", "is_error": True},
+                            {"call_id": "c2", "name": "get_scores", "content": "{}"},
+                        ]
+                    },
+                    {"text": "Done.", "tool_calls": []},
+                ]
+            },
+        ),
+    ]
+    history = neutral_history(rows)
+    assert [c.name for c in history[1].tool_calls] == ["get_scores"]
+    assert [r.call_id for r in history[2].tool_results] == ["c2"]
 
 
 # --- the loop -------------------------------------------------------------------------------
@@ -872,6 +905,66 @@ async def test_older_turns_are_summarised_past_the_token_limit(
     sent = backend.converse_requests[0].messages
     assert sent[0].text.startswith(SUMMARY_OPEN)
     assert [m.text for m in sent[1:]] == ["And B2?", "B2 is fine too.", "Thanks"]
+
+
+async def test_the_summary_calls_model_is_not_shown_as_the_turns(
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = ai_tenants[0]
+    seeded = await seed(tenant)
+    cid = await conversation(tenant, seeded)
+    first = await ask(tenant, cid, "Tell me about B1. " * 20)
+    await run_turn(
+        owner_engine,
+        store,
+        first.message_id,
+        FakeBackend(converse_script=[[TextDelta("B1 is fine. " * 20), end()]]),
+    )
+    monkeypatch.setattr(agent, "SUMMARY_OVER_TOKENS", 50)
+    monkeypatch.setattr(agent, "KEEP_RECENT_TOKENS", 10)
+    second = await ask(tenant, cid, "And B2?")
+    backend = FakeBackend(
+        converse_script=[
+            [TextDelta("They asked about B1."), end(model="fast-model")],
+            [ConverseError("refused")],  # the answer's first step ends with no model
+        ]
+    )
+    await run_turn(owner_engine, store, second.message_id, backend)
+    row = await message(tenant, second.message_id)
+    assert row.status == "error" and row.model != "fast-model"
+
+
+async def test_a_finished_turns_events_are_pruned_after_a_day(
+    ai_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = ai_tenants[0]
+    old, _ = await turn(owner_engine, store, tenant, [[TextDelta("Old answer."), end()]])
+    assert await events(tenant, old.message_id)
+    seeded = await seed(tenant)
+    writing = await ask(tenant, await conversation(tenant, seeded), "Still writing?")
+    two_days_ago = datetime.now(UTC) - timedelta(days=2)
+    async with tenant_session(tenant) as session:
+        session.add(
+            AgentEvent(
+                tenant_id=tenant,
+                message_id=writing.message_id,
+                seq=1,
+                type="text",
+                data={"text": "half"},
+            )
+        )
+        await session.flush()
+        await session.execute(update(AgentEvent).values(created_at=two_days_ago))
+    # the next turn's end prunes the old finished turn's events, not a turn still being written
+    recent, _ = await turn(owner_engine, store, tenant, [[TextDelta("New answer."), end()]])
+    assert await events(tenant, old.message_id) == []
+    assert len(await events(tenant, writing.message_id)) == 1
+    assert await events(tenant, recent.message_id)
+    assert (await message(tenant, old.message_id)).content["text"] == "Old answer."
+    assert await prune_events(tenant) == 0
 
 
 async def test_a_turn_started_by_a_dead_attempt_ends_interrupted(
