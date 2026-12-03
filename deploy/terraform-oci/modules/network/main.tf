@@ -163,8 +163,8 @@ resource "oci_core_subnet" "data" {
 # allowed client CIDRs; the VMs never get a public IP. The bastion's private endpoint sits in the
 # app subnet and is the only source allowed to reach port 22 (NSG rules below).
 resource "oci_bastion_bastion" "this" {
-  compartment_id               = var.compartment_id
-  bastion_type                 = "STANDARD"
+  compartment_id = var.compartment_id
+  bastion_type   = "STANDARD"
   # Dynamic port forwarding (SOCKS5) sessions need the bastion's DNS proxy.
   dns_proxy_status             = "ENABLED"
   name                         = replace("${var.name_prefix}-bastion", "-", "")
@@ -202,35 +202,35 @@ locals {
 
   ingress_rules = merge(local.ingress_from_cidrs, {
     app_http_from_lb = {
-      nsg = "app", source = local.nsg["lb"], source_type = "NETWORK_SECURITY_GROUP", port = 80
+      nsg         = "app", source = local.nsg["lb"], source_type = "NETWORK_SECURITY_GROUP", port = 80
       description = "HTTP to Caddy from the load balancer (traffic and health checks)"
     }
     app_keycloak_cluster = {
-      nsg = "app", source = local.nsg["app"], source_type = "NETWORK_SECURITY_GROUP", port = 7800
+      nsg         = "app", source = local.nsg["app"], source_type = "NETWORK_SECURITY_GROUP", port = 7800
       description = "Keycloak cluster transport (JGroups) between app VMs"
     }
     app_keycloak_fd = {
-      nsg = "app", source = local.nsg["app"], source_type = "NETWORK_SECURITY_GROUP", port = 57800
+      nsg         = "app", source = local.nsg["app"], source_type = "NETWORK_SECURITY_GROUP", port = 57800
       description = "Keycloak cluster failure detection between app VMs"
     }
     app_keycloak_from_worker = {
-      nsg = "app", source = local.nsg["worker"], source_type = "NETWORK_SECURITY_GROUP", port = 8180
+      nsg         = "app", source = local.nsg["worker"], source_type = "NETWORK_SECURITY_GROUP", port = 8180
       description = "Keycloak user directory from worker VMs"
     }
     app_ssh_bastion = {
-      nsg = "app", source = local.bastion_cidr, source_type = "CIDR_BLOCK", port = 22
+      nsg         = "app", source = local.bastion_cidr, source_type = "CIDR_BLOCK", port = 22
       description = "SSH from the OCI Bastion private endpoint only"
     }
     worker_ssh_bastion = {
-      nsg = "worker", source = local.bastion_cidr, source_type = "CIDR_BLOCK", port = 22
+      nsg         = "worker", source = local.bastion_cidr, source_type = "CIDR_BLOCK", port = 22
       description = "SSH from the OCI Bastion private endpoint only"
     }
     db_from_app = {
-      nsg = "db", source = local.nsg["app"], source_type = "NETWORK_SECURITY_GROUP", port = 5432
+      nsg         = "db", source = local.nsg["app"], source_type = "NETWORK_SECURITY_GROUP", port = 5432
       description = "PostgreSQL from app VMs"
     }
     db_from_worker = {
-      nsg = "db", source = local.nsg["worker"], source_type = "NETWORK_SECURITY_GROUP", port = 5432
+      nsg         = "db", source = local.nsg["worker"], source_type = "NETWORK_SECURITY_GROUP", port = 5432
       description = "PostgreSQL from worker VMs"
     }
   })
