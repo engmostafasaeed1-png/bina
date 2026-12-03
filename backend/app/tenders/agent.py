@@ -14,7 +14,8 @@ steps ``{"text", "tool_calls": [{"id", "name", "input"}]}`` and their results
 (``untrusted``: the result carried bidder or web text; once one has, every later turn of the
 conversation proposes actions with the injection warning);
 ``content["text"]`` is the shown answer (the steps' text, without the ``RECOMMENDS:`` line),
-``content["recommends"]`` that line's value and ``content["stop"]`` why the turn ended. A
+``content["recommends"]`` that line's value, ``content["stop"]`` why the turn ended and
+``content["prompt_version"]`` the ``AGENT_PROMPT_VERSION`` the turn was answered with. A
 ``tool`` message is the outcome of a confirmed action (``continue_after_action``): in the
 history it replaces the result of the tool call that proposed the action. Thinking and
 ``provider_state`` are never stored: the state lives on the in-memory messages of the current
@@ -59,6 +60,7 @@ from typing import TYPE_CHECKING, Any, Final
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.cut_turn import cut_turn_tokens
 from app.ai.pricing import claude_default_prices, estimate_usd
 from app.ai.types import (
     ConverseError,
@@ -74,7 +76,6 @@ from app.ai.types import (
 )
 from app.db import tenant_session
 from app.documents.storage import ObjectStore
-from app.platform.models import AiProvider
 from app.tenders import ai_jobs
 from app.tenders.agent_models import (
     AgentConversation,
@@ -88,6 +89,7 @@ from app.tenders.ai_jobs import _HELD, LeaseLost, _unless_reclaimed, _while_held
 from app.tenders.figures import DIGITS, Backing, figure_list, numbers
 from app.tenders.models import Tender, TenderAiRun
 from app.tenders.prompts import (
+    AGENT_PROMPT_VERSION,
     AGENT_SUMMARY_TASK,
     AGENT_TURN_TASK,
     RECOMMENDS_LINE,
@@ -712,9 +714,8 @@ class _Turn:
     untrusted: bool = False
     streamed: bool = False  # some answer text was sent as events
     summary: dict[str, Any] | None = None  # a summary made by this turn
-    _prices: dict[tuple[str | None, str | None], tuple[Decimal, Decimal]] = field(
-        default_factory=dict
-    )
+    # The prices of this turn's last recorded call, for a call of the turn that timed out.
+    _last_prices: tuple[Decimal, Decimal] | None = None
     _pending: str = ""
     _flushed_at: float = 0.0
     _partial: list[str] = field(default_factory=list)
@@ -754,34 +755,22 @@ class _Turn:
 
     # cost -----------------------------------------------------------------------------------
 
-    async def _price(self, provider: str | None, model: str | None) -> tuple[Decimal, Decimal]:
-        key = (provider, model)
-        found = self._prices.get(key)
-        if found is None:
-            found = claude_default_prices(model or "")
-            if provider is not None:
-                try:
-                    async with tenant_session(self.tenant_id) as session:
-                        row = (
-                            await session.execute(
-                                select(AiProvider.price_in_usd, AiProvider.price_out_usd).where(
-                                    AiProvider.name == provider
-                                )
-                            )
-                        ).first()
-                    if row is not None:
-                        found = (Decimal(row[0]), Decimal(row[1]))
-                except Exception as exc:  # the estimate errs high; never ends the turn
-                    logger.warning(
-                        "Could not read the price of %s: %s", provider, type(exc).__name__
-                    )
-            self._prices[key] = found
-        return found
+    def _price(self, end: TurnEnd | ConverseError) -> tuple[Decimal, Decimal]:
+        """The prices ``end`` was recorded at in ``ai_usage`` (one source for the turn cap and
+        the usage rows). A call the agent itself ended (a timeout) carries none: it takes the
+        prices of the turn's last recorded call, else Claude's prices for its model (the
+        highest when unknown, so the cap errs on the side of stopping)."""
+        if end.price_in_usd is not None and end.price_out_usd is not None:
+            self._last_prices = (end.price_in_usd, end.price_out_usd)
+            return self._last_prices
+        if end.model is None and self._last_prices is not None:
+            return self._last_prices
+        return claude_default_prices(end.model or "")
 
     async def _count(self, end: TurnEnd | ConverseError, *, answering: bool = True) -> None:
         """Add the call's tokens and cost to the turn. Only the answer's own calls
         (``answering``), not the summary's, name the model and provider shown on the turn."""
-        price_in, price_out = await self._price(end.provider, end.model)
+        price_in, price_out = self._price(end)
         self.usd += estimate_usd(price_in, price_out, end.input_tokens, end.output_tokens)
         self.input_tokens += end.input_tokens
         self.output_tokens += end.output_tokens
@@ -829,7 +818,15 @@ class _Turn:
                     self._stream(request, show), timeout=ai_jobs.MODEL_TIMEOUT_SECONDS
                 )
             except TimeoutError:
-                return _Called("".join(self._partial), [], ConverseError("timeout"))
+                # The provider may have billed the call: count its estimated use (the router or
+                # the usage recorder records the same estimate in ai_usage).
+                answered = "".join(self._partial)
+                tokens_in, tokens_out = cut_turn_tokens(request, len(answered))
+                return _Called(
+                    answered,
+                    [],
+                    ConverseError("timeout", input_tokens=tokens_in, output_tokens=tokens_out),
+                )
             except LeaseLost:
                 raise
             except _EventWriteFailed as exc:  # our database, not the model: the turn fails
@@ -946,6 +943,7 @@ class _Turn:
             "text": shown,
             "recommends": recommends,
             "stop": stop,
+            "prompt_version": AGENT_PROMPT_VERSION,
         }
         if loaded.follow_up is not None:
             content["follow_up"] = loaded.follow_up

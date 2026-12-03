@@ -22,6 +22,7 @@ from typing import Final, Literal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.cut_turn import cut_turn_tokens
 from app.ai.jobs import UnknownTask, job_of
 from app.ai.pricing import claude_default_prices, estimate_usd
 from app.ai.types import (
@@ -37,6 +38,7 @@ from app.ai.types import (
     ModelBackend,
     ResearchRequest,
     ResearchResult,
+    TextDelta,
     TurnEnd,
 )
 from app.db import get_engine
@@ -250,21 +252,22 @@ class UsageRecordingBackend:
 
     async def converse(self, req: ConverseRequest) -> AsyncGenerator[ConverseEvent, None]:
         """The inner turn's events, passed on; its last event (``TurnEnd`` or ``ConverseError``)
-        is marked provider ``Claude`` and recorded before it is passed on. A turn that ends
-        without one (the backend raised, or the caller stopped reading) is recorded as an error
-        with no tokens, as its use is unknown."""
+        is marked provider ``Claude`` with the prices it is recorded at, and recorded before it
+        is passed on. A turn that ends without one (the backend raised, or the caller stopped
+        reading: a timeout) is recorded as an error with the estimated tokens of
+        ``app.ai.cut_turn``, as the provider may have billed it."""
         recorded = False
+        answered = 0  # characters of answer text received
 
         async def record(end: TurnEnd | ConverseError) -> None:
             nonlocal recorded
             recorded = True
-            model = end.model or "unknown"  # a failure before any answer
-            price_in, price_out = claude_default_prices(model)
+            price_in, price_out = claude_default_prices(end.model or "unknown")
             await record_turn(
                 self.tenant_id,
                 req.task,
                 end,
-                model=model,
+                model=end.model or "unknown",  # a failure before any answer
                 provider=CLAUDE_PROVIDER,
                 price_in=price_in,
                 price_out=price_out,
@@ -273,9 +276,25 @@ class UsageRecordingBackend:
         try:
             async for event in self.inner.converse(req):
                 if isinstance(event, TurnEnd | ConverseError):
-                    event = replace(event, provider=CLAUDE_PROVIDER)
+                    price_in, price_out = claude_default_prices(event.model or "unknown")
+                    event = replace(
+                        event,
+                        provider=CLAUDE_PROVIDER,
+                        price_in_usd=price_in,
+                        price_out_usd=price_out,
+                    )
                     await record(event)
+                elif isinstance(event, TextDelta):
+                    answered += len(event.text)
                 yield event
         finally:
             if not recorded:
-                await record(ConverseError("ai_unavailable", provider=CLAUDE_PROVIDER))
+                tokens_in, tokens_out = cut_turn_tokens(req, answered)
+                await record(
+                    ConverseError(
+                        "ai_unavailable",
+                        input_tokens=tokens_in,
+                        output_tokens=tokens_out,
+                        provider=CLAUDE_PROVIDER,
+                    )
+                )

@@ -2121,7 +2121,7 @@
           "analysis": "Tender checks, bid analysis and award drafts. Held to the Reading documents test.",
           "agent": "The tender agent: it reads the tender, calls tools and answers. Held to the Reading documents test and the tools check.",
           "agent_fast": "Quick steps for the agent, such as summarising a long conversation. No test is needed.",
-          "agent_review": "The agent's second opinion on an answer. Held to the Reading documents test and the tools check."
+          "agent_review": "The agent's second opinion on an answer. Held to the Reading documents test. It calls no tools, so no tools check is needed."
         },
         "primary": "Primary",
         "fallback": "Fallback",

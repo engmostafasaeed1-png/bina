@@ -131,7 +131,7 @@ const routing = (over: Partial<Routing> = {}): Routing => ({
     analysis: job(),
     agent: job({ tools: true }),
     agent_fast: job({ cited: false }),
-    agent_review: job({ tools: true }),
+    agent_review: job(),
   },
   pins: [
     { tenant_id: "t-1", tenant_name: "Al-Bayt Contracting", provider_id: "p-claude", ok: true },
@@ -288,28 +288,29 @@ describe("AI console: routing the agent jobs", () => {
     const fast = await group(P.jobs.agent_fast);
     expect(within(fast).queryByText(R.toolsJob)).toBeNull();
     expect(within(fast).queryByText(R.cited)).toBeNull();
-    for (const key of ["agent", "agent_review"] as const) {
-      const g = await group(P.jobs[key]);
-      expect(within(g).getByText(R.toolsJob)).toBeInTheDocument();
-      expect(within(g).getByText(R.cited)).toBeInTheDocument();
-      expect(within(g).getByText(R.toolsRule)).toBeInTheDocument();
-    }
+    const agent = await group(P.jobs.agent);
+    expect(within(agent).getByText(R.toolsJob)).toBeInTheDocument();
+    expect(within(agent).getByText(R.cited)).toBeInTheDocument();
+    expect(within(agent).getByText(R.toolsRule)).toBeInTheDocument();
+    // The second opinion calls no tools: cited, but no tools check.
+    const review = await group(P.jobs.agent_review);
+    expect(within(review).getByText(R.cited)).toBeInTheDocument();
+    expect(within(review).queryByText(R.toolsJob)).toBeNull();
+    expect(within(review).queryByText(R.toolsRule)).toBeNull();
   });
 
-  it("a provider without a tools pass is disabled for the agent and its second opinion only", async () => {
+  it("a provider without a tools pass is disabled for the agent only", async () => {
     mockApi(routing(), WITH_NO_TOOLS);
     wrap();
-    for (const key of ["agent", "agent_review"] as const) {
-      const g = await group(P.jobs[key]);
-      for (const select of [primary(g), fallback(g)]) {
-        const o = option(select, "p-notools");
-        expect(o.disabled).toBe(true);
-        expect(o.textContent).toContain(R.reasons.toolsRequired);
-        expect(option(select, "p-good").disabled).toBe(false);
-      }
+    const g = await group(P.jobs.agent);
+    for (const select of [primary(g), fallback(g)]) {
+      const o = option(select, "p-notools");
+      expect(o.disabled).toBe(true);
+      expect(o.textContent).toContain(R.reasons.toolsRequired);
+      expect(option(select, "p-good").disabled).toBe(false);
     }
-    // The summaries job calls no tools, and Questions is cited only.
-    for (const key of ["agent_fast", "questions"] as const) {
+    // The summaries and the second opinion call no tools, and Questions is cited only.
+    for (const key of ["agent_fast", "agent_review", "questions"] as const) {
       const g = await group(P.jobs[key]);
       expect(option(primary(g), "p-notools").disabled).toBe(false);
     }
@@ -331,7 +332,7 @@ describe("AI console: routing the agent jobs", () => {
   it("warns on a row whose chosen provider has no tools pass, with a link to run it", async () => {
     // The server calls it ok (say, a stale read), but the provider list shows no tools pass.
     const r = routing();
-    r.jobs.agent_review = job({
+    r.jobs.agent = job({
       tools: true,
       primary_id: "p-claude",
       fallback_id: "p-notools",
@@ -339,7 +340,7 @@ describe("AI console: routing the agent jobs", () => {
     });
     mockApi(r, WITH_NO_TOOLS);
     wrap();
-    const g = await group(P.jobs.agent_review);
+    const g = await group(P.jobs.agent);
     const warning = within(g).getByRole("alert");
     expect(warning).toHaveTextContent(R.toolsWarning.replace("{name}", NO_TOOLS.name));
     expect(within(warning).getByRole("link", { name: R.toolsLink })).toHaveAttribute(
@@ -347,7 +348,7 @@ describe("AI console: routing the agent jobs", () => {
       "/platform/ai",
     );
     // No such warning on the other agent rows.
-    expect(within(await group(P.jobs.agent)).queryByRole("alert")).toBeNull();
+    expect(within(await group(P.jobs.agent_review)).queryByRole("alert")).toBeNull();
   });
 
   it("a tools_check_required answer shows its sentence and the stored routing again", async () => {

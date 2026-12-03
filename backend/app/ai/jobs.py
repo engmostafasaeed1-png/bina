@@ -67,9 +67,11 @@ TOOLS_EVAL_JOB: Final = "tools"
 TOOLS_EVAL_VERSION: Final = "1"
 
 # The agent's jobs that call tools: on a provider that is not Claude they need a current pass
-# on ``TOOLS_EVAL_JOB`` as well as on their ``GATE_JOB`` when cited (spec 5.8.1). ``agent_fast``
-# (history summaries) calls no tools, so it is not held to it.
-TOOL_JOBS: Final[frozenset[Job]] = frozenset({"agent", "agent_review"})
+# on ``TOOLS_EVAL_JOB`` as well as on their ``GATE_JOB`` when cited (spec 5.8.1). Only ``agent``
+# calls tools: ``agent_fast`` (history summaries) and ``agent_review`` (the second opinion, sent
+# with ``tools=[]``) call none, so they are not held to it, and a second opinion may come from
+# any provider that passed the reading check.
+TOOL_JOBS: Final[frozenset[Job]] = frozenset({"agent"})
 
 
 def eval_version(eval_job: str) -> str:

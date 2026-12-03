@@ -18,8 +18,11 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.ai import usage as usage_module
+from app.ai.cut_turn import cut_turn_tokens
 from app.ai.jobs import QV_PROMPT_VERSION, TOOLS_EVAL_VERSION, eval_version
 from app.ai.openai_backend import TOOLS_NOT_SUPPORTED, OpenAICompatibleBackend
+from app.ai.pricing import claude_default_prices, estimate_usd
 from app.ai.router import ProviderClients, RoutingBackend, has_tools_pass
 from app.ai.types import (
     AskRequest,
@@ -43,6 +46,7 @@ from app.ai.types import (
     ToolSpec,
     TurnEnd,
 )
+from app.ai.usage import UsageRecordingBackend
 from app.db import get_engine
 from app.platform.models import AiProvider
 from evals import providers as eval_providers
@@ -555,13 +559,26 @@ async def test_router_raise_after_the_first_event_ends_the_turn_and_is_recorded(
         )
     )
 
+    # the turn reached the provider: its estimated use is counted, at the provider's prices
+    tokens_in, tokens_out = cut_turn_tokens(request(), len("x"))
     assert got == [
         TextDelta("x"),
-        ConverseError("ai_unavailable", model="m1", provider=primary.name),
+        ConverseError(
+            "ai_unavailable",
+            input_tokens=tokens_in,
+            output_tokens=tokens_out,
+            model="m1",
+            provider=primary.name,
+        ),
     ]
+    last = got[-1]
+    assert isinstance(last, ConverseError)
+    assert (last.price_in_usd, last.price_out_usd) == (Decimal(1), Decimal(2))
     assert second.calls == 0
     rows = await _usage(owner_engine, tenant)
-    assert [(r.provider, r.outcome) for r in rows] == [(primary.name, "error")]
+    assert [(r.provider, r.outcome, r.input_tokens, r.output_tokens) for r in rows] == [
+        (primary.name, "error", tokens_in, tokens_out)
+    ]
 
 
 @db
@@ -578,8 +595,65 @@ async def test_router_records_a_turn_the_caller_stopped_reading(
     await stream.aclose()
 
     assert stub.closed_early
+    # a timeout looks the same to the router: the estimate of what was sent and received
+    tokens_in, tokens_out = cut_turn_tokens(request(), len("a"))
+    assert tokens_in > 0
     rows = await _usage(owner_engine, tenant)
-    assert [(r.provider, r.outcome, r.input_tokens) for r in rows] == [(primary.name, "error", 0)]
+    assert [(r.provider, r.outcome, r.input_tokens, r.output_tokens) for r in rows] == [
+        (primary.name, "error", tokens_in, tokens_out)
+    ]
+    assert rows[0].usd_estimate == estimate_usd(Decimal(1), Decimal(2), tokens_in, tokens_out)
+
+
+@db
+async def test_router_stamps_a_finished_turn_with_the_prices_it_records(
+    owner_engine: AsyncEngine, tenant: uuid.UUID
+) -> None:
+    primary = await _provider(owner_engine, price_in="3.5", price_out=7)
+    await _fit(owner_engine, primary)
+    await _route(owner_engine, "agent", primary)
+
+    got = await _turn(_router(tenant, {primary.name: ConverseStub()}))
+
+    last = got[-1]
+    assert isinstance(last, TurnEnd)
+    assert (last.price_in_usd, last.price_out_usd) == (Decimal("3.5"), Decimal(7))
+    row = (await _usage(owner_engine, tenant))[0]
+    assert row.usd_estimate == estimate_usd(Decimal("3.5"), Decimal(7), 100, 20)
+
+
+async def test_claude_mode_stamps_claude_prices_and_estimates_a_cut_turn() -> None:
+    """The ``claude`` backend mode: the turn's end carries the prices it is recorded at, and a
+    turn cut short is recorded with its estimated use."""
+    tenant = uuid.uuid4()
+    recorded: list[tuple[int, int, Decimal]] = []
+
+    async def fake_record_turn(
+        tenant_id: uuid.UUID, task: str, end: Any, *, model: str, provider: str, **kw: Any
+    ) -> None:
+        recorded.append((end.input_tokens, end.output_tokens, kw["price_in"]))
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(usage_module, "record_turn", fake_record_turn)
+        whole = [
+            e
+            async for e in UsageRecordingBackend(
+                ConverseStub(model="claude-opus-5-5"), tenant
+            ).converse(request())
+        ]
+        last = whole[-1]
+        assert isinstance(last, TurnEnd)
+        assert (last.price_in_usd, last.price_out_usd) == claude_default_prices("claude-opus-5-5")
+
+        stream = UsageRecordingBackend(ConverseStub(TextDelta("abc")), tenant).converse(request())
+        assert await anext(stream) == TextDelta("abc")
+        await stream.aclose()
+
+    tokens_in, tokens_out = cut_turn_tokens(request(), len("abc"))
+    assert recorded == [
+        (100, 20, claude_default_prices("claude-opus-5-5")[0]),
+        (tokens_in, tokens_out, claude_default_prices("unknown")[0]),
+    ]
 
 
 @db
@@ -617,18 +691,21 @@ async def test_router_skips_a_provider_without_a_tools_pass_for_agent_jobs(
 
 
 @db
-async def test_tools_gate_applies_to_agent_review_not_to_agent_fast_or_other_jobs(
+async def test_tools_gate_applies_to_the_agent_only_not_to_its_review_summaries_or_other_jobs(
     owner_engine: AsyncEngine, tenant: uuid.UUID
 ) -> None:
     provider = await _provider(owner_engine)
     await _result(owner_engine, provider, "reading")  # no tools pass
+    await _route(owner_engine, "agent", provider)
     await _route(owner_engine, "agent_review", provider)
     await _route(owner_engine, "agent_fast", provider)
     await _route(owner_engine, "links", provider)
     stubs = {provider.name: ConverseStub()}
 
+    turn = await _turn(_router(tenant, stubs), task="agent_turn")
+    assert isinstance(turn[0], ConverseError) and turn[0].code == "provider_not_passed"
     review = await _turn(_router(tenant, stubs), task="agent_review")
-    assert isinstance(review[0], ConverseError) and review[0].code == "provider_not_passed"
+    assert isinstance(review[-1], TurnEnd)  # the second opinion calls no tools
     summary = await _turn(_router(tenant, stubs), task="agent_summary")
     assert isinstance(summary[-1], TurnEnd)  # summaries call no tools
     links = await _turn(_router(tenant, stubs), task="pmo_link_match")

@@ -11,7 +11,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.ai.fake_backend import FakeBackend
-from app.ai.types import ExtractRequest, ExtractResult, SourceDocument
+from app.ai.types import Citation, ExtractedRecord, ExtractRequest, ExtractResult, SourceDocument
 from app.db import tenant_session
 from app.documents.storage import ObjectStore
 from app.tenders.facts import finding_ids, open_findings
@@ -29,7 +29,7 @@ from tests.tenders.test_ai_jobs import (
     run_row,
 )
 from tests.tenders.test_api import CM, bearer, client, new_tender
-from tests.tenders.test_deep_risk_verify import attach, cited
+from tests.tenders.test_deep_risk_verify import SCANNED, attach, cited
 from tests.tenders.test_levelling_api import seed
 
 __all__ = ["ai_tenants", "client", "oidc_patched", "store", "tenants"]
@@ -360,3 +360,67 @@ async def test_a_rule_rerun_clears_the_note_when_the_figures_changed(
     after = (await findings_by_id(client, tid, cm))[str(finding_id)]
     assert (after["ai_note"], after["ai_note_citations"], after["ai_note_at"]) == (None,) * 3
     assert after["figures"]["median"] == "100.0000"  # the rule's own figures again
+
+
+async def test_a_scan_with_a_quotes_provider_fails_no_text_layer_and_keeps_notes(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    tid, _, _, cm = await _levelled(client, store, tenant)
+    contract = await document(store, tenant, "Scanned conditions")
+    await store.put(f"{tenant}/{contract}.pdf", SCANNED, "application/pdf")
+    await attach(client, tid, contract, "contract", cm)
+    queued = (await client.post(f"/tenders/{tid}/explain-outliers", headers=cm)).json()
+    result = ExtractResult("done", [], 0, "fake-deep", 100, 20, verification="quotes")
+    backend = FakeBackend(extract_script={"outlier_explain": result})
+    await run_queued(owner_engine, store, queued["id"], backend)
+    failed = await run_row(owner_engine, queued["id"])
+    assert (failed.status, failed.error_code) == ("failed", "no_text_layer")
+    findings = (await client.get(f"/tenders/{tid}/findings", headers=cm)).json()
+    assert [f for f in findings if f["ai_note"]] == []
+
+
+async def test_a_note_that_writes_a_figure_not_on_the_sheet_or_in_its_quotes_is_invalid(
+    client: httpx.AsyncClient,
+    ai_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = ai_tenants[0]
+    tid, _, _, cm = await _levelled(client, store, tenant)
+    spec = await document(store, tenant, "Specification")
+    await attach(client, tid, spec, "specification", cm)
+    by_f = await sheet(tenant, tid)
+    outliers = {f.kind: fid for fid, f in by_f.items() if f.kind in OUTLIERS}
+    quoting = ExtractedRecord(
+        fields={
+            "finding": outliers["unbalanced"],
+            "explanation": "Clause 4.12 moves the ground risk to the contractor.",
+        },
+        citations=[
+            Citation(spec, "Spec", 2, 2, "Clause 4.12: ground conditions are the contractor's")
+        ],
+    )
+    queued = (await client.post(f"/tenders/{tid}/explain-outliers", headers=cm)).json()
+    backend = FakeBackend(
+        extract_script={
+            "outlier_explain": done(
+                # a computed difference the sheet does not hold: invalid
+                note(outliers["outlier_bidders"], spec, text="It is 12.5% above the median."),
+                # a clause number from its own quote: kept
+                quoting,
+            )
+        }
+    )
+    await run_queued(owner_engine, store, queued["id"], backend)
+    finished = await run_row(owner_engine, queued["id"])
+    assert (finished.status, finished.invalid_count) == ("done", 1)
+    findings = await findings_by_id(client, tid, cm)
+    notes = {fid: findings[str(by_f[fid].id)]["ai_note"] for fid in outliers.values()}
+    assert notes == {
+        outliers["unbalanced"]: "Clause 4.12 moves the ground risk to the contractor.",
+        outliers["outlier_bidders"]: None,
+    }

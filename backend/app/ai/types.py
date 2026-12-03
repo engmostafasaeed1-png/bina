@@ -1,5 +1,6 @@
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Literal, Protocol
 from uuid import UUID
 
@@ -254,6 +255,11 @@ class TurnEnd:
     # In memory only: the provider's own content of this turn, for ``ConverseMessage.
     # provider_state`` (see there). None when the provider keeps none.
     provider_state: object | None = field(default=None, compare=False, repr=False)
+    # In memory only: the prices (USD per million tokens) the call was recorded with, set by the
+    # recorder (the router or the usage recorder) beside ``provider``, so a turn's own cost uses
+    # the same prices as its ``ai_usage`` row. None when nothing recorded it.
+    price_in_usd: Decimal | None = field(default=None, compare=False, repr=False)
+    price_out_usd: Decimal | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -268,6 +274,8 @@ class ConverseError:
     # The model that was called, when one answered before the failure; for usage records.
     model: str | None = None
     provider: str | None = None  # as on TurnEnd
+    price_in_usd: Decimal | None = field(default=None, compare=False, repr=False)  # as on TurnEnd
+    price_out_usd: Decimal | None = field(default=None, compare=False, repr=False)
 
 
 ConverseEvent = TextDelta | ToolCallEvent | TurnEnd | ConverseError

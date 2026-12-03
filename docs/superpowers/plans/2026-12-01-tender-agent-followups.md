@@ -5,11 +5,11 @@ From the final whole-branch review (2026-12-01). None block merging.
 ## Can wait
 
 - **Done (6c8a199)** **No event pruning.** `agent_events` is never pruned, although spec 5.8.5 says events older than a day are. A reload of a finished turn uses `content`, so pruning is safe. Add a small job, or prune at the end of a turn.
-- **Open** **Undercounted cost on timeouts and cut-offs.** A model call that times out or is cut off is recorded as a zero-token `error` in `_converse_attempt` (`failure()`) and in `_Turn.converse` (`ConverseError("timeout")`). The provider may still have billed it, so both the turn's cost and `ai_usage` undercount.
-- **Open** **Turn-cap price vs recorded price in `claude` mode.** `_Turn._price` looks up `AiProvider` by name (`"Claude"`), while `UsageRecordingBackend` records with `claude_default_prices(model)`. The turn-cap price can differ from the recorded price; use one source.
-- **Open (owner)** **`agent_review` does not need the tools check.** It is in `TOOL_JOBS` (`jobs.py`), but the review calls no tools (`tools=[]`). The gate needlessly narrows the "different provider" choice for second opinions. Consider gating `agent` alone (with the console's `TOOL_JOBS` to match).
-- **Open (owner)** **The migration's copied routing rows can block saving.** 0036 copies the `reading` routing to the three agent jobs. If `reading` is on a non-Claude provider that has no tools check, every routing PUT (which sends all 8 jobs) is refused with `tools_check_required` until the owner changes the agent rows. The console warns, but a sentence in the release notes, or copying only Claude rows, would avoid the surprise. Existing pins to non-Claude providers now report `ok: false` (Task 10, concern 1).
-- **Open (owner)** **The tools check is outside the spend cap.** It writes no `ai_usage` rows, so the monthly cap does not see it. The in-flight guard is per process, and the run is synchronous for up to 120 s (Task 10, concerns 2 and 3). This is acceptable because only the owner can run it and must confirm; document it.
+- **Done (branch `tender-owner-followups`)** **Undercounted cost on timeouts and cut-offs.** A model call that times out or is cut off is recorded as a zero-token `error` in `_converse_attempt` (`failure()`) and in `_Turn.converse` (`ConverseError("timeout")`). The provider may still have billed it, so both the turn's cost and `ai_usage` undercount.
+- **Done (branch `tender-owner-followups`)** **Turn-cap price vs recorded price in `claude` mode.** `_Turn._price` looks up `AiProvider` by name (`"Claude"`), while `UsageRecordingBackend` records with `claude_default_prices(model)`. The turn-cap price can differ from the recorded price; use one source.
+- **Done (branch `tender-owner-followups`)** **`agent_review` does not need the tools check.** It is in `TOOL_JOBS` (`jobs.py`), but the review calls no tools (`tools=[]`). The gate needlessly narrows the "different provider" choice for second opinions. Consider gating `agent` alone (with the console's `TOOL_JOBS` to match).
+- **Done (release notes)** **The migration's copied routing rows can block saving.** 0036 copies the `reading` routing to the three agent jobs. If `reading` is on a non-Claude provider that has no tools check, every routing PUT (which sends all 8 jobs) is refused with `tools_check_required` until the owner changes the agent rows. The console warns, but a sentence in the release notes, or copying only Claude rows, would avoid the surprise. Existing pins to non-Claude providers now report `ok: false` (Task 10, concern 1).
+- **Done (release notes)** **The tools check is outside the spend cap.** It writes no `ai_usage` rows, so the monthly cap does not see it. The in-flight guard is per process, and the run is synchronous for up to 120 s (Task 10, concerns 2 and 3). This is acceptable because only the owner can run it and must confirm; document it.
 - **Small turn-storage issues.**
   - **Done (2df23a8)** A summary call's provider/model can end up on the message when the first step fails before an end with a provider (`_count` overwrites from every end).
   - **Done (fa2c897)** A tool call with an empty name, from the OpenAI assembly, is replayed to Claude in a later turn as a `tool_use` with `name: ""`, which Anthropic may reject with `bad_request`. Drop or rename nameless calls when storing.
@@ -19,7 +19,7 @@ From the final whole-branch review (2026-12-01). None block merging.
   - **Done (9819c48)** a silent cut at 60k in `agent_review_message` (now marked).
 
   - **Done (branch `tender-followups-locks`)** `reconcile_actions` took `FOR UPDATE` on the tender on every GET of a conversation that has a confirmed action still running (contention while the UI polls).
-- **Open (owner)** **`AGENT_PROMPT_VERSION` is unused.** It is defined but nothing reads it. Wire it into anything versioned, or drop it.
+- **Done (branch `tender-owner-followups`)** **`AGENT_PROMPT_VERSION` is unused.** It is defined but nothing reads it. Wire it into anything versioned, or drop it.
 - **Done (1890ffc)** **Stale docstring.** `tools_check.py`'s docstring names `app.platform.ai_providers_api` as the console route; it is `ai_tools_check_api`.
 
 ## Declined to judge
@@ -74,3 +74,26 @@ Still open, with why:
   has ended; only an action that is due goes on to `_apply_outcome` and its locks. Test:
   `test_reading_a_conversation_whose_action_still_runs_takes_no_lock` (tender and conversation
   rows held by another connection, `lock_timeout` 500 ms; the read returns at once).
+
+## Status 2026-12-03 (branch `tender-owner-followups`)
+
+The owner asked to finish the remaining items. These are Claude's calls; each is easy to change.
+
+- **Cost of timeouts and cut-offs.** A turn cut short after it reached the provider is recorded
+  with an estimate (`app/ai/cut_turn.py`): the request's characters at 3 per token, 1,600 tokens
+  per PDF page sent, and the answer text received at the same rate. It errs high, like the cap.
+  The router and the `claude`-mode usage recorder record the estimate in `ai_usage`. The agent
+  counts the same tokens toward its turn when its own timeout cuts a call. A call that never
+  reached a provider still records nothing.
+- **One price source.** The recorder that writes the `ai_usage` row (router or usage recorder)
+  stamps the prices it used on the turn's last event (`price_in_usd`, `price_out_usd`, in memory
+  only). The agent prices the turn from them, so the turn cap and the usage rows always agree. A
+  call the agent cut itself takes the prices of the turn's last recorded call, else Claude's
+  price for the model (the highest when unknown). The by-name provider lookup is gone.
+- **`agent_review` gate.** Only `agent` is in `TOOL_JOBS` (backend and console). The second
+  opinion calls no tools; any provider that passed the reading check may give it.
+- **Copied routing rows; tools check outside the cap.** Written up for the owner in
+  `docs/operations/release-notes.md`. Only `agent` can block a save now.
+- **`AGENT_PROMPT_VERSION`.** Every answer stores it in `content["prompt_version"]` (JSON, no
+  migration).
+
