@@ -103,10 +103,36 @@ RESET ROLE;
 -- Part 3, ONE TIME, as the admin user in database bina: the pgvector extension.
 -- ============================================================================================
 -- OCI PostgreSQL has no control_extension(); the extension is created with plain CREATE
--- EXTENSION by the admin user. Migration 0001 then finds it in place and goes on. If this fails:
--- check in the console that pgvector is supported for this DB version, and whether the extension
--- must first be allowed in the DB system's configuration (a custom configuration, Terraform
--- variable db_config_id). VERIFY IN THE CONSOLE before go-live.
-CREATE EXTENSION IF NOT EXISTS vector;
+-- EXTENSION. On stock PostgreSQL 16 a non-superuser may create an extension only if it is marked
+-- trusted AND the user has CREATE on the database. The admin user is not the owner of database
+-- bina (bina is), so:
+--   1. bina (the owner, so it has CREATE) grants CREATE on the database to the admin session
+--      user, for the fallback below;
+--   2. first try as bina: works when the service marks `vector` trusted, and the extension is
+--      then owned by the database owner;
+--   3. if that is refused (insufficient_privilege: not trusted), try as the admin user, which
+--      works when the service lets its admin create allow-listed extensions.
+-- Migration 0001 then finds the extension in place and goes on. If both fail: check in the
+-- console that pgvector is supported for this DB version, and whether it must first be allowed
+-- in the DB system's configuration (Terraform variable db_config_id). VERIFY IN THE CONSOLE.
+SET ROLE bina;
+GRANT CREATE ON DATABASE bina TO SESSION_USER;
+RESET ROLE;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_extension WHERE extname = 'vector') THEN
+        BEGIN
+            SET LOCAL ROLE bina;
+            CREATE EXTENSION vector;
+            RESET ROLE;
+        EXCEPTION WHEN insufficient_privilege THEN
+            -- The SET LOCAL ROLE was undone with the failed block: this runs as the admin user.
+            RAISE NOTICE 'vector is not trusted here; creating it as %', session_user;
+            CREATE EXTENSION vector;
+        END;
+    END IF;
+END
+$$;
 
 SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';

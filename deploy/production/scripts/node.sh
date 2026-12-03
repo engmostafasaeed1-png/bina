@@ -60,6 +60,9 @@ check_env() {
 		if grep -v '^[[:space:]]*#' "$f" | grep -Eq '<[^<>@]*>'; then
 			die "$f still holds a <placeholder> value"
 		fi
+		if [ "$f" = "$ENV_FILE" ] && ! grep -Eq '^[[:space:]]*BINA_EDITION=' "$f"; then
+			printf 'node.sh: warning: %s does not set BINA_EDITION; the compose default saas applies\n' "$f" >&2
+		fi
 		mode=$(stat -c '%a' "$f" 2>/dev/null || echo '?')
 		case $mode in
 		600 | 400 | '?') ;;

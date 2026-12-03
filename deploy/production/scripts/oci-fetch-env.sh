@@ -78,6 +78,14 @@ fi
 umask 077
 install -d -m 0700 -o root -g root "$ETC"
 
+# A temporary file left by a failure is removed (it may hold secret content).
+TMP_FILE=
+cleanup() {
+	if [ -n "$TMP_FILE" ]; then rm -f "$TMP_FILE"; fi
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+
 # secret_content <short name>: the decoded current version of <prefix>-<short name> on stdout.
 # Callers capture it; it is never echoed to the terminal.
 secret_content() {
@@ -90,23 +98,31 @@ secret_content() {
 	printf '%s' "$b64" | base64 -d || die "secret $PREFIX-$1 is not valid base64 content"
 }
 
-# write_file <dest> : stdin -> <dest>, root 0600, replaced atomically.
+# write_file <dest> <content>: <content> plus a newline -> <dest>, root 0600, replaced
+# atomically. printf is a shell builtin, so the content never appears in a process list.
 write_file() {
-	tmp=$(mktemp "$1.XXXXXX")
-	cat >"$tmp"
-	chown root:root "$tmp"
-	chmod 600 "$tmp"
-	mv -f "$tmp" "$1"
+	TMP_FILE=$(mktemp "$1.XXXXXX")
+	printf '%s\n' "$2" >"$TMP_FILE"
+	chown root:root "$TMP_FILE"
+	chmod 600 "$TMP_FILE"
+	mv -f "$TMP_FILE" "$1"
+	TMP_FILE=
+}
+
+# strip_cr <text>: the text without carriage returns (a file pasted with CRLF line ends).
+strip_cr() {
+	printf '%s' "$1" | tr -d '\r'
 }
 
 fetch_env() {
 	name=$1
 	dest=$ETC/$name.env
 	content=$(secret_content "$name-env")
+	content=$(strip_cr "$content")
 	case $content in
 	PLACEHOLDER-set-outside-terraform*) die "secret $PREFIX-$name-env still holds the Terraform placeholder; add the real env file as a new version" ;;
 	esac
-	printf '%s\n' "$content" | write_file "$dest"
+	write_file "$dest" "$content"
 	content=
 	printf 'oci-fetch-env.sh: wrote %s (%s lines, mode 600)\n' "$dest" "$(wc -l <"$dest" | tr -d ' ')"
 }
@@ -127,7 +143,7 @@ for name in $NAMES; do
 		case $ip in
 		'' | *[!0-9.]*) die "unexpected private address: '$ip' (set MANARA_NODE_IP)" ;;
 		esac
-		printf 'MANARA_NODE_IP=%s\n' "$ip" | write_file "$ETC/node.env"
+		write_file "$ETC/node.env" "MANARA_NODE_IP=$ip"
 		printf 'oci-fetch-env.sh: wrote %s (MANARA_NODE_IP=%s)\n' "$ETC/node.env" "$ip"
 	fi
 done
@@ -139,6 +155,7 @@ if [ "$LOGIN" = 1 ]; then
 	'' | *[!A-Za-z0-9.:-]*) die "invalid MANARA_OCIR_REGISTRY: '$registry'" ;;
 	esac
 	token=$(secret_content ocir-pull-token)
+	token=$(strip_cr "$token")
 	case $token in
 	PLACEHOLDER-set-outside-terraform*) die "secret $PREFIX-ocir-pull-token still holds the Terraform placeholder" ;;
 	esac
