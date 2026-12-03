@@ -53,12 +53,18 @@ class Developer:
     our_reply: uuid.UUID
 
 
-async def developer(owner_engine: AsyncEngine, store: ObjectStore, tenant: uuid.UUID) -> Developer:
+async def developer(
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tenant: uuid.UUID,
+    role: str = "employer",
+) -> Developer:
+    """The project of ``role`` (employer, or employer_agent for a supervision company)."""
     seeded = await seed_contract(owner_engine, store, tenant)
     async with owner_engine.begin() as conn:
         await conn.execute(
-            text("update projects set contract_role = 'employer' where id = :p"),
-            {"p": seeded.project_id},
+            text("update projects set contract_role = :role where id = :p"),
+            {"role": role, "p": seeded.project_id},
         )
     ours, our_claim, theirs, their_claim, our_reply = await add_register(
         owner_engine,
@@ -231,6 +237,39 @@ async def test_list_shows_days_late_and_next_due(
     assert reply_due == date(2027, 5, 19)  # 7 Apr + 42 days
     assert claim["next_due"] == reply_due.isoformat()
     assert claim["next_due_days"] == (reply_due - NOW.date()).days
+
+
+async def test_a_supervision_project_opens_claims_from_the_contractors_notice(
+    client: httpx.AsyncClient,
+    register_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = register_tenants[0]
+    project = await developer(owner_engine, store, tenant, "employer_agent")
+    claim_id = await claim_of(owner_engine, project, date(2027, 4, 7))
+
+    async with owner_engine.connect() as conn:
+        count = (
+            await conn.execute(
+                text("select count(*) from claims where tenant_id = :t"), {"t": tenant}
+            )
+        ).scalar_one()
+    assert count == 1
+
+    r = await client.get(
+        f"/projects/{project.seeded.project_id}/claims", headers=auth(tenant, "viewer")
+    )
+    assert r.status_code == 200, r.text
+    [claim] = r.json()
+    assert claim["id"] == str(claim_id)
+    assert (claim["status"], claim["claimed_days"], claim["late_by_days"]) == ("open", 45, 9)
+
+    r = await client.get(f"/claims/{claim_id}", headers=auth(tenant, "viewer"))
+    assert r.status_code == 200, r.text
+    review = r.json()
+    assert review["id"] == str(claim_id)
+    assert review["activity_codes"] == ["A1040", "A2110"]
 
 
 async def test_next_due_counts_a_proposed_follow_on_clock(
