@@ -51,7 +51,8 @@ services:
       BINA_SMTP_PASSWORD: ${BINA_SMTP_PASSWORD:-}
       BINA_SMTP_STARTTLS: ${BINA_SMTP_STARTTLS:-true}
       BINA_AI_BACKEND: settings
-      BINA_EDITION: saas
+      # saas by default; on_premise for a customer install (set in worker.env).
+      BINA_EDITION: ${BINA_EDITION:-saas}
       BINA_SECRETS_KEY: ${BINA_SECRETS_KEY:?set in /etc/manara/worker.env (CSMS)}
       BINA_LOG_FORMAT: json
       BINA_WORKER_HEARTBEAT_FILE: /tmp/manara-worker.heartbeat

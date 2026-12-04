@@ -24,6 +24,7 @@ from app.config import Settings, get_settings
 from app.db import tenant_session
 from app.licensing.envelope import LicenceFileError
 from app.licensing.store import AcceptedLicence, accept_licence
+from app.platform.provisioning import ProvisioningError, keycloak_location
 
 OPERATOR_ID = "operator:cli"
 SEND_TO_VENDOR = "Send this tenant id to your Project 3D AI vendor to receive your licence file."
@@ -145,9 +146,13 @@ async def install(
         raise InstallError("install runs only when BINA_EDITION=on_premise.")
     if not settings.database_owner_url.strip():
         raise InstallError("BINA_DATABASE_OWNER_URL must be set: install creates the tenant row.")
-    base, sep, realm = settings.oidc_issuer.rstrip("/").rpartition("/realms/")
-    if not sep or not base or not realm:
-        raise InstallError("BINA_OIDC_ISSUER must look like https://host/realms/<realm>.")
+    # The admin API goes to Keycloak's internal address (BINA_OIDC_INTERNAL_URL) when set: in
+    # production the public origin passes only the realm's own paths, not /admin or the master
+    # realm. Company provisioning resolves Keycloak the same way.
+    try:
+        base, realm = keycloak_location(settings)
+    except ProvisioningError as exc:
+        raise InstallError(str(exc)) from None
 
     token = await admin_token(http, base, *admin_credentials())
     realm_url = f"{base}/admin/realms/{realm}"

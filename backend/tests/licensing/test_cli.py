@@ -27,7 +27,11 @@ EMAIL = "owner@example.com"
 @pytest.fixture
 def on_prem() -> Settings:
     return get_settings().model_copy(
-        update={"edition": "on_premise", "oidc_issuer": "http://kc.test:8080/realms/bina"}
+        update={
+            "edition": "on_premise",
+            "oidc_issuer": "http://kc.test:8080/realms/bina",
+            "oidc_internal_url": "",
+        }
     )
 
 
@@ -126,6 +130,42 @@ async def test_install_creates_tenant_and_maps_keycloak_user(
     assert json.loads(put.content)["attributes"]["tenant_id"] == [str(tenant)]
     (post,) = fake.sent("POST", "/role-mappings/realm")
     assert json.loads(post.content) == [{"id": "role-1", "name": "admin"}]
+
+
+async def test_install_uses_internal_keycloak_url(
+    on_prem: Settings, created_tenants: list[uuid.UUID]
+) -> None:
+    """In production the public origin only passes the realm's own paths: with
+    BINA_OIDC_INTERNAL_URL set, the master token and the admin API go to the internal base."""
+    seen: list[httpx.Request] = []
+    fake = FakeKeycloak()
+
+    def internal(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        assert request.url.host == "keycloak"
+        assert request.url.path.startswith("/auth/")
+        stripped = request.url.copy_with(path=request.url.path.removeprefix("/auth"))
+        return fake(
+            httpx.Request(
+                request.method, stripped, headers=request.headers, content=request.content
+            )
+        )
+
+    internal_settings = on_prem.model_copy(
+        update={
+            "oidc_issuer": "https://app.example.sa/auth/realms/bina",
+            "oidc_internal_url": "http://keycloak:8080/auth/",
+        }
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(internal)) as http:
+        tenant = await cli.install(internal_settings, http, "Acme", "SA", EMAIL, new=True)
+    created_tenants.append(tenant)
+
+    paths = [r.url.path for r in seen]
+    assert paths[0] == "/auth/realms/master/protocol/openid-connect/token"
+    assert "/auth/admin/realms/bina/users" in paths
+    assert all(r.url.host == "keycloak" for r in seen)
+    assert fake.sent("PUT", f"/users/{USER_ID}")
 
 
 async def test_install_is_idempotent_prints_existing_tenant(

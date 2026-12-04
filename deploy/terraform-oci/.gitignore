@@ -1,0 +1,19 @@
+# Terraform working files and state: never commit
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Real variable values and backend settings stay local; the *.example files are committed
+*.tfvars
+*.tfvars.json
+backend.hcl
+!*.example

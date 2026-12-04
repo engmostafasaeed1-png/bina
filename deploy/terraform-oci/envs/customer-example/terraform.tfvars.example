@@ -1,0 +1,33 @@
+# Copy to terraform.tfvars (git-ignored). No secrets in this file: OCIDs, names and ranges only.
+
+tenancy_ocid     = "ocid1.tenancy.oc1..<customer-tenancy>"
+compartment_ocid = "ocid1.compartment.oc1..<install-compartment>"
+region           = "me-riyadh-1" # or "me-jeddah-1"
+# oci_config_profile = "CUSTOMER"
+
+install_name = "<customer>" # lower case, e.g. "acme"
+
+# Public ranges of our and the customer's operators, for OCI Bastion sessions.
+bastion_client_cidrs = ["203.0.113.10/32"]
+# lb_ingress_cidrs = ["0.0.0.0/0"]   # or the customer's office/VPN ranges for an internal app
+
+ssh_public_key = "ssh-ed25519 AAAA<public-key> ops@vendor"
+
+app_domain       = "app.<customer-domain>.sa"
+certificate_ocid = "ocid1.certificate.oc1.me-riyadh-1.<id>" # OCI Certificates (import first)
+# lb_certificate_name = "<name>"                          # or a certificate uploaded to the LB
+
+# Pin once chosen (plan shows what the lookup picked):
+# image_id = "ocid1.image.oc1.me-riyadh-1.<ubuntu-22.04>"
+
+# Sizes (defaults: app 2 OCPU/16 GB x2, worker 2 OCPU/16 GB x1, DB 2 OCPU/32 GB x2 nodes):
+# app_ocpus = 2
+# db_instance_count = 2
+# db_config_id = "ocid1.psqlconfiguration.oc1.<id>"   # if vector must be allowed in a config
+
+# The customer's admin creates the dynamic group (default). Only with their consent and
+# `manage dynamic-groups in tenancy`:
+# create_dynamic_group = true
+
+enable_waf = true
+waf_block  = false # detect only for the first week

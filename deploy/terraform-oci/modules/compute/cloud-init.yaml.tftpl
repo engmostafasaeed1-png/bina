@@ -1,0 +1,55 @@
+#cloud-config
+# Installs Docker Engine and the compose plugin from Docker's apt repository (as the Huawei
+# template does), the OCI CLI in its own virtualenv (to read Vault secrets with the instance
+# principal: deploy/production/scripts/oci-fetch-env.sh), creates the `manara` deploy user that
+# scripts/deploy.sh signs in as, /etc/manara (mode 0700) and the run-kit directory.
+# No secrets here: user data is readable from the instance metadata service.
+package_update: true
+package_upgrade: true
+packages:
+  - ca-certificates
+  - curl
+  - gnupg
+  - jq
+  - python3-venv
+  - unattended-upgrades
+
+users:
+  - default
+  - name: manara
+    gecos: Manara deploy user
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ${ssh_public_key}
+
+write_files:
+  - path: /etc/docker/daemon.json
+    permissions: "0644"
+    content: |
+      {
+        "log-driver": "json-file",
+        "log-opts": { "max-size": "50m", "max-file": "5" },
+        "live-restore": true
+      }
+
+runcmd:
+  - install -m 0755 -d /etc/apt/keyrings
+  - curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  - chmod a+r /etc/apt/keyrings/docker.asc
+  - sh -c 'echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $VERSION_CODENAME) stable" > /etc/apt/sources.list.d/docker.list'
+  - apt-get update
+  - apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  - systemctl enable --now docker
+  - usermod -aG docker manara || true
+  # OCI CLI from PyPI into /opt/oci-cli (no curl | bash installer).
+  - python3 -m venv /opt/oci-cli
+  - /opt/oci-cli/bin/pip install --quiet --upgrade pip oci-cli
+  - ln -sf /opt/oci-cli/bin/oci /usr/local/bin/oci
+  # OCI platform images ship host iptables rules that reject inbound traffic except SSH. The NSGs
+  # are the real filter; open the ports this role publishes so the host does not drop them.
+  - sh -c 'if [ "${role}" = app ]; then for p in 80 7800 57800 8180; do iptables -C INPUT -p tcp --dport $p -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p tcp --dport $p -j ACCEPT; done; command -v netfilter-persistent >/dev/null && netfilter-persistent save || true; fi'
+  - install -d -m 0700 -o root -g root /etc/manara
+  - install -d -m 0755 -o root -g root ${app_dir}
+  - echo "role=${role}" > ${app_dir}/.node-role

@@ -48,7 +48,9 @@ x-backend-env: &backend-env
   BINA_SMTP_PASSWORD: ${BINA_SMTP_PASSWORD:-}
   BINA_SMTP_STARTTLS: ${BINA_SMTP_STARTTLS:-true}
   BINA_AI_BACKEND: settings
-  BINA_EDITION: saas
+  # saas on our own cloud (the default); on_premise for a dedicated install in a customer's
+  # tenancy (docs/operations/oci-customer-install.md), set in app.env.
+  BINA_EDITION: ${BINA_EDITION:-saas}
   BINA_SECRETS_KEY: ${BINA_SECRETS_KEY:?set in /etc/manara/app.env (CSMS)}
   BINA_SUBMISSION_RATE_KEY: ${BINA_SUBMISSION_RATE_KEY:?set in /etc/manara/app.env (CSMS)}
   BINA_LOG_FORMAT: json

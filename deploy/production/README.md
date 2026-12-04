@@ -21,6 +21,7 @@ Internet ─► WAF ─► ELB  (TLS ends here: HTTPS 443 with the domain's cert
 | `uvicorn-log.json` | The `--log-config` file for uvicorn. Every api line is JSON from the first one, including startup lines and tracebacks (as `exc_type` only). |
 | `env/*.env.example` | Names and placeholders for `/etc/manara/app.env`, `worker.env` and `migrate.env`. The real values live in CSMS. |
 | `db/rds-init.sql` | One-time RDS setup: the roles, the `bina` and `keycloak` databases, and pgvector. It runs as `root`. |
+| `db/oci-init.sql` | The same setup for OCI Database with PostgreSQL (customer installs). It runs as the DB system's admin user and enables pgvector with `CREATE EXTENSION`. |
 | `keycloak/` | The production policies script and the Keycloak notes (`keycloak/README.md`). |
 | `scripts/deploy.sh` | Deploys a release: pull, migrate once, roll the app VMs one at a time, then the workers, smoke test, and automatic rollback. |
 | `scripts/rollback.sh` | Puts the previous tag (or a given one) back on every VM. |
@@ -29,6 +30,9 @@ Internet ─► WAF ─► ELB  (TLS ends here: HTTPS 443 with the domain's cert
 | `scripts/smoke.sh` | Post-deploy checks through the public URL. |
 | `scripts/backup-check.sh` | Optional. Checks the RDS backup policy and that the last backup is recent, with `hcloud`. |
 | `scripts/keycloak-harden.sh` | Applies the Keycloak password, brute-force and MFA policies. |
+| `scripts/oci-fetch-env.sh` | OCI only: writes `app.env`, `worker.env`, `migrate.env` (and `node.env`) from the install's OCI Vault with the VM's instance principal, mode 0600, and can log Docker in to OCIR. |
+
+**Customer installs on Oracle Cloud.** The same kit runs a dedicated install (`BINA_EDITION=on_premise`) in a customer's OCI tenancy, with the infrastructure from `deploy/terraform-oci/`. The differences are in the env values (commented OCI alternatives in `env/*.env.example`), `db/oci-init.sql` and `scripts/oci-fetch-env.sh`. Runbook: `docs/operations/oci-customer-install.md`.
 
 The scripts are POSIX `sh`; `keycloak/harden-realm.sh` is bash and runs inside the Keycloak container. Run them on Linux (the VMs or a Linux bastion).
 
