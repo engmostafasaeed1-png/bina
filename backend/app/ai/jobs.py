@@ -37,6 +37,7 @@ _TASK_JOB: Final[dict[str, Job]] = {
     "notice_register": "reading",
     "letter_events": "reading",
     "notice_letter": "drafting",
+    "escrow_report": "drafting",
     "pmo_link_match": "links",
     "tender_check": "analysis",
     "bid_analysis": "analysis",

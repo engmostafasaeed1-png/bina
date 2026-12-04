@@ -352,15 +352,22 @@ async def change_draw(
     session: AsyncSession, user: CurrentUser, draw_id: uuid.UUID, body: DrawChange
 ) -> EscrowDraw:
     """Move a draw along (draft to submitted, submitted to approved or rejected, approved to
-    paid) and/or edit it. Amounts, certificates and evidence change only in ``draft`` (409
-    ``draw_locked``); the decision note any time; ``paid`` needs ``amount_paid`` (422)."""
+    paid) and/or edit it. Amounts, certificates, evidence and the report text change only in
+    ``draft`` (409 ``draw_locked``); the decision note any time; ``paid`` needs ``amount_paid``
+    (422)."""
     if not body.model_fields_set:
         raise EscrowError(422, "nothing_to_change")
     draw, account = await load_draw(session, draw_id)
     await setup.lock_account(session, account.id)
     await session.refresh(draw)
 
-    edits = (body.requested_amount, body.certificate_ids, body.evidence)
+    edits = (
+        body.requested_amount,
+        body.certificate_ids,
+        body.evidence,
+        body.report_text_en,
+        body.report_text_ar,
+    )
     if draw.status != "draft" and any(e is not None for e in edits):
         raise EscrowError(409, "draw_locked")
     if body.status is not None and body.status not in TRANSITIONS[draw.status]:
@@ -378,6 +385,11 @@ async def change_draw(
         draw.requested_amount = body.requested_amount
     if body.decision_note is not None:
         draw.decision_note = body.decision_note
+    # An edit of the report text keeps ``report_source`` as it was (template or ai).
+    if body.report_text_en is not None:
+        draw.report_text_en = body.report_text_en
+    if body.report_text_ar is not None:
+        draw.report_text_ar = body.report_text_ar
     if body.status is not None:
         draw.status = body.status
         setattr(draw, f"{body.status}_at", now)
@@ -457,6 +469,9 @@ async def draw_view(session: AsyncSession, draw: EscrowDraw) -> DrawView:
         suggestion_explained=explain_suggestion(
             stage, draw.collected_to_date, released, draw.suggested_amount
         ),
+        report_text_en=draw.report_text_en,
+        report_text_ar=draw.report_text_ar,
+        report_source=draw.report_source,
     )
 
 

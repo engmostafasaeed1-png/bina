@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from pydantic import Field
 from sqlalchemy import select
 
+from app.audit import record_event
 from app.auth import CurrentUser, current_user
 from app.db import tenant_session
 from app.documents.router import SizeLimitedRoute, get_object_store
@@ -46,6 +47,7 @@ from app.escrow.schemas import (
 )
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
 from app.roles import CAN_DECIDE, CAN_READ, ForbiddenError, forbidden_handler, require_roles
+from app.worker.queue import enqueue
 
 MODULE: Final = "offplan_escrow"
 
@@ -176,6 +178,24 @@ async def patch_draw(draw_id: uuid.UUID, body: DrawChange, user: Deciders) -> Dr
     """Move a draw along and/or edit it: 409 ``bad_transition`` / ``draw_locked``."""
     async with tenant_session(user.tenant_id) as session:
         return await draws.draw_view(session, await draws.change_draw(session, user, draw_id, body))
+
+
+@router.post("/escrow/draws/{draw_id}/report", status_code=202)
+async def post_report(draw_id: uuid.UUID, user: Deciders) -> dict[str, uuid.UUID]:
+    """Ask the AI to write the report text of a draft draw (English and Arabic) from its facts.
+    409 ``draw_locked`` once the draw has left ``draft``. The job ends ``skipped`` when the
+    company has no usable AI, and the template text stays."""
+    async with tenant_session(user.tenant_id) as session:
+        draw, account = await draws.load_draw(session, draw_id)
+        await setup.lock_account(session, account.id)
+        await session.refresh(draw)
+        if draw.status != "draft":
+            raise EscrowError(409, "draw_locked")
+        job_id = await enqueue(session, user.tenant_id, "escrow_report", draw.id)
+        await record_event(
+            session, user, "escrow.report_requested", "escrow_draw", str(draw.id), data={}
+        )
+    return {"job_id": job_id}
 
 
 @router.post("/escrow/draws/{draw_id}/copy", status_code=201)

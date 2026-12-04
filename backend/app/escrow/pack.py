@@ -10,7 +10,7 @@ import io
 import re
 import uuid
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from typing import Final, Literal
@@ -310,13 +310,22 @@ def _numbered(name: str, taken: set[str]) -> str:
     return candidate
 
 
-async def build_pack(
-    session: AsyncSession, store: ObjectStore, draw_id: uuid.UUID
-) -> tuple[str, bytes]:
-    """The pack's file name (``escrow-draw-{project code}-{stage position}.zip``) and its bytes.
+async def draw_facts(session: AsyncSession, draw_id: uuid.UUID) -> PackData:
+    """The pack's facts for a draw, with no file read: no evidence names and no money. What the
+    optional AI report is written from (404 as for the draw itself)."""
+    return (await _assemble(session, draw_id)).data
 
-    404 ``draw_not_found`` / ``escrow_not_available`` as for the draw itself.
-    """
+
+@dataclass(frozen=True)
+class _Assembled:
+    data: PackData  # no evidence names yet
+    project_code: str
+    stage_position: int
+    certificates: list[EscrowCertificate]
+    draw_id: uuid.UUID
+
+
+async def _assemble(session: AsyncSession, draw_id: uuid.UUID) -> _Assembled:
     draw, account = await draws.load_draw(session, draw_id)
     project = (
         await session.execute(select(Project).where(Project.id == account.project_id))
@@ -327,7 +336,7 @@ async def build_pack(
     # the update the draw froze (a typed-in figure has none: the draw's own number is shown)
     expected = await expected_progress(session, account, draw.schedule_update_id)
 
-    cert_rows = (
+    cert_rows = list(
         (
             await session.execute(
                 select(EscrowCertificate)
@@ -344,8 +353,44 @@ async def build_pack(
     )
     # the certificate the sentence cites: one of the draw's own (a later one never changes it)
     in_scope = [c for c in cert_rows if c.wbs_code == stage.wbs_code]
-    chosen = in_scope or list(cert_rows)
+    chosen = in_scope or cert_rows
     certified = chosen[-1] if chosen else None
+
+    def row(c: EscrowCertificate) -> CertificateRow:
+        return CertificateRow(c.issued_on, c.issued_by, c.wbs_code, c.certified_pct)
+
+    data = PackData(
+        project_name=project.name,
+        project_code=project.code,
+        licence_number=account.licence_number,
+        stage_name=stage.name,
+        status=draw.status,
+        created_on=draw.created_at.astimezone(RIYADH).date(),
+        submitted_on=None
+        if draw.submitted_at is None
+        else draw.submitted_at.astimezone(RIYADH).date(),
+        data_date=expected.data_date,
+        expected_pct=draw.expected_pct,
+        progress=expected.nodes,
+        certificates=[row(c) for c in cert_rows],
+        evidence_names=[],
+        certified=None if certified is None else row(certified),
+        report_text_en=draw.report_text_en,
+        report_text_ar=draw.report_text_ar,
+    )
+    return _Assembled(data, project.code, stage.position, cert_rows, draw.id)
+
+
+async def build_pack(
+    session: AsyncSession, store: ObjectStore, draw_id: uuid.UUID
+) -> tuple[str, bytes]:
+    """The pack's file name (``escrow-draw-{project code}-{stage position}.zip``) and its bytes.
+
+    404 ``draw_not_found`` / ``escrow_not_available`` as for the draw itself.
+    """
+    assembled = await _assemble(session, draw_id)
+    cert_rows = assembled.certificates
+    draw_id = assembled.draw_id
 
     entries: list[tuple[str, str, bytes]] = []  # (folder, name, bytes)
     seen_files: set[uuid.UUID] = set()
@@ -358,7 +403,7 @@ async def build_pack(
     evidence_rows = (
         await session.execute(
             select(EscrowDrawEvidence.file_id, EscrowDrawEvidence.document_id)
-            .where(EscrowDrawEvidence.draw_id == draw.id)
+            .where(EscrowDrawEvidence.draw_id == draw_id)
             .order_by(EscrowDrawEvidence.created_at, EscrowDrawEvidence.id)
         )
     ).all()
@@ -381,27 +426,9 @@ async def build_pack(
         for folder, name, content in entries
     ]
 
-    def row(c: EscrowCertificate) -> CertificateRow:
-        return CertificateRow(c.issued_on, c.issued_by, c.wbs_code, c.certified_pct)
-
-    data = PackData(
-        project_name=project.name,
-        project_code=project.code,
-        licence_number=account.licence_number,
-        stage_name=stage.name,
-        status=draw.status,
-        created_on=draw.created_at.astimezone(RIYADH).date(),
-        submitted_on=None
-        if draw.submitted_at is None
-        else draw.submitted_at.astimezone(RIYADH).date(),
-        data_date=expected.data_date,
-        expected_pct=draw.expected_pct,
-        progress=expected.nodes,
-        certificates=[row(c) for c in cert_rows],
+    data = replace(
+        assembled.data,
         evidence_names=[name for folder, name, _ in named if folder == "evidence"],
-        certified=None if certified is None else row(certified),
-        report_text_en=draw.report_text_en,
-        report_text_ar=draw.report_text_ar,
     )
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -409,7 +436,5 @@ async def build_pack(
         zf.writestr("report-ar.docx", render_report_docx(data, lang="ar"))
         for folder, name, content in named:
             zf.writestr(f"{folder}/{name}", content)
-    return (
-        f"escrow-draw-{safe_name(project.code, 'project')}-{stage.position}.zip",
-        buffer.getvalue(),
-    )
+    code = safe_name(assembled.project_code, "project")
+    return f"escrow-draw-{code}-{assembled.stage_position}.zip", buffer.getvalue()

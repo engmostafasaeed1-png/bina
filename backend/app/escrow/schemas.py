@@ -3,7 +3,7 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -178,6 +178,9 @@ class DrawIn(BaseModel):
     evidence: list[EvidenceIn] = Field(default_factory=list, max_length=50)
 
 
+REPORT_TEXT_MAX: Final = 8000
+
+
 class DrawChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -187,6 +190,8 @@ class DrawChange(BaseModel):
     decision_note: str | None = Field(default=None, max_length=4000)
     certificate_ids: list[uuid.UUID] | None = Field(default=None, max_length=50)
     evidence: list[EvidenceIn] | None = Field(default=None, max_length=50)
+    report_text_en: str | None = Field(default=None, max_length=REPORT_TEXT_MAX)
+    report_text_ar: str | None = Field(default=None, max_length=REPORT_TEXT_MAX)
 
 
 class DrawSummary(BaseModel):
@@ -218,3 +223,6 @@ class DrawView(DrawSummary):
     certificate_ids: list[uuid.UUID]
     evidence: list[EvidenceIn]
     suggestion_explained: Bilingual
+    report_text_en: str | None
+    report_text_ar: str | None
+    report_source: str | None  # template | ai; an edit keeps it as it was
