@@ -30,9 +30,10 @@ deploy/terraform-oci/
 Region: `me-riyadh-1` by default; `me-jeddah-1` is the alternative. Provider: `oracle/oci`
 (`>= 6.20.0, < 9.0.0`; pin what `terraform init` picks).
 
-**Not yet validated.** Terraform was not installed where this kit was written, so
-`terraform fmt`, `init` and `validate` have not run. Run them before the first plan; several
-OCI details are marked "verify in the console" in the runbook.
+**Validated, never applied.** `terraform fmt -check -recursive` and `terraform validate`
+(after `terraform init -backend=false` in `envs/customer-example`) pass with Terraform 1.9.8.
+It has not been applied to a real tenancy yet; several OCI details are marked "verify in the
+console" in the runbook.
 
 ## Rules
 

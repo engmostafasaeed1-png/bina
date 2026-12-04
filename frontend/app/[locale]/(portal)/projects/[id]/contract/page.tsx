@@ -17,7 +17,7 @@ import { projectHref } from "@/lib/nav";
 
 /**
  * Contract & letters: Documents (the project's contracts and their documents), Register (the
- * contract's duties), Letters and, on a developer project (employer or employer agent), Claims,
+ * contract's duties), Letters and, on a developer project or one that has claims, Claims,
  * chosen by `?tab=documents|register|letters|claims` (Documents by default); `?contract=<id>`
  * chooses the Register tab's contract. The register and the letters keep their own addresses
  * too (`contracts/[id]/register`, `letters/[id]`).
@@ -36,9 +36,12 @@ function ContractTabs({ projectId }: { projectId: string }) {
   const { data: ent } = useEntitlements();
   // Register and Letters belong to Notices & claims; without it only Documents (Core) shows
   const notices = isReadable(ent, "notices_claims");
-  // Claims are the other side's notices on a developer project: the tab shows only there
-  const role = useContext(PmoProjectContext)?.project?.contract_role;
-  const claims = notices && (role === "employer" || role === "employer_agent");
+  // Claims are the other side's notices on a developer project: the tab shows there, and on any
+  // project that already has claims (they are kept when the role is switched to contractor)
+  const project = useContext(PmoProjectContext)?.project;
+  const role = project?.contract_role;
+  const claims =
+    notices && (role === "employer" || role === "employer_agent" || project?.has_claims === true);
   const tabs = [
     { key: "documents", label: t("documents") },
     ...(notices

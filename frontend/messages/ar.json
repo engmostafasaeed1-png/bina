@@ -406,6 +406,11 @@
       "claim": "مطالبة",
       "reply_to_received": "رد على إشعار وارد"
     },
+    "theirKinds": {
+      "notice_to_send": "إشعار يجب أن يرسله الطرف الآخر",
+      "claim": "مطالبة من الطرف الآخر",
+      "reply_to_received": "رد الطرف الآخر على إشعار"
+    },
     "statuses": {
       "proposed": "مقترح",
       "confirmed": "مؤكَّد",
@@ -840,6 +845,11 @@
       "notice_to_send": "إشعار يجب إرساله",
       "claim": "مطالبة",
       "reply_to_received": "رد على إشعار وارد"
+    },
+    "theirKinds": {
+      "notice_to_send": "إشعار يجب أن يرسله الطرف الآخر",
+      "claim": "مطالبة من الطرف الآخر",
+      "reply_to_received": "رد الطرف الآخر على إشعار"
     },
     "tabs": {
       "label": "تفاصيل المهلة",

@@ -583,6 +583,11 @@ async def test_list_still_loads_after_the_project_becomes_contractor(
         json={"contract_role": "contractor"},
     )
     assert r.status_code == 200, r.text
+    # The project still says it has claims, so the screens keep the Claims tab in view.
+    assert r.json()["has_claims"] is True
+    listed = (await client.get("/projects", headers=auth(tenant, "viewer"))).json()
+    flags = {p["id"]: p["has_claims"] for p in listed}
+    assert flags[str(project.seeded.project_id)] is True
 
     r = await client.get(
         f"/projects/{project.seeded.project_id}/claims", headers=auth(tenant, "viewer")

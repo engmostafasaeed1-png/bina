@@ -20,7 +20,7 @@ The pieces:
 - **Infrastructure:** `deploy/terraform-oci/` (README there).
 - **Run kit on the VMs:** `deploy/production/`, the same scripts as Huawei. Read its README once; this runbook only lists what is different on OCI.
 
-**About certainty.** Terraform was not installed where this kit was written, so it has not been through `terraform validate`, and it has never been applied to a real tenancy. Anything below marked **(verify in the console)** is an OCI detail we have not confirmed. Check each one in the customer's tenancy before you rely on it. The full list is at the end.
+**About certainty.** The kit passes `terraform fmt -check` and `terraform validate` (Terraform 1.9.8 with the `oracle/oci` provider), but it has never been applied to a real tenancy, so `validate` proves the configuration is well formed, not that OCI accepts every value. Anything below marked **(verify in the console)** is an OCI detail we have not confirmed. Check each one in the customer's tenancy before you rely on it. The full list is at the end.
 
 ## 1. What the customer gives us
 

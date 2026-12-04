@@ -85,6 +85,9 @@ async def test_a_new_project_is_a_developer_project_unless_told(
         default["id"]: "employer",
         builder["id"]: "contractor",
     }
+    # A project without claims says so (the Claims tab then follows the role alone).
+    assert default["has_claims"] is False
+    assert all(p["has_claims"] is False for p in listed.json())
 
 
 async def test_change_role_is_audited(

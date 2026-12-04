@@ -13,6 +13,7 @@ from app.auth import CurrentUser
 from app.db import tenant_session
 from app.documents.models import Document
 from app.licensing.enforce import module_guard
+from app.notices.models import Claim
 from app.projects.models import Contract, ContractDocument, ContractRole, Project
 from app.roles import CAN_DECIDE, CAN_READ, require_roles
 
@@ -49,6 +50,29 @@ class ProjectOut(BaseModel):
     code: str
     contract_role: ContractRole
     created_at: datetime
+    # True once the other side has a claim on the project; the claims stay in view after a
+    # role switch away from employer (they are kept, never deleted).
+    has_claims: bool = False
+
+
+async def _with_claims(session: AsyncSession, projects: list[Project]) -> list[ProjectOut]:
+    """The projects as ProjectOut, each with whether it has any claim (one query)."""
+    ids = [p.id for p in projects]
+    with_claims = (
+        set(
+            (
+                await session.execute(
+                    select(Claim.project_id).where(Claim.project_id.in_(ids)).distinct()
+                )
+            ).scalars()
+        )
+        if ids
+        else set()
+    )
+    return [
+        ProjectOut.model_validate(p).model_copy(update={"has_claims": p.id in with_claims})
+        for p in projects
+    ]
 
 
 class ContractIn(BaseModel):
@@ -161,10 +185,10 @@ async def list_projects(
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
 ) -> list[ProjectOut]:
     async with tenant_session(user.tenant_id) as session:
-        rows = (
-            await session.execute(select(Project).order_by(Project.created_at.desc()))
-        ).scalars()
-        return [ProjectOut.model_validate(row) for row in rows]
+        rows = list(
+            (await session.execute(select(Project).order_by(Project.created_at.desc()))).scalars()
+        )
+        return await _with_claims(session, rows)
 
 
 @router.put("/projects/{project_id}/contract-role")
@@ -191,7 +215,7 @@ async def set_contract_role(
                 data={"from": old, "to": body.contract_role},
             )
             await session.flush()
-        return ProjectOut.model_validate(project)
+        return (await _with_claims(session, [project]))[0]
 
 
 @router.post("/projects/{project_id}/contracts", status_code=201)

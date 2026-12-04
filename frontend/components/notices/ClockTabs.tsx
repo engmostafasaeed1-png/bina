@@ -150,7 +150,7 @@ function GeneralPanel({ clock, duty, event, ownerNames }: PanelProps & Pick<Prop
           {t("general.clause", { clause: clock.clause_ref, title: clock.title })}
         </p>
         <p>
-          {t("general.kind")}: {t(`kinds.${clock.kind}`)}
+          {t("general.kind")}: {t(theirs ? `theirKinds.${clock.kind}` : `kinds.${clock.kind}`)}
         </p>
         {period && (
           <p>
