@@ -204,12 +204,15 @@ export function orderForRole<T extends { module: LaunchModule }>(
     .map(({ m }) => ({ ...m, forRole: mine.includes(m.module.key) }));
 }
 
-/** Whether a function shows for the chosen project: a developer-only one hides on a known contractor project. */
+/**
+ * Whether a function shows for the chosen project: a developer-only one hides on a known
+ * contractor project, unless that project already has claims (kept after a role switch).
+ */
 export function functionShown(
   f: LaunchFunction,
-  project: { contract_role?: string } | null | undefined,
+  project: { contract_role?: string; has_claims?: boolean } | null | undefined,
 ): boolean {
-  if (!f.developerOnly || !project?.contract_role) return true;
+  if (!f.developerOnly || !project?.contract_role || project.has_claims) return true;
   return project.contract_role === "employer" || project.contract_role === "employer_agent";
 }
 

@@ -298,6 +298,10 @@ describe("register on both sides", () => {
     const [ours, theirs] = within(table).getAllByRole("row").slice(1);
     expect(within(ours).getByTestId("owed-by")).toHaveTextContent("Us");
     expect(within(theirs).getByTestId("owed-by")).toHaveTextContent("Other side");
+    // The kind reads from our side: we send ours, they must send theirs
+    expect(within(ours).getByText(en.register.kinds.notice_to_send)).toBeVisible();
+    expect(within(theirs).getByText(en.register.theirKinds.notice_to_send)).toBeVisible();
+    expect(within(theirs).queryByText(en.register.kinds.notice_to_send)).toBeNull();
     expect(screen.getByTestId("read-for")).toHaveTextContent("Read for: Developer (employer)");
     expect(screen.queryByTestId("stale-role")).toBeNull();
   });
@@ -312,6 +316,7 @@ describe("register on both sides", () => {
     const [ours, theirs] = within(table).getAllByRole("row").slice(1);
     expect(within(ours).getByTestId("owed-by")).toHaveTextContent("علينا");
     expect(within(theirs).getByTestId("owed-by")).toHaveTextContent("على الطرف الآخر");
+    expect(within(theirs).getByText(ar.register.theirKinds.notice_to_send)).toBeVisible();
     expect(screen.getByTestId("read-for")).toHaveTextContent(
       "استشاري إدارة المشروع أو المهندس عن المطوّر",
     );
@@ -494,6 +499,9 @@ describe("watching clock page", () => {
     expect(screen.queryByRole("button", { name: en.clock.actions.markSent })).toBeNull();
     expect(screen.queryByRole("tab", { name: en.clock.tabs.draft })).toBeNull();
     expect(screen.getByTestId("watching-note")).toBeVisible();
+    expect(screen.getByTestId("general")).toHaveTextContent(
+      `${en.clock.general.kind}: ${en.clock.theirKinds.notice_to_send}`,
+    );
     expect(noticesApi.listDrafts).not.toHaveBeenCalled();
   });
 

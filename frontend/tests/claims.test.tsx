@@ -62,7 +62,7 @@ function wrap(ui: React.ReactElement, query = "", locale: "en" | "ar" = "en") {
   );
 }
 
-const inProject = (role: ContractRole, ui: React.ReactElement) => (
+const inProject = (role: ContractRole, ui: React.ReactElement, hasClaims = false) => (
   <PmoProjectContext.Provider
     value={{
       project: {
@@ -71,6 +71,7 @@ const inProject = (role: ContractRole, ui: React.ReactElement) => (
         code: "AR",
         contract_role: role,
         created_at: "2026-01-01T00:00:00Z",
+        has_claims: hasClaims,
       },
       setProject: () => {},
       error: null,
@@ -189,6 +190,16 @@ describe("Claims tab", () => {
     await screen.findByRole("navigation", { name: en.contract.tabs.label });
     expect(screen.queryByRole("link", { name: en.contract.tabs.claims })).toBeNull();
     expect(list).not.toHaveBeenCalled();
+  });
+
+  it("a project switched to contractor keeps its claims tab while it has claims", async () => {
+    vi.spyOn(noticesApi, "listClaims").mockResolvedValue([claim()]);
+    wrap(
+      inProject("contractor", <ContractPage params={thenable({ id: "p1" })} />, true),
+      "tab=claims",
+    );
+    expect(await screen.findByRole("link", { name: en.contract.tabs.claims })).toBeInTheDocument();
+    expect(await screen.findByRole("table")).toBeInTheDocument();
   });
 
   it("an employer project shows the claims tab", async () => {
@@ -447,12 +458,13 @@ describe("Arabic day counts and wording", () => {
 });
 
 describe("Launchpad claims function", () => {
-  const project = (id: string, role: ContractRole): PmoProjectView => ({
+  const project = (id: string, role: ContractRole, hasClaims = false): PmoProjectView => ({
     id,
     name: `Project ${id}`,
     code: id,
     contract_role: role,
     created_at: "2026-01-01T00:00:00Z",
+    has_claims: hasClaims,
   });
   const links = () =>
     screen.queryAllByRole("link").filter((a) => a.getAttribute("href")?.includes("tab=claims"));
@@ -468,6 +480,14 @@ describe("Launchpad claims function", () => {
     unmount();
 
     wrap(<Launchpad ent={entitlements()} projects={[project("p1", "employer")]} />);
+    await userEvent.click(await screen.findByTestId("module-contract"));
+    await screen.findByRole("link", { name: en.home.functions.contract.letters });
+    expect(links()).toHaveLength(1);
+  });
+
+  it("stays on a contractor project that already has claims", async () => {
+    window.localStorage.setItem("manara.recentProjects", JSON.stringify(["p1"]));
+    wrap(<Launchpad ent={entitlements()} projects={[project("p1", "contractor", true)]} />);
     await userEvent.click(await screen.findByTestId("module-contract"));
     await screen.findByRole("link", { name: en.home.functions.contract.letters });
     expect(links()).toHaveLength(1);

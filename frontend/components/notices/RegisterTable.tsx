@@ -55,6 +55,8 @@ export function usePeriodText(): (
 /** The notice register: one row per duty, with its cited source and, for deciders, actions. */
 export function RegisterTable({ duties, canDecide, onDecided, previous = false }: Props) {
   const t = useTranslations("register");
+  // The other side's duties read from our side: "Notice they must send", not "Notice to send"
+  const kindText = (d: DutyView) => t(isTheirs(d) ? `theirKinds.${d.kind}` : `kinds.${d.kind}`);
   const periodText = usePeriodText();
   const actions = canDecide && !previous;
 
@@ -122,8 +124,8 @@ export function RegisterTable({ duties, canDecide, onDecided, previous = false }
     {
       key: "kind",
       header: t("columns.kind"),
-      cell: (d) => t(`kinds.${d.kind}`),
-      sortValue: (d) => t(`kinds.${d.kind}`),
+      cell: (d) => kindText(d),
+      sortValue: (d) => kindText(d),
     },
     {
       key: "period",

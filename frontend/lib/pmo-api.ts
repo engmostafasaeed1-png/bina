@@ -31,6 +31,8 @@ export type PmoProjectView = {
   code: string;
   contract_role: ContractRole;
   created_at: string;
+  /** The other side has claims on it: they stay in view after a role switch (missing: none). */
+  has_claims?: boolean;
 };
 
 export const ERP_SYSTEMS = ["oracle_fusion", "sap_s4hana", "sap_b1"] as const;

@@ -24,6 +24,8 @@ export type ProjectView = {
   created_at: string;
   /** Who the tenant is on this project; missing in older responses (then contractor). */
   contract_role?: ContractRole;
+  /** The other side has claims on it (missing in older responses: none). */
+  has_claims?: boolean;
 };
 
 /** Whose a duty is, for the role the register was read for: ours, or the other side's. */
