@@ -194,6 +194,8 @@ async def test_reading_creates_proposed_events_with_citations(
         "event_date",
         "event_date_text",
         "confidence",
+        "claimed_days",  # Plan 10: asked on the employer's side only
+        "activity_codes",
     }
     assert [d.document_id for d in request.documents] == [doc_id]
     assert request.documents[0].pdf_bytes == b"%PDF-1.4 letter"

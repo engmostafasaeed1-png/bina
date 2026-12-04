@@ -207,7 +207,9 @@ const CONTRACT_FILES = {
 /**
  * As `api`'s user (a contracts manager): a new project and its main contract (FIDIC 2017 Red,
  * English, Saudi law) with the synthetic Particular and General Conditions attached: the
- * contractor's set, or with `set: "employer"` the developer's (the project's role is set apart).
+ * contractor's set, or with `set: "employer"` the developer's. The project is always created as
+ * the contractor's (`contract_role: "contractor"`); a spec that needs the developer's side
+ * switches the role itself.
  */
 export async function seedNoticesContract(
   api: Api,
@@ -218,6 +220,8 @@ export async function seedNoticesContract(
   const project = await api.post<{ id: string }>("/projects", {
     name: `Riyadh Clinic Extension ${tag}`,
     code: `E2E-${tag}`,
+    // New projects default to the developer's side; these specs read as the contractor.
+    contract_role: "contractor",
   });
   const title = `Riyadh Clinic main contract ${tag}`;
   const contract = await api.post<{ id: string }>(`/projects/${project.id}/contracts`, {

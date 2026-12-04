@@ -314,6 +314,7 @@
       "code": "Project code",
       "submit": "Create project",
       "cancel": "Cancel",
+      "role": "Our role on this project",
       "saving": "Saving…"
     },
     "notFound": "This project was not found.",
@@ -587,6 +588,97 @@
       "decideHint": "{events} events waiting · click to list"
     }
   },
+  "claims": {
+    "title": "Claims",
+    "intro": "Notices the other side has sent on this project. Each one shows its dates, the days after the limit that it came, and our clocks to respond.",
+    "loading": "Loading claims…",
+    "empty": "No claims yet. A claim is opened when you confirm the other side's notice on a letter.",
+    "notStated": "Not stated",
+    "noResponseDue": "No response clock",
+    "tableCaption": "Claims of this project with date received, days late, claimed days, next response due and status",
+    "days": "{count, plural, one {# day} other {# days}}",
+    "daysLate": "{count, plural, one {# day late} other {# days late}}",
+    "daysEarly": "{count, plural, =0 {On the last day of their period} one {# day before the end of their period} other {# days before the end of their period}}",
+    "statuses": {
+      "open": "Open",
+      "under_review": "Under review",
+      "responded": "Responded",
+      "closed": "Closed"
+    },
+    "columns": {
+      "title": "Claim",
+      "received": "Received",
+      "late": "Days late",
+      "claimed": "Claimed days",
+      "next": "Our next response due",
+      "status": "Status"
+    },
+    "summary": {
+      "label": "Claims at a glance",
+      "open": "Open",
+      "openHint": "Not yet taken up · click to list",
+      "late": "Notified late",
+      "lateHint": "Came after the end of their period · click to list",
+      "due": "Responses due in {days} days",
+      "dueHint": "Click to list",
+      "days": "Claimed days",
+      "daysHint": "Total over the claims shown"
+    },
+    "filters": {
+      "search": "Search claims by title",
+      "late": "Only notified late",
+      "noMatch": "No claims match these filters.",
+      "shown": "{shown} of {total} claims"
+    },
+    "review": {
+      "notFound": "This claim was not found.",
+      "back": "All claims of the project",
+      "loading": "Loading the claim…",
+      "timing": "Timing",
+      "received": "Their notice received",
+      "aware": "They became aware (start of their period)",
+      "limit": "End of their period",
+      "late": "Days after the end of their period",
+      "claimed": "Claimed days",
+      "evidenceLine": "Dates and float are evidence. The decision is yours and your Engineer's.",
+      "evidenceLineEngineer": "Dates and float are evidence. As the Engineer, you make the determination under the contract.",
+      "clocks": "Our clocks",
+      "noClocks": "No response clock of ours follows this claim.",
+      "evidence": "Schedule evidence",
+      "noActivities": "This claim names no schedule activity.",
+      "basis": "Contract basis",
+      "noCitations": "No clause is cited for this notice.",
+      "response": "Response",
+      "openDraft": "Open the draft of our response",
+      "noResponseClock": "No response clock is running.",
+      "confirmFirst": "Our response clock is still proposed. Confirm it in Deadlines first; then its draft opens here."
+    },
+    "evidence": {
+      "before": "When they became aware",
+      "latest": "Newest update",
+      "update": "Update {n}",
+      "notInUpdate": "This activity is not in update {n}.",
+      "noFloat": "Total float not stated",
+      "float": "{count, plural, one {Total float {days} day} other {Total float {days} days}}",
+      "critical": "Critical",
+      "driving": "Driving path",
+      "finished": "Finished",
+      "noSchedule": "No schedule update has been imported for this project.",
+      "noAwareDate": "The date they became aware is not stated, so no update is chosen.",
+      "noUpdateBefore": "No update is dated on or before the date they became aware."
+    },
+    "edit": {
+      "title": "Review",
+      "status": "Status",
+      "days": "Claimed days",
+      "daysInvalid": "Enter a whole number of days, or leave it empty.",
+      "codes": "Schedule activity codes",
+      "codesHint": "Separate the codes with commas, as in A1040, A2110.",
+      "saved": "Saved.",
+      "saving": "Saving…",
+      "save": "Save"
+    }
+  },
   "events": {
     "kinds": {
       "trigger": "Triggering event",
@@ -695,7 +787,7 @@
     "empty": "No running deadlines. A clock starts when a contracts manager confirms an event.",
     "needsConfirmation": "Needs confirmation",
     "needConfirmationCount": "{count, plural, one {# needs confirmation} other {# need confirmation}}",
-    "needsConfirmationHint": "Follow-on clocks proposed when a notice was marked sent. None of them runs until a contracts manager confirms it.",
+    "needsConfirmationHint": "Follow-on clocks proposed when a notice was marked sent or received. None of them runs until a contracts manager confirms it.",
     "urgency": {
       "overdue": "Overdue",
       "le7": "Due within 7 days",
@@ -2333,7 +2425,8 @@
       "label": "Contract screens",
       "documents": "Documents",
       "register": "Register",
-      "letters": "Letters"
+      "letters": "Letters",
+      "claims": "Claims"
     },
     "picker": "Contract",
     "noContract": "This project has no contract yet. Add one under Documents to read its register."
@@ -2530,12 +2623,17 @@
     "noProject": "Create or open a project first to use the functions of one project.",
     "roles": {
       "all": "All modules",
-      "projectManager": "Project manager",
-      "planner": "Planner",
-      "costController": "Cost controller",
-      "contracts": "Contracts and claims",
+      "developmentDirector": "Development director",
+      "projectDirector": "Project director",
+      "contractsClaims": "Contracts and claims manager",
+      "costManager": "Cost manager",
+      "planningManager": "Planning manager",
       "documentController": "Document controller",
-      "admin": "Administrator"
+      "admin": "Administrator",
+      "residentEngineer": "Resident engineer",
+      "contractsEngineer": "Contracts and claims engineer",
+      "planningEngineer": "Planning engineer",
+      "quantitySurveyor": "Quantity surveyor"
     },
     "modules": {
       "portfolio": {
@@ -2607,6 +2705,7 @@
         "deadlines": "Deadlines",
         "register": "Notice register",
         "letters": "Letters",
+        "claims": "Claims",
         "contractDocs": "Contract documents"
       },
       "tenders": {
@@ -2856,6 +2955,10 @@
       "letters": "letters",
       "lettersPerMonth": "Letters per month",
       "lettersByContract": "Letters by contract",
+      "claimsByStatus": "Claims by status",
+      "claims": "claims",
+      "claimsDaysLate": "Days late, by claim",
+      "claimsDueByWeek": "Our responses due, next 8 weeks",
       "mailThisMonth": "Mail this month, in and out",
       "mailReplies": "Replies",
       "deadlinesByDue": "Our deadlines by due date",

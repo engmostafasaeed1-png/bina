@@ -109,7 +109,7 @@ async def _assert_populated(owner: AsyncEngine, store: ObjectStore, tenant_id: u
         rows = list((await session.execute(select(Clock))).scalars())
     assert sum(1 for c in rows if c.status == "running") >= 4
     watching = [c for c in rows if c.status == "received"]
-    lateness = sorted(late_by_days(c) or 0 for c in watching)  # CBB-0244 in time, CBB-0231 late
+    lateness = sorted(late_by_days(c) or 0 for c in watching)  # NBC-0127 in time, NBC-0112 late
     assert len(lateness) == 2 and lateness[0] < 0 and lateness[1] == LATE_NOTICE_DAYS_LATE
     # Seats for the admin and the planner (the viewer needs none), and the dev licence.
     async with owner.connect() as conn:

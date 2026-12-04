@@ -765,6 +765,8 @@ class ScriptedDemoBackend:
                         "event_date": e.event_date.isoformat(),
                         "event_date_text": "",
                         "confidence": "high",
+                        "claimed_days": "" if e.claimed_days is None else str(e.claimed_days),
+                        "activity_codes": ", ".join(e.activity_codes),
                     },
                     citations=[cite],
                 )

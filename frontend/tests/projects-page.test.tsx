@@ -23,9 +23,27 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 const PROJECTS: ProjectView[] = [
-  { id: "p1", name: "Tower A", code: "TA-01", created_at: "2026-01-01T00:00:00Z", contract_role: "employer" },
-  { id: "p2", name: "Mall B", code: "MB-02", created_at: "2026-02-01T00:00:00Z", contract_role: "employer_agent" },
-  { id: "p3", name: "Road C", code: "RC-03", created_at: "2026-03-01T00:00:00Z", contract_role: "contractor" },
+  {
+    id: "p1",
+    name: "Tower A",
+    code: "TA-01",
+    created_at: "2026-01-01T00:00:00Z",
+    contract_role: "employer",
+  },
+  {
+    id: "p2",
+    name: "Mall B",
+    code: "MB-02",
+    created_at: "2026-02-01T00:00:00Z",
+    contract_role: "employer_agent",
+  },
+  {
+    id: "p3",
+    name: "Road C",
+    code: "RC-03",
+    created_at: "2026-03-01T00:00:00Z",
+    contract_role: "contractor",
+  },
   // older responses carry no role: then contractor
   { id: "p/4", name: "Old D", code: "OD-04", created_at: "2026-04-01T00:00:00Z" },
 ];
@@ -81,7 +99,10 @@ describe("All projects", () => {
     const rows = within(screen.getAllByRole("rowgroup")[1]).getAllByRole("row");
     rows.forEach((row, i) => {
       const link = within(row).getByRole("link");
-      expect(link).toHaveAttribute("href", `/projects/${encodeURIComponent(PROJECTS[i].id)}/overview`);
+      expect(link).toHaveAttribute(
+        "href",
+        `/projects/${encodeURIComponent(PROJECTS[i].id)}/overview`,
+      );
       expect(link).toHaveTextContent(PROJECTS[i].name);
     });
     expect(within(rows[0]).getAllByRole("cell")[1]).toHaveTextContent("TA-01");
@@ -109,7 +130,45 @@ describe("All projects", () => {
     viewer.unmount();
     vi.mocked(getAccessToken).mockImplementation(async () => tokenWithRoles("contracts_manager"));
     page();
-    await waitFor(() => expect(screen.getByRole("button", { name: en.projects.create })).toBeEnabled());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: en.projects.create })).toBeEnabled(),
+    );
+  });
+
+  it("the new project form sends the chosen role, developer by default", async () => {
+    vi.spyOn(noticesApi, "listProjects").mockResolvedValue(PROJECTS);
+    const create = vi.spyOn(noticesApi, "createProject").mockResolvedValue({
+      id: "p8",
+      name: "Builder job",
+      code: "BJ-01",
+      created_at: "2026-05-01T00:00:00Z",
+      contract_role: "contractor",
+    });
+    vi.mocked(getAccessToken).mockImplementation(async () => tokenWithRoles("contracts_manager"));
+    page();
+    await screen.findByRole("table");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: en.projects.create }));
+    const role = screen.getByLabelText(en.projects.form.role);
+    expect(role).toHaveValue("employer");
+    expect(
+      within(role as HTMLElement)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual([
+      en.projectOverview.roles.employer,
+      en.projectOverview.roles.employer_agent,
+      en.projectOverview.roles.contractor,
+    ]);
+    await user.type(screen.getByLabelText(en.projects.form.name), "Builder job");
+    await user.type(screen.getByLabelText(en.projects.form.code), "BJ-01");
+    await user.selectOptions(role, "contractor");
+    await user.click(screen.getByRole("button", { name: en.projects.form.submit }));
+    expect(create).toHaveBeenCalledWith({
+      name: "Builder job",
+      code: "BJ-01",
+      contract_role: "contractor",
+    });
   });
 
   it("creates a project from the form and puts it first", async () => {
@@ -131,7 +190,11 @@ describe("All projects", () => {
     await user.type(screen.getByLabelText(en.projects.form.name), " New E ");
     await user.type(screen.getByLabelText(en.projects.form.code), "NE-09");
     await user.click(screen.getByRole("button", { name: en.projects.form.submit }));
-    expect(create).toHaveBeenCalledWith({ name: "New E", code: "NE-09" });
+    expect(create).toHaveBeenCalledWith({
+      name: "New E",
+      code: "NE-09",
+      contract_role: "employer",
+    });
     const rows = within(screen.getAllByRole("rowgroup")[1]).getAllByRole("row");
     expect(rows).toHaveLength(5);
     expect(within(rows[0]).getByRole("link")).toHaveTextContent("New E");

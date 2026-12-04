@@ -71,19 +71,19 @@ async def test_existing_projects_default_to_contractor(
     assert role == "contractor"
 
 
-async def test_create_project_with_role(
+async def test_a_new_project_is_a_developer_project_unless_told(
     client: httpx.AsyncClient, project_tenants: list[uuid.UUID]
 ) -> None:
     tenant = project_tenants[0]
     default = await make_project(client, tenant)
-    assert default["contract_role"] == "contractor"
-    created = await make_project(client, tenant, contract_role="employer")
-    assert created["contract_role"] == "employer"
+    assert default["contract_role"] == "employer"
+    builder = await make_project(client, tenant, contract_role="contractor")
+    assert builder["contract_role"] == "contractor"
 
     listed = await client.get("/projects", headers=auth(tenant, "viewer"))
     assert {p["id"]: p["contract_role"] for p in listed.json()} == {
-        default["id"]: "contractor",
-        created["id"]: "employer",
+        default["id"]: "employer",
+        builder["id"]: "contractor",
     }
 
 
@@ -91,7 +91,7 @@ async def test_change_role_is_audited(
     client: httpx.AsyncClient, project_tenants: list[uuid.UUID], owner_engine: AsyncEngine
 ) -> None:
     tenant = project_tenants[0]
-    project = await make_project(client, tenant)
+    project = await make_project(client, tenant, contract_role="contractor")
     r = await client.put(
         f"/projects/{project['id']}/contract-role",
         headers=auth(tenant, "contracts_manager"),

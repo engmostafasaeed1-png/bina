@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.ai import router as router_module
 from app.ai.fake_backend import FakeBackend
 from app.ai.gateway import FixedBackends, SettingsBackends, make_backends
-from app.ai.jobs import JOBS, QV_PROMPT_VERSION
+from app.ai.jobs import JOBS, eval_version
 from app.ai.pricing import claude_default_prices, estimate_usd
 from app.ai.router import ProviderClients, RoutingBackend, build_backend
 from app.ai.types import (
@@ -205,11 +205,12 @@ async def _result(
     *,
     model: str = "m1",
     passed: bool = True,
-    version: str = QV_PROMPT_VERSION,
+    version: str | None = None,
     ran_at: datetime | None = None,
     base_url: str | None = PRESENT,
 ) -> None:
-    """A result; by default run against the provider's present address."""
+    """A result; by default at the job's current prompt version (``eval_version``: the tools
+    check has its own) and run against the provider's present address."""
     present = base_url == PRESENT
     address = "(select base_url from ai_providers where id = :p)" if present else ":u"
     async with owner_engine.begin() as conn:
@@ -222,7 +223,7 @@ async def _result(
                 "p": provider.id,
                 "m": model,
                 "j": job,
-                "v": version,
+                "v": eval_version(job) if version is None else version,
                 "s": Decimal("0.99") if passed else Decimal("0.5"),
                 "ok": passed,
                 "at": ran_at or datetime.now(UTC),

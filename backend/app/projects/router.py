@@ -34,7 +34,7 @@ DocumentRole = Literal["general_conditions", "particular_conditions", "appendix"
 class ProjectIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     code: str = Field(min_length=1, max_length=50)
-    contract_role: ContractRole = "contractor"
+    contract_role: ContractRole = "employer"
 
 
 class ContractRoleIn(BaseModel):

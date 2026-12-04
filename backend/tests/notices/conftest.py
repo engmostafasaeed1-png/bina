@@ -35,10 +35,11 @@ async def register_tenants(
 ) -> AsyncIterator[list[uuid.UUID]]:
     """Two fresh tenant ids; their projects (cascading to registers) and jobs go afterwards.
 
-    Clocks go first: they refuse the cascade from their contract, event and duty.
+    Claims and clocks go first: they refuse the cascade from their contract, event and duty.
     """
     yield tenants
     async with owner_engine.begin() as conn:
+        await conn.execute(text("delete from claims where tenant_id = any(:ids)"), {"ids": tenants})
         await conn.execute(text("delete from clocks where tenant_id = any(:ids)"), {"ids": tenants})
         await conn.execute(text("delete from jobs where tenant_id = any(:ids)"), {"ids": tenants})
         await conn.execute(

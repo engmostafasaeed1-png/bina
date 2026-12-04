@@ -11,6 +11,7 @@ test("old addresses redirect", async ({ browser }) => {
   const project = await apiAs(page).post<{ id: string }>("/projects", {
     name: `Redirect ${tag}`,
     code: `RD-${tag}`,
+    contract_role: "contractor",
   });
   const id = project.id;
 
@@ -34,6 +35,7 @@ test("old addresses redirect", async ({ browser }) => {
   await ali.context.close();
 });
 
+// A contractor's project: an employer's (the default for new projects) adds a fourth, "Claims".
 test("contract screen has three tabs", async ({ browser }) => {
   const ali = await signInAs(browser, "ali");
   const { page } = ali;
@@ -41,6 +43,7 @@ test("contract screen has three tabs", async ({ browser }) => {
   const project = await apiAs(page).post<{ id: string }>("/projects", {
     name: `Tabs ${tag}`,
     code: `TB-${tag}`,
+    contract_role: "contractor",
   });
   await page.goto(`/en/projects/${project.id}/contract`);
   const nav = page.getByRole("navigation", { name: "Contract screens" });

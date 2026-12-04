@@ -12,8 +12,9 @@ import { Pill } from "@/components/ui/Pill";
 import { Link } from "@/i18n/navigation";
 import type { Entitlements } from "@/lib/entitlements";
 import {
-  JOB_ROLE_KEYS,
   functionHref,
+  functionShown,
+  jobRoleKeys,
   launchModules,
   loadRole,
   orderForRole,
@@ -51,7 +52,10 @@ export function Launchpad({
     setProjectId(recentProjects([...projects], readRecent())[0]?.id ?? null);
   }, [projects, projectId]);
 
-  const modules = useMemo(() => orderForRole(launchModules(ent), role), [ent, role]);
+  const roleKeys = useMemo(() => jobRoleKeys(projects), [projects]);
+  // A saved role that is not on offer (no supervised project) shows all modules.
+  const activeRole = role && roleKeys.includes(role) ? role : null;
+  const modules = useMemo(() => orderForRole(launchModules(ent), activeRole), [ent, activeRole]);
   const selected = modules.find((m) => m.module.key === chosen) ?? modules[0];
 
   const pickRole = (next: JobRole | null) => {
@@ -81,8 +85,8 @@ export function Launchpad({
         className="flex flex-wrap items-center gap-2"
       >
         <span className="me-1 text-sm text-muted">{t("roleLabel")}</span>
-        {[null, ...JOB_ROLE_KEYS].map((r) => {
-          const on = role === r;
+        {[null, ...roleKeys].map((r) => {
+          const on = activeRole === r;
           return (
             <button
               key={r ?? "all"}
@@ -168,34 +172,41 @@ export function Launchpad({
                   <ProjectPicker projects={projects} value={projectId} onChange={setProjectId} />
                 )}
                 <ul className="divide-y divide-line">
-                  {selected.module.functions.map((f) => {
-                    const href = functionHref(f, projectId);
-                    const label = t(`functions.${selected.module.key}.${f.key}`);
-                    return (
-                      <li key={f.key}>
-                        {href ? (
-                          <Link
-                            href={href}
-                            className="group flex min-h-11 items-center justify-between gap-2 py-2 font-medium text-text hover:text-lapis focus-visible:outline-2 focus-visible:outline-lapis"
-                          >
-                            {label}
-                            <ChevronRight
-                              size={16}
-                              aria-hidden="true"
-                              className="flex-none text-muted group-hover:text-lapis rtl:rotate-180"
-                            />
-                          </Link>
-                        ) : (
-                          <span
-                            aria-disabled="true"
-                            className="flex min-h-11 items-center py-2 text-muted"
-                          >
-                            {label}
-                          </span>
-                        )}
-                      </li>
-                    );
-                  })}
+                  {selected.module.functions
+                    .filter((f) =>
+                      functionShown(
+                        f,
+                        projects.find((p) => p.id === projectId),
+                      ),
+                    )
+                    .map((f) => {
+                      const href = functionHref(f, projectId);
+                      const label = t(`functions.${selected.module.key}.${f.key}`);
+                      return (
+                        <li key={f.key}>
+                          {href ? (
+                            <Link
+                              href={href}
+                              className="group flex min-h-11 items-center justify-between gap-2 py-2 font-medium text-text hover:text-lapis focus-visible:outline-2 focus-visible:outline-lapis"
+                            >
+                              {label}
+                              <ChevronRight
+                                size={16}
+                                aria-hidden="true"
+                                className="flex-none text-muted group-hover:text-lapis rtl:rotate-180"
+                              />
+                            </Link>
+                          ) : (
+                            <span
+                              aria-disabled="true"
+                              className="flex min-h-11 items-center py-2 text-muted"
+                            >
+                              {label}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
                 </ul>
                 {!projectId && selected.module.functions.some((f) => f.tool) && (
                   <p className="text-sm text-muted">{t("noProject")}</p>

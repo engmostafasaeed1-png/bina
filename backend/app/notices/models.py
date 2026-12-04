@@ -1,8 +1,17 @@
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKeyConstraint, Text, UniqueConstraint, func, text
+from sqlalchemy import (
+    DateTime,
+    ForeignKeyConstraint,
+    Numeric,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -136,6 +145,12 @@ class PossibleEvent(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     dismiss_reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # What the other side's letter claims (migration 0037_claims): the extension in days, when
+    # stated, and the activity codes it blames (empty when none are named).
+    claimed_days: Mapped[int | None]
+    activity_codes: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default=text("'{}'::text[]")
+    )
 
 
 class Clock(Base):
@@ -205,6 +220,55 @@ class Clock(Base):
     received_on: Mapped[date | None]
     received_letter_id: Mapped[uuid.UUID | None]
     received_event_id: Mapped[uuid.UUID | None]
+
+
+class Claim(Base):
+    """The other side's claim on a developer project: opened when a person confirms their
+    notice (an ``other_side_notice`` event) on an employer or employer_agent project.
+
+    One per confirmed event; it points at the clock that received the notice. Tenant-scoped by
+    row-level security (migration 0037_claims).
+    """
+
+    __tablename__ = "claims"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("notice_event_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "contract_id"],
+            ["contracts.tenant_id", "contracts.project_id", "contracts.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "contract_id", "notice_event_id"],
+            ["possible_events.tenant_id", "possible_events.contract_id", "possible_events.id"],
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "contract_id", "received_clock_id"],
+            ["clocks.tenant_id", "clocks.contract_id", "clocks.id"],
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    tenant_id: Mapped[uuid.UUID]
+    project_id: Mapped[uuid.UUID]
+    contract_id: Mapped[uuid.UUID]
+    notice_event_id: Mapped[uuid.UUID]
+    received_clock_id: Mapped[uuid.UUID]
+    title: Mapped[str] = mapped_column(Text)
+    claimed_days: Mapped[int | None]
+    # Stored only, not analysed.
+    claimed_amount: Mapped[Decimal | None] = mapped_column(Numeric)
+    currency: Mapped[str | None] = mapped_column(Text)
+    activity_codes: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default=text("'{}'::text[]")
+    )
+    # open | under_review | responded | closed
+    status: Mapped[str] = mapped_column(Text, server_default=text("'open'"))
+    created_by: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class ReminderStep(Base):

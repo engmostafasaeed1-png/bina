@@ -2,6 +2,16 @@
 
 Things to know when you upgrade. The newest release comes first.
 
+## Claims review for developer projects
+
+### Providers that are not Claude need a fresh accuracy check
+
+The letter reading now also picks up the claimed days and activity codes from a contractor's claim. The prompts changed, so the prompt version is now **2**: accuracy passes recorded on version 1 no longer count.
+
+- **Who is affected:** a company whose questions, register or letter reading is routed to a provider that is not Claude.
+- **What happens:** the AI console shows that provider as needing a check, and the routing cannot be saved to it until it passes.
+- **What to do:** in the AI console, run the accuracy check again for that provider (Providers tab), then save the routing. Claude needs no check.
+
 ## Tender Agent (first release with the Agent)
 
 ### The Agent's routing starts as a copy of "Reading documents"

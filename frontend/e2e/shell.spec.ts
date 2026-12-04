@@ -32,10 +32,12 @@ test("the switcher keeps the tool and the shell stays mounted", async ({ browser
   const first = await api.post<{ id: string }>("/projects", {
     name: `Shell one ${tag}`,
     code: `S1-${tag}`,
+    contract_role: "contractor",
   });
   const second = await api.post<{ id: string }>("/projects", {
     name: `Shell two ${tag}`,
     code: `S2-${tag}`,
+    contract_role: "contractor",
   });
 
   await page.goto("/en/portfolio");

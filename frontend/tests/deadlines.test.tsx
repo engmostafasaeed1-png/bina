@@ -645,6 +645,52 @@ describe("clock detail", () => {
     expect(general).toHaveFocus();
   });
 
+  it("?tab= opens the clock on that tab when the clock shows it, else on General", async () => {
+    signedInAs("viewer");
+    const at = (query: string, clock: ClockDetail) => {
+      mockClockPage(clock);
+      return render(
+        <NextIntlClientProvider locale="en" messages={en}>
+          <SearchParamsContext.Provider value={new URLSearchParams(query) as never}>
+            {withEntitlements(
+              <Suspense fallback={null}>
+                <ClockPage params={thenable({ id: "k1" })} />
+              </Suspense>,
+            )}
+          </SearchParamsContext.Provider>
+        </NextIntlClientProvider>,
+      );
+    };
+    const selected = async () =>
+      within(await screen.findByRole("tablist", { name: en.clock.tabs.label }))
+        .getAllByRole("tab")
+        .find((t) => t.getAttribute("aria-selected") === "true");
+
+    // a claim's "Open the draft of our response" link
+    let view = at("tab=draft", detail());
+    await waitFor(async () => expect(await selected()).toHaveAccessibleName(en.clock.tabs.draft));
+    view.unmount();
+
+    view = at("tab=history", detail());
+    await waitFor(async () => expect(await selected()).toHaveAccessibleName(en.clock.tabs.history));
+    view.unmount();
+
+    // a watching clock has no draft tab; an unknown tab is ignored
+    for (const [query, clock] of [
+      ["tab=draft", detail({ owed_by: "other_side" })],
+      ["tab=nonsense", detail()],
+    ] as const) {
+      view = at(query, clock);
+      await waitFor(async () =>
+        expect(await selected()).toHaveAccessibleName(en.clock.tabs.general),
+      );
+      expect(screen.queryByRole("tab", { name: en.clock.tabs.draft }) === null).toBe(
+        clock.owed_by === "other_side",
+      );
+      view.unmount();
+    }
+  });
+
   it("evidence tab shows the clause and the letter citations", async () => {
     signedInAs("viewer");
     mockClockPage(detail());

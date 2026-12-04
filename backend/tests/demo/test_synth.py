@@ -12,12 +12,15 @@ import pytest
 from pypdf import PdfReader
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+import app.demo.pack as pack_module
 import app.demo.synth as demo_synth
 import evals.pmo.synth as eval_synth
 from app.demo.pack import (
     CONTRACT_DOCUMENTS,
     CONTRACTOR,
     DEVELOPER,
+    DEVELOPER_EXTRA_DUTIES,
+    DEVELOPER_PERIOD_OVERRIDES,
     LATE_NOTICE_DAYS_LATE,
     DemoPack,
     awaiting_reply,
@@ -207,6 +210,25 @@ def test_demo_duties_match_the_eval_contract_cases() -> None:
              d.duty.month_calendar, d.duty.owed_by)
             for d in case.duties
         )  # fmt: skip
+        if project == DEVELOPER:
+            # The planned differences, named in pack.py (the demo is not the 14-day eval case).
+            expected = sorted(
+                [
+                    (ref, kind, DEVELOPER_PERIOD_OVERRIDES.get(ref, value), *rest)
+                    for ref, kind, value, *rest in expected
+                ]
+                + [
+                    (
+                        d.clause_ref,
+                        d.kind,
+                        d.period_value,
+                        d.period_unit,
+                        d.month_calendar,
+                        owed_by_for(case.contract_role, d.owing_party),  # type: ignore[arg-type]
+                    )
+                    for d in DEVELOPER_EXTRA_DUTIES
+                ]  # fmt: skip
+            )
         got = []
         for d in truth.duties[project]:
             if d.owing_party == "either" and d.kind in SPLIT_EITHER_KINDS:
@@ -228,8 +250,8 @@ def test_the_developer_has_a_late_contractor_notice() -> None:
         for e in events
         if e.kind == "other_side_notice" and e.aware_on is not None
     ]
-    assert 14 + LATE_NOTICE_DAYS_LATE in gaps  # late against the 14 days of 20.2.1
-    assert any(gap <= 14 for gap in gaps)  # and one in time
+    assert 28 + LATE_NOTICE_DAYS_LATE in gaps  # late against the 28 days of 20.2.1
+    assert any(gap <= 28 for gap in gaps)  # and one in time
 
 
 def test_letters_are_titled_with_their_mail_number(pack: DemoPack) -> None:
@@ -325,3 +347,22 @@ def test_letter_text_is_all_on_the_page(pack: DemoPack) -> None:
     for raw in (long, longer):
         lines = [seg for seg in raw.split(b"(")[1:]]
         assert all(len(seg.split(b")")[0]) <= demo_synth.WRAP_CHARACTERS for seg in lines)
+
+
+def test_a_demo_contract_rename_that_matches_nothing_is_an_error() -> None:
+    from evals.notices.build_pdfs import demo_contract_pdfs, missing_renames
+
+    assert missing_renames(
+        ["Jeddah Office Tower"], (("Jeddah Office Tower", "X"), ("Nowhere", "Y"))
+    ) == ["Nowhere"]
+    demo_contract_pdfs(CASES)  # every rename of the committed setup finds its text
+    stale = {
+        **pack_module.CONTRACT_RENAMES,
+        DEVELOPER: (*pack_module.CONTRACT_RENAMES[DEVELOPER], ("Absent name", "x")),
+    }
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        pytest.raises(ValueError, match="Absent name"),
+    ):
+        patch.setattr(pack_module, "CONTRACT_RENAMES", stale)
+        demo_contract_pdfs(CASES)

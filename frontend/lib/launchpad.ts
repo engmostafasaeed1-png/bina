@@ -15,6 +15,8 @@ export type LaunchFunction = {
   /** …a screen of the chosen project, with what follows its address (`?tab=…`). */
   tool?: ProjectTool;
   rest?: string;
+  /** Only for a developer project (employer or employer agent) once its role is known. */
+  developerOnly?: boolean;
 };
 
 export type LaunchModule = {
@@ -75,6 +77,7 @@ export const LAUNCH_MODULES: readonly LaunchModule[] = [
       { key: "deadlines", href: "/notices" },
       { key: "register", tool: "contract", rest: "?tab=register" },
       { key: "letters", tool: "contract", rest: "?tab=letters" },
+      { key: "claims", tool: "contract", rest: "?tab=claims", developerOnly: true },
       { key: "contractDocs", tool: "contract", rest: "?tab=documents" },
     ],
   },
@@ -132,15 +135,35 @@ export const LAUNCH_MODULES: readonly LaunchModule[] = [
 
 /** Job roles, each with its modules in the order that role reaches for them. */
 export const JOB_ROLES = {
-  projectManager: ["portfolio", "projects", "schedule", "cost", "changeRecords", "contract"],
-  planner: ["schedule", "projects", "integrations"],
-  costController: ["cost", "changeRecords", "integrations"],
-  contracts: ["contract", "tenders", "correspondence", "changeRecords", "documents"],
+  developmentDirector: ["portfolio", "cost", "contract", "projects"],
+  projectDirector: ["portfolio", "schedule", "contract", "changeRecords"],
+  contractsClaims: ["contract", "correspondence", "documents", "changeRecords"],
+  costManager: ["cost", "changeRecords", "integrations"],
+  planningManager: ["schedule", "integrations", "projects"],
   documentController: ["documents", "correspondence", "contract"],
   admin: ["admin", "integrations", "projects"],
+  // Supervision roles: shown only to a company that supervises contractors for a developer.
+  residentEngineer: ["schedule", "documents", "correspondence", "contract"],
+  contractsEngineer: ["contract", "correspondence", "changeRecords", "documents"],
+  planningEngineer: ["schedule", "integrations", "projects"],
+  quantitySurveyor: ["cost", "changeRecords", "contract"],
 } as const satisfies Record<string, readonly string[]>;
 export type JobRole = keyof typeof JOB_ROLES;
 export const JOB_ROLE_KEYS = Object.keys(JOB_ROLES) as JobRole[];
+
+/** The roles for supervising contractors on a developer's behalf. */
+export const SUPERVISION_ROLE_KEYS: readonly JobRole[] = [
+  "residentEngineer",
+  "contractsEngineer",
+  "planningEngineer",
+  "quantitySurveyor",
+];
+
+/** The roles on offer: the developer ones, plus the supervision ones when a project is supervised. */
+export function jobRoleKeys(projects: readonly { contract_role?: string }[]): JobRole[] {
+  const supervises = projects.some((p) => p.contract_role === "employer_agent");
+  return JOB_ROLE_KEYS.filter((k) => supervises || !SUPERVISION_ROLE_KEYS.includes(k));
+}
 
 export function isJobRole(value: unknown): value is JobRole {
   return typeof value === "string" && (JOB_ROLE_KEYS as string[]).includes(value);
@@ -179,6 +202,15 @@ export function orderForRole<T extends { module: LaunchModule }>(
     .map((m, i) => ({ m, i }))
     .sort((a, b) => rank(a.m) - rank(b.m) || a.i - b.i)
     .map(({ m }) => ({ ...m, forRole: mine.includes(m.module.key) }));
+}
+
+/** Whether a function shows for the chosen project: a developer-only one hides on a known contractor project. */
+export function functionShown(
+  f: LaunchFunction,
+  project: { contract_role?: string } | null | undefined,
+): boolean {
+  if (!f.developerOnly || !project?.contract_role) return true;
+  return project.contract_role === "employer" || project.contract_role === "employer_agent";
 }
 
 /** Where a function goes: its company screen, or its screen of the project (null without one). */
