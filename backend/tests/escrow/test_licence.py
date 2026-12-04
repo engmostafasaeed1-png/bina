@@ -96,7 +96,6 @@ async def test_import_job_runs_with_escrow_only(
     assert await job_skip_reason(other, "pmo_import") == "module_not_licensed"
 
 
-@pytest.mark.xfail(strict=True, reason="route added in Task 4")
 async def test_escrow_needs_its_licence(
     client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID], owner_engine: AsyncEngine
 ) -> None:
@@ -108,3 +107,31 @@ async def test_escrow_needs_its_licence(
 
     assert r.status_code == 403, r.text
     assert r.json()["code"] == "module_not_licensed"
+
+
+async def test_escrow_only_tenant_can_poll_p6_import(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    await _licence(tenant, owner_engine, "offplan_escrow")
+    project = await seed_project(tenant)
+    path = tmp_path / "update.xer"
+    path.write_bytes(xer_bytes())
+    headers = bearer(tenant, ROLE, sub=SUB)
+    up = await upload(client, token(tenant, ROLE, sub=SUB), project, "p6_xer", path)
+    assert up.status_code == 202, up.text
+    import_id = up.json()["import_id"]
+
+    listed = await client.get(f"/projects/{project}/pmo/imports", headers=headers)
+    one = await client.get(f"/pmo/imports/{import_id}", headers=headers)
+
+    assert listed.status_code == 200, listed.text
+    assert [i["id"] for i in listed.json()] == [import_id]
+    assert one.status_code == 200, one.text
+    # The rest of PMO stays locked for it.
+    summary = await client.get(f"/projects/{project}/pmo/imports/summary", headers=headers)
+    assert summary.status_code == 403
+    assert summary.json()["code"] == "module_not_licensed"

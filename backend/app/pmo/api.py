@@ -129,6 +129,8 @@ class ImportUploadRoute(SizeLimitedRoute):
 
 
 upload_router = APIRouter(tags=["pmo"], route_class=ImportUploadRoute)
+# Listing and reading an import: a tenant licensed for escrow only polls its P6 upload with these.
+import_read_router = APIRouter(tags=["pmo"])
 
 
 def text_encoding(name: str | None) -> str | None:
@@ -406,7 +408,7 @@ async def _shown(session: AsyncSession, found: Sequence[Row[Any]]) -> list[tuple
     ]
 
 
-@router.get("/projects/{project_id}/pmo/imports")
+@import_read_router.get("/projects/{project_id}/pmo/imports")
 async def list_imports(
     project_id: uuid.UUID,
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
@@ -510,7 +512,7 @@ async def imports_summary(
         )
 
 
-@router.get("/pmo/imports/{import_id}")
+@import_read_router.get("/pmo/imports/{import_id}")
 async def get_import(
     import_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
 ) -> ImportView:
@@ -734,9 +736,10 @@ router.include_router(unifier_router)
 router.include_router(cost_router)
 router.include_router(links_router)
 
-# The upload route sits outside ``router``: its guard accepts ``pmo`` or ``offplan_escrow``
-# (``create_import`` then limits an escrow-only licence to the P6 kinds).
+# The upload and the two import reads sit outside ``router``: their guard accepts ``pmo`` or
+# ``offplan_escrow`` (``create_import`` limits an escrow-only licence to the P6 kinds).
 upload_guarded_router = APIRouter(
     tags=["pmo"], dependencies=[Depends(any_module_guard("pmo", "offplan_escrow"))]
 )
 upload_guarded_router.include_router(upload_router)
+upload_guarded_router.include_router(import_read_router)

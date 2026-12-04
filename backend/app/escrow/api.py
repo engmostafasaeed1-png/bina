@@ -1,0 +1,181 @@
+"""Escrow API (off-plan escrow tracker): setup, stages, certificates, files and typed-in progress
+of an employer project. Reads need CAN_READ, changes CAN_DECIDE (admin passes). Any project that
+is not the company's own as employer answers 404 ``escrow_not_available``."""
+
+import uuid
+from collections.abc import Callable, Coroutine
+from typing import Annotated, ClassVar, Final
+from urllib.parse import quote
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.responses import JSONResponse
+from pydantic import Field
+from sqlalchemy import select
+
+from app.auth import CurrentUser, current_user
+from app.db import tenant_session
+from app.documents.router import SizeLimitedRoute, get_object_store
+from app.documents.storage import ObjectStore
+from app.escrow import setup
+from app.escrow.errors import EscrowError
+from app.escrow.files import MAX_BYTES, store_file
+from app.escrow.models import EscrowFile
+from app.escrow.schemas import (
+    AccountIn,
+    CertificateIn,
+    CertificateView,
+    EscrowView,
+    FileKind,
+    FileView,
+    ManualProgressIn,
+    StageIn,
+)
+from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
+from app.roles import CAN_DECIDE, CAN_READ, ForbiddenError, forbidden_handler, require_roles
+
+MODULE: Final = "offplan_escrow"
+
+Readers = Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
+Deciders = Annotated[CurrentUser, Depends(require_roles(*CAN_DECIDE))]
+
+
+class EscrowUploadRoute(SizeLimitedRoute):
+    """The token, the licence and the deciding role are checked before Starlette spools the
+    body, then the size checks of ``SizeLimitedRoute``; same 401 / 403 bodies as the
+    dependencies, which still run on the route."""
+
+    max_bytes: ClassVar[int] = MAX_BYTES
+    too_large_message: ClassVar[str] = "The file is larger than 25 MB."
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[None, None, Response]]:
+        size_checked = super().get_route_handler()
+
+        async def handler(request: Request) -> Response:
+            try:
+                user = await current_user(request.headers.get("authorization"))
+                await module_guard(MODULE)(request, user)
+                await require_roles(*CAN_DECIDE)(request, user)
+            except HTTPException as exc:
+                return JSONResponse(
+                    status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers
+                )
+            except LicenceDenied as exc:
+                return await licence_denied_handler(request, exc)
+            except ForbiddenError as exc:
+                return await forbidden_handler(request, exc)
+            return await size_checked(request)
+
+        return handler
+
+
+router = APIRouter(tags=["escrow"], dependencies=[Depends(module_guard(MODULE))])
+upload_router = APIRouter(tags=["escrow"], route_class=EscrowUploadRoute)
+
+
+@router.get("/projects/{project_id}/escrow")
+async def get_escrow(project_id: uuid.UUID, user: Readers) -> EscrowView:
+    async with tenant_session(user.tenant_id) as session:
+        await setup.employer_project(session, project_id)
+        return await setup.escrow_view(session, project_id)
+
+
+@router.put("/projects/{project_id}/escrow")
+async def put_escrow(project_id: uuid.UUID, body: AccountIn, user: Deciders) -> EscrowView:
+    """Create or change the escrow account (licence number and bank are required)."""
+    async with tenant_session(user.tenant_id) as session:
+        await setup.employer_project(session, project_id)
+        await setup.save_account(session, user, project_id, body)
+        return await setup.escrow_view(session, project_id)
+
+
+@router.put("/projects/{project_id}/escrow/stages")
+async def put_stages(
+    project_id: uuid.UUID,
+    body: Annotated[list[StageIn], Field(max_length=100)],
+    user: Deciders,
+) -> EscrowView:
+    """Replace the stages. 409 ``stage_has_draw`` for a stage with a draw that is removed, or
+    one whose release changes while its draw is not rejected."""
+    async with tenant_session(user.tenant_id) as session:
+        await setup.employer_project(session, project_id)
+        account = await setup.require_account(session, project_id)
+        await setup.save_stages(session, user, account, body)
+        return await setup.escrow_view(session, project_id)
+
+
+@router.post("/projects/{project_id}/escrow/certificates", status_code=201)
+async def post_certificate(
+    project_id: uuid.UUID, body: CertificateIn, user: Deciders
+) -> CertificateView:
+    async with tenant_session(user.tenant_id) as session:
+        await setup.employer_project(session, project_id)
+        account = await setup.require_account(session, project_id)
+        return setup.certificate_view(await setup.add_certificate(session, user, account, body))
+
+
+@router.post("/projects/{project_id}/escrow/manual-progress", status_code=201)
+async def post_manual_progress(
+    project_id: uuid.UUID, body: ManualProgressIn, user: Deciders
+) -> EscrowView:
+    """Type in expected progress; 409 ``schedule_exists`` once the project has a P6 update."""
+    async with tenant_session(user.tenant_id) as session:
+        await setup.employer_project(session, project_id)
+        account = await setup.require_account(session, project_id)
+        await setup.add_manual_progress(session, user, account, body)
+        return await setup.escrow_view(session, project_id)
+
+
+@upload_router.post("/projects/{project_id}/escrow/files", status_code=201)
+async def post_file(
+    project_id: uuid.UUID,
+    kind: Annotated[FileKind, Form()],
+    file: Annotated[UploadFile, File()],
+    user: Deciders,
+    store: Annotated[ObjectStore, Depends(get_object_store)],
+) -> FileView:
+    async with tenant_session(user.tenant_id) as session:
+        await setup.employer_project(session, project_id)
+        row = await store_file(session, store, user, project_id, kind, file)
+        return FileView(
+            id=row.id,
+            kind=kind,
+            filename=row.filename,
+            content_type=row.content_type,
+            size_bytes=row.size_bytes,
+            uploaded_at=row.uploaded_at,
+        )
+
+
+@router.get("/escrow/files/{file_id}")
+async def download_file(
+    file_id: uuid.UUID, user: Readers, store: Annotated[ObjectStore, Depends(get_object_store)]
+) -> Response:
+    async with tenant_session(user.tenant_id) as session:
+        row = (
+            await session.execute(select(EscrowFile).where(EscrowFile.id == file_id))
+        ).scalar_one_or_none()
+        if row is None:
+            raise EscrowError(404, "file_not_found")
+        await setup.employer_project(session, row.project_id)
+        key, content_type, filename = row.storage_key, row.content_type, row.filename
+    return Response(
+        content=await store.get(key),
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+router.include_router(upload_router)
