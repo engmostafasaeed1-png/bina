@@ -33,7 +33,9 @@ from app.escrow.schemas import (
     NodeView,
     StageIn,
     StageView,
+    WarningView,
 )
+from app.escrow.warnings import step1_warnings
 from app.pmo.schedule import latest_update
 from app.projects.models import Project
 
@@ -90,6 +92,17 @@ async def save_account(
     return account
 
 
+async def lock_account(session: AsyncSession, account_id: uuid.UUID) -> None:
+    """Take the account row's lock (``FOR UPDATE``) until the transaction ends.
+
+    Draw creation and changes and the stage replacement all take it first, so a stage's release
+    cannot change while a draw for it is being created (and the other way round).
+    """
+    await session.execute(
+        select(EscrowAccount.id).where(EscrowAccount.id == account_id).with_for_update()
+    )
+
+
 async def _stages(session: AsyncSession, account_id: uuid.UUID) -> list[EscrowStage]:
     return list(
         (
@@ -112,6 +125,7 @@ async def save_stages(
     unique per account and not deferrable, so kept stages first move to positions past every
     other, then to their final ones.
     """
+    await lock_account(session, account.id)
     existing = {s.id: s for s in await _stages(session, account.id)}
     given = [s.id for s in stages if s.id is not None]
     if len(set(given)) != len(given) or not set(given) <= existing.keys():
@@ -319,6 +333,15 @@ async def escrow_view(session: AsyncSession, project_id: uuid.UUID) -> EscrowVie
         ],
         expected=expected_view(await expected_progress(session, account)),
         certificates=[certificate_view(c) for c in certificates],
-        warnings=[],
+        warnings=[
+            WarningView(
+                code=w.kind,
+                severity=w.severity,
+                stage_id=w.stage_id,
+                draw_id=w.draw_id,
+                figures=w.figures,
+            )
+            for w in await step1_warnings(session, account)
+        ],
         money=None,
     )

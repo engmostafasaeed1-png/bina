@@ -25,7 +25,7 @@ from app.auth import CurrentUser, current_user
 from app.db import tenant_session
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
-from app.escrow import setup
+from app.escrow import draws, setup
 from app.escrow.errors import EscrowError
 from app.escrow.files import MAX_BYTES, store_file
 from app.escrow.models import EscrowFile
@@ -33,6 +33,10 @@ from app.escrow.schemas import (
     AccountIn,
     CertificateIn,
     CertificateView,
+    DrawChange,
+    DrawIn,
+    DrawSummary,
+    DrawView,
     EscrowView,
     FileKind,
     FileView,
@@ -132,6 +136,44 @@ async def post_manual_progress(
         account = await setup.require_account(session, project_id)
         await setup.add_manual_progress(session, user, account, body)
         return await setup.escrow_view(session, project_id)
+
+
+@router.get("/projects/{project_id}/escrow/draws")
+async def list_draws(project_id: uuid.UUID, user: Readers) -> list[DrawSummary]:
+    async with tenant_session(user.tenant_id) as session:
+        await setup.employer_project(session, project_id)
+        account = await setup.get_account(session, project_id)
+        return [] if account is None else await draws.draw_summaries(session, account.id)
+
+
+@router.post("/projects/{project_id}/escrow/draws", status_code=201)
+async def post_draw(project_id: uuid.UUID, body: DrawIn, user: Deciders) -> DrawView:
+    """A new draft draw for a stage; 409 ``stage_has_draw`` when it has a live draw."""
+    async with tenant_session(user.tenant_id) as session:
+        await setup.employer_project(session, project_id)
+        account = await setup.require_account(session, project_id)
+        return await draws.draw_view(session, await draws.create_draw(session, user, account, body))
+
+
+@router.get("/escrow/draws/{draw_id}")
+async def get_draw(draw_id: uuid.UUID, user: Readers) -> DrawView:
+    async with tenant_session(user.tenant_id) as session:
+        draw, _ = await draws.load_draw(session, draw_id)
+        return await draws.draw_view(session, draw)
+
+
+@router.patch("/escrow/draws/{draw_id}")
+async def patch_draw(draw_id: uuid.UUID, body: DrawChange, user: Deciders) -> DrawView:
+    """Move a draw along and/or edit it: 409 ``bad_transition`` / ``draw_locked``."""
+    async with tenant_session(user.tenant_id) as session:
+        return await draws.draw_view(session, await draws.change_draw(session, user, draw_id, body))
+
+
+@router.post("/escrow/draws/{draw_id}/copy", status_code=201)
+async def copy_draw(draw_id: uuid.UUID, user: Deciders) -> DrawView:
+    """A new draft from a rejected draw."""
+    async with tenant_session(user.tenant_id) as session:
+        return await draws.draw_view(session, await draws.copy_draw(session, user, draw_id))
 
 
 @upload_router.post("/projects/{project_id}/escrow/files", status_code=201)

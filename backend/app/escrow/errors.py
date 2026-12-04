@@ -12,6 +12,14 @@ MESSAGES: dict[str, str] = {
     "file_not_found": "File not found.",
     "schedule_exists": "The project has a P6 schedule: expected progress comes from it.",
     "too_large": "The file is larger than 25 MB.",
+    "draw_not_found": "Draw not found.",
+    "unknown_certificate": "A certificate in the list is not one of this account's certificates.",
+    "unknown_document": "A document in the list is not one of this project's documents.",
+    "amount_needed": "Enter the requested amount, or the collected amount to get a suggestion.",
+    "amount_paid_needed": "Enter the amount paid to mark the draw as paid.",
+    "amount_paid_unexpected": "The amount paid is entered only when marking the draw as paid.",
+    "draw_locked": "Amounts, certificates and evidence can only change while the draw is a draft.",
+    "bad_transition": "The draw cannot move to that status from where it is.",
 }
 
 

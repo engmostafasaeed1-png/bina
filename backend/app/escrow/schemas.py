@@ -3,7 +3,7 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -127,10 +127,13 @@ class FileView(BaseModel):
 
 
 class WarningView(BaseModel):
-    """A warning on the escrow screen (Task 5 fills the list)."""
+    """A warning on the escrow screen; ``figures`` are the numbers behind it, as strings."""
 
     code: str
-    data: dict[str, Any] = Field(default_factory=dict)
+    severity: Literal["info", "warn", "alert"]
+    stage_id: uuid.UUID | None = None
+    draw_id: uuid.UUID | None = None
+    figures: dict[str, str] = Field(default_factory=dict)
 
 
 class MoneyView(BaseModel):
@@ -144,3 +147,74 @@ class EscrowView(BaseModel):
     certificates: list[CertificateView]
     warnings: list[WarningView]
     money: MoneyView | None
+
+
+DrawStatus = Literal["draft", "submitted", "approved", "rejected", "paid"]
+
+
+class EvidenceIn(BaseModel):
+    """A file or an existing document, exactly one of them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    file_id: uuid.UUID | None = None
+    document_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_of(self) -> Self:
+        if (self.file_id is None) == (self.document_id is None):
+            raise ValueError("evidence sets exactly one of file_id and document_id")
+        return self
+
+
+class DrawIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    stage_id: uuid.UUID
+    requested_amount: Money | None = None
+    collected_to_date: Money | None = None
+    collected_as_of: date | None = None
+    certificate_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+    evidence: list[EvidenceIn] = Field(default_factory=list, max_length=50)
+
+
+class DrawChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: DrawStatus | None = None
+    requested_amount: Money | None = None
+    amount_paid: Money | None = None
+    decision_note: str | None = Field(default=None, max_length=4000)
+    certificate_ids: list[uuid.UUID] | None = Field(default=None, max_length=50)
+    evidence: list[EvidenceIn] | None = Field(default=None, max_length=50)
+
+
+class DrawSummary(BaseModel):
+    id: uuid.UUID
+    stage_id: uuid.UUID
+    stage_name: str
+    status: DrawStatus
+    requested_amount: Decimal
+    suggested_amount: Decimal | None
+    amount_paid: Decimal | None
+    expected_pct: Decimal | None
+    created_at: datetime
+    submitted_at: datetime | None
+
+
+class Bilingual(BaseModel):
+    en: str
+    ar: str
+
+
+class DrawView(DrawSummary):
+    collected_to_date: Decimal | None
+    collected_as_of: date | None
+    schedule_update_id: uuid.UUID | None
+    decision_note: str | None
+    approved_at: datetime | None
+    rejected_at: datetime | None
+    paid_at: datetime | None
+    certificate_ids: list[uuid.UUID]
+    evidence: list[EvidenceIn]
+    suggestion_explained: Bilingual
