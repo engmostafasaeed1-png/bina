@@ -195,6 +195,8 @@ class EscrowDraw(Base):
     collected_to_date: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
     collected_as_of: Mapped[date | None]
     suggested_amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    # What the other draws had released when this one was created (the suggestion's basis).
+    released_before: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
     requested_amount: Mapped[Decimal] = mapped_column(Numeric(20, 4))
     amount_paid: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
     expected_pct: Mapped[Decimal | None] = mapped_column(Numeric(7, 2))
@@ -224,6 +226,8 @@ class EscrowDrawCertificate(Base):
         ForeignKeyConstraint(
             ["tenant_id", "certificate_id"],
             ["escrow_certificates.tenant_id", "escrow_certificates.id"],
+            deferrable=True,
+            initially="DEFERRED",
         ),
     )
 
@@ -244,7 +248,10 @@ class EscrowDrawEvidence(Base):
             ["tenant_id", "draw_id"], ["escrow_draws.tenant_id", "escrow_draws.id"]
         ),
         ForeignKeyConstraint(
-            ["tenant_id", "file_id"], ["escrow_files.tenant_id", "escrow_files.id"]
+            ["tenant_id", "file_id"],
+            ["escrow_files.tenant_id", "escrow_files.id"],
+            deferrable=True,
+            initially="DEFERRED",
         ),
         ForeignKeyConstraint(["tenant_id", "document_id"], ["documents.tenant_id", "documents.id"]),
     )

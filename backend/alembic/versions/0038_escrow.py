@@ -79,13 +79,19 @@ def _money(name: str, *, nullable: bool = False) -> sa.Column[sa.Numeric]:
 
 
 def _fk(
-    table: str, columns: list[str], target: str, target_columns: list[str], *, cascade: bool = False
+    table: str, columns: list[str], target: str, target_columns: list[str], *,
+    cascade: bool = False,
+    deferred: bool = False,
 ) -> sa.ForeignKeyConstraint:
+    # ``deferred``: checked at commit, so deleting a project (which cascades to the draws and to
+    # the certificates and files they point at) is not refused for the order of the cascade.
     return sa.ForeignKeyConstraint(
         ["tenant_id", *columns],
         [f"{target}.tenant_id", *[f"{target}.{c}" for c in target_columns]],
         name=f"{table}_tenant_{columns[0].removesuffix('_id')}_fkey",
         ondelete="cascade" if cascade else None,
+        deferrable=True if deferred else None,
+        initially="DEFERRED" if deferred else None,
     )
 
 
@@ -229,6 +235,7 @@ def upgrade() -> None:
         _money("collected_to_date", nullable=True),
         sa.Column("collected_as_of", sa.Date(), nullable=True),
         _money("suggested_amount", nullable=True),
+        _money("released_before", nullable=True),
         _money("requested_amount"),
         _money("amount_paid", nullable=True),
         _pct("expected_pct", nullable=True),
@@ -273,7 +280,13 @@ def upgrade() -> None:
         *_stamps(),
         sa.PrimaryKeyConstraint("draw_id", "certificate_id", name="escrow_draw_certificates_pkey"),
         _fk("escrow_draw_certificates", ["draw_id"], "escrow_draws", ["id"], cascade=True),
-        _fk("escrow_draw_certificates", ["certificate_id"], "escrow_certificates", ["id"]),
+        _fk(
+            "escrow_draw_certificates",
+            ["certificate_id"],
+            "escrow_certificates",
+            ["id"],
+            deferred=True,
+        ),
     )
 
     op.create_table(
@@ -286,7 +299,7 @@ def upgrade() -> None:
         *_stamps(),
         sa.UniqueConstraint("tenant_id", "id", name="escrow_draw_evidence_tenant_id_id_key"),
         _fk("escrow_draw_evidence", ["draw_id"], "escrow_draws", ["id"], cascade=True),
-        _fk("escrow_draw_evidence", ["file_id"], "escrow_files", ["id"]),
+        _fk("escrow_draw_evidence", ["file_id"], "escrow_files", ["id"], deferred=True),
         _fk("escrow_draw_evidence", ["document_id"], "documents", ["id"]),
         sa.CheckConstraint(
             "(file_id is null) <> (document_id is null)", name="escrow_draw_evidence_one_check"

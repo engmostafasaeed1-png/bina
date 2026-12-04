@@ -269,6 +269,7 @@ async def _insert_draft(
         collected_to_date=body.collected_to_date,
         collected_as_of=body.collected_as_of,
         suggested_amount=suggestion,
+        released_before=released,
         requested_amount=requested,
         expected_pct=stage_expected_pct(expected, stage),
         schedule_update_id=expected.update_id,
@@ -353,6 +354,8 @@ async def change_draw(
     """Move a draw along (draft to submitted, submitted to approved or rejected, approved to
     paid) and/or edit it. Amounts, certificates and evidence change only in ``draft`` (409
     ``draw_locked``); the decision note any time; ``paid`` needs ``amount_paid`` (422)."""
+    if not body.model_fields_set:
+        raise EscrowError(422, "nothing_to_change")
     draw, account = await load_draw(session, draw_id)
     await setup.lock_account(session, account.id)
     await session.refresh(draw)
@@ -426,7 +429,10 @@ async def draw_view(session: AsyncSession, draw: EscrowDraw) -> DrawView:
     stage = (
         await session.execute(select(EscrowStage).where(EscrowStage.id == draw.stage_id))
     ).scalar_one()
-    released = await released_before(session, draw.account_id, exclude=draw.id)
+    # the figure the suggestion was computed with; live only for a draw that predates the column
+    released = draw.released_before
+    if released is None:
+        released = await released_before(session, draw.account_id, exclude=draw.id)
     certificates, evidence = await _links(session, draw.id)
     return DrawView(
         id=draw.id,

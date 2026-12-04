@@ -16,7 +16,7 @@ from app.escrow.warnings import step1_warnings
 from tests.escrow.helpers import MANAGER, add_certificate, add_expected, escrow_project, share_stage
 from tests.pmo.conftest import bearer
 
-pytestmark = pytest.mark.usefixtures("oidc_patched", "pmo_tenants", "draws_go_before_projects")
+pytestmark = pytest.mark.usefixtures("oidc_patched", "pmo_tenants")
 
 TODAY = date(2026, 7, 1)
 Found = list[tuple[str, str, str | None, str | None]]
@@ -204,3 +204,27 @@ async def test_draw_waiting_after_n_days(
     assert r.status_code == 200, r.text
     assert await _warnings(tenant, project, date(2026, 6, 11)) == []
     assert len(await _warnings(tenant, project, date(2026, 6, 12))) == 1
+
+
+async def test_draw_ready_looks_only_at_lowest_open_stage(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, stages = await escrow_project(
+        client,
+        owner_engine,
+        store,
+        tenant,
+        [share_stage("A", "20", "30", "TWR.A"), share_stage("B", "20", "60", "TWR.B")],
+        scope=["TWR.A", "TWR.B"],
+    )
+    await add_certificate(client, tenant, project, "50", "TWR.B")  # the later stage is certified
+    assert await _warnings(tenant, project) == []  # but the lowest open stage, A, is not
+
+    await add_expected(client, tenant, project, "30", "TWR.A")
+    assert await _warnings(tenant, project) == [
+        ("certificate_needed", "info", stages[0]["id"], None)
+    ]

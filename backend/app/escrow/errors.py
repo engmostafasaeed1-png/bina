@@ -19,6 +19,7 @@ MESSAGES: dict[str, str] = {
     "amount_paid_needed": "Enter the amount paid to mark the draw as paid.",
     "amount_paid_unexpected": "The amount paid is entered only when marking the draw as paid.",
     "draw_locked": "Amounts, certificates and evidence can only change while the draw is a draft.",
+    "nothing_to_change": "Nothing to change: send at least one field.",
     "bad_transition": "The draw cannot move to that status from where it is.",
 }
 

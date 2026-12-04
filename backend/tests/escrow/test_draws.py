@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.documents.storage import ObjectStore
@@ -24,7 +25,7 @@ from tests.escrow.helpers import (
 )
 from tests.pmo.conftest import bearer
 
-pytestmark = pytest.mark.usefixtures("oidc_patched", "pmo_tenants", "draws_go_before_projects")
+pytestmark = pytest.mark.usefixtures("oidc_patched", "pmo_tenants")
 
 D = Decimal
 
@@ -584,3 +585,106 @@ async def test_missing_draw_and_non_employer_project_are_404(
     assert r.status_code == 404 and r.json()["code"] == "escrow_not_available"
     listed = await client.get(f"/projects/{project}/escrow/draws", headers=bearer(tenant, MANAGER))
     assert listed.status_code == 404
+
+
+async def test_explanation_stays_consistent_after_later_approval(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, stages = await escrow_project(
+        client,
+        owner_engine,
+        store,
+        tenant,
+        [share_stage("A", "10", "40"), share_stage("B", "20", "60")],
+    )
+    first = (
+        await _create(client, tenant, project, stages[0]["id"], collected_to_date="12000000")
+    ).json()
+    second = (
+        await _create(
+            client,
+            tenant,
+            project,
+            stages[1]["id"],
+            collected_to_date="12000000",
+            requested_amount="3000000",
+        )
+    ).json()
+    for status in ("submitted", "approved"):
+        assert (await _patch(client, tenant, second["id"], status=status)).status_code == 200
+
+    read = await client.get(f"/escrow/draws/{first['id']}", headers=bearer(tenant, "viewer"))
+
+    assert read.status_code == 200
+    en = read.json()["suggestion_explained"]["en"]
+    assert D(read.json()["suggested_amount"]) == D("4800000")
+    assert en == "40% × SAR 12,000,000 − SAR 0 released before = SAR 4,800,000"
+    assert en == first["suggestion_explained"]["en"]
+
+
+async def test_project_delete_with_linked_draw(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, stages = await escrow_project(
+        client, owner_engine, store, tenant, [share_stage("A", "20", "40")]
+    )
+    cert = await add_certificate(client, tenant, project, "25")
+    up = await client.post(
+        f"/projects/{project}/escrow/files",
+        headers=bearer(tenant, MANAGER),
+        data={"kind": "evidence"},
+        files={"file": ("e.pdf", b"x", "application/pdf")},
+    )
+    assert up.status_code == 201, up.text
+    draw = await _create(
+        client,
+        tenant,
+        project,
+        stages[0]["id"],
+        requested_amount="1",
+        certificate_ids=[cert],
+        evidence=[{"file_id": up.json()["id"]}],
+    )
+    assert draw.status_code == 201, draw.text
+
+    # a certificate a draw still uses cannot be deleted (checked at commit)
+    with pytest.raises(IntegrityError):
+        async with owner_engine.begin() as conn:
+            await conn.execute(text("delete from escrow_certificates where id = :c"), {"c": cert})
+
+    async with owner_engine.begin() as conn:
+        await conn.execute(text("delete from projects where id = :p"), {"p": project})
+    async with owner_engine.connect() as conn:
+        left = (
+            await conn.execute(
+                text("select count(*) from escrow_draws where tenant_id = :t"), {"t": tenant}
+            )
+        ).scalar_one()
+    assert left == 0
+
+
+async def test_empty_patch_is_422_and_not_audited(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, stages = await escrow_project(
+        client, owner_engine, store, tenant, [share_stage("A", "20", "40")]
+    )
+    draw = (await _create(client, tenant, project, stages[0]["id"], requested_amount="1")).json()
+
+    r = await _patch(client, tenant, draw["id"])
+
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "nothing_to_change"
+    assert await _actions(owner_engine, tenant) == ["escrow.draw_created"]
