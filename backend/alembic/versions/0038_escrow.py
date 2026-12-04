@@ -253,7 +253,7 @@ def upgrade() -> None:
         sa.UniqueConstraint("tenant_id", "id", name="escrow_draws_tenant_id_id_key"),
         _fk("escrow_draws", ["account_id"], "escrow_accounts", ["id"], cascade=True),
         _fk("escrow_draws", ["stage_id"], "escrow_stages", ["id"]),
-        _fk("escrow_draws", ["schedule_update_id"], "schedule_updates", ["id"]),
+        _fk("escrow_draws", ["schedule_update_id"], "schedule_updates", ["id"], deferred=True),
         sa.CheckConstraint(
             "status in ('draft','submitted','approved','rejected','paid')",
             name="escrow_draws_status_check",

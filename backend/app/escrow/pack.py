@@ -1,0 +1,371 @@
+"""The draw pack: a ZIP with the draw report in English and Arabic (``.docx``) and the files the
+draw relies on (certificates and evidence, as they were uploaded).
+
+The progress in the report is recomputed with the schedule update the draw froze, so a later
+import never changes a pack. No PDF engine and no AI: the report text is the draw's own text or
+the template below.
+"""
+
+import io
+import re
+import uuid
+import zipfile
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from typing import Final, Literal
+
+from docx import Document
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.documents.models import Document as StoredDocument
+from app.documents.storage import ObjectStore
+from app.escrow import draws
+from app.escrow.models import (
+    EscrowCertificate,
+    EscrowDrawCertificate,
+    EscrowDrawEvidence,
+    EscrowFile,
+    EscrowStage,
+)
+from app.escrow.progress import NodeProgress, expected_progress
+from app.escrow.warnings import RIYADH
+from app.notices.calendar import format_dual
+from app.notices.docx_render import _Writer, xml_safe
+from app.projects.models import Project
+
+Lang = Literal["en", "ar"]
+
+# The report text used when the draw has none of its own (no AI needed): three sentences,
+# joined by a space. The first and second change when there is no schedule update or no
+# certificate yet.
+SCHEDULE_EN: Final = (
+    "Construction of {project} has reached {expected}% according to the schedule update of "
+    "{data_date}."
+)
+SCHEDULE_AR: Final = (
+    "بلغ التقدّم في إنشاء {project} نسبة {expected}% وفق تحديث الجدول الزمني بتاريخ {data_date}."
+)
+CERTIFIED_EN: Final = "The certified progress is {certified}% ({issued_by}, {issued_on})."
+CERTIFIED_AR: Final = "التقدّم المعتمد هو {certified}% ({issued_by}، {issued_on})."
+STAGE_EN: Final = "This request is for stage “{stage}”."
+STAGE_AR: Final = "هذا الطلب للمرحلة «{stage}»."
+TYPED_IN_EN: Final = (
+    "Construction of {project} has reached {expected}% according to the figures entered."
+)
+TYPED_IN_AR: Final = "بلغ التقدّم في إنشاء {project} نسبة {expected}% وفق الأرقام المُدخلة."
+NO_EXPECTED_EN: Final = "The expected progress of {project} is not available."
+NO_EXPECTED_AR: Final = "التقدّم المتوقع لـ {project} غير متاح."
+NO_CERTIFICATE_EN: Final = "No certified progress has been recorded yet."
+NO_CERTIFICATE_AR: Final = "لم يُسجَّل تقدّم معتمد بعد."
+
+LABELS: Final[dict[Lang, dict[str, str]]] = {
+    "en": {
+        "title": "Escrow draw report",
+        "project": "Project: ",
+        "licence": "Escrow licence number: ",
+        "stage": "Stage: ",
+        "status": "Draw status: ",
+        "created": "Prepared on: ",
+        "submitted": "Submitted on: ",
+        "expected": "Expected progress (schedule): ",
+        "progress": "Progress by scope",
+        "certificates": "Certificates",
+        "evidence": "Evidence attached",
+        "none": "None",
+        "n_a": "not available",
+        "scope_all": "Whole project",
+        "money": "Amounts",
+        "draft": "draft",
+        "submitted_s": "submitted",
+        "approved": "approved",
+        "rejected": "rejected",
+        "paid": "paid",
+    },
+    "ar": {
+        "title": "تقرير طلب صرف من حساب الضمان",
+        "project": "المشروع: ",
+        "licence": "رقم ترخيص حساب الضمان: ",
+        "stage": "المرحلة: ",
+        "status": "حالة الطلب: ",
+        "created": "تاريخ الإعداد: ",
+        "submitted": "تاريخ التقديم: ",
+        "expected": "التقدّم المتوقع (الجدول الزمني): ",
+        "progress": "التقدّم حسب النطاق",
+        "certificates": "الشهادات",
+        "evidence": "المرفقات",
+        "none": "لا يوجد",
+        "n_a": "غير متاح",
+        "scope_all": "المشروع كاملاً",
+        "money": "المبالغ",
+        "draft": "مسودة",
+        "submitted_s": "مُقدَّم",
+        "approved": "معتمد",
+        "rejected": "مرفوض",
+        "paid": "مصروف",
+    },
+}
+
+_STATUS_KEY: Final = {
+    "draft": "draft",
+    "submitted": "submitted_s",
+    "approved": "approved",
+    "rejected": "rejected",
+    "paid": "paid",
+}
+_UNSAFE_NAME: Final = re.compile(r"[\x00-\x1f<>:\"|?*]")
+
+
+@dataclass(frozen=True)
+class CertificateRow:
+    issued_on: date
+    issued_by: str
+    wbs_code: str | None
+    certified_pct: Decimal
+
+
+@dataclass(frozen=True)
+class PackData:
+    project_name: str
+    project_code: str
+    licence_number: str
+    stage_name: str
+    status: str
+    created_on: date
+    submitted_on: date | None
+    data_date: date | None  # of the schedule update the draw froze; None without one
+    expected_pct: Decimal | None  # the stage's frozen expected progress
+    progress: list[NodeProgress]
+    certificates: list[CertificateRow]
+    evidence_names: list[str]
+    certified: CertificateRow | None  # the latest certificate for the stage's scope
+    report_text_en: str | None = None
+    report_text_ar: str | None = None
+    # The money annex (Task 11 fills it); None in step 1, so the report has no amounts section.
+    money: list[tuple[str, str]] | None = field(default=None)
+
+
+def _pct(value: Decimal | None, lang: Lang) -> str:
+    return LABELS[lang]["n_a"] if value is None else format(value.normalize(), "f")
+
+
+def template_text(data: PackData, lang: Lang) -> str:
+    """The report text from the figures, in ``lang``."""
+    en = lang == "en"
+    values = {"project": data.project_name, "stage": data.stage_name}
+    if data.expected_pct is None:
+        first = (NO_EXPECTED_EN if en else NO_EXPECTED_AR).format(**values)
+    elif data.data_date is None:
+        first = (TYPED_IN_EN if en else TYPED_IN_AR).format(
+            expected=_pct(data.expected_pct, lang), **values
+        )
+    else:
+        first = (SCHEDULE_EN if en else SCHEDULE_AR).format(
+            expected=_pct(data.expected_pct, lang),
+            data_date=format_dual(data.data_date, lang),
+            **values,
+        )
+    if data.certified is None:
+        second = NO_CERTIFICATE_EN if en else NO_CERTIFICATE_AR
+    else:
+        second = (CERTIFIED_EN if en else CERTIFIED_AR).format(
+            certified=_pct(data.certified.certified_pct, lang),
+            issued_by=data.certified.issued_by,
+            issued_on=format_dual(data.certified.issued_on, lang),
+        )
+    return " ".join((first, second, (STAGE_EN if en else STAGE_AR).format(**values)))
+
+
+def render_report_docx(data: PackData, *, lang: Lang) -> bytes:
+    """The draw report as ``.docx`` bytes; right to left for Arabic."""
+    labels = LABELS[lang]
+    doc = Document()
+    writer = _Writer(doc, lang)
+    writer.sections()
+
+    def line(value: str, *, label: str = "", bold: bool = False) -> None:
+        writer.line(xml_safe(value), label=label, bold=bold)
+
+    line(labels["title"], bold=True)
+    line(f"{data.project_name} ({data.project_code})", label=labels["project"])
+    line(data.licence_number, label=labels["licence"])
+    line(data.stage_name, label=labels["stage"])
+    line(labels[_STATUS_KEY.get(data.status, "draft")], label=labels["status"])
+    line(format_dual(data.created_on, lang), label=labels["created"])
+    if data.submitted_on is not None:
+        line(format_dual(data.submitted_on, lang), label=labels["submitted"])
+    own = data.report_text_en if lang == "en" else data.report_text_ar
+    line((own or "").strip() or template_text(data, lang))
+
+    line(labels["expected"] + _pct(data.expected_pct, lang), bold=True)
+    if data.data_date is not None:
+        line(format_dual(data.data_date, lang))
+    line(labels["progress"], bold=True)
+    for node in data.progress:
+        scope = labels["scope_all"] if node.wbs_code is None else node.wbs_code
+        name = f"{node.name} ({scope})" if node.name and node.name != scope else scope
+        figure = labels["n_a"] if node.expected_pct is None else f"{_pct(node.expected_pct, lang)}%"
+        line(f"{name}: {figure}")
+
+    line(labels["certificates"], bold=True)
+    for cert in data.certificates:
+        scope = labels["scope_all"] if cert.wbs_code is None else cert.wbs_code
+        line(
+            f"{scope}: {_pct(cert.certified_pct, lang)}% — {cert.issued_by}, "
+            f"{format_dual(cert.issued_on, lang)}"
+        )
+    if not data.certificates:
+        line(labels["none"])
+
+    line(labels["evidence"], bold=True)
+    for name in data.evidence_names:
+        line(name)
+    if not data.evidence_names:
+        line(labels["none"])
+
+    if data.money:
+        line(labels["money"], bold=True)
+        for key, value in data.money:
+            line(value, label=f"{key}: ")
+
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    return buffer.getvalue()
+
+
+def safe_name(name: str, fallback: str = "file") -> str:
+    """A ZIP entry leaf from an uploaded name or a title: no folders, no ``..``, no characters
+    Windows refuses; never empty."""
+    leaf = re.split(r"[\\/]", name)[-1]
+    leaf = _UNSAFE_NAME.sub("_", leaf).replace("..", "_").strip(" .")
+    return leaf or fallback
+
+
+def _numbered(name: str, taken: set[str]) -> str:
+    """``name``, or ``name (2)``, ``name (3)`` before the extension, until it is free."""
+    stem, dot, ext = name.rpartition(".")
+    if not dot or not stem:
+        stem, ext = name, ""
+    else:
+        ext = "." + ext
+    candidate, n = name, 1
+    while candidate.casefold() in taken:
+        n += 1
+        candidate = f"{stem} ({n}){ext}"
+    taken.add(candidate.casefold())
+    return candidate
+
+
+async def build_pack(
+    session: AsyncSession, store: ObjectStore, draw_id: uuid.UUID
+) -> tuple[str, bytes]:
+    """The pack's file name (``escrow-draw-{project code}-{stage position}.zip``) and its bytes.
+
+    404 ``draw_not_found`` / ``escrow_not_available`` as for the draw itself.
+    """
+    draw, account = await draws.load_draw(session, draw_id)
+    project = (
+        await session.execute(select(Project).where(Project.id == account.project_id))
+    ).scalar_one()
+    stage = (
+        await session.execute(select(EscrowStage).where(EscrowStage.id == draw.stage_id))
+    ).scalar_one()
+    # the update the draw froze (a typed-in figure has none: the draw's own number is shown)
+    expected = await expected_progress(session, account, draw.schedule_update_id)
+
+    cert_rows = (
+        (
+            await session.execute(
+                select(EscrowCertificate)
+                .join(
+                    EscrowDrawCertificate,
+                    EscrowDrawCertificate.certificate_id == EscrowCertificate.id,
+                )
+                .where(EscrowDrawCertificate.draw_id == draw.id)
+                .order_by(EscrowCertificate.issued_on, EscrowCertificate.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    certified = (
+        await session.execute(
+            select(EscrowCertificate)
+            .where(
+                EscrowCertificate.account_id == account.id,
+                EscrowCertificate.wbs_code.is_(None)
+                if stage.wbs_code is None
+                else EscrowCertificate.wbs_code == stage.wbs_code,
+            )
+            .order_by(EscrowCertificate.issued_on.desc(), EscrowCertificate.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    entries: list[tuple[str, str, bytes]] = []  # (folder, name, bytes)
+    seen_files: set[uuid.UUID] = set()
+    for cert in cert_rows:
+        if cert.file_id is not None and cert.file_id not in seen_files:
+            seen_files.add(cert.file_id)
+            file = await session.get(EscrowFile, cert.file_id)
+            if file is not None:
+                entries.append(("certificates", file.filename, await store.get(file.storage_key)))
+    evidence_rows = (
+        await session.execute(
+            select(EscrowDrawEvidence.file_id, EscrowDrawEvidence.document_id)
+            .where(EscrowDrawEvidence.draw_id == draw.id)
+            .order_by(EscrowDrawEvidence.created_at, EscrowDrawEvidence.id)
+        )
+    ).all()
+    for file_id, document_id in evidence_rows:
+        if file_id is not None:
+            file = await session.get(EscrowFile, file_id)
+            if file is not None:
+                entries.append(("evidence", file.filename, await store.get(file.storage_key)))
+        elif document_id is not None:
+            stored = await session.get(StoredDocument, document_id)
+            if stored is not None:
+                title = safe_name(stored.title, "document")
+                if not title.lower().endswith(".pdf"):
+                    title += ".pdf"
+                entries.append(("evidence", title, await store.get(stored.storage_key)))
+
+    taken: dict[str, set[str]] = {"certificates": set(), "evidence": set()}
+    named = [
+        (folder, _numbered(safe_name(name), taken[folder]), content)
+        for folder, name, content in entries
+    ]
+
+    def row(c: EscrowCertificate) -> CertificateRow:
+        return CertificateRow(c.issued_on, c.issued_by, c.wbs_code, c.certified_pct)
+
+    data = PackData(
+        project_name=project.name,
+        project_code=project.code,
+        licence_number=account.licence_number,
+        stage_name=stage.name,
+        status=draw.status,
+        created_on=draw.created_at.astimezone(RIYADH).date(),
+        submitted_on=None
+        if draw.submitted_at is None
+        else draw.submitted_at.astimezone(RIYADH).date(),
+        data_date=expected.data_date,
+        expected_pct=draw.expected_pct,
+        progress=expected.nodes,
+        certificates=[row(c) for c in cert_rows],
+        evidence_names=[name for folder, name, _ in named if folder == "evidence"],
+        certified=None if certified is None else row(certified),
+        report_text_en=draw.report_text_en,
+        report_text_ar=draw.report_text_ar,
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("report-en.docx", render_report_docx(data, lang="en"))
+        zf.writestr("report-ar.docx", render_report_docx(data, lang="ar"))
+        for folder, name, content in named:
+            zf.writestr(f"{folder}/{name}", content)
+    return (
+        f"escrow-draw-{safe_name(project.code, 'project')}-{stage.position}.zip",
+        buffer.getvalue(),
+    )

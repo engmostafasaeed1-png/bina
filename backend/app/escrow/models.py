@@ -176,6 +176,8 @@ class EscrowDraw(Base):
         ForeignKeyConstraint(
             ["tenant_id", "schedule_update_id"],
             ["schedule_updates.tenant_id", "schedule_updates.id"],
+            deferrable=True,
+            initially="DEFERRED",
         ),
         Index(
             "escrow_draws_one_live_per_stage",

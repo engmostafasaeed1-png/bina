@@ -29,6 +29,7 @@ from app.escrow import draws, setup
 from app.escrow.errors import EscrowError
 from app.escrow.files import MAX_BYTES, store_file
 from app.escrow.models import EscrowFile
+from app.escrow.pack import build_pack
 from app.escrow.schemas import (
     AccountIn,
     CertificateIn,
@@ -79,6 +80,14 @@ class EscrowUploadRoute(SizeLimitedRoute):
             return await size_checked(request)
 
         return handler
+
+
+def _download_headers(filename: str) -> dict[str, str]:
+    return {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
 
 
 router = APIRouter(tags=["escrow"], dependencies=[Depends(module_guard(MODULE))])
@@ -212,12 +221,18 @@ async def download_file(
     return Response(
         content=await store.get(key),
         media_type=content_type,
-        headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
+        headers=_download_headers(filename),
     )
+
+
+@router.get("/escrow/draws/{draw_id}/pack")
+async def download_pack(
+    draw_id: uuid.UUID, user: Readers, store: Annotated[ObjectStore, Depends(get_object_store)]
+) -> Response:
+    """The draw pack: a ZIP with the report in English and Arabic and the files."""
+    async with tenant_session(user.tenant_id) as session:
+        filename, data = await build_pack(session, store, draw_id)
+    return Response(content=data, media_type="application/zip", headers=_download_headers(filename))
 
 
 router.include_router(upload_router)
