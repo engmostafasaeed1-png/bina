@@ -209,8 +209,8 @@ async def test_pack_progress_uses_frozen_update(
 
     for name in ("report-en.docx", "report-ar.docx"):
         report = _text(_zip(data), name)
-        assert "31" in report
-        assert "77" not in report
+        assert "31%" in report
+        assert "77%" not in report
     english = _text(_zip(data), "report-en.docx")
     assert "1 Mar 2026" in english  # the frozen update's data date, Hijri beside it
     assert "Foundations" in english
@@ -303,3 +303,112 @@ async def test_unsafe_file_names_are_neutralised(
         leaf = name.removeprefix("evidence/")
         assert "/" not in leaf and "\\" not in leaf and ".." not in leaf and leaf
     assert "evidence/x.pdf" in evidence and "evidence/y.pdf" in evidence
+
+
+def _tables(zf: zipfile.ZipFile, name: str) -> list[list[list[str]]]:
+    doc = Document(io.BytesIO(zf.read(name)))
+    return [[[c.text for c in row.cells] for row in t.rows] for t in doc.tables]
+
+
+async def test_pack_progress_is_a_table(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, stages = await escrow_project(
+        client, owner_engine, store, tenant, [share_stage("Foundations", "20", "40")]
+    )
+    await import_update(
+        owner_engine, tenant, project, datetime(2026, 3, 1), WBS, [("A", "T1", "31", "100")]
+    )
+    cert = await _certificate(client, tenant, project, None)
+    draw = await _draw(client, tenant, project, stages[0]["id"], certificate_ids=[cert])
+
+    _, data = await _pack(tenant, store, draw)
+
+    zf = _zip(data)
+    progress, certificates = _tables(zf, "report-en.docx")
+    assert progress == [["Scope", "Name", "Expected %"], ["T", "Tower", "31%"]]
+    assert certificates[0] == ["Scope", "Certified %", "Issued by", "Date"]
+    assert certificates[1][:3] == ["Whole project", "25%", "Engineer"]
+    assert _tables(zf, "report-ar.docx")[0][1][1:] == ["Tower", "31%"]
+    arabic = Document(io.BytesIO(zf.read("report-ar.docx")))
+    assert all(t._tbl.tblPr.find(qn("w:bidiVisual")) is not None for t in arabic.tables)
+    assert all(
+        t._tbl.tblPr.find(qn("w:bidiVisual")) is None
+        for t in Document(io.BytesIO(zf.read("report-en.docx"))).tables
+    )
+
+
+async def test_pack_certified_uses_linked_certificate(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, stages = await escrow_project(
+        client, owner_engine, store, tenant, [share_stage("Foundations", "20", "40")]
+    )
+    linked = await _certificate(client, tenant, project, None)
+    unlinked_draw = await _draw(client, tenant, project, stages[0]["id"])
+    await client.patch(
+        f"/escrow/draws/{unlinked_draw}",
+        headers=bearer(tenant, MANAGER),
+        json={"certificate_ids": [linked]},
+    )
+    newer = await client.post(
+        f"/projects/{project}/escrow/certificates",
+        headers=bearer(tenant, MANAGER),
+        json={"issued_on": "2026-07-01", "issued_by": "Later", "certified_pct": "90"},
+    )
+    assert newer.status_code == 201
+
+    _, data = await _pack(tenant, store, unlinked_draw)
+
+    english = _text(_zip(data), "report-en.docx")
+    assert "The certified progress is 25% (Engineer, " in english
+    assert "90%" not in english and "Later" not in english
+
+
+async def test_pack_without_linked_certificate_omits_the_clause(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, stages = await escrow_project(
+        client, owner_engine, store, tenant, [share_stage("Foundations", "20", "40")]
+    )
+    await _certificate(client, tenant, project, None)  # on the account, not on the draw
+    draw = await _draw(client, tenant, project, stages[0]["id"])
+
+    _, data = await _pack(tenant, store, draw)
+
+    assert "certified progress" not in _text(_zip(data), "report-en.docx")
+
+
+async def test_project_delete_with_draw_on_p6_update(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, stages = await escrow_project(
+        client, owner_engine, store, tenant, [share_stage("Foundations", "20", "40")]
+    )
+    await import_update(
+        owner_engine, tenant, project, datetime(2026, 3, 1), WBS, [("A", "T1", "31", "100")]
+    )
+    await _draw(client, tenant, project, stages[0]["id"])
+
+    async with owner_engine.begin() as conn:
+        await conn.execute(text("delete from projects where id = :p"), {"p": project})
+        left = await conn.execute(
+            text("select count(*) from escrow_draws where tenant_id = :t"), {"t": tenant}
+        )
+    assert left.scalar_one() == 0

@@ -32,14 +32,14 @@ from app.escrow.models import (
 from app.escrow.progress import NodeProgress, expected_progress
 from app.escrow.warnings import RIYADH
 from app.notices.calendar import format_dual
-from app.notices.docx_render import _Writer, xml_safe
+from app.notices.docx_render import _insert, _Writer, xml_safe
 from app.projects.models import Project
 
 Lang = Literal["en", "ar"]
 
 # The report text used when the draw has none of its own (no AI needed): three sentences,
 # joined by a space. The first and second change when there is no schedule update or no
-# certificate yet.
+# certificate linked to the draw.
 SCHEDULE_EN: Final = (
     "Construction of {project} has reached {expected}% according to the schedule update of "
     "{data_date}."
@@ -57,8 +57,6 @@ TYPED_IN_EN: Final = (
 TYPED_IN_AR: Final = "بلغ التقدّم في إنشاء {project} نسبة {expected}% وفق الأرقام المُدخلة."
 NO_EXPECTED_EN: Final = "The expected progress of {project} is not available."
 NO_EXPECTED_AR: Final = "التقدّم المتوقع لـ {project} غير متاح."
-NO_CERTIFICATE_EN: Final = "No certified progress has been recorded yet."
-NO_CERTIFICATE_AR: Final = "لم يُسجَّل تقدّم معتمد بعد."
 
 LABELS: Final[dict[Lang, dict[str, str]]] = {
     "en": {
@@ -74,6 +72,12 @@ LABELS: Final[dict[Lang, dict[str, str]]] = {
         "certificates": "Certificates",
         "evidence": "Evidence attached",
         "none": "None",
+        "col_scope": "Scope",
+        "col_name": "Name",
+        "col_expected": "Expected %",
+        "col_certified": "Certified %",
+        "col_by": "Issued by",
+        "col_date": "Date",
         "n_a": "not available",
         "scope_all": "Whole project",
         "money": "Amounts",
@@ -96,6 +100,12 @@ LABELS: Final[dict[Lang, dict[str, str]]] = {
         "certificates": "الشهادات",
         "evidence": "المرفقات",
         "none": "لا يوجد",
+        "col_scope": "النطاق",
+        "col_name": "الاسم",
+        "col_expected": "المتوقع %",
+        "col_certified": "المعتمد %",
+        "col_by": "الجهة المُصدِرة",
+        "col_date": "التاريخ",
         "n_a": "غير متاح",
         "scope_all": "المشروع كاملاً",
         "money": "المبالغ",
@@ -107,6 +117,20 @@ LABELS: Final[dict[Lang, dict[str, str]]] = {
     },
 }
 
+# Schema order: what must follow ``w:bidiVisual`` in a table's properties.
+_TBLPR_AFTER_BIDI_VISUAL: Final = (
+    "w:tblStyleRowBandSize",
+    "w:tblStyleColBandSize",
+    "w:tblW",
+    "w:jc",
+    "w:tblCellSpacing",
+    "w:tblInd",
+    "w:tblBorders",
+    "w:shd",
+    "w:tblLayout",
+    "w:tblCellMar",
+    "w:tblLook",
+)
 _STATUS_KEY: Final = {
     "draft": "draft",
     "submitted": "submitted_s",
@@ -139,7 +163,7 @@ class PackData:
     progress: list[NodeProgress]
     certificates: list[CertificateRow]
     evidence_names: list[str]
-    certified: CertificateRow | None  # the latest certificate for the stage's scope
+    certified: CertificateRow | None  # of the draw's own certificates, for the stage's scope
     report_text_en: str | None = None
     report_text_ar: str | None = None
     # The money annex (Task 11 fills it); None in step 1, so the report has no amounts section.
@@ -166,15 +190,17 @@ def template_text(data: PackData, lang: Lang) -> str:
             data_date=format_dual(data.data_date, lang),
             **values,
         )
-    if data.certified is None:
-        second = NO_CERTIFICATE_EN if en else NO_CERTIFICATE_AR
-    else:
-        second = (CERTIFIED_EN if en else CERTIFIED_AR).format(
-            certified=_pct(data.certified.certified_pct, lang),
-            issued_by=data.certified.issued_by,
-            issued_on=format_dual(data.certified.issued_on, lang),
+    parts = [first]
+    if data.certified is not None:
+        parts.append(
+            (CERTIFIED_EN if en else CERTIFIED_AR).format(
+                certified=_pct(data.certified.certified_pct, lang),
+                issued_by=data.certified.issued_by,
+                issued_on=format_dual(data.certified.issued_on, lang),
+            )
         )
-    return " ".join((first, second, (STAGE_EN if en else STAGE_AR).format(**values)))
+    parts.append((STAGE_EN if en else STAGE_AR).format(**values))
+    return " ".join(parts)
 
 
 def render_report_docx(data: PackData, *, lang: Lang) -> bytes:
@@ -186,6 +212,16 @@ def render_report_docx(data: PackData, *, lang: Lang) -> bytes:
 
     def line(value: str, *, label: str = "", bold: bool = False) -> None:
         writer.line(xml_safe(value), label=label, bold=bold)
+
+    def table(header: list[str], rows: list[list[str]]) -> None:
+        grid = doc.add_table(rows=1 + len(rows), cols=len(header))
+        grid.style = "Table Grid"
+        if lang == "ar":
+            _insert(grid._tbl.tblPr, "w:bidiVisual", _TBLPR_AFTER_BIDI_VISUAL)
+        for r, values in enumerate([header, *rows]):
+            for c, value in enumerate(values):
+                paragraph = writer.style(grid.cell(r, c).paragraphs[0])
+                writer.run(paragraph, xml_safe(value), bold=r == 0)
 
     line(labels["title"], bold=True)
     line(f"{data.project_name} ({data.project_code})", label=labels["project"])
@@ -202,20 +238,37 @@ def render_report_docx(data: PackData, *, lang: Lang) -> bytes:
     if data.data_date is not None:
         line(format_dual(data.data_date, lang))
     line(labels["progress"], bold=True)
-    for node in data.progress:
-        scope = labels["scope_all"] if node.wbs_code is None else node.wbs_code
-        name = f"{node.name} ({scope})" if node.name and node.name != scope else scope
-        figure = labels["n_a"] if node.expected_pct is None else f"{_pct(node.expected_pct, lang)}%"
-        line(f"{name}: {figure}")
+
+    def scope_of(code: str | None) -> str:
+        return labels["scope_all"] if code is None else code
+
+    table(
+        [labels["col_scope"], labels["col_name"], labels["col_expected"]],
+        [
+            [
+                scope_of(n.wbs_code),
+                n.name,
+                labels["n_a"] if n.expected_pct is None else f"{_pct(n.expected_pct, lang)}%",
+            ]
+            for n in data.progress
+        ],
+    )
 
     line(labels["certificates"], bold=True)
-    for cert in data.certificates:
-        scope = labels["scope_all"] if cert.wbs_code is None else cert.wbs_code
-        line(
-            f"{scope}: {_pct(cert.certified_pct, lang)}% — {cert.issued_by}, "
-            f"{format_dual(cert.issued_on, lang)}"
+    if data.certificates:
+        table(
+            [labels["col_scope"], labels["col_certified"], labels["col_by"], labels["col_date"]],
+            [
+                [
+                    scope_of(c.wbs_code),
+                    f"{_pct(c.certified_pct, lang)}%",
+                    c.issued_by,
+                    format_dual(c.issued_on, lang),
+                ]
+                for c in data.certificates
+            ],
         )
-    if not data.certificates:
+    else:
         line(labels["none"])
 
     line(labels["evidence"], bold=True)
@@ -289,19 +342,10 @@ async def build_pack(
         .scalars()
         .all()
     )
-    certified = (
-        await session.execute(
-            select(EscrowCertificate)
-            .where(
-                EscrowCertificate.account_id == account.id,
-                EscrowCertificate.wbs_code.is_(None)
-                if stage.wbs_code is None
-                else EscrowCertificate.wbs_code == stage.wbs_code,
-            )
-            .order_by(EscrowCertificate.issued_on.desc(), EscrowCertificate.created_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+    # the certificate the sentence cites: one of the draw's own (a later one never changes it)
+    in_scope = [c for c in cert_rows if c.wbs_code == stage.wbs_code]
+    chosen = in_scope or list(cert_rows)
+    certified = chosen[-1] if chosen else None
 
     entries: list[tuple[str, str, bytes]] = []  # (folder, name, bytes)
     seen_files: set[uuid.UUID] = set()
