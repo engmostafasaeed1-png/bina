@@ -35,6 +35,7 @@ from app.platform.import_check_api import upload_router as platform_import_uploa
 from app.platform.secrets import SecretsKeyMissing, SecretUnreadable
 from app.pmo.api import pmo_error_handler
 from app.pmo.api import router as pmo_router
+from app.pmo.api import upload_guarded_router as pmo_upload_router
 from app.pmo.reasons import MESSAGES, PmoError
 from app.projects.router import router as projects_router
 from app.qa.router import router as qa_router
@@ -148,6 +149,7 @@ def create_app() -> FastAPI:
     app.include_router(platform_import_check_router)
     app.include_router(platform_import_upload_router)
     app.include_router(pmo_router)
+    app.include_router(pmo_upload_router)
     app.include_router(projects_router)
     app.include_router(qa_router)
     app.include_router(settings_router)

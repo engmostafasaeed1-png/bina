@@ -119,3 +119,32 @@ def module_guard(scope: Scope) -> Callable[..., Awaitable[None]]:
 
     dependency.module_guard_scope = scope  # type: ignore[attr-defined]  # the route-walk test
     return dependency
+
+
+def any_module_guard(*scopes: ModuleKey) -> Callable[..., Awaitable[None]]:
+    """Like ``module_guard`` for a route that either of several modules may use.
+
+    The request passes when the first scope that is licensed passes ``_refusal`` (seat and
+    read-only checks included). Otherwise it is refused with the code ``_refusal`` gave for the
+    first scope, and that denial is audited.
+    """
+    assert scopes, "any_module_guard needs at least one scope"
+
+    async def dependency(
+        request: Request, user: Annotated[CurrentUser, Depends(current_user)]
+    ) -> None:
+        route = request.scope.get("route")
+        exempt = (request.method, getattr(route, "path", "")) in DEADLINE_EXEMPT
+        first: str | None = None
+        for scope in scopes:
+            code = await _refusal(user, request, scope, exempt)
+            if code is None:
+                return
+            if first is None:
+                first = code
+        assert first is not None
+        await _audit_denial(user, request, first, scopes[0])
+        raise LicenceDenied(first)
+
+    dependency.module_guard_scope = scopes[0]  # type: ignore[attr-defined]  # the route-walk test
+    return dependency

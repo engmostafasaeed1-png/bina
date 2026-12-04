@@ -24,6 +24,7 @@ def test_catalogue_keys() -> None:
         "contract_risk",
         "quote_levelling",
         "pmo",
+        "offplan_escrow",
     )
     assert READABLE_WHEN_DROPPED == {"notices_claims"}
 

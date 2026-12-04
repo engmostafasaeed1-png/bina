@@ -1,0 +1,110 @@
+"""The ``offplan_escrow`` licence is sold alone: P6 import works with it, nothing else of PMO."""
+
+import uuid
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.licensing.jobs import job_skip_reason
+from tests.licensing.conftest import accept
+from tests.pmo.conftest import bearer, seed_pmo_settings, seed_project, token, upload, xer_bytes
+
+pytestmark = [
+    pytest.mark.real_licence,
+    pytest.mark.usefixtures("oidc_patched", "lic_tenants", "pmo_tenants"),
+]
+
+SUB = "cm"
+ROLE = "contracts_manager"
+
+
+async def _licence(tenant: uuid.UUID, owner_engine: AsyncEngine, *modules: str) -> None:
+    await accept(tenant, modules=list(modules), starts_on="2026-01-01", ends_on="2099-12-31")
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "insert into licence_seats (tenant_id, user_id, seat_key, assigned_by) "
+                "values (:t, :u, 'pooled', 'u1')"
+            ),
+            {"t": tenant, "u": SUB},
+        )
+
+
+async def test_p6_upload_allowed_with_escrow_only(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    await _licence(tenant, owner_engine, "offplan_escrow")
+    project = await seed_project(tenant)
+    path = tmp_path / "update.xer"
+    path.write_bytes(xer_bytes())
+
+    r = await upload(client, token(tenant, ROLE, sub=SUB), project, "p6_xer", path)
+
+    assert r.status_code == 202, r.text
+
+
+async def test_erp_upload_refused_with_escrow_only(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    await _licence(tenant, owner_engine, "offplan_escrow")
+    project = await seed_project(tenant)
+    await seed_pmo_settings(tenant, project)
+    path = tmp_path / "cost.csv"
+    path.write_text("a,b\n1,2\n")
+
+    r = await upload(client, token(tenant, ROLE, sub=SUB), project, "erp", path)
+
+    assert r.status_code == 403, r.text
+    assert r.json()["code"] == "module_not_licensed"
+
+
+async def test_pmo_cost_screen_locked_with_escrow_only(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = pmo_tenants[0]
+    await _licence(tenant, owner_engine, "offplan_escrow")
+    project = await seed_project(tenant)
+
+    r = await client.get(
+        f"/projects/{project}/pmo/cost/elements", headers=bearer(tenant, ROLE, sub=SUB)
+    )
+
+    assert r.status_code == 403, r.text
+    assert r.json()["code"] == "module_not_licensed"
+
+
+async def test_import_job_runs_with_escrow_only(
+    pmo_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = pmo_tenants[0]
+    await accept(tenant, modules=["offplan_escrow"], starts_on="2026-01-01", ends_on="2099-12-31")
+    assert await job_skip_reason(tenant, "pmo_import") is None
+
+    other = pmo_tenants[1]
+    await accept(other, modules=["notices_claims"], starts_on="2026-01-01", ends_on="2099-12-31")
+    assert await job_skip_reason(other, "pmo_import") == "module_not_licensed"
+
+
+@pytest.mark.xfail(strict=True, reason="route added in Task 4")
+async def test_escrow_needs_its_licence(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = pmo_tenants[0]
+    await _licence(tenant, owner_engine, "pmo")
+    project = await seed_project(tenant)
+
+    r = await client.get(f"/projects/{project}/escrow", headers=bearer(tenant, ROLE, sub=SUB))
+
+    assert r.status_code == 403, r.text
+    assert r.json()["code"] == "module_not_licensed"

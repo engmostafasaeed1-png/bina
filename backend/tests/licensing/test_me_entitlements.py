@@ -17,7 +17,14 @@ from tests.licensing.conftest import accept
 
 pytestmark = pytest.mark.usefixtures("oidc_patched", "lic_tenants", "fixed_now")
 
-KEYS = ["notices_claims", "tender_analysis", "contract_risk", "quote_levelling", "pmo"]
+KEYS = [
+    "notices_claims",
+    "tender_analysis",
+    "contract_risk",
+    "quote_levelling",
+    "pmo",
+    "offplan_escrow",
+]
 
 
 @pytest_asyncio.fixture

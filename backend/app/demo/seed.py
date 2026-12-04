@@ -123,7 +123,7 @@ from app.worker.queue import ClaimedJob, JobKind
 DEMO_COMPANY = "Demo — Wadi Al-Noor Contracting"
 DEMO_COUNTRY = "SA"
 DEMO_SEATS = 5
-DEMO_MODULES = ("notices_claims", "pmo", "tender_analysis")
+DEMO_MODULES = ("notices_claims", "pmo", "tender_analysis", "offplan_escrow")
 LICENCE_DAYS = 365
 # The two messages put to the demo tender's agent, in one conversation: the first is answered from
 # the levelling, the past rates and the calculator; the second ends with a proposed risk check.

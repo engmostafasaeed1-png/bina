@@ -1163,7 +1163,8 @@
         "tender_analysis": "Tender analysis",
         "contract_risk": "Contract risk",
         "quote_levelling": "Quote levelling",
-        "pmo": "Project management office"
+        "pmo": "Project management office",
+        "offplan_escrow": "Off-plan escrow"
       },
       "pooledRow": "All modules (shared seats)",
       "pending": {
