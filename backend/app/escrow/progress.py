@@ -7,7 +7,7 @@ only a guide. Only certified progress decides whether a stage is reached. A miss
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Literal
@@ -39,6 +39,8 @@ class Expected:
     total: NodeProgress
     nodes: list[NodeProgress]  # one per scope code (empty scope: one per top-level WBS)
     missing_codes: list[str]  # scope codes not found in the update
+    # short scope codes that match several WBS elements: left out of the total
+    ambiguous_codes: list[str] = field(default_factory=list)
 
 
 def _round(value: Decimal) -> Decimal:
@@ -62,6 +64,7 @@ class _Wbs:
     parent: str | None
     code: str
     name: str
+    path: str | None
 
 
 def _subtree(roots: Sequence[str], children: dict[str, list[str]]) -> set[str]:
@@ -80,13 +83,14 @@ async def _schedule_expected(
     session: AsyncSession, account: EscrowAccount, update_id: uuid.UUID, data_date: date
 ) -> Expected:
     wbs = [
-        _Wbs(r.source_id, r.parent_source_id, r.code, r.name)
+        _Wbs(r.source_id, r.parent_source_id, r.code, r.name, r.path_code)
         for r in await session.execute(
             select(
                 ScheduleWbs.source_id,
                 ScheduleWbs.parent_source_id,
                 ScheduleWbs.code,
                 ScheduleWbs.name,
+                ScheduleWbs.path_code,
             ).where(ScheduleWbs.update_id == update_id)
         )
     ]
@@ -131,17 +135,26 @@ async def _schedule_expected(
         return weighted_pct(items), len(items)
 
     by_code: dict[str, list[_Wbs]] = {}
+    by_path: dict[str, list[_Wbs]] = {}
     for w in wbs:
         by_code.setdefault(w.code, []).append(w)
+        if w.path is not None:
+            by_path.setdefault(w.path, []).append(w)
 
     nodes: list[NodeProgress] = []
     missing: list[str] = []
+    ambiguous: list[str] = []
     scope_ids: set[str] = set()
     if account.scope_wbs:
         for code in account.scope_wbs:
-            found = by_code.get(code)
+            # the path code as the PMO list shows it first; a short code only when it is unique
+            found = by_path.get(code) or by_code.get(code, [])
             if not found:
                 missing.append(code)
+                nodes.append(NodeProgress(code, code, None, 0))
+                continue
+            if code not in by_path and len(found) > 1:
+                ambiguous.append(code)
                 nodes.append(NodeProgress(code, code, None, 0))
                 continue
             ids = _subtree([w.source_id for w in found], children)
@@ -162,6 +175,7 @@ async def _schedule_expected(
         total=NodeProgress(None, "", pct, count),
         nodes=nodes,
         missing_codes=missing,
+        ambiguous_codes=ambiguous,
     )
 
 
@@ -207,6 +221,14 @@ async def expected_progress(
     From the schedule update ``update_id`` (a draw passes the update it froze), else the latest
     update; with no update, from the figures typed in; with none of those, "not available".
     """
+    if update_id is not None:
+        own = await session.execute(
+            select(ScheduleUpdate.id).where(
+                ScheduleUpdate.id == update_id, ScheduleUpdate.project_id == account.project_id
+            )
+        )
+        if own.scalar_one_or_none() is None:
+            raise ValueError("update_id is not a schedule update of the account's project")
     chosen = (
         update_id if update_id is not None else await latest_update(session, account.project_id)
     )

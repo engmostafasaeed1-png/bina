@@ -61,7 +61,9 @@ async def _update(
     tenant: uuid.UUID,
     project: uuid.UUID,
     data_date: datetime,
-    wbs: Sequence[tuple[str, str | None, str]],  # (code, parent code, name); source id = code
+    # (code, parent, name) with source id = code, or (source id, parent source id, name, code);
+    # the path code is the dotted path of codes, as the PMO loader builds it
+    wbs: Sequence[tuple[str, str | None, str] | tuple[str, str | None, str, str]],
     activities: Sequence[Act],
     *,
     baseline: bool = False,
@@ -86,13 +88,28 @@ async def _update(
             ),
             {"u": update_id, "t": tenant, "p": project, "i": imp, "d": data_date, "b": baseline},
         )
-        for code, parent, name in wbs:
+        rows = [(w[0], w[1], w[2], w[3] if len(w) == 4 else w[0]) for w in wbs]
+        codes = {sid: (parent, code) for sid, parent, _, code in rows}
+
+        def path(sid: str) -> str:
+            parent, code = codes[sid]
+            return code if parent is None else f"{path(parent)}.{code}"
+
+        for sid, parent, name, code in rows:
             await conn.execute(
                 text(
                     "insert into schedule_wbs (tenant_id, update_id, source_id, parent_source_id, "
-                    "code, name) values (:t, :u, :c, :pa, :c, :n)"
+                    "code, name, path_code) values (:t, :u, :s, :pa, :c, :n, :pc)"
                 ),
-                {"t": tenant, "u": update_id, "c": code, "pa": parent, "n": name},
+                {
+                    "t": tenant,
+                    "u": update_id,
+                    "s": sid,
+                    "pa": parent,
+                    "c": code,
+                    "n": name,
+                    "pc": path(sid),
+                },
             )
         for n, (code, wbs_code, pct, hours) in enumerate(activities):
             await conn.execute(
@@ -360,3 +377,81 @@ async def test_certified_latest_by_issue_date_per_node(
     assert whole == (D("30.00"), date(2026, 3, 10))
     assert node == (D("70.00"), date(2026, 2, 1))
     assert other is None
+
+
+async def test_scope_matches_path_code(owner_engine: AsyncEngine, tenant: uuid.UUID) -> None:
+    project = await _project(owner_engine, tenant)
+    account = await _account(owner_engine, tenant, project, scope=["T.T1"])
+    await _update(
+        owner_engine,
+        tenant,
+        project,
+        DAY1,
+        WBS,
+        [("A", "T1.2", "40", "100"), ("B", "T2", "100", "100")],
+    )
+
+    got = await _expected(tenant, account)
+
+    assert got.missing_codes == [] and got.ambiguous_codes == []
+    assert [(n.wbs_code, n.name, n.expected_pct) for n in got.nodes] == [
+        ("T.T1", "Foundations", D("40.00"))
+    ]
+    assert got.total.expected_pct == D("40.00")
+
+
+AMBIGUOUS_WBS: list[tuple[str, str | None, str] | tuple[str, str | None, str, str]] = [
+    ("T", None, "Tower"),
+    ("T-A", "T", "Block A", "A"),
+    ("T-B", "T", "Block B", "B"),
+    ("T-A-1", "T-A", "Floor 1", "F1"),
+    ("T-B-1", "T-B", "Floor 1", "F1"),
+]
+
+
+async def test_ambiguous_short_code_reported(owner_engine: AsyncEngine, tenant: uuid.UUID) -> None:
+    project = await _project(owner_engine, tenant)
+    account = await _account(owner_engine, tenant, project, scope=["F1", "T.B.F1"])
+    await _update(
+        owner_engine,
+        tenant,
+        project,
+        DAY1,
+        AMBIGUOUS_WBS,
+        [("A", "T-A-1", "80", "100"), ("B", "T-B-1", "20", "100")],
+    )
+
+    got = await _expected(tenant, account)
+
+    assert got.ambiguous_codes == ["F1"]
+    assert got.missing_codes == []
+    assert [(n.wbs_code, n.expected_pct, n.activities) for n in got.nodes] == [
+        ("F1", None, 0),
+        ("T.B.F1", D("20.00"), 1),
+    ]
+    assert got.total.expected_pct == D("20.00")  # the ambiguous entry is left out
+
+
+async def test_unique_short_code_still_matches(
+    owner_engine: AsyncEngine, tenant: uuid.UUID
+) -> None:
+    project = await _project(owner_engine, tenant)
+    account = await _account(owner_engine, tenant, project, scope=["T1"])
+    await _update(owner_engine, tenant, project, DAY1, WBS, [("A", "T1.2", "40", "100")])
+
+    got = await _expected(tenant, account)
+
+    assert got.ambiguous_codes == [] and got.missing_codes == []
+    assert [(n.wbs_code, n.expected_pct) for n in got.nodes] == [("T1", D("40.00"))]
+
+
+async def test_foreign_update_id_rejected(owner_engine: AsyncEngine, tenant: uuid.UUID) -> None:
+    project = await _project(owner_engine, tenant)
+    other = await _project(owner_engine, tenant)
+    account = await _account(owner_engine, tenant, project)
+    foreign = await _update(owner_engine, tenant, other, DAY1, WBS, [("A", "T1", "40", "100")])
+
+    with pytest.raises(ValueError):
+        await _expected(tenant, account, foreign)
+    with pytest.raises(ValueError):
+        await _expected(tenant, account, uuid.uuid4())
