@@ -99,5 +99,5 @@ def job_of(task: str) -> Job:
 # ones. ``FEATURE_PROMPTS_SHA256`` is the SHA-256 of those prompt texts as of this version;
 # ``tests/ai/test_jobs.py`` fails when they change, until the version is bumped and the new
 # hash recorded here.
-QV_PROMPT_VERSION: Final = "1"
-FEATURE_PROMPTS_SHA256: Final = "9205838339aa07d6d3755679061a859aacbcde76566a4dd6f3940e736a6bb616"
+QV_PROMPT_VERSION: Final = "2"
+FEATURE_PROMPTS_SHA256: Final = "b144c342d4b97e4ac4ef599e212202709f7f6e9793665dedd66706706ef022d9"

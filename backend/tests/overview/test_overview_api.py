@@ -407,6 +407,12 @@ async def test_project_overview_blocks_from_seeded_data(
     # The developer's project watches the Contractor's late Notice of Claim.
     dev = (await client.get(f"/projects/{developer}/overview", headers=admin)).json()
     dev_ours, dev_theirs = counts(await of_project(developer))
+    # The developer story's in-time claim (NBC-0127) was received 31 days ago, so it has left
+    # the Deadlines list (its last 28 days) but still counts here (ruling T7-R1). Every notice of
+    # theirs received on this project opened a claim, so the claims list gives the full counts.
+    claims = (await client.get(f"/projects/{developer}/claims", headers=admin)).json()
+    dev_theirs["received"] = len(claims)
+    dev_theirs["late"] = sum((c["late_by_days"] or 0) > 0 for c in claims)
     assert dev["deadlines"] == dev_ours
     assert dev["watching"] == dev_theirs
     assert dev_theirs["late"] >= 1
