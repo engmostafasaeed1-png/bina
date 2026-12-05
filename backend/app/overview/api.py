@@ -21,10 +21,12 @@ route needs ``admin`` or one of ``CAN_READ``. A user who is only a ``viewer`` do
 the cost block and the table row's CPI are ``{"unavailable": "not_permitted"}``, and the earned
 value comes back without its money figures (budget, planned and earned value, actual cost, CPI).
 
-The licence gate is "pmo or notices" (ruling F22), which ``module_guard`` cannot express: the
-handler loads the entitlements, answers 403 ``module_not_licensed`` when neither module is
-readable, and otherwise marks each block of a module that is not as
-``{"unavailable": "not_licensed"}``. Readable means what a GET through ``module_guard`` allows.
+The licence gate is "pmo or notices or escrow" (ruling F22, escrow by ruling R26), which
+``module_guard`` cannot express: the handler loads the entitlements, answers 403
+``module_not_licensed`` when none of them is readable, and otherwise marks each block of a module
+that is not as ``{"unavailable": "not_licensed"}`` (escrow alone shows the portfolio's escrow
+column; every PMO and notices block is not licensed). Readable means what a GET through
+``module_guard`` allows.
 """
 
 import uuid
@@ -65,7 +67,7 @@ from app.tenants.settings import get_work_settings
 router = APIRouter(tags=["overview"])
 
 READERS: Final = require_roles(*CAN_READ)  # admin passes every role check
-OVERVIEW_MODULES: Final[tuple[ModuleKey, ...]] = ("pmo", "notices_claims")
+OVERVIEW_MODULES: Final[tuple[ModuleKey, ...]] = ("pmo", "notices_claims", "offplan_escrow")
 DEADLINE_DAYS: Final = {"d7": 7, "d14": 14, "d30": 30}
 
 
@@ -444,16 +446,6 @@ _SEVERITY_RANK: Final = {"info": 0, "warn": 1, "alert": 2}
 _OPEN_DRAW: Final = ("draft", "submitted", "approved")
 
 
-async def _escrow_readable(user: CurrentUser) -> bool:
-    """Whether the company may read the escrow module (as ``module_guard`` allows a GET)."""
-    async with tenant_session(user.tenant_id) as session:
-        ent = await state.load_entitlements(session, user.tenant_id)
-    module: ModuleKey = "offplan_escrow"
-    return module in ent.licensed or (
-        module in READABLE_WHEN_DROPPED and module in ent.ever_licensed
-    )
-
-
 async def _escrow_rows(session: AsyncSession) -> dict[uuid.UUID, EscrowRow]:
     """Per employer project that has an escrow account, its open draw and worst warning; only
     those projects are read, with the escrow screen's own warnings and draw list."""
@@ -517,7 +509,7 @@ async def get_portfolio_table(
     project overview's own."""
     readable = await _readable_modules(user, request)
     pmo, notices = "pmo" in readable, "notices_claims" in readable
-    escrow = await _escrow_readable(user)
+    escrow = "offplan_escrow" in readable
     cost_visible = sees_cost(user)
     async with tenant_session(user.tenant_id) as session:
         projects = (await session.execute(select(Project))).scalars().all()

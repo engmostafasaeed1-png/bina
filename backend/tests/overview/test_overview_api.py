@@ -725,3 +725,32 @@ async def test_portfolio_escrow_column(
     monkeypatch.setattr(state, "load_entitlements", _only("pmo"))
     rows = {r["name"]: r for r in (await client.get(TABLE, headers=manager)).json()}
     assert all(r["escrow"] is None for r in rows.values())
+
+
+async def test_escrow_only_company_reads_the_portfolio(
+    client: httpx.AsyncClient,
+    own_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ruling R26: the escrow licence alone opens the portfolio; PMO and notices blocks stay
+    not licensed."""
+    tenant = own_tenants[0]
+    project = await _escrow_project(client, owner_engine, tenant, "Ready", "employer")
+    monkeypatch.setattr(state, "load_entitlements", _only("offplan_escrow"))
+    manager = _bearer(tenant, "contracts_manager")
+
+    response = await client.get(TABLE, headers=manager)
+    assert response.status_code == 200, response.text
+    (row,) = [r for r in response.json() if r["project_id"] == str(project)]
+    assert row["escrow"] == {
+        "next_draw_status": None,
+        "worst_warning": {"code": "draw_ready", "severity": "warn"},
+    }
+    assert row["spi"] == row["cpi"] == row["days_late"] == NOT_LICENSED
+    assert row["has_schedule"] == row["theirs_received"] == NOT_LICENSED
+    overview = await client.get(f"/projects/{project}/overview", headers=manager)
+    assert overview.status_code == 200, overview.text
+    assert overview.json()["finish_trend"] == overview.json()["deadlines"] == NOT_LICENSED
+    late = await client.get("/overview/projects/late", headers=manager)
+    assert late.status_code == 200 and late.json() == NOT_LICENSED
