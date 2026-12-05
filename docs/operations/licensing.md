@@ -4,6 +4,15 @@ Bina runs only with a signed licence file (`.bina-licence`). The vendor issues f
 vendor tool (`tools/licence`); a deployment accepts a file only when its tenant id and edition
 match. Every upload, accepted or refused, is written to the audit log.
 
+## Module keys
+
+The `--modules` option takes these keys: `notices_claims`, `tender_analysis`, `contract_risk`,
+`quote_levelling`, `pmo` and `offplan_escrow`.
+
+`offplan_escrow` is the Saudi Wafi off-plan escrow module for developer projects. It is sold alone
+and does not need `pmo`. The P6 schedule import is allowed with `pmo` or `offplan_escrow`; every
+other PMO import and screen still needs `pmo`. See `docs/operations/release-notes.md`.
+
 ## Before the first release
 
 - [ ] Generate the vendor key pair on an offline machine (`python -m tools.licence keygen`, see
