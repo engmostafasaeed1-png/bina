@@ -341,7 +341,9 @@ async def _load_lines(
             continue
         keys.add(key)
         report.imported()
-        batch.append({**line, "line_key": key})
+        batch.append(
+            {**line, "line_key": key} if payments else {**line, "line_key": key, "line_no": number}
+        )
         if len(batch) >= BATCH:
             await _write_lines(session, ictx, account_id, table, batch)
             batch = []

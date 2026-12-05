@@ -7,10 +7,13 @@ from typing import Any
 
 import httpx
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.db import tenant_session
 from app.documents.storage import ObjectStore
+from app.escrow.models import EscrowAccount
+from app.escrow.money import bank_balance
 from app.escrow.sweep import run_escrow_sweep
 from app.worker.handlers import WorkerContext
 from tests.escrow.conftest import developer_project
@@ -277,6 +280,40 @@ async def test_payments_need_known_unit(
     assert again["report"]["counts"]["imported"] == 0
     assert again["report"]["counts"]["unchanged"] == 5
     assert len(await account_rows(owner_engine, "escrow_payments", project, "reference")) == 5
+
+
+async def test_statement_keeps_the_file_row_order(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+) -> None:
+    """Lines of one day in one import share their insert time: ``line_no`` (the source row
+    number) is what says which is the last, so the bank balance is the last line's."""
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+    lines = [f"2026-05-01,Item {n},,10,{1000 - 10 * n}" for n in range(1, 13)]
+    done = await run_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        write(tmp_path, "s3.csv", "Date,Description,Credit,Debit,Balance", lines),
+        "escrow_statement",
+    )
+    assert done["status"] == "done", done
+    found = await account_rows(owner_engine, "escrow_statement_lines", project, "line_no")
+    assert [x["description"] for x in found] == [f"Item {n}" for n in range(1, 13)]
+    numbers = [x["line_no"] for x in found]
+    assert None not in numbers and numbers == sorted(numbers) and len(set(numbers)) == 12
+    async with tenant_session(tenant) as session:
+        account = (
+            await session.execute(select(EscrowAccount).where(EscrowAccount.project_id == project))
+        ).scalar_one()
+        latest = await bank_balance(session, account.id)
+    assert latest is not None and str(latest[0]) == "880.0000"  # the 12th line
 
 
 async def test_statement_in_out_columns(

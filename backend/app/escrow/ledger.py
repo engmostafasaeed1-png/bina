@@ -119,6 +119,7 @@ async def list_statement(
         query.order_by(
             EscrowStatementLine.posted_on.desc(),
             EscrowStatementLine.created_at.desc(),
+            EscrowStatementLine.line_no.desc().nulls_last(),
             EscrowStatementLine.id.desc(),
         )
         .limit(limit)
@@ -139,12 +140,24 @@ async def list_statement(
     ]
 
 
+def _line_view(line: EscrowStatementLine) -> StatementLineView:
+    return StatementLineView(
+        id=line.id,
+        posted_on=line.posted_on,
+        description=line.description,
+        amount=line.amount,
+        balance=line.balance,
+        draw_id=line.draw_id,
+    )
+
+
 async def match_line(
     session: AsyncSession, user: CurrentUser, line_id: uuid.UUID, draw_id: uuid.UUID | None
 ) -> StatementLineView:
     """Confirm the line against ``draw_id`` (a draw of the same account), or clear it with
-    ``None``. 404 ``statement_line_not_found``; 422 ``unknown_draw``. Audited with ids and the
-    amount only."""
+    ``None``. 404 ``statement_line_not_found``; 422 ``unknown_draw``, ``line_not_outgoing`` (a
+    line of money in) and ``draw_not_payable`` (not approved or paid); 409 ``draw_already_matched``
+    (taken by another line). Changes are audited with ids and the amount only."""
     line = (
         await session.execute(select(EscrowStatementLine).where(EscrowStatementLine.id == line_id))
     ).scalar_one_or_none()
@@ -157,16 +170,31 @@ async def match_line(
     await setup.lock_account(session, account.id)
     await session.refresh(line)
     if draw_id is not None:
-        draw = (
+        if line.amount >= 0:
+            raise EscrowError(422, "line_not_outgoing")
+        status = (
             await session.execute(
-                select(EscrowDraw.id).where(
+                select(EscrowDraw.status).where(
                     EscrowDraw.id == draw_id, EscrowDraw.account_id == account.id
                 )
             )
-        ).first()
-        if draw is None:
+        ).scalar_one_or_none()
+        if status is None:
             raise EscrowError(422, "unknown_draw")
+        if status not in ("approved", "paid"):
+            raise EscrowError(422, "draw_not_payable")
+        taken = (
+            await session.execute(
+                select(EscrowStatementLine.id).where(
+                    EscrowStatementLine.draw_id == draw_id, EscrowStatementLine.id != line.id
+                )
+            )
+        ).first()
+        if taken is not None:
+            raise EscrowError(409, "draw_already_matched")
     previous = line.draw_id
+    if previous == draw_id:  # nothing changes: no write, no audit event
+        return _line_view(line)
     line.draw_id = draw_id
     await session.flush()
     await record_event(
@@ -181,11 +209,4 @@ async def match_line(
             "amount": str(line.amount),
         },
     )
-    return StatementLineView(
-        id=line.id,
-        posted_on=line.posted_on,
-        description=line.description,
-        amount=line.amount,
-        balance=line.balance,
-        draw_id=line.draw_id,
-    )
+    return _line_view(line)

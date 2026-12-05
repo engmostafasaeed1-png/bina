@@ -151,6 +151,7 @@ async def _setup(
     tenant: uuid.UUID,
     owner_engine: AsyncEngine,
     store: ObjectStore,
+    scope: list[str] | None = None,
 ) -> tuple[uuid.UUID, uuid.UUID, list[dict[str, Any]]]:
     project, stages = await escrow_project(
         client,
@@ -158,6 +159,7 @@ async def _setup(
         store,
         tenant,
         [share_stage("Foundations", "20", "40"), share_stage("Structure", "50", "60")],
+        scope=scope,
     )
     return project, await _account(owner_engine, project), stages
 
@@ -511,3 +513,144 @@ async def test_pack_money_annex_in_step2(
     assert "Bank balance (SAR): 10,000,000.00" in en
     assert "المبالغ" in ar
     assert "قيمة المبيعات (ريال): 20,000,000.00" in ar
+
+
+async def test_bank_balance_is_the_last_line_of_the_day(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    _, account, _ = await _setup(client, tenant, owner_engine, store)
+    # one import: the same day, the same insert time; the last file line has the smallest id
+    rows = [
+        (1, "ffffffff-0000-4000-8000-000000000001", "900"),
+        (2, "aaaaaaaa-0000-4000-8000-000000000002", "800"),
+        (3, "11111111-0000-4000-8000-000000000003", "700"),
+    ]
+    async with owner_engine.begin() as conn:
+        for number, line_id, balance in rows:
+            await conn.execute(
+                text(
+                    "insert into escrow_statement_lines (id, tenant_id, account_id, posted_on, "
+                    "amount, balance, line_key, line_no) values (:i, :t, :a, :d, -100, :b, :k, :n)"
+                ),
+                {
+                    "i": line_id,
+                    "t": tenant,
+                    "a": account,
+                    "d": date(2026, 6, 2),
+                    "b": balance,
+                    "k": f"k{number}",
+                    "n": number,
+                },
+            )
+    view = await _money(tenant, account)
+    assert view.bank_balance == D("700")
+    assert view.bank_balance_on == date(2026, 6, 2)
+
+
+async def test_balance_mismatch_uses_the_expected_balance_at_the_bank_date(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    _, account, _ = await _setup(client, tenant, owner_engine, store)
+    await _unit(owner_engine, tenant, account, "A-1", "100000000", "sold")
+    await _payment(owner_engine, tenant, account, "A-1", date(2026, 6, 1), "1000000")
+    await _line(owner_engine, tenant, account, date(2026, 6, 2), "1000000", "1000000")
+    await _payment(owner_engine, tenant, account, "A-1", date(2026, 7, 10), "5000000")
+    # the later payment is not in the bank figure yet: no alert
+    assert "balance_mismatch" not in await _warnings(tenant, account)
+    await _line(owner_engine, tenant, account, date(2026, 7, 11), "1", "1500000")
+    assert "balance_mismatch" in await _warnings(tenant, account)  # 6,000,000 expected then
+
+
+async def test_sales_ahead_counts_uncertified_codes_as_zero(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    codes = ["C1", "C2", "C3", "C4", "C5"]
+    project, account, _ = await _setup(client, tenant, owner_engine, store, scope=codes)
+    await add_certificate(client, tenant, project, "80", "C1")  # 80 / 5 codes = 16
+    await _unit(owner_engine, tenant, account, "A-1", "10000000", "sold")
+    await _payment(owner_engine, tenant, account, "A-1", date(2026, 6, 1), "3600000")
+    assert "sales_ahead" not in await _warnings(tenant, account)  # 36.00 - 16 = exactly 20
+    await _payment(owner_engine, tenant, account, "A-1", date(2026, 6, 2), "1000")
+    found = await _warnings(tenant, account)
+    assert found["sales_ahead"]["certified_pct"] == "16.00"
+
+
+async def test_create_draw_without_payments_keeps_step1_behaviour(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, account, stages = await _setup(client, tenant, owner_engine, store)
+    await _unit(owner_engine, tenant, account, "A-1", "20000000", "sold")
+    await _line(owner_engine, tenant, account, date(2026, 6, 2), "100", "100")
+    r = await client.post(
+        f"/projects/{project}/escrow/draws",
+        headers=bearer(tenant, MANAGER),
+        json={"stage_id": stages[0]["id"]},
+    )
+    assert r.status_code == 422 and r.json()["code"] == "amount_needed"
+
+
+async def test_match_refusals_and_no_audit_without_change(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    _, account, stages = await _setup(client, tenant, owner_engine, store)
+    approved = datetime(2026, 6, 10, 9, 0, tzinfo=UTC)
+    paid = await _paid_draw(owner_engine, tenant, account, stages[0]["id"], "1000", approved)
+    draft = await _paid_draw(
+        owner_engine, tenant, account, stages[1]["id"], "1000", approved, status="draft"
+    )
+    out_a = await _line(owner_engine, tenant, account, date(2026, 6, 11), "-1000")
+    out_b = await _line(owner_engine, tenant, account, date(2026, 6, 12), "-1000")
+    incoming = await _line(owner_engine, tenant, account, date(2026, 6, 13), "1000")
+
+    async def match(line: str, draw: str | None) -> httpx.Response:
+        return await client.post(
+            f"/escrow/statement-lines/{line}/match",
+            headers=bearer(tenant, MANAGER),
+            json={"draw_id": draw},
+        )
+
+    refused = await match(incoming, paid)
+    assert (refused.status_code, refused.json()["code"]) == (422, "line_not_outgoing")
+    refused = await match(out_a, draft)
+    assert (refused.status_code, refused.json()["code"]) == (422, "draw_not_payable")
+    assert (await match(out_a, paid)).status_code == 200
+    refused = await match(out_b, paid)
+    assert (refused.status_code, refused.json()["code"]) == (409, "draw_already_matched")
+    assert (await match(out_a, paid)).status_code == 200  # the same again: nothing changes
+    assert (await match(out_b, None)).status_code == 200  # clearing a line with no match
+
+    async with owner_engine.connect() as conn:
+        actions = (
+            (
+                await conn.execute(
+                    text(
+                        "select action from audit_events where tenant_id = :t "
+                        "and action like 'escrow.statement_line%'"
+                    ),
+                    {"t": tenant},
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert list(actions) == ["escrow.statement_line_matched"]

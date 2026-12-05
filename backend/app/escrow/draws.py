@@ -27,7 +27,7 @@ from app.escrow.models import (
     EscrowFile,
     EscrowStage,
 )
-from app.escrow.money import has_money_data, money
+from app.escrow.money import has_payments, money
 from app.escrow.progress import expected_progress
 from app.escrow.schemas import (
     Bilingual,
@@ -259,7 +259,7 @@ async def _insert_draft(
     released = await released_before(session, account.id)
     expected = await expected_progress(session, account)
     collected, collected_as_of = body.collected_to_date, body.collected_as_of
-    if collected is None and await has_money_data(session, account.id):
+    if collected is None and await has_payments(session, account.id):
         # step 2: what the buyers' payments say was collected, as of today (Riyadh)
         today = datetime.now(RIYADH).date()
         collected, collected_as_of = (await money(session, account, today)).collected, today

@@ -351,5 +351,6 @@ class EscrowStatementLine(Base):
     line_key: Mapped[str] = mapped_column(Text)
     draw_id: Mapped[uuid.UUID | None]  # a draw the line was confirmed against
     import_id: Mapped[uuid.UUID | None]
+    line_no: Mapped[int | None]  # row number in the source file: order within a day
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()

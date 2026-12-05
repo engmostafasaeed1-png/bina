@@ -143,6 +143,8 @@ def upgrade() -> None:
         sa.Column("line_key", sa.Text(), nullable=False),
         sa.Column("draw_id", sa.Uuid(), nullable=True),
         sa.Column("import_id", sa.Uuid(), nullable=True),
+        # the row number in the source file: the order of lines of one day within an import
+        sa.Column("line_no", sa.Integer(), nullable=True),
         *_stamps(),
         sa.UniqueConstraint("tenant_id", "id", name="escrow_statement_lines_tenant_id_id_key"),
         sa.UniqueConstraint("account_id", "line_key", name="escrow_statement_lines_line_key_key"),

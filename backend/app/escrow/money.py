@@ -6,7 +6,7 @@ a statement line's description is only ever returned to the reader, never logged
 import uuid
 from calendar import monthrange
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Final
 from zoneinfo import ZoneInfo
@@ -64,6 +64,15 @@ def share_pct(collected: Decimal, sold_value: Decimal) -> Decimal | None:
     return (collected / sold_value * _HUNDRED).quantize(_CENT, rounding=ROUND_HALF_EVEN)
 
 
+async def has_payments(session: AsyncSession, account_id: uuid.UUID) -> bool:
+    found = (
+        await session.execute(
+            select(EscrowPayment.id).where(EscrowPayment.account_id == account_id).limit(1)
+        )
+    ).first()
+    return found is not None
+
+
 async def has_money_data(session: AsyncSession, account_id: uuid.UUID) -> bool:
     """Whether any unit, payment or statement line was loaded for the account."""
     for model in (EscrowUnit, EscrowPayment, EscrowStatementLine):
@@ -86,14 +95,18 @@ async def sold_value(session: AsyncSession, account_id: uuid.UUID) -> Decimal:
     return Decimal(total or 0)
 
 
-async def released_total(session: AsyncSession, account_id: uuid.UUID) -> Decimal:
-    total = (
-        await session.execute(
-            select(func.coalesce(func.sum(EscrowDraw.amount_paid), 0)).where(
-                EscrowDraw.account_id == account_id, EscrowDraw.status == "paid"
-            )
-        )
-    ).scalar_one()
+async def released_total(
+    session: AsyncSession, account_id: uuid.UUID, until: date | None = None
+) -> Decimal:
+    """What the paid draws released; with ``until``, only those paid by the end of that day
+    (Riyadh), a paid draw with no payment time counting as released."""
+    query = select(func.coalesce(func.sum(EscrowDraw.amount_paid), 0)).where(
+        EscrowDraw.account_id == account_id, EscrowDraw.status == "paid"
+    )
+    if until is not None:
+        cutoff = datetime.combine(until + timedelta(days=1), time.min, tzinfo=RIYADH)
+        query = query.where(EscrowDraw.paid_at.is_(None) | (EscrowDraw.paid_at < cutoff))
+    total = (await session.execute(query)).scalar_one()
     return Decimal(total or 0)
 
 
@@ -123,6 +136,7 @@ async def bank_balance(
             query.order_by(
                 EscrowStatementLine.posted_on.desc(),
                 EscrowStatementLine.created_at.desc(),
+                EscrowStatementLine.line_no.desc().nulls_last(),
                 EscrowStatementLine.id.desc(),
             ).limit(1)
         )
@@ -214,7 +228,11 @@ async def suggest_matches(session: AsyncSession, account: EscrowAccount) -> list
                 EscrowStatementLine.draw_id.is_(None),
                 EscrowStatementLine.amount < 0,
             )
-            .order_by(EscrowStatementLine.posted_on, EscrowStatementLine.created_at)
+            .order_by(
+                EscrowStatementLine.posted_on,
+                EscrowStatementLine.created_at,
+                EscrowStatementLine.line_no,
+            )
         )
     ).scalars()
     open_draws = []

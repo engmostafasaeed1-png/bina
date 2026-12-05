@@ -22,6 +22,9 @@ MESSAGES: dict[str, str] = {
     "nothing_to_change": "Nothing to change: send at least one field.",
     "statement_line_not_found": "Statement line not found.",
     "unknown_draw": "The draw is not one of this account's draws.",
+    "line_not_outgoing": "Only a payment out of the account can be matched to a draw.",
+    "draw_not_payable": "A draw can be matched to a bank line only once it is approved or paid.",
+    "draw_already_matched": "The draw is already matched to another bank line.",
     "bad_transition": "The draw cannot move to that status from where it is.",
 }
 

@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.escrow.models import EscrowAccount, EscrowDraw, EscrowDrawCertificate, EscrowStage
-from app.escrow.money import has_money_data, money
+from app.escrow.money import collected_total, has_money_data, money, released_total
 from app.escrow.progress import Expected, certified_progress, expected_progress, weighted_pct
 
 WarningKind = Literal[
@@ -121,8 +121,8 @@ async def _certified_total(session: AsyncSession, account: EscrowAccount) -> Dec
     if whole is not None:
         return whole[0]
     found = [await certified_progress(session, account.id, code) for code in account.scope_wbs]
-    items = [(c[0], Decimal(1)) for c in found if c is not None]
-    return weighted_pct(items) if items else None
+    # a scope code with no certificate counts as 0, as ``weighted_pct`` does
+    return weighted_pct([(None if c is None else c[0], Decimal(1)) for c in found])
 
 
 async def money_warnings(
@@ -146,15 +146,18 @@ async def money_warnings(
                 "points": str(account.sales_ahead_points),
             }
             found.append(Warning("sales_ahead", "warn", None, None, figures))
-    if view.bank_balance is not None:
-        allowed = max(
-            abs(view.expected_balance) * account.tolerance_pct / 100, account.tolerance_min
+    if view.bank_balance is not None and view.bank_balance_on is not None:
+        # the bank figure is as at its own date: compare it with the expected balance then
+        on = view.bank_balance_on
+        expected = await collected_total(session, account.id, on) - await released_total(
+            session, account.id, on
         )
-        difference = abs(view.bank_balance - view.expected_balance)
+        allowed = max(abs(expected) * account.tolerance_pct / 100, account.tolerance_min)
+        difference = abs(view.bank_balance - expected)
         if difference > allowed:
             figures = {
                 "bank_balance": str(view.bank_balance),
-                "expected_balance": str(view.expected_balance),
+                "expected_balance": str(expected),
                 "difference": str(difference),
                 "tolerance": str(allowed),
             }

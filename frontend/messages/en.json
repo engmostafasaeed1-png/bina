@@ -4321,7 +4321,12 @@
       "amount_paid_unexpected": "The amount paid is entered only when marking the draw as paid.",
       "draw_locked": "Amounts, certificates, evidence and the report change only while the draw is a draft.",
       "nothing_to_change": "Nothing to change.",
-      "bad_transition": "The draw cannot move to that status from where it is."
+      "bad_transition": "The draw cannot move to that status from where it is.",
+      "statement_line_not_found": "Statement line not found.",
+      "unknown_draw": "The draw is not one of this account's draws.",
+      "line_not_outgoing": "Only a payment out of the account can be matched to a draw.",
+      "draw_not_payable": "A draw can be matched to a bank line only once it is approved or paid.",
+      "draw_already_matched": "The draw is already matched to another bank line."
     }
   }
 }

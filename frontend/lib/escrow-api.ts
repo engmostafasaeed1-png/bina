@@ -275,6 +275,11 @@ export const ESCROW_ERROR_CODES = [
   "draw_locked",
   "nothing_to_change",
   "bad_transition",
+  "statement_line_not_found",
+  "unknown_draw",
+  "line_not_outgoing",
+  "draw_not_payable",
+  "draw_already_matched",
 ] as const;
 const ESCROW_CODES: readonly string[] = ESCROW_ERROR_CODES;
 
