@@ -46,6 +46,7 @@ ALLOWED: Final[dict[SourceKind, dict[FileRole, frozenset[FileKind]]]] = {
     },
     "unifier": {"primary": frozenset({"csv", "xlsx"})},
     "erp": {"primary": frozenset({"csv", "xlsx"})},
+    "escrow": {"primary": frozenset({"csv", "xlsx"})},
 }
 
 

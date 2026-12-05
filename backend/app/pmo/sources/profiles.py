@@ -15,7 +15,7 @@ from typing import Any, Final, Literal, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-System = Literal["oracle_fusion", "sap_s4hana", "sap_b1", "aconex", "unifier", "any"]
+System = Literal["oracle_fusion", "sap_s4hana", "sap_b1", "aconex", "unifier", "escrow", "any"]
 Record = Literal[
     "budget",
     "commitment",
@@ -28,6 +28,9 @@ Record = Literal[
     "unifier_record",
     "any_line",
     "any_snapshot",
+    "offplan_unit",
+    "offplan_payment",
+    "escrow_statement",
 ]
 Status = Literal["draft", "verified"]
 FieldType = Literal["text", "amount", "date", "enum"]
@@ -102,6 +105,27 @@ RECORD_FIELDS: Final[dict[str, tuple[str, ...]]] = {
         "references",
         "aconex_mail_ref",
     ),
+    "offplan_unit": (
+        "unit_ref",
+        "wbs_code",
+        "unit_type",
+        "area_sqm",
+        "price",
+        "status",
+        "sale_date",
+        "buyer_ref",
+    ),
+    "offplan_payment": ("unit_ref", "paid_on", "amount", "kind", "reference"),
+    # ``amount`` is the signed amount; ``amount_in`` and ``amount_out`` are the two columns of
+    # a statement that has one for each direction (amount = in - out).
+    "escrow_statement": (
+        "posted_on",
+        "description",
+        "amount_in",
+        "amount_out",
+        "amount",
+        "balance",
+    ),
 }
 # Canonical fields a profile must map, and mark required.
 REQUIRED_FIELDS: Final[dict[str, tuple[str, ...]]] = {
@@ -110,13 +134,37 @@ REQUIRED_FIELDS: Final[dict[str, tuple[str, ...]]] = {
     **{r: ("cost_element",) for r in RECORD_FIELDS if RECORD_FIELDS[r] is SNAPSHOTS},
     "aconex_mail": ("mail_number",),
     "unifier_record": ("record_number",),
+    "offplan_unit": ("unit_ref", "price"),
+    "offplan_payment": ("unit_ref", "paid_on", "amount"),
+    "escrow_statement": ("posted_on",),
 }
 LINE_RECORDS: Final = frozenset(r for r, f in RECORD_FIELDS.items() if f is LINES)
 SNAPSHOT_RECORDS: Final = frozenset(r for r, f in RECORD_FIELDS.items() if f is SNAPSHOTS)
 
-_AMOUNT_FIELDS: Final = frozenset({"amount_project", "amount_txn", "amount", "approved_amount"})
+_AMOUNT_FIELDS: Final = frozenset(
+    {
+        "amount_project",
+        "amount_txn",
+        "amount",
+        "approved_amount",
+        "price",
+        "area_sqm",
+        "amount_in",
+        "amount_out",
+        "balance",
+    }
+)
 _DATE_FIELDS: Final = frozenset(
-    {"posting_date", "sent_at", "response_required_by", "created_on", "due_on"}
+    {
+        "posting_date",
+        "sent_at",
+        "response_required_by",
+        "created_on",
+        "due_on",
+        "sale_date",
+        "paid_on",
+        "posted_on",
+    }
 )
 # The values an enum field may take. A profile's own maps and a tenant's value maps must land in
 # these sets: downstream code (and database constraints) know no other values.
@@ -135,6 +183,8 @@ ENUM_VALUES: Final[dict[str, frozenset[str]]] = {
             "other",
         }
     ),
+    "status": frozenset({"available", "reserved", "sold", "cancelled"}),  # offplan_unit
+    "kind": frozenset({"reservation", "instalment", "refund"}),  # offplan_payment
     "doc_type": frozenset(
         {
             "actual_cost",

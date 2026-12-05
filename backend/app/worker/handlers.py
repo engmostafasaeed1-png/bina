@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from app.ai.gateway import BackendResolver
 from app.directory import Directory
 from app.documents.storage import ObjectStore
+from app.escrow import importer as _escrow_importer  # noqa: F401  (registers the escrow importer)
 from app.escrow.report import escrow_report, skip_report
 from app.mail import Mailer
 from app.notices.drafting import draft_letter

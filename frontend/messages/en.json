@@ -1288,7 +1288,8 @@
       "p6_xml": "P6 schedule (XML)",
       "aconex": "Aconex mail register",
       "unifier": "Unifier records",
-      "erp": "ERP cost"
+      "erp": "ERP cost",
+      "escrow": "Escrow units, payments and statements"
     },
     "statuses": {
       "queued": "Waiting to start",
@@ -1536,6 +1537,8 @@
       "attachment_unmatched": "The attachment matches no row of the register.",
       "unmapped_doc_type": "The document type is not mapped.",
       "cell_too_long": "A cell is longer than the 32,767 characters a spreadsheet cell can hold.",
+      "unknown_unit": "The unit is not in the unit list of this escrow account.",
+      "unmapped_value": "A status or payment type in the row is not mapped.",
       "already_imported": "This file was already imported into this project.",
       "wrong_file_type": "This file type is not accepted for this kind of import.",
       "too_large": "The file is larger than the 512 MB limit.",
@@ -1554,6 +1557,7 @@
       "link_exists": "This link already exists.",
       "internal_error": "The import failed because of a system error. Try again later.",
       "interrupted": "The import was interrupted before it finished. Upload the file again.",
+      "escrow_not_set_up": "Set up the project's escrow account before importing units, payments or statements.",
       "decoded_cp1256": "The file was not in UTF-8 and was read as Windows-1256 (Arabic).",
       "data_date_from_next_data_date": "The data date was taken from the next data date.",
       "data_date_option_ignored": "The data date you entered was ignored: the file has its own.",

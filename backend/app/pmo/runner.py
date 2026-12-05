@@ -111,7 +111,9 @@ class ImportContext:
             raise ImportAbandoned(str(self.job.id))
 
 
-async def commit_point(session: AsyncSession, ictx: ImportContext, *, done: bool) -> None:
+async def commit_point(
+    session: AsyncSession, ictx: ImportContext, *, done: bool, propose: bool = True
+) -> None:
     """Run in every transaction of an importer that commits records, just before it commits.
 
     It proves this run is still the job's current run (a forced heartbeat, then an update of
@@ -119,6 +121,7 @@ async def commit_point(session: AsyncSession, ictx: ImportContext, *, done: bool
     transaction rolls back) and stores the running report with the records, so a failure later
     still reports what is in history. With ``done`` the import also ends (``done``) here and
     asks for link proposals (``links.request_proposals``), so only a committed import queues them.
+    ``propose=False`` ends the import without that request (the escrow import has no links).
     """
     await ictx.heartbeat(force=True)
     ending = ", status = 'done', finished_at = now()" if done else ""
@@ -132,7 +135,7 @@ async def commit_point(session: AsyncSession, ictx: ImportContext, *, done: bool
     )
     if not current.rowcount:  # type: ignore[attr-defined]
         raise ImportAbandoned(str(ictx.import_id))
-    if done:
+    if done and propose:
         await request_proposals(session, ictx.tenant_id, ictx.project_id)
 
 

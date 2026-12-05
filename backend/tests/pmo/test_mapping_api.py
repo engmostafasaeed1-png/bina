@@ -95,7 +95,7 @@ async def test_profiles_list(client: httpx.AsyncClient, pmo_tenants: list[uuid.U
     response = await client.get("/pmo/profiles", headers=bearer(pmo_tenants[0], "viewer"))
     assert response.status_code == 200
     profiles = {p["key"]: p for p in response.json()}
-    assert len(profiles) == 14
+    assert len(profiles) == 17
     cji3 = profiles["sap_cji3_actuals"]
     assert (cji3["system"], cji3["record"], cji3["status"]) == (
         "sap_s4hana",

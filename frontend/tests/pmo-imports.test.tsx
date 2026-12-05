@@ -28,7 +28,7 @@ import {
   type PmoProjectView,
   type PmoSettings,
   type ProfileView,
-  SOURCE_KINDS,
+  PMO_SOURCE_KINDS,
 } from "@/lib/pmo-api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
@@ -1351,7 +1351,7 @@ describe("escrow-only licence (P6 schedule for the escrow tool)", () => {
     signedInAs("project_user");
     mockImportsScreen();
     renderImports();
-    expect(await kindsOffered()).toEqual([...SOURCE_KINDS]);
+    expect(await kindsOffered()).toEqual([...PMO_SOURCE_KINDS]);
   });
 
   it("escrow-only licence can open an import report", async () => {

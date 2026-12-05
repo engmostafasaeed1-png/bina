@@ -16,6 +16,7 @@ from tests.pmo.conftest import (
     seed_project,
     store,
     tenants,
+    worker_ctx,
 )
 
 __all__ = [
@@ -27,6 +28,7 @@ __all__ = [
     "pmo_tenants",
     "store",
     "tenants",
+    "worker_ctx",
 ]
 
 

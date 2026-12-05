@@ -265,3 +265,91 @@ class EscrowDrawEvidence(Base):
     document_id: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
+
+
+class EscrowUnit(Base):
+    """A unit for sale, loaded by the units import. ``buyer_ref`` is an opaque reference chosen
+    by the developer: no buyer name, national ID, phone, email or IBAN is stored."""
+
+    __tablename__ = "escrow_units"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("account_id", "unit_ref"),
+        ForeignKeyConstraint(
+            ["tenant_id", "account_id"], ["escrow_accounts.tenant_id", "escrow_accounts.id"]
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    tenant_id: Mapped[uuid.UUID]
+    account_id: Mapped[uuid.UUID]
+    unit_ref: Mapped[str] = mapped_column(Text)
+    wbs_code: Mapped[str | None] = mapped_column(Text)
+    unit_type: Mapped[str | None] = mapped_column(Text)
+    area_sqm: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    price: Mapped[Decimal] = mapped_column(Numeric(20, 4))
+    # available | reserved | sold | cancelled
+    status: Mapped[str] = mapped_column(Text, server_default=text("'available'"))
+    sale_date: Mapped[date | None]
+    buyer_ref: Mapped[str | None] = mapped_column(Text)
+    import_id: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+
+class EscrowPayment(Base):
+    """A payment of a buyer for a unit (reservation, instalment) or a refund (negative)."""
+
+    __tablename__ = "escrow_payments"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("account_id", "line_key"),
+        ForeignKeyConstraint(
+            ["tenant_id", "account_id"], ["escrow_accounts.tenant_id", "escrow_accounts.id"]
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    tenant_id: Mapped[uuid.UUID]
+    account_id: Mapped[uuid.UUID]
+    unit_ref: Mapped[str] = mapped_column(Text)
+    paid_on: Mapped[date]
+    amount: Mapped[Decimal] = mapped_column(Numeric(20, 4))
+    kind: Mapped[str] = mapped_column(Text)  # reservation | instalment | refund
+    reference: Mapped[str | None] = mapped_column(Text)
+    line_key: Mapped[str] = mapped_column(Text)  # hash of the values: a re-import adds nothing
+    import_id: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+
+class EscrowStatementLine(Base):
+    """A line of the escrow account's bank statement (money in positive, out negative)."""
+
+    __tablename__ = "escrow_statement_lines"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("account_id", "line_key"),
+        ForeignKeyConstraint(
+            ["tenant_id", "account_id"], ["escrow_accounts.tenant_id", "escrow_accounts.id"]
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "draw_id"],
+            ["escrow_draws.tenant_id", "escrow_draws.id"],
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    tenant_id: Mapped[uuid.UUID]
+    account_id: Mapped[uuid.UUID]
+    posted_on: Mapped[date]
+    description: Mapped[str] = mapped_column(Text, server_default=text("''"))
+    amount: Mapped[Decimal] = mapped_column(Numeric(20, 4))
+    balance: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    line_key: Mapped[str] = mapped_column(Text)
+    draw_id: Mapped[uuid.UUID | None]  # a draw the line was confirmed against
+    import_id: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()

@@ -1,0 +1,32 @@
+# DRAFT: the buyers' payments (CSV or XLSX): one row per payment, by unit. Only the unit
+# reference, date, amount, kind and a payment reference are read. Names and IDs are never kept.
+key: escrow_payments
+system: escrow
+record: offplan_payment
+status: draft
+source_report: "Off-plan buyer payments (CSV or XLSX)"
+decimal: "."
+date_formats: ["%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%m/%d/%Y"]
+date_order: dmy  # day first or month first when every date of a column fits both
+fields:
+  unit_ref: {header: ["Unit", "Unit No", "Unit Number", "Unit Ref", "Unit Reference", "رقم الوحدة", "الوحدة"], required: true}
+  paid_on: {header: ["Paid On", "Payment Date", "Date", "Value Date", "تاريخ الدفع", "التاريخ"], required: true}
+  amount: {header: ["Amount", "Payment Amount", "Paid Amount", "المبلغ"], required: true, type: amount}
+  kind: {header: ["Kind", "Payment Type", "Type", "Payment Kind", "نوع الدفعة"]}
+  reference: {header: ["Reference", "Payment Ref", "Receipt No", "Receipt Number", "المرجع", "رقم السند"]}
+value_maps:
+  kind:
+    Reservation: reservation
+    Booking: reservation
+    Deposit: reservation
+    Instalment: instalment
+    Installment: instalment
+    Payment: instalment
+    Refund: refund
+    Reversal: refund
+    حجز: reservation
+    عربون: reservation
+    دفعة: instalment
+    قسط: instalment
+    استرداد: refund
+    مسترد: refund

@@ -15,7 +15,7 @@ import {
   isErpProfile,
   pmoApi,
   profileNeeds,
-  SOURCE_KINDS,
+  PMO_SOURCE_KINDS,
   type DateOrder,
   type ImportOptions,
   type PmoSettings,
@@ -38,6 +38,7 @@ const ACCEPT: Record<SourceKind, string> = {
   aconex: ".xlsx,.csv",
   unifier: ".xlsx,.csv",
   erp: ".xlsx,.csv",
+  escrow: ".xlsx,.csv",
 };
 
 function FileInput({
@@ -200,7 +201,7 @@ export function ImportUpload({
   profiles,
   onUploaded,
   initialSource = "p6_xer",
-  kinds = SOURCE_KINDS,
+  kinds = PMO_SOURCE_KINDS,
 }: {
   projectId: string;
   settings: PmoSettings | null;

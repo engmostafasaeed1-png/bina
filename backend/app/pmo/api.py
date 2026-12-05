@@ -41,7 +41,9 @@ from app.db import tenant_session
 from app.documents.intake import discard_object
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
+from app.escrow import importer as _escrow_importer  # noqa: F401  (registers the importer)
 from app.licensing import state as licence_state
+from app.licensing.catalogue import ModuleKey
 from app.licensing.enforce import (
     LicenceDenied,
     any_module_guard,
@@ -80,7 +82,14 @@ from app.tenants.settings import get_work_settings
 from app.worker.ai_jobs import shown_status
 from app.worker.queue import enqueue
 
-SOURCE_KINDS: tuple[SourceKind, ...] = ("p6_xer", "p6_xml", "aconex", "unifier", "erp")
+SOURCE_KINDS: tuple[SourceKind, ...] = (
+    "p6_xer",
+    "p6_xml",
+    "aconex",
+    "unifier",
+    "erp",
+    "escrow",
+)
 # The schedule imports the off-plan escrow module may use without the ``pmo`` licence.
 P6_KINDS = frozenset({"p6_xer", "p6_xml"})
 LIST_LIMIT = 200
@@ -258,6 +267,14 @@ async def _check_erp_upload(
         raise PmoError(409 if problem == "pmo_settings_incomplete" else 422, problem)
 
 
+async def _require_licence(session: AsyncSession, user: CurrentUser, module: ModuleKey) -> None:
+    """403 ``module_not_licensed`` unless the company is licensed for ``module``: the routes of
+    an import accept ``pmo`` or ``offplan_escrow``, and each kind of import needs its own."""
+    ent = await licence_state.load_entitlements(session, user.tenant_id)
+    if module not in ent.licensed:
+        raise LicenceDenied("module_not_licensed")
+
+
 @upload_router.post("/projects/{project_id}/pmo/imports", status_code=202)
 async def create_import(
     project_id: uuid.UUID,
@@ -284,11 +301,11 @@ async def create_import(
     if source_kind not in SOURCE_KINDS:
         raise PmoError(422, "invalid_source_kind")
     kind: SourceKind = source_kind  # narrowed by the check above
-    if kind not in P6_KINDS:  # the route guard let escrow-only licences in for P6 files alone
+    if kind not in P6_KINDS:  # the route guard let either licence in: P6 files need neither alone
+        # An escrow file needs the escrow licence even when ``pmo`` is licensed; every other
+        # kind needs ``pmo``.
         async with tenant_session(user.tenant_id) as session:
-            ent = await licence_state.load_entitlements(session, user.tenant_id)
-        if "pmo" not in ent.licensed:
-            raise LicenceDenied("module_not_licensed")
+            await _require_licence(session, user, "offplan_escrow" if kind == "escrow" else "pmo")
     options = parse_options(
         {
             "profile_key": profile_key,
@@ -311,6 +328,10 @@ async def create_import(
         raise PmoError(422, "bp_type_required")
     if kind == "erp":
         await _check_erp_upload(user, project_id, options)
+    if kind == "escrow":
+        profile = get_profile(options.profile_key or "")
+        if profile is None or profile.system != "escrow":
+            raise PmoError(422, "invalid_option", f"{MESSAGES['invalid_option']} (profile_key)")
     import_id = uuid.uuid4()
     stored: list[str] = []
     try:
@@ -659,7 +680,7 @@ def _checked_mapping(
     return resolved
 
 
-@router.put("/pmo/imports/{import_id}/mapping")
+@import_read_router.put("/pmo/imports/{import_id}/mapping")
 async def confirm_mapping(
     import_id: uuid.UUID,
     body: MappingIn,
@@ -678,6 +699,10 @@ async def confirm_mapping(
         ).scalar_one_or_none()
         if row is None:
             raise PmoError(404, "import_not_found")
+        # The route lets an escrow-only licence in: it may confirm the mapping of its own imports.
+        await _require_licence(
+            session, user, "offplan_escrow" if row.source_kind == "escrow" else "pmo"
+        )
         if row.status != "needs_mapping":
             raise PmoError(409, "import_not_awaiting_mapping")
         proposal = row.mapping_proposal or {}
@@ -736,8 +761,9 @@ router.include_router(unifier_router)
 router.include_router(cost_router)
 router.include_router(links_router)
 
-# The upload and the two import reads sit outside ``router``: their guard accepts ``pmo`` or
-# ``offplan_escrow`` (``create_import`` limits an escrow-only licence to the P6 kinds).
+# The upload, the two import reads and the mapping confirmation sit outside ``router``: their
+# guard accepts ``pmo`` or ``offplan_escrow`` (``create_import`` limits an escrow-only licence to
+# the P6 and escrow kinds).
 upload_guarded_router = APIRouter(
     tags=["pmo"], dependencies=[Depends(any_module_guard("pmo", "offplan_escrow"))]
 )

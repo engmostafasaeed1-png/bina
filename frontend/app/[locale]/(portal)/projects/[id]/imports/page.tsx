@@ -38,7 +38,7 @@ import {
   IMPORT_RUNNING,
   P6_SOURCE_KINDS,
   pmoApi,
-  SOURCE_KINDS,
+  PMO_SOURCE_KINDS,
   type ImportFilters,
   type ImportsSummary,
   type ImportSummary,
@@ -260,7 +260,7 @@ function Imports({ projectId, pmo }: { projectId: string; pmo: boolean }) {
           <ImportUpload
             key={requested?.n ?? 0}
             initialSource={requested?.kind}
-            kinds={upload ? SOURCE_KINDS : P6_SOURCE_KINDS}
+            kinds={upload ? PMO_SOURCE_KINDS : P6_SOURCE_KINDS}
             projectId={projectId}
             settings={settings}
             profiles={profiles}

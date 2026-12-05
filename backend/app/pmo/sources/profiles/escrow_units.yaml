@@ -1,0 +1,39 @@
+# DRAFT: the developer's unit list (CSV or XLSX): one row per unit for sale. A column with a
+# buyer's name, national ID, phone, email or IBAN is never read: only the fields below are kept,
+# and buyer_ref is an opaque reference the developer chose.
+key: escrow_units
+system: escrow
+record: offplan_unit
+status: draft
+source_report: "Off-plan unit list (CSV or XLSX)"
+decimal: "."
+date_formats: ["%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%m/%d/%Y"]
+date_order: dmy  # day first or month first when every date of a column fits both
+fields:
+  unit_ref: {header: ["Unit", "Unit No", "Unit Number", "Unit Ref", "Unit Reference", "رقم الوحدة", "الوحدة"], required: true}
+  wbs_code: {header: ["WBS", "WBS Code", "Building", "Block", "المبنى"]}
+  unit_type: {header: ["Type", "Unit Type", "نوع الوحدة"]}
+  area_sqm: {header: ["Area", "Area (sqm)", "Area sqm", "Area m2", "المساحة"], type: amount}
+  price: {header: ["Price", "Sale Price", "Unit Price", "Selling Price", "السعر", "سعر البيع"], required: true}
+  status: {header: ["Status", "Unit Status", "الحالة"]}
+  sale_date: {header: ["Sale Date", "Contract Date", "Date Sold", "تاريخ البيع"]}
+  buyer_ref: {header: ["Buyer Ref", "Buyer Reference", "Customer Ref", "Customer Reference", "Contract No", "مرجع المشتري"]}
+value_maps:
+  status:
+    Available: available
+    Unsold: available
+    For Sale: available
+    Reserved: reserved
+    Booked: reserved
+    Sold: sold
+    Contracted: sold
+    Cancelled: cancelled
+    Canceled: cancelled
+    متاح: available
+    متاحة: available
+    محجوز: reserved
+    محجوزة: reserved
+    مباع: sold
+    مباعة: sold
+    ملغي: cancelled
+    ملغاة: cancelled

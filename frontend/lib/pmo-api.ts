@@ -53,8 +53,10 @@ export function erpSettingsComplete(s: PmoSettings | null): boolean {
   return !!s?.currency && !!s.erp_system;
 }
 
-export const SOURCE_KINDS = ["p6_xer", "p6_xml", "aconex", "unifier", "erp"] as const;
+export const SOURCE_KINDS = ["p6_xer", "p6_xml", "aconex", "unifier", "erp", "escrow"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
+/** The kinds of the PMO import screen: the escrow files have their own screens. */
+export const PMO_SOURCE_KINDS: readonly SourceKind[] = SOURCE_KINDS.filter((k) => k !== "escrow");
 /** The P6 kinds: the only ones an escrow-only licence may import (backend `create_import`). */
 export const P6_SOURCE_KINDS: readonly SourceKind[] = ["p6_xer", "p6_xml"];
 

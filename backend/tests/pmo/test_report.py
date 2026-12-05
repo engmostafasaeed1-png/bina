@@ -42,6 +42,8 @@ def test_code_sets_are_the_ones_the_plan_names() -> None:
         "attachment_unmatched",
         "unmapped_doc_type",
         "cell_too_long",
+        "unknown_unit",
+        "unmapped_value",
     }
     assert set(get_args(reasons.ImportErrorCode)) == {
         "already_imported",
@@ -62,6 +64,7 @@ def test_code_sets_are_the_ones_the_plan_names() -> None:
         "link_exists",
         "internal_error",
         "interrupted",
+        "escrow_not_set_up",
     }
     assert set(get_args(reasons.WarningCode)) == {
         "decoded_cp1256",
