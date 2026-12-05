@@ -4,7 +4,7 @@ Revision ID: 0038_escrow
 Revises: 0037_claims
 
 One escrow account per employer project (Saudi Wafi regime). Its stages say when money may be
-drawn: a progress threshold and a release (a cumulative share of the sold value, or a fixed
+drawn: a progress threshold and a release (a cumulative share of what was collected, or a fixed
 amount). The thresholds and figures are the project's own setup; the product states no rule.
 Certified progress (``escrow_certificates``) decides whether a stage is reached; schedule
 progress is only expected. ``escrow_manual_progress`` holds an expected figure when the project
@@ -79,7 +79,11 @@ def _money(name: str, *, nullable: bool = False) -> sa.Column[sa.Numeric]:
 
 
 def _fk(
-    table: str, columns: list[str], target: str, target_columns: list[str], *,
+    table: str,
+    columns: list[str],
+    target: str,
+    target_columns: list[str],
+    *,
     cascade: bool = False,
     deferred: bool = False,
 ) -> sa.ForeignKeyConstraint:

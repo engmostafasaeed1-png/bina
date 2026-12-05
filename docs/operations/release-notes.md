@@ -10,7 +10,7 @@ A new module for developers: it tracks an escrow account for an off-plan project
 
 - **Run the database upgrade on deploy.** Three migrations are new: `0038_escrow`, `0039_escrow_report_job` and `0040_escrow_money`.
 - **New licence key: `offplan_escrow`.** Add it to a customer's licence to switch the module on (see `docs/operations/licensing.md`).
-- **It is sold alone.** It does not need `pmo`. A company with `offplan_escrow` only gets the escrow screens and nothing else of PMO.
+- **It is sold alone.** It does not need `pmo`. A company with `offplan_escrow` only gets the escrow screens and nothing else of PMO. It can open the Portfolio, which shows its escrow column; the PMO and notices figures there show as not licensed.
 - **P6 import works with either licence.** The P6 schedule import (`p6_xer`, `p6_xml`) and its `pmo_import` job are allowed with `pmo` or `offplan_escrow`. Every other PMO import kind and every other PMO screen still needs `pmo`. A company with `pmo` only cannot use the escrow screens.
 - **New job kind `escrow_report`** (the AI report text of a draw; needs `offplan_escrow`) and **new PMO import kind `escrow`**, with three profiles: `escrow_units`, `escrow_payments`, `escrow_statement`.
 
@@ -22,25 +22,34 @@ The product does not state any Wafi rule. Stage thresholds and release shares co
 
 The account has three warnings. Each value is per account and can be changed in the project's escrow setup.
 
-- **Draw waiting:** a submitted draw that has waited **30 days**.
+- **Draw waiting:** a submitted draw that has waited more than **30 days**.
 - **Sales ahead:** sales ahead of certified progress by more than **20 points**.
-- **Balance:** the bank balance differs from the expected balance (collected less released) by more than the tolerance, which is the larger of **0.5%** of the expected balance and **SAR 10,000**.
+- **Balance:** the bank balance differs from the expected balance (collected less released) by more than the tolerance, which is the larger of **0.5%** of the expected balance and **SAR 10,000**. Both are taken at the date of the last bank line. A release counts from the posting date of the bank line it is matched to (or, until it is matched, from the time the draw was marked paid), so match the release lines to their draws.
 
 ### The draw pack and the AI report
 
-A draw can be downloaded as a ZIP: the report in English and in Arabic, the certificates, the evidence, and an amounts annex when the account has money data (the import in step 2). The report's progress paragraph goes through the existing AI gateway, like every other AI job. With no AI provider the pack still works: it uses template text.
+A draw can be downloaded as a ZIP: the report in English and in Arabic, the certificates, the evidence, and an amounts annex when the account has money data (the import in step 2). The annex shows what paid draws had released by the draw's date (as the overview counts it), what was approved but not yet paid on its own row, and the expected balance. A pack whose files together are larger than **200 MB** is refused with a clear message: attach fewer or smaller files. The report's progress paragraph goes through the existing AI gateway, like every other AI job. With no AI provider the pack still works: it uses template text.
 
 ### Buyer data: what the product keeps, and what you must tell customers
 
 The product does not store buyer names, national IDs, phones, emails or IBANs. A unit or a payment carries only an optional `buyer_ref`. The bank account is kept as its last 4 digits only.
 
 - **Only mapped columns are kept.** The importer reads the columns the user mapped. A buyer name or ID in any other column is never stored.
-- **The uploaded file is deleted when the import ends:** done, refused, failed, or skipped because the licence lapsed. If the worker crashes, a worker sweep ends the dead import and deletes its file within about 15 minutes. Only the file's `sha256` stays, to spot duplicates.
+- **The uploaded file is deleted when the import ends:** done, refused, failed, or skipped because the licence lapsed. If the worker crashes, a worker sweep ends the dead import and deletes its file, usually within about 15 minutes of the job being declared dead. Only the file's `sha256` stays, to spot duplicates.
+- **A file waiting for its column mapping is deleted after 7 days.** If nobody confirms the columns within 7 days of the import stopping to ask, the sweep fails the import (`mapping_expired`) and deletes the file. The user uploads it again.
+- **Descriptions of money coming in are not kept.** On a bank statement, a line of money in is stored with an empty description, because the bank usually writes the payer's name there. Lines of money out keep their description.
 
 The product cannot detect two things. Tell customers plainly:
 
-1. **Do not map a name column to `buyer_ref`.** It must be an opaque code (for example a customer number), never a name.
-2. **Bank statement descriptions are stored as the bank wrote them.** If the bank puts a payer's name in the description, that name is stored. The customer should ask the bank for statements without payer names, or accept that those names are kept.
+1. **Do not map a column that holds names to any field.** Not to `buyer_ref`, and not to any other field (a reference, a unit type, a description): whatever is mapped is stored. `buyer_ref` must be an opaque code (for example a customer number), never a name.
+2. **Descriptions of money going out are stored as the bank wrote them.** If the bank puts a person's name in the description of a payment out (a refund to a buyer, for example), that name is stored. The customer should ask the bank for statements without such names, or accept that they are kept.
+
+### Correcting what was loaded
+
+- **Undo an escrow import.** On the import's page, a contracts manager or admin can undo an escrow import that finished loading. Its payments and bank lines are removed, and the units it created that no later file holds; units it only updated keep their row. A row a later file also held belongs to that later file and stays. The import then shows as undone, and the same file can be loaded again.
+- **Delete one payment or one bank line.** The payments table and the bank statement table have a delete action per row for a contracts manager or admin. Deleting a bank line also removes its match to a draw.
+- **Delete a draft draw, or correct its collected figure.** A draw that is still a draft can be deleted, which frees its stage for a new draw. Its collected amount and date can be changed while it is a draft; the suggested amount is worked out again.
+- All of these ask first and are written to the audit trail with ids and counts only.
 
 ## Claims review for developer projects
 
