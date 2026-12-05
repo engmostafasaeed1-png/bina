@@ -30,7 +30,9 @@ Letter PDFs are made here with ``wrapped_pdf_bytes``, which needs no dependency.
 
 import io
 import random
+import struct
 import tempfile
+import zlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
@@ -1120,6 +1122,103 @@ def build_demo_pack(today: date, seed: int = DEMO_SEED) -> DemoPack:
         tender=build_demo_tender(today),
         developer_schedule=tuple(developer),
         developer_p6_updates=tuple(developer_updates),
+    )
+
+
+# --- the demo escrow (the developer project) --------------------------------------------------
+#
+# The escrow account of "Al-Rimal Residences — Phase 1" (fictional licence and bank): five stages,
+# the engineer's certificates for the first three, the first two stages drawn and paid, the third
+# ready to draw. The stage thresholds follow the schedule's latest expected progress (known only
+# once the P6 updates are imported), so ``escrow_plan`` makes them from that one figure; every
+# date is a fixed number of days before the seed day.
+
+ESCROW_LICENCE = "WAFI-DEMO-0417"
+ESCROW_BANK = "Demo Bank"
+ESCROW_LAST4 = "4417"
+ESCROW_SELLABLE_VALUE = Decimal(180_000_000)
+ESCROW_LICENCE_AGE_DAYS = 420
+ESCROW_STAGES: tuple[tuple[str, Decimal], ...] = (  # name, cumulative share of collected
+    ("Foundations and basement", Decimal(10)),
+    ("Podium slab", Decimal(25)),
+    ("Structure to roof", Decimal(45)),
+    ("Envelope and facade", Decimal(70)),
+    ("Finishes and handover", Decimal(100)),
+)
+
+
+@dataclass(frozen=True)
+class EscrowPlan:
+    thresholds: tuple[Decimal, ...]  # one per stage, rising
+    certified: tuple[Decimal, ...]  # the certificates of stages 1 to 3, rising
+
+
+@dataclass(frozen=True)
+class EscrowDrawStory:
+    """One paid draw: the stage's position, what was collected, and its days before ``today``."""
+
+    stage: int
+    collected: Decimal
+    certificate_age: int
+    created_age: int
+    submitted_age: int
+    approved_age: int
+    paid_age: int
+
+
+ESCROW_DRAWS: tuple[EscrowDrawStory, ...] = (
+    EscrowDrawStory(1, Decimal(12_000_000), 150, 145, 143, 135, 128),
+    EscrowDrawStory(2, Decimal(30_000_000), 80, 75, 73, 62, 55),
+)
+ESCROW_READY_CERTIFICATE_AGE = 12  # stage 3's certificate: the latest, no draw yet
+ESCROW_CERTIFIER = ENGINEER
+
+
+def escrow_plan(expected: Decimal) -> EscrowPlan:
+    """Thresholds and certified figures from the latest expected progress: stages 1 and 2 sit
+    below it, stage 3 one point below the latest certified figure (which is just under it)."""
+    top = int(expected)
+    first, second, latest = int(top * 0.35), int(top * 0.65), top - 2
+    third = latest - 1
+    if not 0 < first < second < third - 1 or latest >= 100:
+        raise ValueError(f"expected progress {expected} leaves no room for the demo stages")
+    fourth = third + (100 - third) // 2
+    return EscrowPlan(
+        thresholds=tuple(Decimal(t) for t in (first, second, third, fourth, 100)),
+        certified=(Decimal(first + 2), Decimal(second + 2), Decimal(latest)),
+    )
+
+
+def escrow_certificate_pdf(stage: str, certified: Decimal, issued_on: date) -> bytes:
+    return wrapped_pdf_bytes(
+        [
+            f"Certificate of progress. Date: {issued_on:%d %B %Y}.",
+            f"Project: Al-Rimal Residences - Phase 1. Issued by: {ESCROW_CERTIFIER}.",
+            f"Stage: {stage}.",
+            f"The works are certified {certified}% complete.",
+        ]
+    )
+
+
+def escrow_evidence_png(stage: int) -> bytes:
+    """A small striped image standing for a site photograph (the stripes differ by stage)."""
+    width, height = 96, 64
+    rows = b"".join(
+        b"\x00"  # the filter byte of each scanline
+        + b"".join(bytes([(x // 8 + y // 8 + stage) % 2 * 90 + 100] * 3) for x in range(width))
+        for y in range(height)
+    )
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
     )
 
 
