@@ -28,6 +28,7 @@ import {
   type PmoProjectView,
   type PmoSettings,
   type ProfileView,
+  SOURCE_KINDS,
 } from "@/lib/pmo-api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
@@ -721,7 +722,13 @@ describe("imports screen", () => {
     [
       "unseated project user (per-module seats)",
       ["project_user"],
-      entitlements({ seat_mode: "per_module" }, { pmo: { seated: false, needs_seat: true } }),
+      entitlements(
+        { seat_mode: "per_module" },
+        {
+          pmo: { seated: false, needs_seat: true },
+          offplan_escrow: { seated: false, needs_seat: true },
+        },
+      ),
     ],
     [
       "project user on a read-only licence",
@@ -1319,5 +1326,58 @@ describe("import wizard and last sync", () => {
     expect(ago("2026-11-27T12:00:00Z", "en", now)).toBe("2 days ago");
     expect(ago("2026-11-26T12:00:00Z", "ar", now)).toMatch(/3/);
     expect(ago("not a date", "en", now)).toBe("");
+  });
+});
+
+describe("escrow-only licence (P6 schedule for the escrow tool)", () => {
+  const escrowOnly = () => entitlements({}, { pmo: { licensed: false, readable: false } });
+  const kindsOffered = async () =>
+    within(await screen.findByLabelText(en.pmo.upload.source))
+      .getAllByRole("option")
+      .map((o) => (o as HTMLOptionElement).value);
+
+  it("escrow-only licence can upload a P6 schedule", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    renderImports("en", escrowOnly());
+    expect(await kindsOffered()).toEqual(["p6_xer", "p6_xml"]);
+    expect(screen.queryByRole("link", { name: en.pmo.tabs.links })).not.toBeInTheDocument();
+    expect(pmoApi.getImportsSummary).not.toHaveBeenCalled();
+    expect(pmoApi.getPmoSettings).not.toHaveBeenCalled();
+    expect(pmoApi.listProfiles).not.toHaveBeenCalled();
+  });
+
+  it("pmo-licensed users still see all source kinds", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    renderImports();
+    expect(await kindsOffered()).toEqual([...SOURCE_KINDS]);
+  });
+
+  it("escrow-only licence can open an import report", async () => {
+    signedInAs("project_user");
+    const profiles = vi.spyOn(pmoApi, "listProfiles").mockResolvedValue(PROFILES);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({
+        source_kind: "p6_xer",
+        profile_key: null,
+        status: "needs_mapping",
+        filenames: ["update-07.xer"],
+        report: report(),
+        mapping_proposal: proposal(),
+      }),
+    );
+    wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
+      </Suspense>,
+      "en",
+      escrowOnly(),
+    );
+    expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("update-07.xer")).toBeInTheDocument();
+    expect(screen.queryByTestId("mapping-editor")).not.toBeInTheDocument();
+    expect(profiles).not.toHaveBeenCalled();
   });
 });

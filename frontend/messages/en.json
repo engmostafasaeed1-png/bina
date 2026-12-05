@@ -4218,6 +4218,7 @@
         "masked": "•••• {last4}",
         "sellable": "Total sellable value (SAR, optional)",
         "waiting": "Warn when a draw waits more than (days)",
+        "waitingInvalid": "Enter a whole number of days from 0 to 365.",
         "currency": "Currency: SAR",
         "save": "Save account",
         "saving": "Saving…",

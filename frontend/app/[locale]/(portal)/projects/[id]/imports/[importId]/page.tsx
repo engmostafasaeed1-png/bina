@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { use, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { useEntitlements } from "@/components/licence/EntitlementsProvider";
 import { usePmoAccess } from "@/components/licence/useAccess";
 import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { ImportReport } from "@/components/pmo/ImportReport";
@@ -14,6 +15,7 @@ import { buttonClass } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Link } from "@/i18n/navigation";
+import { isReadable } from "@/lib/entitlements";
 import { projectHref } from "@/lib/nav";
 import { useOwnerNames } from "@/lib/notices-api";
 import { formatDualTimestamp } from "@/lib/hijri";
@@ -28,7 +30,8 @@ import {
 
 /**
  * One import. While it is queued or parsing the page asks again every 3 s; it stops when the
- * import ends (done, failed, needs_mapping), when the page closes, and after 15 minutes.
+ * import ends (done, failed, needs_mapping), when the page closes, and after 15 minutes. An
+ * escrow-only licence (a P6 import from the escrow setup) reads it too; the mapping stays PMO's.
  */
 export default function PmoImportPage({
   params,
@@ -41,6 +44,7 @@ export default function PmoImportPage({
   const say = usePmoText();
   const toNotice = usePmoErrorNotice();
   const { upload } = usePmoAccess();
+  const pmo = isReadable(useEntitlements().data, "pmo");
   const names = useOwnerNames();
   const [view, setView] = useState<ImportView | null>(null);
   const [profiles, setProfiles] = useState<ProfileView[]>([]);
@@ -83,6 +87,7 @@ export default function PmoImportPage({
   }, [importId, round, toNotice]);
 
   useEffect(() => {
+    if (!pmo) return; // the profiles are the mapping's, which is PMO's
     let cancelled = false;
     pmoApi
       .listProfiles()
@@ -91,7 +96,7 @@ export default function PmoImportPage({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [pmo]);
 
   const running = !!view && IMPORT_RUNNING.includes(view.status);
   const proposal = view?.mapping_proposal;

@@ -55,6 +55,8 @@ export function erpSettingsComplete(s: PmoSettings | null): boolean {
 
 export const SOURCE_KINDS = ["p6_xer", "p6_xml", "aconex", "unifier", "erp"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
+/** The P6 kinds: the only ones an escrow-only licence may import (backend `create_import`). */
+export const P6_SOURCE_KINDS: readonly SourceKind[] = ["p6_xer", "p6_xml"];
 
 export type ImportStatus = "queued" | "parsing" | "needs_mapping" | "done" | "failed";
 /** Statuses of an import whose job has not ended. */

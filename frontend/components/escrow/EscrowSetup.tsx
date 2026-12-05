@@ -293,6 +293,7 @@ function AccountForm({
           dir="ltr"
           value={waiting}
           onChange={(e) => setWaiting(e.target.value.trim())}
+          error={waitingOk ? undefined : t("waitingInvalid")}
         />
       </div>
       <ScopePicker escrow={escrow} scope={scope} onChange={setScope} />

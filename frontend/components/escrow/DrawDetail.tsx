@@ -543,15 +543,18 @@ function ReportPanel({
   const [aiError, setAiError] = useState<ErrorNotice | null>(null);
   const { change, busy, error, saved } = useDrawChange(draw.id, onChanged);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Set when the panel goes away: a read already in flight then neither reports nor goes on.
+  const gone = useRef(false);
 
   useEffect(() => setEn(draw.report_text_en ?? ""), [draw.report_text_en]);
   useEffect(() => setAr(draw.report_text_ar ?? ""), [draw.report_text_ar]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
       if (timer.current) clearTimeout(timer.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   const enChanged = en !== (draw.report_text_en ?? "");
   const arChanged = ar !== (draw.report_text_ar ?? "");
@@ -562,9 +565,10 @@ function ReportPanel({
     try {
       await escrowApi.requestReport(draw.id);
     } catch (err) {
-      setAiError(toNotice(err));
+      if (!gone.current) setAiError(toNotice(err));
       return;
     }
+    if (gone.current) return;
     setAi("writing");
     let tries = 0;
     const poll = () => {
@@ -572,6 +576,7 @@ function ReportPanel({
         tries += 1;
         try {
           const d = await escrowApi.getDraw(draw.id);
+          if (gone.current) return;
           const now = [d.report_text_en, d.report_text_ar, d.report_source].join("\u0000");
           if (d.report_source === "ai" && now !== before) {
             onChanged(d);
@@ -581,6 +586,7 @@ function ReportPanel({
         } catch {
           // a failed read is tried again until the limit
         }
+        if (gone.current) return;
         if (tries >= POLL_LIMIT) setAi("none");
         else poll();
       }, POLL_MS);

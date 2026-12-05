@@ -38,7 +38,9 @@ export function useCoreAccess() {
 /**
  * What the user may change in the PMO module. `upload`: imports, the column mapping, the
  * baseline flag and links (backend CAN_UPLOAD); `decide`: the PMO settings and the contract role
- * (CAN_DECIDE). Both need the licence to allow writing and a seat.
+ * (CAN_DECIDE). Both need the licence to allow writing and a seat. `p6Upload`: a P6 schedule
+ * import, which the off-plan escrow module allows too (sold without PMO, it needs the schedule
+ * for expected progress); with escrow alone only the P6 kinds are offered.
  */
 export function usePmoAccess() {
   const roles = useRoles();
@@ -47,6 +49,7 @@ export function usePmoAccess() {
   return {
     upload: canUpload(roles) && write,
     decide: canDecide(roles) && write,
+    p6Upload: canUpload(roles) && (write || canWrite(ent, "offplan_escrow")),
   };
 }
 

@@ -200,12 +200,15 @@ export function ImportUpload({
   profiles,
   onUploaded,
   initialSource = "p6_xer",
+  kinds = SOURCE_KINDS,
 }: {
   projectId: string;
   settings: PmoSettings | null;
   profiles: ProfileView[];
   onUploaded: (importId: string) => void;
   initialSource?: SourceKind;
+  /** The systems offered (an escrow-only licence: the P6 kinds alone). */
+  kinds?: readonly SourceKind[];
 }) {
   const t = useTranslations("pmo");
   const tw = useTranslations("pmo.wizard");
@@ -317,7 +320,7 @@ export function ImportUpload({
                 setFormKey((k) => k + 1);
               }}
             >
-              {SOURCE_KINDS.map((s) => (
+              {kinds.map((s) => (
                 <option key={s} value={s}>
                   {t(`sources.${s}`)}
                 </option>

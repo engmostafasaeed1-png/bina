@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { SearchParamsContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
@@ -495,6 +495,39 @@ describe("draw detail", () => {
     await waitFor(() => expect(ai).toHaveBeenCalledWith("d1"));
     expect(await screen.findByText(en.escrow.draw.report.aiWriting)).toBeInTheDocument();
   });
+
+  it("leaving the draw while the report is asked for starts no polling", async () => {
+    signedInAs("contracts_manager");
+    const read = vi.spyOn(escrowApi, "getDraw").mockResolvedValue(
+      draw({
+        status: "draft",
+        submitted_at: null,
+        report_text_en: "T",
+        report_source: "template",
+      }),
+    );
+    let answer: (v: { job_id: string }) => void = () => {};
+    vi.spyOn(escrowApi, "requestReport").mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const { unmount } = wrap(<DrawDetail projectId="p1" drawId="d1" escrow={view()} />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: en.escrow.draw.report.writeAi }),
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+    unmount();
+    vi.useFakeTimers();
+    try {
+      await act(async () => answer({ job_id: "j1" }));
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("escrow setup", () => {
@@ -530,6 +563,20 @@ describe("escrow setup", () => {
       regime: "sa_wafi",
       currency: "SAR",
     });
+  });
+
+  it("the waiting-days field says when its value is wrong", async () => {
+    signedInAs("contracts_manager");
+    const save = vi.spyOn(escrowApi, "saveAccount").mockResolvedValue(view());
+    wrap(<EscrowSetup projectId="p1" escrow={view()} onSaved={() => {}} />);
+    const waiting = await screen.findByLabelText(en.escrow.setup.account.waiting);
+    expect(screen.queryByText(en.escrow.setup.account.waitingInvalid)).toBeNull();
+    await userEvent.clear(waiting);
+    await userEvent.type(waiting, "400");
+    expect(await screen.findByText(en.escrow.setup.account.waitingInvalid)).toBeInTheDocument();
+    expect(waiting).toHaveAttribute("aria-invalid", "true");
+    await userEvent.click(screen.getByRole("button", { name: en.escrow.setup.account.save }));
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("a reader sees the setup without any control to change it", async () => {
