@@ -13,6 +13,7 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Query,
     Request,
     Response,
     UploadFile,
@@ -26,7 +27,7 @@ from app.auth import CurrentUser, current_user
 from app.db import tenant_session
 from app.documents.router import SizeLimitedRoute, get_object_store
 from app.documents.storage import ObjectStore
-from app.escrow import draws, setup
+from app.escrow import draws, ledger, setup
 from app.escrow.errors import EscrowError
 from app.escrow.files import MAX_BYTES, store_file
 from app.escrow.models import EscrowFile
@@ -43,7 +44,11 @@ from app.escrow.schemas import (
     FileKind,
     FileView,
     ManualProgressIn,
+    MatchIn,
+    PaymentView,
     StageIn,
+    StatementLineView,
+    UnitView,
 )
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
 from app.roles import CAN_DECIDE, CAN_READ, ForbiddenError, forbidden_handler, require_roles
@@ -147,6 +152,74 @@ async def post_manual_progress(
         account = await setup.require_account(session, project_id)
         await setup.add_manual_progress(session, user, account, body)
         return await setup.escrow_view(session, project_id)
+
+
+Q = Annotated[str | None, Query(max_length=100)]
+Status = Annotated[str | None, Query(max_length=40)]
+Limit = Annotated[int, Query(ge=1, le=ledger.LIST_LIMIT)]
+Offset = Annotated[int, Query(ge=0)]
+
+
+@router.get("/projects/{project_id}/escrow/units")
+async def list_units(
+    project_id: uuid.UUID,
+    user: Readers,
+    q: Q = None,
+    status: Status = None,
+    limit: Limit = 200,
+    offset: Offset = 0,
+) -> list[UnitView]:
+    async with tenant_session(user.tenant_id) as session:
+        await setup.employer_project(session, project_id)
+        account = await setup.get_account(session, project_id)
+        if account is None:
+            return []
+        return await ledger.list_units(session, account.id, q, status, limit, offset)
+
+
+@router.get("/projects/{project_id}/escrow/payments")
+async def list_payments(
+    project_id: uuid.UUID,
+    user: Readers,
+    q: Q = None,
+    status: Status = None,
+    limit: Limit = 200,
+    offset: Offset = 0,
+) -> list[PaymentView]:
+    """``status`` is the payment kind: reservation, instalment or refund."""
+    async with tenant_session(user.tenant_id) as session:
+        await setup.employer_project(session, project_id)
+        account = await setup.get_account(session, project_id)
+        if account is None:
+            return []
+        return await ledger.list_payments(session, account.id, q, status, limit, offset)
+
+
+@router.get("/projects/{project_id}/escrow/statement")
+async def list_statement(
+    project_id: uuid.UUID,
+    user: Readers,
+    q: Q = None,
+    status: Status = None,
+    limit: Limit = 200,
+    offset: Offset = 0,
+) -> list[StatementLineView]:
+    """``status`` is ``matched`` or ``unmatched`` (against a draw)."""
+    async with tenant_session(user.tenant_id) as session:
+        await setup.employer_project(session, project_id)
+        account = await setup.get_account(session, project_id)
+        if account is None:
+            return []
+        return await ledger.list_statement(session, account, q, status, limit, offset)
+
+
+@router.post("/escrow/statement-lines/{line_id}/match")
+async def match_statement_line(
+    line_id: uuid.UUID, body: MatchIn, user: Deciders
+) -> StatementLineView:
+    """Confirm a bank line against a draw, or clear it with ``draw_id: null``."""
+    async with tenant_session(user.tenant_id) as session:
+        return await ledger.match_line(session, user, line_id, body.draw_id)
 
 
 @router.get("/projects/{project_id}/escrow/draws")

@@ -13,7 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.escrow.models import EscrowAccount, EscrowDraw, EscrowDrawCertificate, EscrowStage
-from app.escrow.progress import Expected, certified_progress, expected_progress
+from app.escrow.money import has_money_data, money
+from app.escrow.progress import Expected, certified_progress, expected_progress, weighted_pct
 
 WarningKind = Literal[
     "draw_ready",
@@ -109,4 +110,53 @@ async def step1_warnings(
         if days > account.waiting_days:
             figures = {"days": str(days), "waiting_days": str(account.waiting_days)}
             found.append(Warning("draw_waiting", "warn", draw.stage_id, draw.id, figures))
+    found.extend(await money_warnings(session, account, today))
+    return found
+
+
+async def _certified_total(session: AsyncSession, account: EscrowAccount) -> Decimal | None:
+    """The certified progress of the whole scope: the project-wide certificate, else the mean of
+    the latest certificates of the scope's codes; ``None`` when there is none."""
+    whole = await certified_progress(session, account.id, None)
+    if whole is not None:
+        return whole[0]
+    found = [await certified_progress(session, account.id, code) for code in account.scope_wbs]
+    items = [(c[0], Decimal(1)) for c in found if c is not None]
+    return weighted_pct(items) if items else None
+
+
+async def money_warnings(
+    session: AsyncSession, account: EscrowAccount, today: date
+) -> list[Warning]:
+    """Step-2 warnings: sales ahead of certified progress, and a bank balance that differs from
+    collected less released by more than the tolerance. None when no money was loaded."""
+    if not await has_money_data(session, account.id):
+        return []
+    view = await money(session, account, today)
+    found: list[Warning] = []
+    if view.collected_share_pct is not None:
+        certified = await _certified_total(session, account)
+        if (
+            certified is not None
+            and view.collected_share_pct - certified > account.sales_ahead_points
+        ):
+            figures = {
+                "collected_share_pct": str(view.collected_share_pct),
+                "certified_pct": str(certified),
+                "points": str(account.sales_ahead_points),
+            }
+            found.append(Warning("sales_ahead", "warn", None, None, figures))
+    if view.bank_balance is not None:
+        allowed = max(
+            abs(view.expected_balance) * account.tolerance_pct / 100, account.tolerance_min
+        )
+        difference = abs(view.bank_balance - view.expected_balance)
+        if difference > allowed:
+            figures = {
+                "bank_balance": str(view.bank_balance),
+                "expected_balance": str(view.expected_balance),
+                "difference": str(difference),
+                "tolerance": str(allowed),
+            }
+            found.append(Warning("balance_mismatch", "alert", None, None, figures))
     return found

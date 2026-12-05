@@ -136,8 +136,60 @@ class WarningView(BaseModel):
     figures: dict[str, str] = Field(default_factory=dict)
 
 
+class MonthPointView(BaseModel):
+    month: str
+    collected_share_pct: Decimal | None
+    certified_pct: Decimal | None
+
+
 class MoneyView(BaseModel):
-    """Collected, sold and released figures (Task 11 fills it)."""
+    """Sold value, collected, released and balances of the account (SAR)."""
+
+    sold_value: Decimal
+    collected: Decimal
+    released: Decimal
+    expected_balance: Decimal
+    bank_balance: Decimal | None
+    bank_balance_on: date | None
+    collected_share_pct: Decimal | None
+    monthly: list[MonthPointView] = Field(default_factory=list)
+
+
+class UnitView(BaseModel):
+    id: uuid.UUID
+    unit_ref: str
+    wbs_code: str | None
+    unit_type: str | None
+    area_sqm: Decimal | None
+    price: Decimal
+    status: str
+    sale_date: date | None
+    buyer_ref: str | None
+
+
+class PaymentView(BaseModel):
+    id: uuid.UUID
+    unit_ref: str
+    paid_on: date
+    amount: Decimal
+    kind: str
+    reference: str | None
+
+
+class StatementLineView(BaseModel):
+    id: uuid.UUID
+    posted_on: date
+    description: str
+    amount: Decimal
+    balance: Decimal | None
+    draw_id: uuid.UUID | None
+    suggested_draw_id: uuid.UUID | None = None
+
+
+class MatchIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    draw_id: uuid.UUID | None = None
 
 
 class EscrowView(BaseModel):

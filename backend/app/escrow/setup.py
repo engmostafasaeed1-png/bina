@@ -21,6 +21,7 @@ from app.escrow.models import (
     EscrowManualProgress,
     EscrowStage,
 )
+from app.escrow.money import has_money_data, money
 from app.escrow.progress import Expected, NodeProgress, expected_progress
 from app.escrow.schemas import (
     AccountIn,
@@ -30,12 +31,16 @@ from app.escrow.schemas import (
     EscrowView,
     ExpectedView,
     ManualProgressIn,
+    MonthPointView,
     NodeView,
     StageIn,
     StageView,
     WarningView,
 )
-from app.escrow.warnings import step1_warnings
+from app.escrow.schemas import (
+    MoneyView as MoneyOut,
+)
+from app.escrow.warnings import RIYADH, step1_warnings
 from app.pmo.schedule import latest_update
 from app.projects.models import Project
 
@@ -297,6 +302,18 @@ def certificate_view(c: EscrowCertificate) -> CertificateView:
     )
 
 
+async def money_view(session: AsyncSession, account: EscrowAccount) -> MoneyOut | None:
+    """The money figures of today (Riyadh); ``None`` while no units, payments or bank lines were
+    loaded, so a step-1 account looks as before."""
+    if not await has_money_data(session, account.id):
+        return None
+    view = await money(session, account, datetime.now(RIYADH).date())
+    return MoneyOut(
+        **{k: v for k, v in vars(view).items() if k != "monthly"},
+        monthly=[MonthPointView(**vars(p)) for p in view.monthly],
+    )
+
+
 async def escrow_view(session: AsyncSession, project_id: uuid.UUID) -> EscrowView:
     """The escrow screen of a project; with no account, ``account`` is None and the rest empty."""
     account = await get_account(session, project_id)
@@ -343,5 +360,5 @@ async def escrow_view(session: AsyncSession, project_id: uuid.UUID) -> EscrowVie
             )
             for w in await step1_warnings(session, account)
         ],
-        money=None,
+        money=await money_view(session, account),
     )

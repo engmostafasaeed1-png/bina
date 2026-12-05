@@ -20,6 +20,8 @@ MESSAGES: dict[str, str] = {
     "amount_paid_unexpected": "The amount paid is entered only when marking the draw as paid.",
     "draw_locked": "Amounts, certificates and evidence can only change while the draw is a draft.",
     "nothing_to_change": "Nothing to change: send at least one field.",
+    "statement_line_not_found": "Statement line not found.",
+    "unknown_draw": "The draw is not one of this account's draws.",
     "bad_transition": "The draw cannot move to that status from where it is.",
 }
 

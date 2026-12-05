@@ -23,12 +23,15 @@ from app.documents.models import Document as StoredDocument
 from app.documents.storage import ObjectStore
 from app.escrow import draws
 from app.escrow.models import (
+    EscrowAccount,
     EscrowCertificate,
+    EscrowDraw,
     EscrowDrawCertificate,
     EscrowDrawEvidence,
     EscrowFile,
     EscrowStage,
 )
+from app.escrow.money import has_money_data, money
 from app.escrow.progress import NodeProgress, expected_progress
 from app.escrow.warnings import RIYADH
 from app.notices.calendar import format_dual
@@ -81,6 +84,11 @@ LABELS: Final[dict[Lang, dict[str, str]]] = {
         "n_a": "not available",
         "scope_all": "Whole project",
         "money": "Amounts",
+        "m_sold_value": "Sold value (SAR)",
+        "m_collected": "Collected from buyers (SAR)",
+        "m_released": "Released from the account (SAR)",
+        "m_expected_balance": "Expected balance (SAR)",
+        "m_bank_balance": "Bank balance (SAR)",
         "draft": "draft",
         "submitted_s": "submitted",
         "approved": "approved",
@@ -109,6 +117,11 @@ LABELS: Final[dict[Lang, dict[str, str]]] = {
         "n_a": "غير متاح",
         "scope_all": "المشروع كاملاً",
         "money": "المبالغ",
+        "m_sold_value": "قيمة المبيعات (ريال)",
+        "m_collected": "المحصَّل من المشترين (ريال)",
+        "m_released": "المصروف من الحساب (ريال)",
+        "m_expected_balance": "الرصيد المتوقع (ريال)",
+        "m_bank_balance": "رصيد البنك (ريال)",
         "draft": "مسودة",
         "submitted_s": "مُقدَّم",
         "approved": "معتمد",
@@ -280,7 +293,7 @@ def render_report_docx(data: PackData, *, lang: Lang) -> bytes:
     if data.money:
         line(labels["money"], bold=True)
         for key, value in data.money:
-            line(value, label=f"{key}: ")
+            line(value, label=f"{labels.get('m_' + key, key)}: ")
 
     buffer = io.BytesIO()
     doc.save(buffer)
@@ -311,7 +324,7 @@ def _numbered(name: str, taken: set[str]) -> str:
 
 
 async def draw_facts(session: AsyncSession, draw_id: uuid.UUID) -> PackData:
-    """The pack's facts for a draw, with no file read: no evidence names and no money. What the
+    """The pack's facts for a draw, with no file read: no evidence names. What the
     optional AI report is written from (404 as for the draw itself)."""
     return (await _assemble(session, draw_id)).data
 
@@ -323,6 +336,30 @@ class _Assembled:
     stage_position: int
     certificates: list[EscrowCertificate]
     draw_id: uuid.UUID
+
+
+def _amount(value: Decimal) -> str:
+    return f"{value:,.2f}"
+
+
+async def _money_rows(
+    session: AsyncSession, account: EscrowAccount, draw: EscrowDraw, on: date
+) -> list[tuple[str, str]] | None:
+    """The money annex as at the draw date; ``None`` when the account has no money data."""
+    if not await has_money_data(session, account.id):
+        return None
+    view = await money(session, account, on)
+    collected = draw.collected_to_date if draw.collected_to_date is not None else view.collected
+    released = draw.released_before if draw.released_before is not None else view.released
+    rows = [
+        ("sold_value", _amount(view.sold_value)),
+        ("collected", _amount(collected)),
+        ("released", _amount(released)),
+        ("expected_balance", _amount(collected - released)),
+    ]
+    if view.bank_balance is not None:
+        rows.append(("bank_balance", _amount(view.bank_balance)))
+    return rows
 
 
 async def _assemble(session: AsyncSession, draw_id: uuid.UUID) -> _Assembled:
@@ -359,13 +396,14 @@ async def _assemble(session: AsyncSession, draw_id: uuid.UUID) -> _Assembled:
     def row(c: EscrowCertificate) -> CertificateRow:
         return CertificateRow(c.issued_on, c.issued_by, c.wbs_code, c.certified_pct)
 
+    created_on = draw.created_at.astimezone(RIYADH).date()
     data = PackData(
         project_name=project.name,
         project_code=project.code,
         licence_number=account.licence_number,
         stage_name=stage.name,
         status=draw.status,
-        created_on=draw.created_at.astimezone(RIYADH).date(),
+        created_on=created_on,
         submitted_on=None
         if draw.submitted_at is None
         else draw.submitted_at.astimezone(RIYADH).date(),
@@ -377,6 +415,7 @@ async def _assemble(session: AsyncSession, draw_id: uuid.UUID) -> _Assembled:
         certified=None if certified is None else row(certified),
         report_text_en=draw.report_text_en,
         report_text_ar=draw.report_text_ar,
+        money=await _money_rows(session, account, draw, created_on),
     )
     return _Assembled(data, project.code, stage.position, cert_rows, draw.id)
 

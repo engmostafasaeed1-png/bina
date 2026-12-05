@@ -27,6 +27,7 @@ from app.escrow.models import (
     EscrowFile,
     EscrowStage,
 )
+from app.escrow.money import has_money_data, money
 from app.escrow.progress import expected_progress
 from app.escrow.schemas import (
     Bilingual,
@@ -37,7 +38,7 @@ from app.escrow.schemas import (
     DrawView,
     EvidenceIn,
 )
-from app.escrow.warnings import stage_expected_pct
+from app.escrow.warnings import RIYADH, stage_expected_pct
 from app.projects.models import Contract, ContractDocument, Letter
 
 _ZERO: Final = Decimal(0)
@@ -257,7 +258,12 @@ async def _insert_draft(
     await _check_references(session, account, body.certificate_ids, body.evidence)
     released = await released_before(session, account.id)
     expected = await expected_progress(session, account)
-    suggestion = suggested_amount(stage, body.collected_to_date, released)
+    collected, collected_as_of = body.collected_to_date, body.collected_as_of
+    if collected is None and await has_money_data(session, account.id):
+        # step 2: what the buyers' payments say was collected, as of today (Riyadh)
+        today = datetime.now(RIYADH).date()
+        collected, collected_as_of = (await money(session, account, today)).collected, today
+    suggestion = suggested_amount(stage, collected, released)
     requested = body.requested_amount if body.requested_amount is not None else suggestion
     if requested is None:
         raise EscrowError(422, "amount_needed")
@@ -266,8 +272,8 @@ async def _insert_draft(
         account_id=account.id,
         stage_id=stage.id,
         status="draft",
-        collected_to_date=body.collected_to_date,
-        collected_as_of=body.collected_as_of,
+        collected_to_date=collected,
+        collected_as_of=collected_as_of,
         suggested_amount=suggestion,
         released_before=released,
         requested_amount=requested,
