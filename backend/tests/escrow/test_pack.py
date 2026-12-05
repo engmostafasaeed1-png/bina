@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db import tenant_session
 from app.documents.storage import ObjectStore
+from app.escrow import pack as pack_module
 from app.escrow.pack import build_pack
 from tests.escrow.helpers import MANAGER, escrow_project, share_stage
 from tests.escrow.test_progress import _update as import_update
@@ -412,3 +413,44 @@ async def test_project_delete_with_draw_on_p6_update(
             text("select count(*) from escrow_draws where tenant_id = :t"), {"t": tenant}
         )
     assert left.scalar_one() == 0
+
+
+async def test_pack_over_the_size_cap_is_refused_before_reading_files(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ruling R26: a pack whose files total more than the cap (200 MB) is refused clearly."""
+    tenant = pmo_tenants[0]
+    project, stages = await escrow_project(
+        client, owner_engine, store, tenant, [share_stage("Foundations", "20", "40")]
+    )
+    cert_file = await _upload(client, tenant, project, "certificate", "cert.pdf", b"CERT")
+    evidence_file = await _upload(client, tenant, project, "evidence", "photo.pdf", b"PHOTO")
+    cert = await _certificate(client, tenant, project, cert_file)
+    draw = await _draw(
+        client,
+        tenant,
+        project,
+        stages[0]["id"],
+        certificate_ids=[cert],
+        evidence=[{"file_id": evidence_file}],
+    )
+    assert pack_module.PACK_MAX_BYTES == 200 * 1024 * 1024
+    monkeypatch.setattr(pack_module, "PACK_MAX_BYTES", 8)  # the files are 4 + 5 bytes
+    read: list[str] = []
+    original = store.get
+
+    async def counting_get(key: str) -> bytes:
+        read.append(key)
+        return await original(key)
+
+    monkeypatch.setattr(store, "get", counting_get)
+    r = await client.get(f"/escrow/draws/{draw}/pack", headers=bearer(tenant, MANAGER))
+    assert (r.status_code, r.json()["code"]) == (422, "pack_too_large")
+    assert read == []
+    monkeypatch.setattr(pack_module, "PACK_MAX_BYTES", 9)
+    ok = await client.get(f"/escrow/draws/{draw}/pack", headers=bearer(tenant, MANAGER))
+    assert ok.status_code == 200

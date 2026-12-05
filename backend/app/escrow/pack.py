@@ -11,17 +11,18 @@ import re
 import uuid
 import zipfile
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Final, Literal
 
 from docx import Document
-from sqlalchemy import select
+from sqlalchemy import case, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.documents.models import Document as StoredDocument
 from app.documents.storage import ObjectStore
 from app.escrow import draws
+from app.escrow.errors import EscrowError
 from app.escrow.models import (
     EscrowAccount,
     EscrowCertificate,
@@ -31,7 +32,7 @@ from app.escrow.models import (
     EscrowFile,
     EscrowStage,
 )
-from app.escrow.money import has_money_data, money
+from app.escrow.money import has_money_data, money, released_by, released_total
 from app.escrow.progress import NodeProgress, expected_progress
 from app.escrow.warnings import RIYADH
 from app.notices.calendar import format_dual
@@ -87,6 +88,7 @@ LABELS: Final[dict[Lang, dict[str, str]]] = {
         "m_sold_value": "Sold value (SAR)",
         "m_collected": "Collected from buyers (SAR)",
         "m_released": "Released from the account (SAR)",
+        "m_approved_unpaid": "Approved, not yet paid (SAR)",
         "m_expected_balance": "Expected balance (SAR)",
         "m_bank_balance": "Bank balance (SAR)",
         "draft": "draft",
@@ -120,6 +122,7 @@ LABELS: Final[dict[Lang, dict[str, str]]] = {
         "m_sold_value": "قيمة المبيعات (ريال)",
         "m_collected": "المحصَّل من المشترين (ريال)",
         "m_released": "المصروف من الحساب (ريال)",
+        "m_approved_unpaid": "معتمد ولم يُصرف بعد (ريال)",
         "m_expected_balance": "الرصيد المتوقع (ريال)",
         "m_bank_balance": "رصيد البنك (ريال)",
         "draft": "مسودة",
@@ -151,6 +154,8 @@ _STATUS_KEY: Final = {
     "rejected": "rejected",
     "paid": "paid",
 }
+# The files of one pack together; a bigger pack is refused (``pack_too_large``), ruling R26.
+PACK_MAX_BYTES: Final = 200 * 1024 * 1024
 _UNSAFE_NAME: Final = re.compile(r"[\x00-\x1f<>:\"|?*]")
 
 
@@ -342,19 +347,45 @@ def _amount(value: Decimal) -> str:
     return f"{value:,.2f}"
 
 
+async def approved_unpaid(
+    session: AsyncSession, account_id: uuid.UUID, on: date, exclude: uuid.UUID
+) -> Decimal:
+    """What the account's other draws had been approved for by the end of ``on`` but had not
+    released by then (``released_by``)."""
+    cutoff = datetime.combine(on + timedelta(days=1), time.min, tzinfo=RIYADH)
+    amount = case(
+        (EscrowDraw.status == "paid", EscrowDraw.amount_paid), else_=EscrowDraw.requested_amount
+    )
+    total = (
+        await session.execute(
+            select(func.coalesce(func.sum(amount), 0)).where(
+                EscrowDraw.account_id == account_id,
+                EscrowDraw.id != exclude,
+                EscrowDraw.status.in_(("approved", "paid")),
+                EscrowDraw.approved_at.is_(None) | (EscrowDraw.approved_at < cutoff),
+                (EscrowDraw.status == "approved") | not_(released_by(on)),
+            )
+        )
+    ).scalar_one()
+    return Decimal(total or 0)
+
+
 async def _money_rows(
     session: AsyncSession, account: EscrowAccount, draw: EscrowDraw, on: date
 ) -> list[tuple[str, str]] | None:
-    """The money annex as at the draw date; ``None`` when the account has no money data."""
+    """The money annex as at the draw date; ``None`` when the account has no money data.
+    Released is what paid draws had released by then, as the overview counts it (ruling R26);
+    what was approved but not yet paid is its own row."""
     if not await has_money_data(session, account.id):
         return None
     view = await money(session, account, on)
     collected = draw.collected_to_date if draw.collected_to_date is not None else view.collected
-    released = draw.released_before if draw.released_before is not None else view.released
+    released = await released_total(session, account.id, on)
     rows = [
         ("sold_value", _amount(view.sold_value)),
         ("collected", _amount(collected)),
         ("released", _amount(released)),
+        ("approved_unpaid", _amount(await approved_unpaid(session, account.id, on, draw.id))),
         ("expected_balance", _amount(collected - released)),
     ]
     if view.bank_balance is not None:
@@ -425,20 +456,21 @@ async def build_pack(
 ) -> tuple[str, bytes]:
     """The pack's file name (``escrow-draw-{project code}-{stage position}.zip``) and its bytes.
 
-    404 ``draw_not_found`` / ``escrow_not_available`` as for the draw itself.
+    404 ``draw_not_found`` / ``escrow_not_available`` as for the draw itself; 422
+    ``pack_too_large`` when its files total more than ``PACK_MAX_BYTES``.
     """
     assembled = await _assemble(session, draw_id)
     cert_rows = assembled.certificates
     draw_id = assembled.draw_id
 
-    entries: list[tuple[str, str, bytes]] = []  # (folder, name, bytes)
+    sources: list[tuple[str, str, str, int]] = []  # (folder, name, storage key, size)
     seen_files: set[uuid.UUID] = set()
     for cert in cert_rows:
         if cert.file_id is not None and cert.file_id not in seen_files:
             seen_files.add(cert.file_id)
             file = await session.get(EscrowFile, cert.file_id)
             if file is not None:
-                entries.append(("certificates", file.filename, await store.get(file.storage_key)))
+                sources.append(("certificates", file.filename, file.storage_key, file.size_bytes))
     evidence_rows = (
         await session.execute(
             select(EscrowDrawEvidence.file_id, EscrowDrawEvidence.document_id)
@@ -450,14 +482,18 @@ async def build_pack(
         if file_id is not None:
             file = await session.get(EscrowFile, file_id)
             if file is not None:
-                entries.append(("evidence", file.filename, await store.get(file.storage_key)))
+                sources.append(("evidence", file.filename, file.storage_key, file.size_bytes))
         elif document_id is not None:
             stored = await session.get(StoredDocument, document_id)
             if stored is not None:
                 title = safe_name(stored.title, "document")
                 if not title.lower().endswith(".pdf"):
                     title += ".pdf"
-                entries.append(("evidence", title, await store.get(stored.storage_key)))
+                sources.append(("evidence", title, stored.storage_key, stored.size_bytes))
+    # refused before any file is read into memory
+    if sum(size for *_, size in sources) > PACK_MAX_BYTES:
+        raise EscrowError(422, "pack_too_large")
+    entries = [(folder, name, await store.get(key)) for folder, name, key, _ in sources]
 
     taken: dict[str, set[str]] = {"certificates": set(), "evidence": set()}
     named = [

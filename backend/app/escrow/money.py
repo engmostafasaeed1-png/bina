@@ -8,10 +8,10 @@ from calendar import monthrange
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
-from typing import Final
+from typing import Any, Final
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.escrow.models import (
@@ -95,17 +95,39 @@ async def sold_value(session: AsyncSession, account_id: uuid.UUID) -> Decimal:
     return Decimal(total or 0)
 
 
+def release_posted_on() -> Any:
+    """The posting date of the bank line a draw was matched to (``None`` when unmatched), as a
+    subquery correlated with ``EscrowDraw``."""
+    return (
+        select(func.min(EscrowStatementLine.posted_on))
+        .where(EscrowStatementLine.draw_id == EscrowDraw.id)
+        .correlate(EscrowDraw)
+        .scalar_subquery()
+    )
+
+
+def released_by(until: date) -> Any:
+    """Whether a paid draw had released its money by the end of ``until`` (ruling R21): the
+    matched bank line's posting date when matched, else the payment time (Riyadh); a paid draw
+    with neither counts as released."""
+    posted_on = release_posted_on()
+    cutoff = datetime.combine(until + timedelta(days=1), time.min, tzinfo=RIYADH)
+    return case(
+        (posted_on.is_not(None), posted_on <= until),
+        else_=EscrowDraw.paid_at.is_(None) | (EscrowDraw.paid_at < cutoff),
+    )
+
+
 async def released_total(
     session: AsyncSession, account_id: uuid.UUID, until: date | None = None
 ) -> Decimal:
-    """What the paid draws released; with ``until``, only those paid by the end of that day
-    (Riyadh), a paid draw with no payment time counting as released."""
+    """What the paid draws released; with ``until``, only those released by the end of that day
+    (``released_by``)."""
     query = select(func.coalesce(func.sum(EscrowDraw.amount_paid), 0)).where(
         EscrowDraw.account_id == account_id, EscrowDraw.status == "paid"
     )
     if until is not None:
-        cutoff = datetime.combine(until + timedelta(days=1), time.min, tzinfo=RIYADH)
-        query = query.where(EscrowDraw.paid_at.is_(None) | (EscrowDraw.paid_at < cutoff))
+        query = query.where(released_by(until))
     total = (await session.execute(query)).scalar_one()
     return Decimal(total or 0)
 

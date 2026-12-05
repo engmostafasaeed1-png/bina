@@ -654,3 +654,86 @@ async def test_match_refusals_and_no_audit_without_change(
             .all()
         )
     assert list(actions) == ["escrow.statement_line_matched"]
+
+
+async def _set(owner_engine: AsyncEngine, sql: str, **params: Any) -> None:
+    async with owner_engine.begin() as conn:
+        await conn.execute(text(sql), params)
+
+
+async def test_release_is_dated_by_its_matched_bank_line(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """Ruling R21: the bank posted the release on Jun 28, the draw was marked paid on Jul 2."""
+    tenant = pmo_tenants[0]
+    _, account, stages = await _setup(client, tenant, owner_engine, store)
+    await _unit(owner_engine, tenant, account, "A-1", "100000000", "sold")
+    await _payment(owner_engine, tenant, account, "A-1", date(2026, 6, 1), "1000000")
+    await _line(owner_engine, tenant, account, date(2026, 6, 2), "1000000", "1000000")
+    approved = datetime(2026, 6, 25, 9, 0, tzinfo=UTC)
+    draw = await _paid_draw(owner_engine, tenant, account, stages[0]["id"], "400000", approved)
+    await _set(
+        owner_engine,
+        "update escrow_draws set paid_at = :at where id = :d",
+        at=datetime(2026, 7, 2, 9, 0, tzinfo=UTC),
+        d=draw,
+    )
+    line = await _line(owner_engine, tenant, account, date(2026, 6, 28), "-400000", "600000")
+    # not matched: the release counts from the click (Jul 2), after the bank figure
+    assert "balance_mismatch" in await _warnings(tenant, account)
+    await _set(
+        owner_engine, "update escrow_statement_lines set draw_id = :d where id = :l", d=draw, l=line
+    )
+    assert "balance_mismatch" not in await _warnings(tenant, account)
+
+
+async def test_pack_annex_released_is_paid_only_with_approved_apart(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """Ruling R26: the annex agrees with the overview (paid only), approved-unpaid on its own."""
+    tenant = pmo_tenants[0]
+    project, stages = await escrow_project(
+        client,
+        owner_engine,
+        store,
+        tenant,
+        [
+            share_stage("Foundations", "10", "10"),
+            share_stage("Structure", "20", "20"),
+            share_stage("Envelope", "30", "30"),
+        ],
+    )
+    account = await _account(owner_engine, project)
+    yesterday = datetime.now(UTC) - timedelta(days=1)
+    await _unit(owner_engine, tenant, account, "A-1", "20000000", "sold")
+    await _payment(owner_engine, tenant, account, "A-1", yesterday.date(), "10000000")
+    paid = await _paid_draw(owner_engine, tenant, account, stages[0]["id"], "300000", yesterday)
+    await _set(
+        owner_engine, "update escrow_draws set paid_at = :at where id = :d", at=yesterday, d=paid
+    )
+    await _paid_draw(
+        owner_engine, tenant, account, stages[1]["id"], "200000", yesterday, status="approved"
+    )
+    third = await client.post(
+        f"/projects/{project}/escrow/draws",
+        headers=bearer(tenant, MANAGER),
+        json={"stage_id": stages[2]["id"], "requested_amount": "1000"},
+    )
+    assert third.status_code == 201, third.text
+    async with tenant_session(tenant) as session:
+        _, data = await build_pack(session, store, uuid.UUID(third.json()["id"]))
+    zf = zipfile.ZipFile(io.BytesIO(data))
+    en, ar = (
+        "\n".join(p.text for p in Document(io.BytesIO(zf.read(n))).paragraphs)
+        for n in ("report-en.docx", "report-ar.docx")
+    )
+    assert "Released from the account (SAR): 300,000.00" in en
+    assert "Approved, not yet paid (SAR): 200,000.00" in en
+    assert "Expected balance (SAR): 9,700,000.00" in en
+    assert "معتمد ولم يُصرف بعد (ريال): 200,000.00" in ar

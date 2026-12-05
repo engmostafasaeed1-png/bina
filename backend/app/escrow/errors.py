@@ -26,6 +26,11 @@ MESSAGES: dict[str, str] = {
     "draw_not_payable": "A draw can be matched to a bank line only once it is approved or paid.",
     "draw_already_matched": "The draw is already matched to another bank line.",
     "bad_transition": "The draw cannot move to that status from where it is.",
+    "draw_not_draft": "Only a draft draw can be deleted.",
+    "payment_not_found": "Payment not found.",
+    "import_not_found": "Escrow import not found.",
+    "pack_too_large": "The draw's files together are larger than 200 MB: attach fewer files.",
+    "import_not_done": "Only an escrow import that finished loading can be undone.",
 }
 
 
