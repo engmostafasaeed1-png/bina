@@ -17,6 +17,8 @@ export type LaunchFunction = {
   rest?: string;
   /** Only for a developer project (employer or employer agent) once its role is known. */
   developerOnly?: boolean;
+  /** Only for the developer itself (employer, not its agent) once the role is known. */
+  employerOnly?: boolean;
 };
 
 export type LaunchModule = {
@@ -90,6 +92,22 @@ export const LAUNCH_MODULES: readonly LaunchModule[] = [
       // The list opens each tender on its Findings tab.
       { key: "findings", tool: "tenders", rest: "?tab=findings" },
       { key: "library", href: "/admin/rate-library" },
+    ],
+  },
+  {
+    key: "escrow",
+    icon: "vault",
+    module: "offplan_escrow",
+    functions: [
+      {
+        key: "overview",
+        tool: "escrow",
+        rest: "?tab=overview",
+        developerOnly: true,
+        employerOnly: true,
+      },
+      { key: "draws", tool: "escrow", rest: "?tab=draws", developerOnly: true, employerOnly: true },
+      { key: "setup", tool: "escrow", rest: "?tab=setup", developerOnly: true, employerOnly: true },
     ],
   },
   {
@@ -206,12 +224,14 @@ export function orderForRole<T extends { module: LaunchModule }>(
 
 /**
  * Whether a function shows for the chosen project: a developer-only one hides on a known
- * contractor project, unless that project already has claims (kept after a role switch).
+ * contractor project, unless that project already has claims (kept after a role switch); an
+ * employer-only one (escrow) hides on any known role but employer.
  */
 export function functionShown(
   f: LaunchFunction,
   project: { contract_role?: string; has_claims?: boolean } | null | undefined,
 ): boolean {
+  if (f.employerOnly && project?.contract_role) return project.contract_role === "employer";
   if (!f.developerOnly || !project?.contract_role || project.has_claims) return true;
   return project.contract_role === "employer" || project.contract_role === "employer_agent";
 }

@@ -40,10 +40,11 @@ export function useShellNav(): ShellNav {
   const home = homeFor(ent, list) === "portfolio" ? "portfolio" : "deadlines";
   const items = buildNavItems((k) => t(k), at || (list === null && (pathname === "/" || pathname === "")) ? undefined : activeKeyForPath(pathname, home), ent);
   const projects = list ?? [];
+  const listed = at ? projects.find((p) => p.id === at.id) : undefined;
   const project = at && {
     ...at,
-    name: projects.find((p) => p.id === at.id)?.name ?? null,
-    tools: buildProjectTools((k) => t(k), at.id, at.tool, ent),
+    name: listed?.name ?? null,
+    tools: buildProjectTools((k) => t(k), at.id, at.tool, ent, listed?.contract_role),
   };
   return { pathname, owner, items, project, projects, loaded: list !== null };
 }

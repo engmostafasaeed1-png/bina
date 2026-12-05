@@ -22,6 +22,7 @@
       "correspondence": "Correspondence",
       "contract": "Contract & letters",
       "tenders": "Tenders",
+      "escrow": "Escrow",
       "deadlines": "Deadlines",
       "imports": "Imports",
       "settings": "Settings"
@@ -2671,6 +2672,10 @@
         "name": "Tenders",
         "value": "Tender documents, the BOQ, bid levelling and the award recommendation."
       },
+      "escrow": {
+        "name": "Off-plan escrow",
+        "value": "Wafi escrow draws against certified progress, with the draw pack."
+      },
       "correspondence": {
         "name": "Correspondence",
         "value": "Aconex mail, what awaits a reply and what is overdue."
@@ -2723,6 +2728,11 @@
         "all": "All tenders",
         "findings": "Findings to review",
         "library": "Rate library"
+      },
+      "escrow": {
+        "overview": "Escrow overview",
+        "draws": "Escrow draws",
+        "setup": "Escrow setup"
       },
       "correspondence": {
         "all": "All correspondence",
@@ -2932,6 +2942,16 @@
       "s2Body": "Import the BOQ and the priced bids in Arabic, English or both.",
       "s3": "Level the bids",
       "s3Body": "See totals, outliers, unbalanced pricing and the ranking, all worked out by the rules."
+    },
+    "escrow": {
+      "value": "Prepare each escrow draw from certified progress, with the figures the bank and Wafi ask for.",
+      "expect": "The escrow figures, the warnings and the draws of this project. The stages and the release figures come only from your setup.",
+      "s1": "Set up the escrow account",
+      "s1Body": "Enter the Wafi licence, the bank (last 4 digits only) and the draw stages from the licence.",
+      "s2": "Import the P6 schedule",
+      "s2Body": "Expected progress comes from the latest P6 update; certificates decide when a stage is reached.",
+      "s3": "Prepare and track draws",
+      "s3Body": "Create a draw for a certified stage, attach the evidence and download the pack."
     }
   },
   "charts": {
@@ -3991,6 +4011,312 @@
       "too_many_files": "This envelope already holds 20 files.",
       "submission_closed": "The deadline has passed: uploads are closed.",
       "generic": "Something went wrong. Try again."
+    }
+  },
+  "escrow": {
+    "notForProject": "Escrow is for developer projects",
+    "notForProjectBody": "The escrow tool works on a project where your company is the employer (the developer). If the project's contract role is wrong, change it in the project's settings.",
+    "notLicensed": "Off-plan escrow is not in your company's licence.",
+    "loading": "Loading escrow…",
+    "notStated": "Not stated",
+    "tabs": {
+      "label": "Escrow sections",
+      "overview": "Overview",
+      "draws": "Draws",
+      "setup": "Setup"
+    },
+    "severity": {
+      "info": "Info",
+      "warn": "Warning",
+      "alert": "Alert"
+    },
+    "deadlinesLink": "Escrow: {n, plural, one {# warning} other {# warnings}}",
+    "overview": {
+      "summaryLabel": "Escrow figures",
+      "certified": "Certified progress",
+      "certifiedOn": "Certificate of {date}",
+      "noCertificate": "No certificate for the whole project yet",
+      "expected": "Expected progress",
+      "fromSchedule": "From schedule {date}",
+      "byHand": "Entered by hand",
+      "noSchedule": "No schedule",
+      "notAvailable": "Not available",
+      "nextStage": "Next stage",
+      "nextStageHint": "Reached at {threshold} certified",
+      "noStages": "No stages set up",
+      "allDrawn": "Every stage has a draw",
+      "openDraw": "Open draw",
+      "noOpenDraw": "None",
+      "openDrawHint": "{stage}",
+      "warningsTitle": "Warnings",
+      "noWarnings": "No warnings: nothing needs doing on escrow today.",
+      "expectedNote": "Expected progress comes from the schedule and is a guide only. A stage is reached when a certificate says so.",
+      "noAccount": "Set up the escrow account first",
+      "noAccountBody": "Enter the Wafi licence, the bank and the draw stages on the Setup tab.",
+      "openSetup": "Open setup",
+      "nodesTitle": "Expected progress by WBS node",
+      "nodesCaption": "Expected progress of each WBS node in the escrow scope",
+      "node": "WBS node",
+      "activities": "Activities",
+      "missingCodes": "Not in the latest update: {codes}",
+      "ambiguousCodes": "More than one node has these codes: {codes}"
+    },
+    "warnings": {
+      "draw_ready": "{stage} is certified at {certified} (threshold {threshold}) and has no draw yet.",
+      "certificate_needed": "The schedule shows {stage} reached ({expected} expected, threshold {threshold}). A certificate is needed.",
+      "certificate_missing": "The draw for {stage} was submitted without a certificate.",
+      "draw_waiting": "The draw for {stage} has waited {days} days (warning after {waiting_days}).",
+      "sales_ahead": "Sales are ahead of certified progress.",
+      "balance_mismatch": "The bank balance does not match the expected escrow balance.",
+      "other": "Escrow warning: {code}",
+      "aStage": "a stage",
+      "prepareDraw": "Prepare draw",
+      "addCertificate": "Add certificate",
+      "openDraw": "Open draw",
+      "open": "Open"
+    },
+    "draws": {
+      "title": "Draws",
+      "intro": "Each draw belongs to one stage. Open a draw to see its timeline, its figures and the pack.",
+      "loading": "Loading draws…",
+      "empty": "No draws yet.",
+      "tableCaption": "The escrow draws of this project",
+      "columns": {
+        "stage": "Stage",
+        "status": "Status",
+        "requested": "Requested",
+        "suggested": "Suggested",
+        "paid": "Paid",
+        "created": "Created",
+        "submitted": "Submitted"
+      },
+      "filters": {
+        "search": "Search stages",
+        "noMatch": "No draw matches these filters.",
+        "shown": "{shown} of {total} draws"
+      },
+      "statuses": {
+        "draft": "Draft",
+        "submitted": "Submitted",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "paid": "Paid"
+      },
+      "new": {
+        "title": "Prepare a draw",
+        "open": "Prepare draw",
+        "stage": "Stage",
+        "requested": "Requested amount (SAR)",
+        "requestedHint": "Leave empty to use the suggested amount.",
+        "collected": "Collected to date (SAR)",
+        "collectedAsOf": "Collected as of",
+        "certificates": "Certificates to attach",
+        "create": "Create draft",
+        "creating": "Creating…",
+        "cancel": "Cancel",
+        "noFreeStage": "Every stage already has a draw.",
+        "amountInvalid": "Enter an amount in SAR, for example 250000 or 250000.50."
+      }
+    },
+    "draw": {
+      "back": "All draws",
+      "loading": "Loading the draw…",
+      "notFound": "This draw was not found.",
+      "title": "Draw: {stage}",
+      "timeline": {
+        "title": "Timeline",
+        "created": "Created",
+        "submitted": "Submitted",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "paid": "Paid"
+      },
+      "amounts": {
+        "title": "Amounts",
+        "suggested": "Suggested",
+        "requested": "Requested",
+        "paid": "Paid",
+        "collected": "Collected to date",
+        "collectedAsOf": "Collected as of {date}",
+        "expected": "Expected progress when created",
+        "noSuggestion": "No suggestion",
+        "how": "How the suggestion was worked out",
+        "editRequested": "Requested amount (SAR)",
+        "saveRequested": "Save amount",
+        "note": "Decision note"
+      },
+      "certificates": {
+        "title": "Certificates",
+        "none": "No certificate is linked to this draw.",
+        "item": "{pct} certified, {scope}, by {by}",
+        "wholeProject": "whole project",
+        "choose": "Certificates of this draw",
+        "save": "Save certificates"
+      },
+      "evidence": {
+        "title": "Evidence",
+        "none": "No evidence is attached.",
+        "upload": "Upload a photo or document",
+        "uploading": "Uploading…",
+        "documents": "Project documents",
+        "noDocuments": "This project has no contract documents to pick.",
+        "file": "Uploaded file",
+        "fileNamed": "Uploaded file: {name}",
+        "download": "Download",
+        "remove": "Remove",
+        "save": "Save evidence",
+        "saving": "Saving…",
+        "saved": "Evidence saved."
+      },
+      "report": {
+        "title": "Progress report",
+        "en": "Report text (English)",
+        "ar": "Report text (Arabic)",
+        "save": "Save report",
+        "saving": "Saving…",
+        "saved": "Report saved.",
+        "writeAi": "Write with AI",
+        "aiWriting": "The AI is writing the report. It appears here when ready.",
+        "aiNone": "No AI text came back: the template text stays. Your company may have no AI set up.",
+        "aiDone": "The AI wrote the report. Read it before you submit the draw.",
+        "templateNote": "Left empty, the pack uses the template text.",
+        "locked": "The report can be changed only while the draw is a draft.",
+        "empty": "No report text: the pack uses the template text.",
+        "source": {
+          "template": "Template text",
+          "ai": "Written by AI"
+        }
+      },
+      "actions": {
+        "title": "Status",
+        "to": {
+          "submitted": "Submit",
+          "approved": "Approve",
+          "rejected": "Reject",
+          "paid": "Mark paid"
+        },
+        "amountPaid": "Amount paid (SAR)",
+        "note": "Decision note (optional)",
+        "copy": "Copy to new draft",
+        "pack": "Download pack",
+        "downloading": "Downloading…",
+        "readOnly": "Only a contracts manager or an admin can change draws.",
+        "done": "No further step: the draw is {status}."
+      }
+    },
+    "setup": {
+      "readOnly": "Only a contracts manager or an admin can change the escrow setup.",
+      "needAccount": "Save the account first: the stages, certificates and expected progress belong to it.",
+      "account": {
+        "title": "Escrow account",
+        "licence": "Wafi licence number",
+        "licenceDate": "Licence date",
+        "bank": "Bank",
+        "last4": "Account, last 4 digits",
+        "last4Hint": "Only the last 4 digits are kept. Never enter the full IBAN.",
+        "last4Invalid": "Enter exactly 4 digits: the last 4 of the account.",
+        "masked": "•••• {last4}",
+        "sellable": "Total sellable value (SAR, optional)",
+        "waiting": "Warn when a draw waits more than (days)",
+        "currency": "Currency: SAR",
+        "save": "Save account",
+        "saving": "Saving…",
+        "saved": "Account saved.",
+        "required": "Enter the licence number and the bank.",
+        "amountInvalid": "Enter an amount in SAR, for example 250000000."
+      },
+      "scope": {
+        "title": "Progress scope",
+        "intro": "The WBS nodes that make up this escrow project. None chosen: the whole schedule.",
+        "whole": "Whole schedule",
+        "fromUpdate": "Nodes of the latest schedule update",
+        "freeText": "No schedule yet: type the WBS codes.",
+        "code": "WBS code",
+        "add": "Add code",
+        "remove": "Remove {code}"
+      },
+      "stages": {
+        "title": "Draw stages",
+        "intro": "Type the thresholds and the releases as the Wafi licence states them. The release rules come only from here.",
+        "mode": "Shares typed as",
+        "modeCumulative": "Cumulative, as the licence totals them",
+        "modePerStage": "Each stage's own share",
+        "none": "No stages yet.",
+        "name": "Stage name",
+        "threshold": "Certified threshold %",
+        "kind": "Release",
+        "kinds": {
+          "cumulative_share": "Share of collected funds",
+          "fixed_amount": "Fixed amount"
+        },
+        "share": "Cumulative share %",
+        "stageShare": "This stage's share %",
+        "cumulative": "Cumulative",
+        "amount": "Amount (SAR)",
+        "wbs": "WBS node (optional)",
+        "add": "Add stage",
+        "remove": "Remove stage",
+        "up": "Move up",
+        "down": "Move down",
+        "save": "Save stages",
+        "saving": "Saving…",
+        "saved": "Stages saved.",
+        "invalid": "Each stage needs a name, a threshold from 0 to 100 and its release (a share from 0 to 100, or an amount).",
+        "overHundred": "The cumulative share passes 100%."
+      },
+      "certificates": {
+        "title": "Certificates",
+        "intro": "The consultant's progress certificates. Only certified progress decides whether a stage is reached.",
+        "none": "No certificates yet.",
+        "caption": "Progress certificates",
+        "issuedOn": "Issued on",
+        "issuedBy": "Issued by",
+        "wbs": "WBS node (optional)",
+        "scope": "Scope",
+        "pct": "Certified %",
+        "file": "Certificate file (optional)",
+        "download": "Download",
+        "wholeProject": "Whole project",
+        "add": "Add certificate",
+        "adding": "Adding…",
+        "added": "Certificate added.",
+        "invalid": "Enter the date, who issued it and a percentage from 0 to 100."
+      },
+      "manual": {
+        "title": "Expected progress by hand",
+        "intro": "This project has no P6 schedule. Type the expected progress until one is imported.",
+        "asOf": "As of",
+        "wbs": "WBS node (optional)",
+        "pct": "Expected %",
+        "save": "Save expected progress",
+        "saving": "Saving…",
+        "saved": "Expected progress saved.",
+        "invalid": "Enter the date and a percentage from 0 to 100."
+      },
+      "p6": {
+        "title": "P6 schedule",
+        "body": "Expected progress comes from the latest P6 update of this project.",
+        "link": "Import a P6 schedule"
+      }
+    },
+    "errors": {
+      "escrow_not_available": "Escrow is available only on a project where your company is the employer.",
+      "no_account": "Set up the escrow account first.",
+      "stage_has_draw": "A stage that has a draw cannot be removed or have its release changed.",
+      "unknown_stage": "A stage in the list does not belong to this escrow account.",
+      "unknown_file": "The file is not one of this project's escrow files.",
+      "file_not_found": "The file was not found.",
+      "schedule_exists": "This project has a P6 schedule: expected progress comes from it.",
+      "too_large": "The file is larger than 25 MB.",
+      "draw_not_found": "The draw was not found.",
+      "unknown_certificate": "A certificate in the list is not one of this account's certificates.",
+      "unknown_document": "A document in the list is not one of this project's documents.",
+      "amount_needed": "Enter the requested amount, or the collected amount to get a suggestion.",
+      "amount_paid_needed": "Enter the amount paid to mark the draw as paid.",
+      "amount_paid_unexpected": "The amount paid is entered only when marking the draw as paid.",
+      "draw_locked": "Amounts, certificates, evidence and the report change only while the draw is a draft.",
+      "nothing_to_change": "Nothing to change.",
+      "bad_transition": "The draw cannot move to that status from where it is."
     }
   }
 }

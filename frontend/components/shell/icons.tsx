@@ -16,6 +16,7 @@ import {
   Shield,
   Sparkles,
   Upload,
+  Vault,
   type LucideIcon,
 } from "lucide-react";
 
@@ -37,6 +38,7 @@ const ICONS: Record<string, LucideIcon> = {
   upload: Upload,
   gear: Cog,
   scale: Scale,
+  vault: Vault,
 };
 
 /** A menu icon by name; an unknown name gets a plain circle. Decorative: the label names it. */

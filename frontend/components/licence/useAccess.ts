@@ -49,3 +49,13 @@ export function usePmoAccess() {
     decide: canDecide(roles) && write,
   };
 }
+
+/**
+ * What the user may change in the escrow module: the setup, stages, certificates and draws
+ * (backend CAN_DECIDE: contracts manager or admin), with the licence allowing writes and a seat.
+ */
+export function useEscrowAccess() {
+  const roles = useRoles();
+  const { data: ent } = useEntitlements();
+  return { decide: canDecide(roles) && canWrite(ent, "offplan_escrow") };
+}

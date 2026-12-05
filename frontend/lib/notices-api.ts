@@ -731,7 +731,7 @@ export const noticesApi = {
 };
 
 /** Hands a downloaded file to the browser under `filename`. */
-function saveBlob(blob: Blob, filename: string): void {
+export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

@@ -21,13 +21,15 @@ export type GuideKey =
   | "platformAi"
   | "companies"
   | "importCheck"
-  | "tenders";
+  | "tenders"
+  | "escrow";
 
 type Href = string | ((projectId: string) => string);
 export type GuideSpec = { steps: [Href | null, Href | null, Href | null] };
 
 const imports = (id: string) => `/projects/${id}/imports`;
 const settings = (id: string) => `/projects/${id}/settings`;
+const escrowTab = (tab: string) => (id: string) => `/projects/${id}/escrow?tab=${tab}`;
 
 export const GUIDES: Record<GuideKey, GuideSpec> = {
   portfolio: { steps: ["/projects", null, null] },
@@ -48,6 +50,7 @@ export const GUIDES: Record<GuideKey, GuideSpec> = {
   companies: { steps: [null, null, null] },
   importCheck: { steps: [null, null, null] },
   tenders: { steps: [null, null, null] },
+  escrow: { steps: [escrowTab("setup"), imports, escrowTab("draws")] },
 };
 
 /** A step's address, or null when it has none here (a project link outside a project). */
