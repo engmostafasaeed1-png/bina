@@ -278,6 +278,28 @@ async def _steps(job: ClaimedJob, ctx: "WorkerContext") -> None:
     await _store_outcome(job, row.id, outcome, report.to_json())
 
 
+async def discard_escrow_files(job: ClaimedJob, store: ObjectStore) -> None:
+    """Delete the stored file(s) of an escrow import that ended failed: they hold buyer data and
+    an escrow import is never retried from them. Other kinds of import keep their files."""
+    async with tenant_session(job.tenant_id) as session:
+        keys = list(
+            (
+                await session.execute(
+                    select(PmoImportFile.storage_key)
+                    .join(PmoImport, PmoImport.id == PmoImportFile.import_id)
+                    .where(PmoImport.id == job.ref_id, PmoImport.source_kind == "escrow")
+                )
+            ).scalars()
+        )
+    for key in keys:
+        await store.delete(key)
+
+
 async def run_import(job: ClaimedJob, ctx: "WorkerContext") -> None:
     """Worker handler for ``pmo_import`` jobs (``job.ref_id`` is the import id)."""
-    await run_ai_job(job, lambda: _steps(job, ctx), mark_import_failed)
+
+    async def mark_failed(failed: ClaimedJob, code: str) -> None:
+        await mark_import_failed(failed, code)
+        await discard_escrow_files(failed, ctx.store)
+
+    await run_ai_job(job, lambda: _steps(job, ctx), mark_failed)

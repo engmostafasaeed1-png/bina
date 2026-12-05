@@ -37,7 +37,14 @@ from app.escrow.models import EscrowPayment, EscrowStatementLine, EscrowUnit
 from app.escrow.setup import employer_project, get_account, lock_account
 from app.pmo.models import PmoImportFile
 from app.pmo.report import ReportBuilder
-from app.pmo.runner import IMPORTERS, ImportContext, ImportOutcome, ImportRefused, commit_point
+from app.pmo.runner import (
+    IMPORTERS,
+    ImportAbandoned,
+    ImportContext,
+    ImportOutcome,
+    ImportRefused,
+    commit_point,
+)
 from app.pmo.sources.mapping import (
     MappingProposal,
     SavedMapping,
@@ -403,6 +410,14 @@ class EscrowImporter:
         except ImportRefused:
             await _delete_source_files(ictx)  # refused for good: the file is not kept
             raise
+        except ImportAbandoned:
+            raise  # another run owns the import and still needs the file
+        except Exception:
+            # An escrow import is never retried from the stored file, so the file (buyer data)
+            # goes now and the import ends failed.
+            logger.exception("Escrow import %s failed", ictx.import_id)
+            await _delete_source_files(ictx)
+            raise ImportRefused("internal_error") from None
 
     async def _run(self, ictx: ImportContext) -> ImportOutcome:
         profile = get_profile(ictx.profile_key or "")

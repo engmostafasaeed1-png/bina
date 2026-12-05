@@ -431,3 +431,29 @@ async def test_escrow_import_needs_escrow_licence(
     final = await client.get(f"/pmo/imports/{import_id}", headers=headers)
     assert final.json()["status"] == "done", final.text
     assert len(await account_rows(owner_engine, "escrow_units", project, "unit_ref")) == 3
+
+
+async def test_failed_escrow_import_keeps_no_file(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+
+    async def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr("app.escrow.importer._load_units", boom)
+    path = write(tmp_path, "u.csv", UNITS_HEADER + ",Buyer Name", [f"{UNITS[0]},Zaid Unique"])
+
+    body = await run_import(client, worker_ctx, tenant, project, path, "escrow_units")
+
+    assert body["status"] == "failed"
+    assert body["error_code"] == "internal_error"
+    assert await store.keys(f"{tenant}/pmo/{project}") == []
+    assert "Zaid Unique" not in await trace_of(owner_engine, tenant, project, store)
