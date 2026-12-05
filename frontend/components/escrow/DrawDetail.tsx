@@ -27,6 +27,7 @@ import {
 } from "@/lib/escrow-api";
 import { noticesApi, type ContractDocumentView } from "@/lib/notices-api";
 
+import { ConfirmAction } from "./ConfirmAction";
 import { CertificateCheckbox } from "./EscrowDraws";
 import { DRAW_STATUS_TONE, escrowHref, isDecimal } from "./shared";
 
@@ -59,7 +60,8 @@ type Changed = (draw: DrawView) => void;
 /**
  * One escrow draw: its timeline, the suggested and requested amounts with how the suggestion was
  * worked out, its certificates and evidence, the progress report text (editable while a draft,
- * with "Write with AI"), the status buttons the flow allows from where it is, and the pack.
+ * with "Write with AI"), the status buttons the flow allows from where it is, and the pack. A
+ * draft's collected figure can be corrected, and a draft can be deleted (asked first).
  * Changes are for a contracts manager or admin (a UI hint: the API checks again).
  */
 export function DrawDetail({
@@ -67,12 +69,15 @@ export function DrawDetail({
   drawId,
   escrow,
   onOpenDraw,
+  onDeleted,
 }: {
   projectId: string;
   drawId: string;
   escrow: EscrowView;
   /** Opens another draw (the new draft copied from a rejected one). */
   onOpenDraw?: (drawId: string) => void;
+  /** After a draft was deleted: back to the list. */
+  onDeleted?: () => void;
 }) {
   const t = useTranslations("escrow.draw");
   const ts = useTranslations("escrow.draws.statuses");
@@ -190,6 +195,7 @@ export function DrawDetail({
               <p dir="auto">{draw.suggestion_explained[locale === "ar" ? "ar" : "en"]}</p>
             </div>
             {decide && draft && <RequestedEdit draw={draw} onChanged={setDraw} />}
+            {decide && draft && <CollectedEdit draw={draw} onChanged={setDraw} />}
           </Panel>
 
           <Panel id="certificates" title={t("certificates.title")}>
@@ -235,6 +241,7 @@ export function DrawDetail({
               decide={decide}
               onChanged={setDraw}
               onOpenDraw={onOpenDraw}
+              onDeleted={onDeleted}
             />
           </Panel>
         </>
@@ -292,6 +299,55 @@ function RequestedEdit({ draw, onChanged }: { draw: DrawView; onChanged: Changed
       />
       <Button kind="ghost" type="submit" disabled={busy || !valid || value === plain}>
         {t("saveRequested")}
+      </Button>
+      {error && <Notice notice={error} />}
+    </form>
+  );
+}
+
+/**
+ * A draft's collected figure and its date, corrected by hand: the suggestion is worked out again
+ * from them (the requested amount stays as it was).
+ */
+function CollectedEdit({ draw, onChanged }: { draw: DrawView; onChanged: Changed }) {
+  const t = useTranslations("escrow.draw.amounts");
+  const tn = useTranslations("escrow.draws.new");
+  const plain = draw.collected_to_date === null ? "" : String(Number(draw.collected_to_date));
+  const plainOn = draw.collected_as_of ?? "";
+  const [value, setValue] = useState(plain);
+  const [on, setOn] = useState(plainOn);
+  const { change, busy, error } = useDrawChange(draw.id, onChanged);
+  const valid = value === "" || isDecimal(value, 4);
+  const changed = (value !== plain && value !== "") || (on !== plainOn && on !== "");
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!valid || !changed) return;
+        void change({
+          ...(value !== plain && value !== "" ? { collected_to_date: value } : {}),
+          ...(on !== plainOn && on !== "" ? { collected_as_of: on } : {}),
+        });
+      }}
+      className="flex flex-wrap items-end gap-2"
+    >
+      <Field
+        label={t("editCollected")}
+        inputMode="decimal"
+        dir="ltr"
+        value={value}
+        onChange={(e) => setValue(e.target.value.trim())}
+        error={valid ? undefined : tn("amountInvalid")}
+      />
+      <Field
+        label={t("editCollectedAsOf")}
+        type="date"
+        dir="ltr"
+        value={on}
+        onChange={(e) => setOn(e.target.value)}
+      />
+      <Button kind="ghost" type="submit" disabled={busy || !valid || !changed}>
+        {t("saveCollected")}
       </Button>
       {error && <Notice notice={error} />}
     </form>
@@ -697,11 +753,13 @@ function StatusActions({
   decide,
   onChanged,
   onOpenDraw,
+  onDeleted,
 }: {
   draw: DrawView;
   decide: boolean;
   onChanged: Changed;
   onOpenDraw?: (drawId: string) => void;
+  onDeleted?: () => void;
 }) {
   const t = useTranslations("escrow.draw.actions");
   const ts = useTranslations("escrow.draws.statuses");
@@ -807,6 +865,19 @@ function StatusActions({
           {downloading ? t("downloading") : t("pack")}
         </Button>
       </div>
+      {decide && draw.status === "draft" && (
+        <ConfirmAction
+          id={`delete-draw-${draw.id}`}
+          label={t("delete")}
+          question={t("deleteConfirm")}
+          confirmLabel={t("deleteYes")}
+          cancelLabel={t("cancel")}
+          act={async () => {
+            await escrowApi.deleteDraw(draw.id);
+            onDeleted?.();
+          }}
+        />
+      )}
     </div>
   );
 }

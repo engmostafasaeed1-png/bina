@@ -28,6 +28,7 @@ import {
 } from "@/lib/escrow-api";
 import { useListFilters, type FilterSpec } from "@/lib/useListFilters";
 
+import { ConfirmAction } from "./ConfirmAction";
 import { drawHref, escrowHref, importHref } from "./shared";
 import { useLedger } from "./useLedger";
 
@@ -43,8 +44,9 @@ const PAYABLE: readonly string[] = ["approved", "paid"];
 /**
  * The Bank statement tab: the account's statement lines with the draw each one paid. An outgoing
  * line the API matched by amount and date carries a suggestion that a decider confirms; a
- * confirmed match can be cleared. The description is the bank's own text, shown to the reader
- * only.
+ * confirmed match can be cleared, and a decider deletes a wrong line (asked first). The description
+ * is the bank's own text, shown to the reader only; a line of money in has none (it would name
+ * the payer).
  */
 export function EscrowStatement({ projectId, escrow }: { projectId: string; escrow: EscrowView }) {
   const t = useTranslations("escrow.statement");
@@ -187,6 +189,28 @@ export function EscrowStatement({ projectId, escrow }: { projectId: string; escr
         );
       },
     },
+    ...(decide
+      ? [
+          {
+            key: "remove",
+            header: t("columns.remove"),
+            cell: (l: StatementLineView) => (
+              <ConfirmAction
+                small
+                id={`line-${l.id}`}
+                label={t("remove")}
+                question={t("removeConfirm")}
+                confirmLabel={t("removeYes")}
+                cancelLabel={t("cancel")}
+                act={async () => {
+                  await escrowApi.deleteStatementLine(l.id);
+                  setRows((list) => (list ?? []).filter((x) => x.id !== l.id));
+                }}
+              />
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (

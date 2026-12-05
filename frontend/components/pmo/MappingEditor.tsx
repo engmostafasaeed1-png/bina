@@ -152,6 +152,11 @@ export function MappingEditor({
             {tPmo("escrowHint")}
           </p>
         )}
+        {proposal.profile_key === "escrow_statement" && (
+          <p data-testid="escrow-hint-statement" className="text-sm text-muted">
+            {tPmo("escrowHintStatement")}
+          </p>
+        )}
         <div className="overflow-hidden rounded-[var(--radius-ctl)] border border-line">
           <DataTable
             caption={t("tableCaption")}

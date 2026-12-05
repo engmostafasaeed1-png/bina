@@ -1623,7 +1623,9 @@
       "bp_type_required": "Enter the business process type of the records, such as Change Order.",
       "cost_element_not_found": "Cost element not found.",
       "invalid_link": "Give exactly the two records this kind of link joins.",
-      "reject_reason_required": "Enter why the link is rejected, in at most 500 characters."
+      "reject_reason_required": "Enter why the link is rejected, in at most 500 characters.",
+      "mapping_expired": "The columns were not confirmed within 7 days, so the file was deleted. Upload it again.",
+      "undone": "This import was undone: the rows it loaded were removed."
     },
     "filters": {
       "any": "Any",
@@ -2033,7 +2035,8 @@
       "notReady": "Finish step 2 to import.",
       "next": "Project 3D AI reads the file in the background. The report shows what was imported, and Last sync updates when it finishes."
     },
-    "escrowHint": "Columns are matched by their header. Buyer names and IDs are never kept, and the buyer reference must be a code, not a name."
+    "escrowHint": "Columns are matched by their header, and only the columns you map are read: buyer names and IDs in any other column are never kept. Map no column that holds names to any field; the buyer reference must be a code, not a name.",
+    "escrowHintStatement": "For a bank statement, the description of money coming in is not kept: it names the payer."
   },
   "platform": {
     "ownerOnly": "This page is for the Project 3D AI platform owner.",
@@ -4206,7 +4209,10 @@
         "how": "How the suggestion was worked out",
         "editRequested": "Requested amount (SAR)",
         "saveRequested": "Save amount",
-        "note": "Decision note"
+        "note": "Decision note",
+        "editCollected": "Collected to date (SAR)",
+        "editCollectedAsOf": "Collected as of",
+        "saveCollected": "Save collected"
       },
       "certificates": {
         "title": "Certificates",
@@ -4264,7 +4270,11 @@
         "pack": "Download pack",
         "downloading": "Downloading…",
         "readOnly": "Only a contracts manager or an admin can change draws.",
-        "done": "No further step: the draw is {status}."
+        "done": "No further step: the draw is {status}.",
+        "delete": "Delete draft",
+        "deleteConfirm": "Delete this draft draw? Its stage is free for a new draw. This cannot be undone.",
+        "deleteYes": "Delete the draft",
+        "cancel": "Cancel"
       }
     },
     "setup": {
@@ -4385,11 +4395,16 @@
       "unknown_draw": "The draw is not one of this account's draws.",
       "line_not_outgoing": "Only a payment out of the account can be matched to a draw.",
       "draw_not_payable": "A draw can be matched to a bank line only once it is approved or paid.",
-      "draw_already_matched": "The draw is already matched to another bank line."
+      "draw_already_matched": "The draw is already matched to another bank line.",
+      "draw_not_draft": "Only a draft draw can be deleted.",
+      "payment_not_found": "The payment was not found. It may have been deleted already.",
+      "import_not_found": "The escrow import was not found.",
+      "import_not_done": "Only an escrow import that finished loading can be undone.",
+      "pack_too_large": "The draw's files together are larger than 200 MB. Attach fewer or smaller files, then download the pack again."
     },
     "units": {
       "unitsTitle": "Units",
-      "intro": "The sales list loaded from the developer's file. A buyer appears only as the code you chose (buyer reference); names and IDs are never kept.",
+      "intro": "The sales list loaded from the developer's file. A buyer appears only as the code you chose (buyer reference). Columns you do not map are never read, so names and IDs in them are not kept; never map a column that holds names to any field.",
       "paymentsTitle": "Buyers' payments",
       "paymentsIntro": "Reservations, instalments and refunds (a refund is negative) as loaded from the payments file.",
       "importUnits": "Import units",
@@ -4415,7 +4430,8 @@
         "paidOn": "Paid on",
         "kind": "Kind",
         "amount": "Amount",
-        "reference": "Reference"
+        "reference": "Reference",
+        "remove": "Delete"
       },
       "statuses": {
         "available": "Available",
@@ -4427,11 +4443,15 @@
         "reservation": "Reservation",
         "instalment": "Instalment",
         "refund": "Refund"
-      }
+      },
+      "remove": "Delete",
+      "removeConfirm": "Delete this payment? Collected and the warnings change at once. This cannot be undone; to load it again, import a file that holds it.",
+      "removeYes": "Delete the payment",
+      "cancel": "Cancel"
     },
     "statement": {
       "title": "Bank statement",
-      "intro": "The escrow account's bank lines. A payment out that matches an approved or paid draw is suggested; a person confirms it.",
+      "intro": "The escrow account's bank lines. A payment out that matches an approved or paid draw is suggested; a person confirms it. The description of money coming in is not kept, as it names the payer.",
       "import": "Import statement",
       "search": "Search the description",
       "loading": "Loading",
@@ -4444,7 +4464,8 @@
         "description": "Description",
         "amount": "Amount",
         "balance": "Balance",
-        "match": "Draw"
+        "match": "Draw",
+        "remove": "Delete"
       },
       "statuses": {
         "matched": "Matched",
@@ -4457,7 +4478,19 @@
       "confirm": "Confirm",
       "clear": "Clear",
       "pick": "Match to a draw",
-      "pickNone": "Choose a draw"
+      "pickNone": "Choose a draw",
+      "remove": "Delete",
+      "removeConfirm": "Delete this bank line? Its match to a draw goes with it, and the bank balance may change. This cannot be undone; to load it again, import a file that holds it.",
+      "removeYes": "Delete the line",
+      "cancel": "Cancel"
+    },
+    "import": {
+      "undo": "Undo this import",
+      "undoIntro": "Loaded the wrong file, or a file with mistakes? Undo the import: its payments and bank lines are removed, and the units it created that no later file holds. Units it only updated keep their row.",
+      "undoConfirm": "Undo this import? Its rows are removed and the money figures change at once. This cannot be undone, but you can import the file again.",
+      "undoYes": "Undo the import",
+      "cancel": "Cancel",
+      "undone": "Removed {units} units, {payments} payments and {lines} bank lines."
     }
   }
 }

@@ -18,6 +18,7 @@ import { ago, systemSync } from "@/components/pmo/SyncStatus";
 import { ApiError } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import type { Entitlements } from "@/lib/entitlements";
+import { escrowApi } from "@/lib/escrow-api";
 import { noticesApi } from "@/lib/notices-api";
 import {
   pmoApi,
@@ -1483,5 +1484,112 @@ describe("escrow-only licence (P6 schedule for the escrow tool)", () => {
     expect(await screen.findByText("update-07.xer")).toBeInTheDocument();
     expect(screen.queryByTestId("mapping-editor")).not.toBeInTheDocument();
     expect(profiles).not.toHaveBeenCalled();
+  });
+
+  it("a decider undoes a finished escrow import after the question", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([...ESCROW_PROFILES]);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    const get = vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({
+        source_kind: "escrow",
+        profile_key: "escrow_payments",
+        status: "done",
+        filenames: ["payments.csv"],
+        report: report(),
+      }),
+    );
+    const undo = vi
+      .spyOn(escrowApi, "undoImport")
+      .mockResolvedValue({ units: 0, payments: 12, statement_lines: 0 });
+    wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
+      </Suspense>,
+      "en",
+      escrowOnly(),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: en.escrow.import.undo }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent(en.escrow.import.undoConfirm);
+    get.mockResolvedValue(
+      importView({
+        source_kind: "escrow",
+        profile_key: "escrow_payments",
+        status: "failed",
+        error_code: "undone",
+        filenames: ["payments.csv"],
+        report: report(),
+      }),
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: en.escrow.import.undoYes }));
+    await waitFor(() => expect(undo).toHaveBeenCalledWith("imp-1"));
+    expect(
+      await screen.findByText("Removed 0 units, 12 payments and 0 bank lines."),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(en.pmo.codes.undone)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en.escrow.import.undo })).toBeNull();
+  });
+
+  it("a reader, and a PMO import, offer no undo", async () => {
+    signedInAs("project_user");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([...ESCROW_PROFILES]);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({ source_kind: "escrow", status: "done", report: report() }),
+    );
+    const first = wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
+      </Suspense>,
+    );
+    await screen.findByTestId("import-status");
+    expect(screen.queryByRole("button", { name: en.escrow.import.undo })).toBeNull();
+    first.unmount();
+    signedInAs("contracts_manager");
+    vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({ status: "done", report: report() }),
+    );
+    wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
+      </Suspense>,
+    );
+    await screen.findByTestId("import-status");
+    await rolesSettled();
+    expect(screen.queryByRole("button", { name: en.escrow.import.undo })).toBeNull();
+  });
+
+  it("the statement's mapping says incoming descriptions are not kept", async () => {
+    signedInAs("project_user");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([...ESCROW_PROFILES]);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({
+        source_kind: "escrow",
+        profile_key: "escrow_statement",
+        status: "needs_mapping",
+        filenames: ["statement.csv"],
+        report: null,
+        mapping_proposal: {
+          profile_key: "escrow_statement",
+          headers: ["Date", "Amount"],
+          mapping: { posted_on: "Date", amount: "Amount", description: null },
+          missing_required: [],
+          sample_rows: [],
+        },
+      }),
+    );
+    wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
+      </Suspense>,
+      "en",
+      escrowOnly(),
+    );
+    expect(await screen.findByTestId("escrow-hint-statement")).toHaveTextContent(
+      en.pmo.escrowHintStatement,
+    );
+    expect(ar.pmo.escrowHintStatement).toBeTruthy();
   });
 });

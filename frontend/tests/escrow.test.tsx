@@ -843,7 +843,7 @@ describe("escrow money", () => {
     expect(within(rows[0]).getByText(/Structure 50%/)).toBeInTheDocument();
     expect(within(rows[0]).getByText(formatDual("2027-03-26", "en"))).toBeInTheDocument();
     // money in has nothing to match
-    expect(within(rows[1]).queryByRole("button")).toBeNull();
+    expect(within(rows[1]).queryByRole("button", { name: en.escrow.statement.confirm })).toBeNull();
 
     await userEvent.click(
       within(rows[0]).getByRole("button", { name: en.escrow.statement.confirm }),
@@ -920,6 +920,110 @@ describe("escrow money", () => {
       </NextIntlClientProvider>,
     );
     expect(screen.queryByRole("columnheader", { name: header })).toBeNull();
+  });
+});
+
+describe("escrow corrections", () => {
+  it("a draft draw is deleted only after the question, then the list opens", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(escrowApi, "getDraw").mockResolvedValue(draw({ status: "draft", submitted_at: null }));
+    const remove = vi.spyOn(escrowApi, "deleteDraw").mockResolvedValue(undefined);
+    const onDeleted = vi.fn();
+    wrap(<DrawDetail projectId="p1" drawId="d1" escrow={view()} onDeleted={onDeleted} />);
+    await userEvent.click(
+      await screen.findByRole("button", { name: en.escrow.draw.actions.delete }),
+    );
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent(en.escrow.draw.actions.deleteConfirm);
+    expect(remove).not.toHaveBeenCalled();
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: en.escrow.draw.actions.deleteYes }),
+    );
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("d1"));
+    expect(onDeleted).toHaveBeenCalled();
+  });
+
+  it("a submitted draw and a reader offer no delete", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(escrowApi, "getDraw").mockResolvedValue(draw());
+    const first = wrap(<DrawDetail projectId="p1" drawId="d1" escrow={view()} />);
+    await screen.findByRole("button", { name: en.escrow.draw.actions.to.approved });
+    expect(screen.queryByRole("button", { name: en.escrow.draw.actions.delete })).toBeNull();
+    first.unmount();
+    signedInAs("project_user");
+    vi.spyOn(escrowApi, "getDraw").mockResolvedValue(draw({ status: "draft" }));
+    wrap(<DrawDetail projectId="p1" drawId="d1" escrow={view()} />);
+    await screen.findByText(draw().suggestion_explained.en);
+    expect(screen.queryByRole("button", { name: en.escrow.draw.actions.delete })).toBeNull();
+    expect(screen.queryByLabelText(en.escrow.draw.amounts.editCollected)).toBeNull();
+  });
+
+  it("a draft's collected figure and date are corrected", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(escrowApi, "getDraw").mockResolvedValue(draw({ status: "draft" }));
+    const patch = vi
+      .spyOn(escrowApi, "updateDraw")
+      .mockResolvedValue(draw({ status: "draft", collected_to_date: "1200000.0000" }));
+    wrap(<DrawDetail projectId="p1" drawId="d1" escrow={view()} />);
+    const amount = await screen.findByLabelText(en.escrow.draw.amounts.editCollected);
+    expect(amount).toHaveValue("1000000");
+    await userEvent.clear(amount);
+    await userEvent.type(amount, "1200000");
+    const on = screen.getByLabelText(en.escrow.draw.amounts.editCollectedAsOf);
+    await userEvent.clear(on);
+    await userEvent.type(on, "2027-03-25");
+    await userEvent.click(
+      screen.getByRole("button", { name: en.escrow.draw.amounts.saveCollected }),
+    );
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith("d1", {
+        collected_to_date: "1200000",
+        collected_as_of: "2027-03-25",
+      }),
+    );
+  });
+
+  it("a decider deletes a payment and a bank line after the question; a reader cannot", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(escrowApi, "getEscrow").mockResolvedValue(view());
+    vi.spyOn(escrowApi, "listUnits").mockResolvedValue([unit()]);
+    vi.spyOn(escrowApi, "listPayments").mockResolvedValue([payment()]);
+    const removePayment = vi.spyOn(escrowApi, "deletePayment").mockResolvedValue(undefined);
+    const first = wrap(escrowPage(), { query: "tab=units" });
+    const pay = await screen.findByRole("table", { name: en.escrow.units.paymentsCaption });
+    await userEvent.click(within(pay).getByRole("button", { name: en.escrow.units.remove }));
+    await userEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: en.escrow.units.removeYes,
+      }),
+    );
+    await waitFor(() => expect(removePayment).toHaveBeenCalledWith(payment().id));
+    await waitFor(() =>
+      expect(screen.queryByRole("table", { name: en.escrow.units.paymentsCaption })).toBeNull(),
+    );
+    first.unmount();
+
+    vi.spyOn(escrowApi, "listDraws").mockResolvedValue([summary()]);
+    vi.spyOn(escrowApi, "listStatement").mockResolvedValue([line()]);
+    const removeLine = vi
+      .spyOn(escrowApi, "deleteStatementLine")
+      .mockRejectedValue(new ApiError(404, "gone", "statement_line_not_found"));
+    const second = wrap(escrowPage(), { query: "tab=statement" });
+    const [row] = await screen.findAllByTestId("statement-line");
+    await userEvent.click(within(row).getByRole("button", { name: en.escrow.statement.remove }));
+    await userEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: en.escrow.statement.removeYes,
+      }),
+    );
+    await waitFor(() => expect(removeLine).toHaveBeenCalledWith("l1"));
+    expect(await screen.findByText(en.escrow.errors.statement_line_not_found)).toBeInTheDocument();
+    second.unmount();
+
+    signedInAs("project_user");
+    wrap(escrowPage(), { query: "tab=statement" });
+    await screen.findAllByTestId("statement-line");
+    expect(screen.queryByRole("button", { name: en.escrow.statement.remove })).toBeNull();
   });
 });
 

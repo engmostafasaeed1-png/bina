@@ -403,6 +403,11 @@ export function ImportUpload({
                 <p data-testid="escrow-hint" className="text-sm text-muted">
                   {t("escrowHint")}
                 </p>
+                {profileKey === "escrow_statement" && (
+                  <p data-testid="escrow-hint-statement" className="text-sm text-muted">
+                    {t("escrowHintStatement")}
+                  </p>
+                )}
                 {escrowProfiles.length === 0 ? (
                   <p className="text-sm text-muted">{t("upload.noProfiles")}</p>
                 ) : (

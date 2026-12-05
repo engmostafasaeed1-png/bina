@@ -70,6 +70,7 @@ export function EscrowDraws({ projectId, escrow }: { projectId: string; escrow: 
         drawId={drawId}
         escrow={escrow}
         onOpenDraw={(id) => router.push(drawHref(projectId, id))}
+        onDeleted={() => router.push(escrowHref(projectId, "draws"))}
       />
     );
   }

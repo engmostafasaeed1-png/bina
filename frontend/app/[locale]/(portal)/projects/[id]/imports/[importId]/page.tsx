@@ -4,8 +4,9 @@ import { useLocale, useTranslations } from "next-intl";
 import { use, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { ConfirmAction } from "@/components/escrow/ConfirmAction";
 import { useEntitlements } from "@/components/licence/EntitlementsProvider";
-import { usePmoAccess } from "@/components/licence/useAccess";
+import { useEscrowAccess, usePmoAccess } from "@/components/licence/useAccess";
 import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { ImportReport } from "@/components/pmo/ImportReport";
 import { MappingEditor } from "@/components/pmo/MappingEditor";
@@ -18,6 +19,7 @@ import { Link } from "@/i18n/navigation";
 import { isReadable } from "@/lib/entitlements";
 import { projectHref } from "@/lib/nav";
 import { useOwnerNames } from "@/lib/notices-api";
+import { escrowApi, type UndoView } from "@/lib/escrow-api";
 import { formatDualTimestamp } from "@/lib/hijri";
 import {
   IMPORT_RUNNING,
@@ -32,7 +34,9 @@ import {
  * One import. While it is queued or parsing the page asks again every 3 s; it stops when the
  * import ends (done, failed, needs_mapping), when the page closes, and after 15 minutes. An
  * escrow-only licence (a P6 import from the escrow setup) reads it too; the mapping stays PMO's,
- * except for the escrow files, whose mapping the escrow licence confirms.
+ * except for the escrow files, whose mapping the escrow licence confirms. An escrow import that
+ * finished loading can be undone by a decider (asked first): its rows go, and the import then
+ * reads failed / undone.
  */
 export default function PmoImportPage({
   params,
@@ -45,6 +49,9 @@ export default function PmoImportPage({
   const say = usePmoText();
   const toNotice = usePmoErrorNotice();
   const { upload, escrowUpload } = usePmoAccess();
+  const { decide: escrowDecide } = useEscrowAccess();
+  const tEscrow = useTranslations("escrow.import");
+  const [undone, setUndone] = useState<UndoView | null>(null);
   const pmo = isReadable(useEntitlements().data, "pmo");
   const names = useOwnerNames();
   const [view, setView] = useState<ImportView | null>(null);
@@ -155,6 +162,31 @@ export default function PmoImportPage({
               </p>
             )}
           </Card>
+          {view.source_kind === "escrow" && view.status === "done" && escrowDecide && (
+            <Card className="space-y-2 p-4">
+              <p className="text-sm text-muted">{tEscrow("undoIntro")}</p>
+              <ConfirmAction
+                id={`undo-${view.id}`}
+                label={tEscrow("undo")}
+                question={tEscrow("undoConfirm")}
+                confirmLabel={tEscrow("undoYes")}
+                cancelLabel={tEscrow("cancel")}
+                act={async () => {
+                  setUndone(await escrowApi.undoImport(view.id));
+                  setRound((r) => r + 1);
+                }}
+              />
+            </Card>
+          )}
+          {undone && (
+            <p role="status" className="text-sm">
+              {tEscrow("undone", {
+                units: undone.units,
+                payments: undone.payments,
+                lines: undone.statement_lines,
+              })}
+            </p>
+          )}
           {(view.report || view.status === "failed") && (
             <ImportReport
               report={view.report}

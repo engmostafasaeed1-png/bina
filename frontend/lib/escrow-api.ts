@@ -160,6 +160,9 @@ export type StatementLineView = {
   suggested_draw_id: string | null;
 };
 
+/** What undoing an escrow import removed. */
+export type UndoView = { units: number; payments: number; statement_lines: number };
+
 /** What a list asks for: a text search, and a status (a payment's kind; a line's matched or unmatched). */
 export type LedgerFilters = { q?: string; status?: string };
 
@@ -201,6 +204,9 @@ export type DrawIn = {
 export type DrawChange = {
   status?: DrawStatus;
   requested_amount?: string;
+  /** A draft's collected figure and its date; the suggestion is worked out again. */
+  collected_to_date?: string;
+  collected_as_of?: string;
   amount_paid?: string;
   decision_note?: string;
   certificate_ids?: string[];
@@ -316,11 +322,36 @@ export const escrowApi = {
       OVERVIEW_PREFIX,
     );
   },
+  /** Deletes one buyer payment. */
+  deletePayment(paymentId: string): Promise<void> {
+    return written(
+      request(`/escrow/payments/${id(paymentId)}`, { method: "DELETE" }),
+      OVERVIEW_PREFIX,
+    );
+  },
+  /** Deletes one bank statement line (its match to a draw goes with it). */
+  deleteStatementLine(lineId: string): Promise<void> {
+    return written(
+      request(`/escrow/statement-lines/${id(lineId)}`, { method: "DELETE" }),
+      OVERVIEW_PREFIX,
+    );
+  },
+  /** Undoes an escrow import: its payments and lines go, and the units it created. */
+  undoImport(importId: string): Promise<UndoView> {
+    return written(
+      request(`/escrow/imports/${id(importId)}/undo`, json("POST", {})),
+      OVERVIEW_PREFIX,
+    );
+  },
   getDraw(drawId: string): Promise<DrawView> {
     return request(`/escrow/draws/${id(drawId)}`);
   },
   updateDraw(drawId: string, body: DrawChange): Promise<DrawView> {
     return written(request(`/escrow/draws/${id(drawId)}`, json("PATCH", body)), OVERVIEW_PREFIX);
+  },
+  /** Deletes a draft draw, so its stage is free again. */
+  deleteDraw(drawId: string): Promise<void> {
+    return written(request(`/escrow/draws/${id(drawId)}`, { method: "DELETE" }), OVERVIEW_PREFIX);
   },
   /** A new draft from a rejected draw. */
   copyDraw(drawId: string): Promise<DrawView> {
@@ -366,6 +397,11 @@ export const ESCROW_ERROR_CODES = [
   "line_not_outgoing",
   "draw_not_payable",
   "draw_already_matched",
+  "draw_not_draft",
+  "payment_not_found",
+  "import_not_found",
+  "import_not_done",
+  "pack_too_large",
 ] as const;
 const ESCROW_CODES: readonly string[] = ESCROW_ERROR_CODES;
 

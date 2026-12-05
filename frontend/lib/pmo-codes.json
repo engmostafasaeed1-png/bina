@@ -38,7 +38,9 @@
     "link_exists",
     "internal_error",
     "interrupted",
-    "escrow_not_set_up"
+    "escrow_not_set_up",
+    "mapping_expired",
+    "undone"
   ],
   "warnings": [
     "decoded_cp1256",
@@ -51,7 +53,13 @@
     "date_order_assumed"
   ],
   "link_warnings": ["ai_budget_reached"],
-  "link_errors": ["no_ai_key", "ai_off", "spend_cap_reached", "provider_off", "provider_not_passed"],
+  "link_errors": [
+    "no_ai_key",
+    "ai_off",
+    "spend_cap_reached",
+    "provider_off",
+    "provider_not_passed"
+  ],
   "ev_reasons": ["no_schedule", "no_links", "no_budget", "no_baseline", "no_counted_elements"],
   "cpi_reasons": ["no_actuals"],
   "request_errors": [

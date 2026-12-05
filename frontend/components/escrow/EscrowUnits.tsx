@@ -27,6 +27,7 @@ import {
 import type { Tone } from "@/lib/status";
 import { useListFilters, type FilterSpec } from "@/lib/useListFilters";
 
+import { ConfirmAction } from "./ConfirmAction";
 import { escrowHref, importHref } from "./shared";
 import { useLedger } from "./useLedger";
 
@@ -58,8 +59,8 @@ const KIND_TONE: Record<string, Tone> = {
 /**
  * The Units and payments tab: the sales list and the buyers' payments loaded from the
  * developer's files, each with its search and status filters in the address, and a link to the
- * import for those who may upload. No buyer data is shown: a buyer is only an opaque code
- * (`buyer_ref`) the developer chose.
+ * import for those who may upload. A decider deletes a wrong payment (asked first). No buyer data
+ * is shown: a buyer is only an opaque code (`buyer_ref`) the developer chose.
  */
 export function EscrowUnits({ projectId, escrow }: { projectId: string; escrow: EscrowView }) {
   if (!escrow.account) return <NoAccount projectId={projectId} />;
@@ -224,7 +225,8 @@ function PaymentsSection({ projectId }: { projectId: string }) {
   const t = useTranslations("escrow.units");
   const tFilters = useTranslations("filters");
   const { filters, set, clear, active } = useListFilters(PAYMENT_FILTERS);
-  const { rows, error, capped } = useLedger((f) => escrowApi.listPayments(projectId, f), {
+  const { decide } = useEscrowAccess();
+  const { rows, setRows, error, capped } = useLedger((f) => escrowApi.listPayments(projectId, f), {
     q: filters.pq,
     status: filters.kind,
   });
@@ -268,6 +270,28 @@ function PaymentsSection({ projectId }: { projectId: string }) {
       header: t("columns.reference"),
       cell: (p) => (p.reference ? <span dir="ltr">{p.reference}</span> : "—"),
     },
+    ...(decide
+      ? [
+          {
+            key: "remove",
+            header: t("columns.remove"),
+            cell: (p: PaymentView) => (
+              <ConfirmAction
+                small
+                id={`payment-${p.id}`}
+                label={t("remove")}
+                question={t("removeConfirm")}
+                confirmLabel={t("removeYes")}
+                cancelLabel={t("cancel")}
+                act={async () => {
+                  await escrowApi.deletePayment(p.id);
+                  setRows((list) => (list ?? []).filter((x) => x.id !== p.id));
+                }}
+              />
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
