@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.db import check_runtime_role, get_engine
 from app.directory import KeycloakDirectory
 from app.documents.storage import ObjectStore
+from app.escrow.sweep import sweep_escrow_imports
 from app.licensing import jobs as licence_jobs
 from app.licensing.keys import require_release_keys
 from app.licensing.warnings import send_licence_warnings
@@ -124,6 +125,15 @@ async def run_worker(
             idle = True
             logger.warning(
                 "Sending due reminders failed with %s; retrying in %s s",
+                type(exc).__name__,
+                poll_seconds,
+            )
+        try:
+            await sweep_escrow_imports(ctx.store)
+        except Exception as exc:
+            idle = True
+            logger.warning(
+                "Sweeping escrow imports failed with %s; retrying in %s s",
                 type(exc).__name__,
                 poll_seconds,
             )

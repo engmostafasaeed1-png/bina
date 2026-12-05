@@ -33,6 +33,7 @@ def _quiet_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(worker_main, "claim", nothing)
     monkeypatch.setattr(worker_main, "send_due_reminders", nothing)
     monkeypatch.setattr(worker_main, "send_licence_warnings", nothing)
+    monkeypatch.setattr(worker_main, "sweep_escrow_imports", nothing)
 
 
 async def test_each_worker_round_writes_the_heartbeat(

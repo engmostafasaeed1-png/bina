@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.documents.storage import ObjectStore
+from app.escrow.sweep import run_escrow_sweep
 from app.worker.handlers import WorkerContext
 from tests.escrow.conftest import developer_project
 from tests.escrow.helpers import ACCOUNT, MANAGER, escrow_project, share_stage
@@ -569,3 +570,44 @@ async def test_licence_skip_removes_escrow_file_only(
 
     assert await store.keys(f"{tenant}/pmo/{project}") == []
     assert len(await store.keys(f"{tenant}/pmo/{other}")) == 1
+
+
+async def test_sweep_cleans_unread_dead_escrow_import(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+    path = write(tmp_path, "u.csv", UNITS_HEADER, UNITS)
+    dead = await _upload_and_kill_job(
+        client, owner_engine, tenant, project, "escrow", path, profile_key="escrow_units"
+    )
+    other = await seed_project(tenant)
+    xer = tmp_path / "u.xer"
+    xer.write_bytes(xer_bytes())
+    p6 = await _upload_and_kill_job(client, owner_engine, tenant, other, "p6_xer", xer)
+
+    async def only_mine() -> list[uuid.UUID]:
+        return [tenant]
+
+    monkeypatch.setattr("app.escrow.sweep._licence_tenants", only_mine)
+
+    assert await run_escrow_sweep(store) == 1  # nobody opened the import
+
+    assert await store.keys(f"{tenant}/pmo/{project}") == []
+    assert len(await store.keys(f"{tenant}/pmo/{other}")) == 1
+    async with owner_engine.connect() as conn:
+        rows: dict[str, str] = dict(
+            (
+                await conn.execute(
+                    text("select id::text, status from pmo_imports where tenant_id = :t"),
+                    {"t": tenant},
+                )
+            ).all()
+        )
+    assert rows[dead] == "failed" and rows[p6] == "queued"  # P6 untouched
+    assert await run_escrow_sweep(store) == 0  # nothing left to do
