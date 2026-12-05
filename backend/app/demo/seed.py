@@ -58,6 +58,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from io import BytesIO
 from typing import Any, cast
 
@@ -93,10 +94,12 @@ from app.demo.pack import (
     DemoFile,
     DemoPack,
     DemoTender,
+    EscrowRelease,
     ProjectKey,
     build_demo_pack,
     escrow_certificate_pdf,
     escrow_evidence_png,
+    escrow_money_files,
     escrow_plan,
 )
 from app.demo.wipe import WipeReport, wipe_tenant
@@ -104,9 +107,11 @@ from app.directory import Directory, DirectoryUser
 from app.documents.intake import discard_object, ingest_pdf
 from app.documents.storage import ObjectStore
 from app.escrow import draws as escrow_draws
+from app.escrow import ledger as escrow_ledger
 from app.escrow import setup as escrow_setup
 from app.escrow.files import store_file
 from app.escrow.models import EscrowDraw
+from app.escrow.money import suggest_matches
 from app.escrow.progress import expected_progress
 from app.escrow.schemas import (
     AccountIn,
@@ -693,6 +698,7 @@ class _Seeder:
             certificate_ids = [c.id for c in certificates]
             stage_ids = [s.id for s in stages]
 
+        releases: list[EscrowRelease] = []
         for story in ESCROW_DRAWS:
             index = story.stage - 1
             async with tenant_session(self.user.tenant_id) as session:
@@ -746,6 +752,43 @@ class _Seeder:
                     .values(**at, updated_at=at["paid_at"])
                 )
             self.report.escrow_draws += 1
+            releases.append(
+                EscrowRelease(today - timedelta(days=story.paid_age), amount, len(releases) + 1)
+            )
+        await self._escrow_money(plan.certified[-1], releases)
+
+    async def _escrow_money(self, certified: Decimal, releases: list[EscrowRelease]) -> None:
+        """The unit list, 14 months of buyers' payments and the bank statement go in through the
+        escrow import; the statement's two outgoing lines are then confirmed against the paid
+        draws (by the suggested match), which audits them."""
+        project_id = self.projects[DEVELOPER]
+        try:
+            files = escrow_money_files(self.pack.today, self.pack.seed, certified, releases)
+        except ValueError as exc:
+            raise SeedError(str(exc)) from None
+        for key, file in zip(
+            ("escrow_units", "escrow_payments", "escrow_statement"), files, strict=True
+        ):
+            created = await pmo_api.create_import(
+                project_id=project_id,
+                user=self.user,
+                store=self.store,
+                source_kind="escrow",
+                file=_upload(file),
+                attachments=None,
+                profile_key=key,
+                is_baseline=None,
+                bp_type=None,
+                bp_category=None,
+            )
+            await self._finish_import(created.import_id, f"The {key} import")
+        async with tenant_session(self.user.tenant_id) as session:
+            account = await escrow_setup.require_account(session, project_id)
+            found = await suggest_matches(session, account)
+            if len(found) != len(releases):
+                raise SeedError("The statement's releases did not match the paid draws.")
+            for match in found:
+                await escrow_ledger.match_line(session, self.user, match.line_id, match.draw_id)
 
     async def imports(self) -> None:
         project_id = self.projects[CONTRACTOR]

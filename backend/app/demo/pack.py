@@ -28,6 +28,7 @@ library); rebuild them from the notices eval cases with
 Letter PDFs are made here with ``wrapped_pdf_bytes``, which needs no dependency.
 """
 
+import csv
 import io
 import random
 import struct
@@ -1219,6 +1220,205 @@ def escrow_evidence_png(stage: int) -> bytes:
         + chunk(b"IHDR", header)
         + chunk(b"IDAT", zlib.compress(rows))
         + chunk(b"IEND", b"")
+    )
+
+
+# The money behind that account: the unit list, the buyers' payments over 14 months and the
+# bank statement, as the CSV files the escrow import reads. Buyers are opaque codes ("B-0001");
+# the bank's descriptions are generic. Sales run ahead of the certified progress by about
+# ``ESCROW_SALES_LEAD`` points; the statement's running balance is collected less released at
+# every line, so the bank figure agrees with the expected balance to the riyal.
+
+ESCROW_UNIT_FLOORS = 12
+ESCROW_UNITS_PER_FLOOR = 10
+ESCROW_SALES_LEAD = 26  # points of collected share above the latest certified progress
+ESCROW_SALES_DAYS = 425  # about 14 months of payments
+ESCROW_INSTALMENT_DAYS = 30
+ESCROW_RESERVATION_PCT = 10
+_ESCROW_TYPES: tuple[tuple[str, int, int], ...] = (  # name, area (sqm), price per sqm
+    ("Studio", 48, 9_000),
+    ("1 bedroom", 76, 9_600),
+    ("2 bedrooms", 118, 10_200),
+    ("3 bedrooms", 164, 10_800),
+)
+_ESCROW_HEADERS = ("Unit", "Type", "Area (sqm)", "Price", "Status", "Sale Date", "Buyer Ref")
+
+
+@dataclass(frozen=True)
+class EscrowRelease:
+    """A draw paid out of the escrow account: the day it was paid and the amount."""
+
+    paid_on: date
+    amount: Decimal
+    number: int
+
+
+@dataclass(frozen=True)
+class _EscrowUnit:
+    ref: str
+    type_name: str
+    area: int
+    price: int
+    status: str
+    sold_on: date | None
+    buyer: str | None
+
+
+def _escrow_units(today: date, seed: int) -> list[_EscrowUnit]:
+    rng = random.Random(f"{seed}-escrow-units")
+    refs = [
+        f"U-{floor:02d}{number:02d}"
+        for floor in range(1, ESCROW_UNIT_FLOORS + 1)
+        for number in range(1, ESCROW_UNITS_PER_FLOOR + 1)
+    ]
+    # statuses: mostly sold, some reserved or cancelled, the rest still available
+    statuses = ["sold"] * 84 + ["reserved"] * 10 + ["cancelled"] * 5
+    statuses += ["available"] * (len(refs) - len(statuses))
+    rng.shuffle(statuses)
+    sale_days = sorted(
+        rng.sample(range(12, ESCROW_SALES_DAYS), len(refs) - statuses.count("available"))
+    )
+    buyers = iter(range(1, len(refs) + 1))
+    days = iter(sale_days)
+    units = []
+    for ref, status in zip(refs, statuses, strict=True):
+        name, area, rate = rng.choice(_ESCROW_TYPES)
+        price = round(area * rate * rng.uniform(0.94, 1.08), -3)
+        if status == "available":
+            units.append(_EscrowUnit(ref, name, area, int(price), status, None, None))
+        else:
+            sold_on = today - timedelta(days=next(days))
+            units.append(
+                _EscrowUnit(ref, name, area, int(price), status, sold_on, f"B-{next(buyers):04d}")
+            )
+    return units
+
+
+def _escrow_payments(
+    units: list[_EscrowUnit], today: date, step_permille: int
+) -> list[tuple[str, date, int, str]]:
+    """(unit, day, amount, kind) of every payment: a reservation on the sale day, then (sold
+    units) one instalment of ``step_permille``/1000 of the price every 30 days, to 100%; a
+    cancelled unit is refunded what it paid, 20 days after its last payment."""
+    rows: list[tuple[str, date, int, str]] = []
+    for unit in units:
+        if unit.sold_on is None:
+            continue
+        reservation = unit.price * ESCROW_RESERVATION_PCT // 100
+        rows.append((unit.ref, unit.sold_on, reservation, "Reservation"))
+        paid, last = reservation, unit.sold_on
+        instalments = 2 if unit.status == "cancelled" else 99
+        if unit.status != "reserved":
+            for k in range(1, instalments + 1):
+                day = unit.sold_on + timedelta(days=ESCROW_INSTALMENT_DAYS * k)
+                if day >= today:
+                    break
+                amount = min(unit.price * step_permille // 1000, unit.price - paid)
+                if amount <= 0:
+                    break
+                rows.append((unit.ref, day, amount, "Instalment"))
+                paid, last = paid + amount, day
+        if unit.status == "cancelled":
+            rows.append(
+                (
+                    unit.ref,
+                    min(last + timedelta(days=20), today - timedelta(days=1)),
+                    -paid,
+                    "Refund",
+                )
+            )
+    return rows
+
+
+def _escrow_collected(rows: list[tuple[str, date, int, str]]) -> int:
+    return sum(amount for _, _, amount, _ in rows)
+
+
+def escrow_money_files(
+    today: date, seed: int, certified: Decimal, releases: list[EscrowRelease]
+) -> tuple[DemoFile, DemoFile, DemoFile]:
+    """The units, payments and statement CSV files. The instalment size is the one that puts the
+    collected share ``ESCROW_SALES_LEAD`` points above ``certified``; ``releases`` are the draws
+    paid out of the account (each becomes an outgoing statement line)."""
+    units = _escrow_units(today, seed)
+    sold = sum(u.price for u in units if u.status in ("sold", "reserved"))
+    target = (certified + ESCROW_SALES_LEAD) / 100
+    if target >= Decimal("0.95"):
+        raise ValueError(f"certified progress {certified} leaves no room for the sales lead")
+    best = min(
+        range(1, 401),
+        key=lambda step: abs(
+            Decimal(_escrow_collected(_escrow_payments(units, today, step))) - target * sold
+        ),
+    )
+    payments = _escrow_payments(units, today, best)
+
+    def csv_file(name: str, header: tuple[str, ...], rows: list[list[str]]) -> DemoFile:
+        out = io.StringIO(newline="")
+        writer = csv.writer(out, lineterminator="\n")
+        writer.writerow(header)
+        writer.writerows(rows)
+        return DemoFile(name, out.getvalue().encode("utf-8"))
+
+    unit_rows = [
+        [
+            u.ref,
+            u.type_name,
+            str(u.area),
+            str(u.price),
+            u.status.capitalize(),
+            "" if u.sold_on is None else u.sold_on.isoformat(),
+            u.buyer or "",
+        ]
+        for u in units
+    ]
+    payment_rows = [
+        [ref, day.isoformat(), str(amount), kind, f"RCPT-{n:05d}"]
+        for n, (ref, day, amount, kind) in enumerate(
+            sorted(payments, key=lambda p: (p[1], p[0])), 1
+        )
+    ]
+
+    # The statement: per day the buyers' money in, the refunds and the releases, with the balance
+    # after each line (collected less released up to that line).
+    events: dict[date, list[tuple[str, int]]] = {}
+    for _, day, amount, kind in payments:
+        label = "Buyer refund" if kind == "Refund" else "Buyer instalments"
+        events.setdefault(day, []).append((label, amount))
+    for release in releases:
+        events.setdefault(release.paid_on, []).append(
+            (f"Escrow release - draw {release.number}", -int(release.amount))
+        )
+    statement_rows: list[list[str]] = []
+    balance = 0
+    order = {"Buyer instalments": 0, "Buyer refund": 1}
+    for day in sorted(events):
+        merged: dict[str, int] = {}
+        for label, amount in sorted(events[day], key=lambda e: (order.get(e[0], 2), e[0])):
+            merged[label] = merged.get(label, 0) + amount
+        for label, amount in merged.items():
+            balance += amount
+            statement_rows.append(
+                [
+                    day.isoformat(),
+                    label,
+                    str(amount) if amount > 0 else "",
+                    str(-amount) if amount < 0 else "",
+                    str(balance),
+                ]
+            )
+    return (
+        csv_file("al-rimal-units.csv", _ESCROW_HEADERS, unit_rows),
+        csv_file(
+            "al-rimal-payments.csv",
+            ("Unit", "Payment Date", "Amount", "Kind", "Reference"),
+            payment_rows,
+        ),
+        csv_file(
+            "al-rimal-escrow-statement.csv",
+            ("Date", "Description", "Credit", "Debit", "Balance"),
+            statement_rows,
+        ),
     )
 
 
