@@ -369,6 +369,8 @@ async def change_draw(
 
     edits = (
         body.requested_amount,
+        body.collected_to_date,
+        body.collected_as_of,
         body.certificate_ids,
         body.evidence,
         body.report_text_en,
@@ -389,6 +391,23 @@ async def change_draw(
     now = datetime.now(UTC)
     if body.requested_amount is not None:
         draw.requested_amount = body.requested_amount
+    collected_change: dict[str, str | None] = {}
+    if body.collected_to_date is not None or body.collected_as_of is not None:
+        # a draft's collected figure is corrected: its suggestion is worked out again, with what
+        # the other draws have released now (the request stays the user's own)
+        if body.collected_to_date is not None:
+            draw.collected_to_date = body.collected_to_date
+        if body.collected_as_of is not None:
+            draw.collected_as_of = body.collected_as_of
+        stage = await _stage(session, account, draw.stage_id)
+        draw.released_before = await released_before(session, account.id, exclude=draw.id)
+        draw.suggested_amount = suggested_amount(
+            stage, draw.collected_to_date, draw.released_before
+        )
+        collected_change = {
+            "collected_to_date": _audit_money(draw.collected_to_date),
+            "suggested_amount": _audit_money(draw.suggested_amount),
+        }
     if body.decision_note is not None:
         draw.decision_note = body.decision_note
     # An edit of the report text keeps ``report_source`` as it was (template or ai).
@@ -415,9 +434,36 @@ async def change_draw(
             "to": draw.status,
             "requested_amount": _audit_money(draw.requested_amount),
             "amount_paid": _audit_money(draw.amount_paid),
+            **collected_change,
         },
     )
     return draw
+
+
+async def delete_draw(session: AsyncSession, user: CurrentUser, draw_id: uuid.UUID) -> None:
+    """Delete a draft draw with its certificate and evidence links (the files stay), so its
+    stage is free again. 409 ``draw_not_draft`` for any other draw."""
+    draw, account = await load_draw(session, draw_id)
+    await setup.lock_account(session, account.id)
+    await session.refresh(draw)
+    if draw.status != "draft":
+        raise EscrowError(409, "draw_not_draft")
+    await session.execute(
+        delete(EscrowDrawCertificate).where(EscrowDrawCertificate.draw_id == draw.id)
+    )
+    await session.execute(delete(EscrowDrawEvidence).where(EscrowDrawEvidence.draw_id == draw.id))
+    await session.execute(delete(EscrowDraw).where(EscrowDraw.id == draw.id))
+    await record_event(
+        session,
+        user,
+        "escrow.draw_deleted",
+        "escrow_draw",
+        str(draw.id),
+        data={
+            "stage_id": str(draw.stage_id),
+            "requested_amount": _audit_money(draw.requested_amount),
+        },
+    )
 
 
 async def _links(

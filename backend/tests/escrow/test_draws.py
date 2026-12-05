@@ -688,3 +688,85 @@ async def test_empty_patch_is_422_and_not_audited(
     assert r.status_code == 422, r.text
     assert r.json()["code"] == "nothing_to_change"
     assert await _actions(owner_engine, tenant) == ["escrow.draw_created"]
+
+
+async def test_delete_draft_frees_the_stage(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """Ruling R23: a wrong draft is deleted (audited), not pushed through submit and reject."""
+    tenant = pmo_tenants[0]
+    project, stages = await escrow_project(
+        client, owner_engine, store, tenant, [share_stage("A", "20", "40")]
+    )
+    cert = await add_certificate(client, tenant, project, "25")
+    draw = (
+        await _create(
+            client, tenant, project, stages[0]["id"], requested_amount="1", certificate_ids=[cert]
+        )
+    ).json()
+
+    denied = await client.delete(f"/escrow/draws/{draw['id']}", headers=bearer(tenant, "viewer"))
+    assert denied.status_code == 403
+    r = await client.delete(f"/escrow/draws/{draw['id']}", headers=bearer(tenant, MANAGER))
+    assert r.status_code == 204, r.text
+    gone = await client.get(f"/escrow/draws/{draw['id']}", headers=bearer(tenant, MANAGER))
+    assert gone.status_code == 404
+    again = await _create(client, tenant, project, stages[0]["id"], requested_amount="2")
+    assert again.status_code == 201, again.text
+    assert await _actions(owner_engine, tenant) == [
+        "escrow.draw_created",
+        "escrow.draw_deleted",
+        "escrow.draw_created",
+    ]
+
+    # only a draft can be deleted
+    assert (await _patch(client, tenant, again.json()["id"], status="submitted")).status_code == 200
+    r = await client.delete(f"/escrow/draws/{again.json()['id']}", headers=bearer(tenant, MANAGER))
+    assert (r.status_code, r.json()["code"]) == (409, "draw_not_draft")
+    missing = await client.delete(f"/escrow/draws/{uuid.uuid4()}", headers=bearer(tenant, MANAGER))
+    assert missing.status_code == 404
+
+
+async def test_edit_collected_on_a_draft_recomputes_the_suggestion(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, stages = await escrow_project(
+        client,
+        owner_engine,
+        store,
+        tenant,
+        [share_stage("A", "10", "20"), share_stage("B", "20", "50")],
+    )
+    a = (
+        await _create(client, tenant, project, stages[0]["id"], collected_to_date="10000000")
+    ).json()
+    b = (
+        await _create(client, tenant, project, stages[1]["id"], collected_to_date="10000000")
+    ).json()
+    assert D(b["suggested_amount"]) == D("5000000")
+    for status in ("submitted", "approved"):
+        assert (await _patch(client, tenant, a["id"], status=status)).status_code == 200
+
+    r = await _patch(
+        client, tenant, b["id"], collected_to_date="12000000", collected_as_of="2026-06-30"
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    # A is approved for 2,000,000 now: 50% x 12,000,000 - 2,000,000
+    assert D(body["suggested_amount"]) == D("4000000")
+    assert D(body["collected_to_date"]) == D("12000000")
+    assert body["collected_as_of"] == "2026-06-30"
+    assert D(body["requested_amount"]) == D("5000000")  # the request is the user's own
+    assert "2,000,000 released before" in body["suggestion_explained"]["en"]
+
+    # locked once submitted
+    assert (await _patch(client, tenant, b["id"], status="submitted")).status_code == 200
+    r = await _patch(client, tenant, b["id"], collected_to_date="1")
+    assert (r.status_code, r.json()["code"]) == (409, "draw_locked")

@@ -65,6 +65,8 @@ def test_code_sets_are_the_ones_the_plan_names() -> None:
         "internal_error",
         "interrupted",
         "escrow_not_set_up",
+        "mapping_expired",
+        "undone",
     }
     assert set(get_args(reasons.WarningCode)) == {
         "decoded_cp1256",

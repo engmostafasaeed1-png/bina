@@ -92,9 +92,10 @@ async def test_demo_escrow_story(owner_engine: AsyncEngine, store: ObjectStore) 
     days: dict[date, list[StatementLineView]] = {}
     for line in lines:
         assert line.balance is not None
-        assert re.fullmatch(
-            r"Buyer (instalments|refund)|Escrow release - draw \d", line.description
-        )
+        if line.amount > 0:  # money in: the description (a payer) is not kept, ruling R25
+            assert line.description == ""
+        else:
+            assert re.fullmatch(r"Buyer refund|Escrow release - draw \d", line.description)
         days.setdefault(line.posted_on, []).append(line)
     end = Decimal(0)  # the running balance is unbroken: each day ends where its lines say
     for day in sorted(days):

@@ -186,6 +186,14 @@ class StatementLineView(BaseModel):
     suggested_draw_id: uuid.UUID | None = None
 
 
+class UndoView(BaseModel):
+    """What undoing an escrow import removed."""
+
+    units: int
+    payments: int
+    statement_lines: int
+
+
 class MatchIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -238,6 +246,9 @@ class DrawChange(BaseModel):
 
     status: DrawStatus | None = None
     requested_amount: Money | None = None
+    # A draft's collected figure and its date; the suggestion is worked out again from them.
+    collected_to_date: Money | None = None
+    collected_as_of: date | None = None
     amount_paid: Money | None = None
     decision_note: str | None = Field(default=None, max_length=4000)
     certificate_ids: list[uuid.UUID] | None = Field(default=None, max_length=50)

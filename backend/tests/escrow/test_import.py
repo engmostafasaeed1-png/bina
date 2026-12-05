@@ -2,6 +2,8 @@
 keeping no buyer personal data."""
 
 import uuid
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.db import tenant_session
 from app.documents.storage import ObjectStore
 from app.escrow.models import EscrowAccount
-from app.escrow.money import bank_balance
+from app.escrow.money import bank_balance, collected_total
 from app.escrow.sweep import run_escrow_sweep
 from app.worker.handlers import WorkerContext
 from tests.escrow.conftest import developer_project
@@ -648,3 +650,382 @@ async def test_sweep_cleans_unread_dead_escrow_import(
         )
     assert rows[dead] == "failed" and rows[p6] == "queued"  # P6 untouched
     assert await run_escrow_sweep(store) == 0  # nothing left to do
+
+
+PAY_HEADER = "Unit No,Payment Date,Amount,Payment Type,Reference"
+STATEMENT_HEADER = "Date,Description,Credit,Debit,Balance"
+
+
+async def _import_id_of(owner_engine: AsyncEngine, tenant: uuid.UUID, profile: str) -> list[str]:
+    async with owner_engine.connect() as conn:
+        return [
+            str(r[0])
+            for r in await conn.execute(
+                text(
+                    "select id from pmo_imports where tenant_id = :t and profile_key = :p "
+                    "order by created_at, id"
+                ),
+                {"t": tenant, "p": profile},
+            )
+        ]
+
+
+async def _collected(tenant: uuid.UUID, project: uuid.UUID) -> Decimal:
+    async with tenant_session(tenant) as session:
+        account = (
+            await session.execute(select(EscrowAccount).where(EscrowAccount.project_id == project))
+        ).scalar_one()
+        return await collected_total(session, account.id, date(2030, 1, 1))
+
+
+async def test_undo_import_removes_its_rows(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+) -> None:
+    """Ruling R22: undo deletes the import's payments and lines, and the units it created."""
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+    units = write(tmp_path, "u.csv", UNITS_HEADER, UNITS)
+    await run_import(client, worker_ctx, tenant, project, units, "escrow_units")
+    changed = [UNITS[0], "A-102,3BR,160,1300000,Sold,2026-04-02,B-002", "A-104,1BR,70,1,Sold,,"]
+    second = write(tmp_path, "u2.csv", UNITS_HEADER, changed)
+    await run_import(client, worker_ctx, tenant, project, second, "escrow_units")
+    payments = write(
+        tmp_path,
+        "p.csv",
+        PAY_HEADER,
+        ["A-101,2026-03-05,100000,Reservation,R-1", "A-102,2026-04-05,50000,Instalment,R-2"],
+    )
+    await run_import(client, worker_ctx, tenant, project, payments, "escrow_payments")
+    assert await _collected(tenant, project) == Decimal(150000)
+    unit_imports = await _import_id_of(owner_engine, tenant, "escrow_units")
+    (pay_import,) = await _import_id_of(owner_engine, tenant, "escrow_payments")
+
+    denied = await client.post(
+        f"/escrow/imports/{pay_import}/undo", headers=bearer(tenant, "viewer")
+    )
+    assert denied.status_code == 403
+    r = await client.post(f"/escrow/imports/{pay_import}/undo", headers=bearer(tenant, MANAGER))
+    assert r.status_code == 200, r.text
+    assert r.json() == {"units": 0, "payments": 2, "statement_lines": 0}
+    assert await _collected(tenant, project) == 0
+    body = await shown(client, tenant, pay_import)
+    assert (body["status"], body["error_code"]) == ("failed", "undone")
+    again = await client.post(f"/escrow/imports/{pay_import}/undo", headers=bearer(tenant, MANAGER))
+    assert (again.status_code, again.json()["code"]) == (409, "import_not_done")
+    reupload = await upload(
+        client, token(tenant, MANAGER), project, "escrow", payments, profile_key="escrow_payments"
+    )
+    assert reupload.status_code == 202, reupload.text  # its file no longer counts as imported
+
+    # the second units file created A-104 and only updated A-102 (A-101 it held unchanged)
+    r = await client.post(
+        f"/escrow/imports/{unit_imports[1]}/undo", headers=bearer(tenant, MANAGER)
+    )
+    assert r.json() == {"units": 1, "payments": 0, "statement_lines": 0}
+    left = {
+        u["unit_ref"]: u
+        for u in await account_rows(owner_engine, "escrow_units", project, "unit_ref")
+    }
+    assert sorted(left) == ["A-101", "A-102", "A-103"]
+    # the first file's undo removes what it created and no later file holds: A-103 only
+    r = await client.post(
+        f"/escrow/imports/{unit_imports[0]}/undo", headers=bearer(tenant, MANAGER)
+    )
+    assert r.json() == {"units": 1, "payments": 0, "statement_lines": 0}
+    left2 = await account_rows(owner_engine, "escrow_units", project, "unit_ref")
+    assert [u["unit_ref"] for u in left2] == ["A-101", "A-102"]
+
+    async with owner_engine.connect() as conn:
+        events = (
+            (
+                await conn.execute(
+                    text(
+                        "select data::text from audit_events where tenant_id = :t "
+                        "and action = 'escrow.import_undone'"
+                    ),
+                    {"t": tenant},
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert len(events) == 3
+    assert all("A-10" not in e and "R-1" not in e for e in events)
+
+    missing = await client.post(
+        f"/escrow/imports/{uuid.uuid4()}/undo", headers=bearer(tenant, MANAGER)
+    )
+    assert missing.status_code == 404
+
+
+async def test_reimport_after_value_map_change_then_undo_leaves_no_duplicate(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+    await run_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        write(tmp_path, "u.csv", UNITS_HEADER, UNITS),
+        "escrow_units",
+    )
+    lines = ["A-101,2026-03-05,100000,Booking,R-1", "A-101,2026-04-05,50000,Booking,R-2"]
+    await run_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        write(tmp_path, "p.csv", PAY_HEADER, lines),
+        "escrow_payments",
+    )
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update pmo_mappings set value_maps = :v ::jsonb where tenant_id = :t "
+                "and profile_key = 'escrow_payments'"
+            ),
+            {"t": tenant, "v": '{"kind": {"Booking": "reservation"}}'},
+        )
+    first = await _import_id_of(owner_engine, tenant, "escrow_payments")
+    # first run: Booking is not mapped, both rows skipped; map it, load a copy of the file
+    redo = write(tmp_path, "p2.csv", PAY_HEADER + ",Note", [f"{x},n" for x in lines])
+    await run_import(client, worker_ctx, tenant, project, redo, "escrow_payments")
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update pmo_mappings set value_maps = :v ::jsonb where tenant_id = :t "
+                "and profile_key = 'escrow_payments'"
+            ),
+            {"t": tenant, "v": '{"kind": {"Booking": "instalment"}}'},
+        )
+    third = write(tmp_path, "p3.csv", PAY_HEADER + ",Note2", [f"{x},m" for x in lines])
+    await run_import(client, worker_ctx, tenant, project, third, "escrow_payments")
+    rows = await account_rows(owner_engine, "escrow_payments", project, "kind, reference")
+    assert [(p["kind"], p["reference"]) for p in rows] == [
+        ("instalment", "R-1"),
+        ("instalment", "R-2"),
+        ("reservation", "R-1"),
+        ("reservation", "R-2"),
+    ]  # the value map changed the keys: both readings are there
+
+    second = [
+        i for i in await _import_id_of(owner_engine, tenant, "escrow_payments") if i not in first
+    ][0]
+    r = await client.post(f"/escrow/imports/{second}/undo", headers=bearer(tenant, MANAGER))
+    assert r.status_code == 200, r.text
+    rows = await account_rows(owner_engine, "escrow_payments", project, "kind, reference")
+    assert [(p["kind"], p["reference"]) for p in rows] == [
+        ("instalment", "R-1"),
+        ("instalment", "R-2"),
+    ]
+
+
+async def test_corrected_statement_then_undo_of_the_old_keeps_shared_lines(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+) -> None:
+    """A line the corrected file also holds is the corrected file's now: undoing the old file
+    removes only the wrong line."""
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+    old = ["2026-05-09,Draw 1,,40000,110000", "2026-05-10,Fee,,25,109975"]
+    new = ["2026-05-09,Draw 1,,40000,110000", "2026-05-10,Fee,,20,109980"]
+    await run_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        write(tmp_path, "s1.csv", STATEMENT_HEADER, old),
+        "escrow_statement",
+    )
+    await run_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        write(tmp_path, "s2.csv", STATEMENT_HEADER, new),
+        "escrow_statement",
+    )
+    assert (
+        len(await account_rows(owner_engine, "escrow_statement_lines", project, "posted_on")) == 3
+    )
+    first = (await _import_id_of(owner_engine, tenant, "escrow_statement"))[0]
+    r = await client.post(f"/escrow/imports/{first}/undo", headers=bearer(tenant, MANAGER))
+    assert r.json() == {"units": 0, "payments": 0, "statement_lines": 1}
+    found = await account_rows(owner_engine, "escrow_statement_lines", project, "posted_on")
+    assert [str(x["amount"]) for x in found] == ["-40000.0000", "-20.0000"]
+
+
+async def test_delete_one_payment_and_one_statement_line(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+    await run_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        write(tmp_path, "u.csv", UNITS_HEADER, UNITS),
+        "escrow_units",
+    )
+    pays = ["A-101,2026-03-05,100000,Reservation,R-1", "A-101,2026-04-05,50000,Instalment,R-2"]
+    await run_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        write(tmp_path, "p.csv", PAY_HEADER, pays),
+        "escrow_payments",
+    )
+    await run_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        write(tmp_path, "s.csv", STATEMENT_HEADER, ["2026-05-09,Draw 1 SECRET,,40000,110000"]),
+        "escrow_statement",
+    )
+    payment = (await account_rows(owner_engine, "escrow_payments", project, "reference"))[0]
+    line = (await account_rows(owner_engine, "escrow_statement_lines", project, "posted_on"))[0]
+    # a matched line: deleting it clears the match with it
+    async with owner_engine.begin() as conn:
+        draw = (
+            await conn.execute(
+                text(
+                    "insert into escrow_draws (tenant_id, account_id, stage_id, status, "
+                    "requested_amount, amount_paid, created_by) select :t, s.account_id, s.id, "
+                    "'paid', 40000, 40000, 'u' from escrow_stages s where s.account_id = :a "
+                    "returning id"
+                ),
+                {"t": tenant, "a": line["account_id"]},
+            )
+        ).scalar_one()
+        await conn.execute(
+            text("update escrow_statement_lines set draw_id = :d where id = :i"),
+            {"d": draw, "i": line["id"]},
+        )
+
+    for path in (f"/escrow/payments/{payment['id']}", f"/escrow/statement-lines/{line['id']}"):
+        denied = await client.delete(path, headers=bearer(tenant, "viewer"))
+        assert denied.status_code == 403
+        r = await client.delete(path, headers=bearer(tenant, MANAGER))
+        assert r.status_code == 204, r.text
+        gone = await client.delete(path, headers=bearer(tenant, MANAGER))
+        assert gone.status_code == 404
+    assert [
+        p["reference"]
+        for p in await account_rows(owner_engine, "escrow_payments", project, "reference")
+    ] == ["R-2"]
+    assert await account_rows(owner_engine, "escrow_statement_lines", project, "posted_on") == []
+    async with owner_engine.connect() as conn:
+        events = (
+            await conn.execute(
+                text(
+                    "select action, data::text from audit_events where tenant_id = :t "
+                    "and action in ('escrow.payment_deleted', 'escrow.statement_line_deleted') "
+                    "order by at, id"
+                ),
+                {"t": tenant},
+            )
+        ).all()
+    assert [e[0] for e in events] == ["escrow.payment_deleted", "escrow.statement_line_deleted"]
+    assert all("SECRET" not in e[1] and "R-1" not in e[1] for e in events)
+    assert str(draw) in events[1][1]
+
+
+async def test_incoming_statement_descriptions_are_not_kept(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+) -> None:
+    """Ruling R25: a credit line's description is a payer's name: it never reaches the DB."""
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+    payer = "Transfer from Faisal Otaibi-Unique"
+    lines = [f"2026-05-01,{payer},150000,,150000", "2026-05-09,Draw 1 release,,40000,110000"]
+    done = await run_import(
+        client,
+        worker_ctx,
+        tenant,
+        project,
+        write(tmp_path, "s.csv", STATEMENT_HEADER, lines),
+        "escrow_statement",
+    )
+    assert done["status"] == "done", done
+    found = await account_rows(owner_engine, "escrow_statement_lines", project, "posted_on")
+    assert [(x["description"], str(x["amount"])) for x in found] == [
+        ("", "150000.0000"),
+        ("Draw 1 release", "-40000.0000"),
+    ]
+    assert "Otaibi" not in await trace_of(owner_engine, tenant, project, store)
+
+
+async def test_sweep_fails_imports_waiting_for_mapping_over_7_days(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ruling R24: a buyer-data file waiting for its column mapping is not kept for ever."""
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+    ids = []
+    for name in ("old.csv", "new.csv"):
+        r = await upload(
+            client,
+            token(tenant, MANAGER),
+            project,
+            "escrow",
+            write(tmp_path, name, UNITS_HEADER, UNITS if name == "old.csv" else UNITS[:2]),
+            profile_key="escrow_units",
+        )
+        assert r.status_code == 202, r.text
+        ids.append(str(r.json()["import_id"]))
+    await drain_jobs(worker_ctx)
+    assert [(await shown(client, tenant, i))["status"] for i in ids] == ["needs_mapping"] * 2
+    assert len(await store.keys(f"{tenant}/pmo/{project}")) == 2
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update pmo_imports set finished_at = now() - interval '8 days' where id = :i"),
+            {"i": ids[0]},
+        )
+
+    async def only_mine() -> list[uuid.UUID]:
+        return [tenant]
+
+    monkeypatch.setattr("app.escrow.sweep._licence_tenants", only_mine)
+    assert await run_escrow_sweep(store) == 1
+
+    old = await shown(client, tenant, ids[0])
+    assert (old["status"], old["error_code"]) == ("failed", "mapping_expired")
+    assert (await shown(client, tenant, ids[1]))["status"] == "needs_mapping"
+    assert len(await store.keys(f"{tenant}/pmo/{project}")) == 1
+    assert await run_escrow_sweep(store) == 0

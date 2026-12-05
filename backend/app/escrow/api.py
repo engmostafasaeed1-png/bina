@@ -20,7 +20,7 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.audit import record_event
 from app.auth import CurrentUser, current_user
@@ -48,6 +48,7 @@ from app.escrow.schemas import (
     PaymentView,
     StageIn,
     StatementLineView,
+    UndoView,
     UnitView,
 )
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
@@ -222,6 +223,30 @@ async def match_statement_line(
         return await ledger.match_line(session, user, line_id, body.draw_id)
 
 
+@router.delete("/escrow/statement-lines/{line_id}", status_code=204)
+async def delete_statement_line(line_id: uuid.UUID, user: Deciders) -> Response:
+    """Delete one bank statement line (its match to a draw goes with it)."""
+    async with tenant_session(user.tenant_id) as session:
+        await ledger.delete_statement_line(session, user, line_id)
+    return Response(status_code=204)
+
+
+@router.delete("/escrow/payments/{payment_id}", status_code=204)
+async def delete_payment(payment_id: uuid.UUID, user: Deciders) -> Response:
+    """Delete one buyer payment."""
+    async with tenant_session(user.tenant_id) as session:
+        await ledger.delete_payment(session, user, payment_id)
+    return Response(status_code=204)
+
+
+@router.post("/escrow/imports/{import_id}/undo")
+async def undo_import(import_id: uuid.UUID, user: Deciders) -> UndoView:
+    """Undo an escrow import: its payments and statement lines go, and the units it created
+    that no later file holds (409 ``import_not_done`` unless it finished loading)."""
+    async with tenant_session(user.tenant_id) as session:
+        return await ledger.undo_import(session, user, import_id)
+
+
 @router.get("/projects/{project_id}/escrow/draws")
 async def list_draws(project_id: uuid.UUID, user: Readers) -> list[DrawSummary]:
     async with tenant_session(user.tenant_id) as session:
@@ -253,17 +278,37 @@ async def patch_draw(draw_id: uuid.UUID, body: DrawChange, user: Deciders) -> Dr
         return await draws.draw_view(session, await draws.change_draw(session, user, draw_id, body))
 
 
+@router.delete("/escrow/draws/{draw_id}", status_code=204)
+async def delete_draw(draw_id: uuid.UUID, user: Deciders) -> Response:
+    """Delete a draft draw (409 ``draw_not_draft`` once it has left ``draft``)."""
+    async with tenant_session(user.tenant_id) as session:
+        await draws.delete_draw(session, user, draw_id)
+    return Response(status_code=204)
+
+
 @router.post("/escrow/draws/{draw_id}/report", status_code=202)
 async def post_report(draw_id: uuid.UUID, user: Deciders) -> dict[str, uuid.UUID]:
     """Ask the AI to write the report text of a draft draw (English and Arabic) from its facts.
     409 ``draw_locked`` once the draw has left ``draft``. The job ends ``skipped`` when the
-    company has no usable AI, and the template text stays."""
+    company has no usable AI, and the template text stays. While a report job of the draw is
+    queued or running, its id is returned and no second job is queued."""
     async with tenant_session(user.tenant_id) as session:
         draw, account = await draws.load_draw(session, draw_id)
         await setup.lock_account(session, account.id)
         await session.refresh(draw)
         if draw.status != "draft":
             raise EscrowError(409, "draw_locked")
+        pending = (
+            await session.execute(
+                text(
+                    "select id from jobs where kind = 'escrow_report' and ref_id = :d "
+                    "and status in ('queued', 'running') limit 1"
+                ),
+                {"d": draw.id},
+            )
+        ).scalar_one_or_none()
+        if pending is not None:
+            return {"job_id": pending}
         job_id = await enqueue(session, user.tenant_id, "escrow_report", draw.id)
         await record_event(
             session, user, "escrow.report_requested", "escrow_draw", str(draw.id), data={}

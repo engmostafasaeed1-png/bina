@@ -205,3 +205,34 @@ def test_escrow_prompt_hash_pinned() -> None:
     )
     found = hashlib.sha256(texts.encode()).hexdigest()
     assert found == "4003dc5772d17783c239634da34f95049c0e93b36dd8cbf6ae77c943f590fa59", found
+
+
+async def test_report_request_reuses_a_queued_or_running_job(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    """Ruling R26: a second click while the report is being written queues no second paid call."""
+    tenant = pmo_tenants[0]
+    _, draw = await _draw(client, owner_engine, store, tenant)
+    h = bearer(tenant, MANAGER)
+    first = await client.post(f"/escrow/draws/{draw}/report", headers=h)
+    second = await client.post(f"/escrow/draws/{draw}/report", headers=h)
+    assert (first.status_code, second.status_code) == (202, 202)
+    assert first.json()["job_id"] == second.json()["job_id"]
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update jobs set status = 'running' where id = :i"),
+            {"i": uuid.UUID(first.json()["job_id"])},
+        )
+    third = await client.post(f"/escrow/draws/{draw}/report", headers=h)
+    assert third.json()["job_id"] == first.json()["job_id"]
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update jobs set status = 'done' where id = :i"),
+            {"i": uuid.UUID(first.json()["job_id"])},
+        )
+    fourth = await client.post(f"/escrow/draws/{draw}/report", headers=h)
+    assert fourth.status_code == 202
+    assert fourth.json()["job_id"] != first.json()["job_id"]

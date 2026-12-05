@@ -9,9 +9,11 @@ buyer payments file and a bank statement) and never typed in line by line.
 No buyer personal data is stored here. A unit and a payment carry only the unit reference and an
 optional opaque ``buyer_ref`` chosen by the developer; the uploaded file is deleted from object
 storage once it is loaded. Payments and statement lines are keyed by ``line_key`` (a hash of
-their values), so loading the same file again adds nothing. A payment's kind is ``reservation``,
-``instalment`` or ``refund`` (a refund is negative). A statement line's amount is positive for
-money in and negative for money out; ``draw_id`` holds a draw the line was confirmed against.
+their values), so loading the same file again adds nothing; ``import_id`` is the latest import
+that held the row, so undoing an import removes only what no later import holds. A payment's
+kind is ``reservation``, ``instalment`` or ``refund`` (a refund is negative). A statement
+line's amount is positive for money in and negative for money out (a line of money in keeps no
+description: it names the payer); ``draw_id`` holds a draw the line was confirmed against.
 
 Each table reaches its account through a composite key that carries ``tenant_id``; deleting the
 account (with its project) removes them. The tables are tenant-isolated by row-level security;
@@ -92,7 +94,10 @@ def upgrade() -> None:
         sa.Column("status", sa.Text(), nullable=False, server_default="available"),
         sa.Column("sale_date", sa.Date(), nullable=True),
         sa.Column("buyer_ref", sa.Text(), nullable=True),
+        # the latest import that held the unit, and the one that created it (an undo of an
+        # import deletes the units it created that no later import holds)
         sa.Column("import_id", sa.Uuid(), nullable=True),
+        sa.Column("created_import_id", sa.Uuid(), nullable=True),
         *_stamps(),
         sa.UniqueConstraint("tenant_id", "id", name="escrow_units_tenant_id_id_key"),
         sa.UniqueConstraint("account_id", "unit_ref", name="escrow_units_unit_ref_key"),

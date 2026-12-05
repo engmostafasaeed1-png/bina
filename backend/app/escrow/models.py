@@ -292,7 +292,8 @@ class EscrowUnit(Base):
     status: Mapped[str] = mapped_column(Text, server_default=text("'available'"))
     sale_date: Mapped[date | None]
     buyer_ref: Mapped[str | None] = mapped_column(Text)
-    import_id: Mapped[uuid.UUID | None]
+    import_id: Mapped[uuid.UUID | None]  # the latest import that held the unit
+    created_import_id: Mapped[uuid.UUID | None]  # the import that created it
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
 
@@ -318,7 +319,7 @@ class EscrowPayment(Base):
     kind: Mapped[str] = mapped_column(Text)  # reservation | instalment | refund
     reference: Mapped[str | None] = mapped_column(Text)
     line_key: Mapped[str] = mapped_column(Text)  # hash of the values: a re-import adds nothing
-    import_id: Mapped[uuid.UUID | None]
+    import_id: Mapped[uuid.UUID | None]  # the latest import that held the line
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
 
@@ -345,12 +346,13 @@ class EscrowStatementLine(Base):
     tenant_id: Mapped[uuid.UUID]
     account_id: Mapped[uuid.UUID]
     posted_on: Mapped[date]
+    # empty for a line of money in: its description names the payer (ruling R25)
     description: Mapped[str] = mapped_column(Text, server_default=text("''"))
     amount: Mapped[Decimal] = mapped_column(Numeric(20, 4))
     balance: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
     line_key: Mapped[str] = mapped_column(Text)
     draw_id: Mapped[uuid.UUID | None]  # a draw the line was confirmed against
-    import_id: Mapped[uuid.UUID | None]
+    import_id: Mapped[uuid.UUID | None]  # the latest import that held the line
     line_no: Mapped[int | None]  # row number in the source file: order within a day
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()

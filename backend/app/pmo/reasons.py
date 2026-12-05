@@ -53,6 +53,8 @@ ImportErrorCode = Literal[
     "internal_error",
     "interrupted",
     "escrow_not_set_up",
+    "mapping_expired",
+    "undone",
 ]
 
 WarningCode = Literal[
@@ -144,6 +146,10 @@ MESSAGES: Final[dict[str, str]] = {
     "escrow_not_set_up": (
         "Set up the project's escrow account before importing units, payments or statements."
     ),
+    "mapping_expired": (
+        "The columns were not confirmed within 7 days, so the file was deleted. Upload it again."
+    ),
+    "undone": "This import was undone: the rows it loaded were removed.",
     # warnings: the import finished, but check this
     "decoded_cp1256": "The file was not in UTF-8 and was read as Windows-1256 (Arabic).",
     "data_date_from_next_data_date": "The data date was taken from the next data date.",

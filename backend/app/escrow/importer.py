@@ -13,9 +13,11 @@ refused) the stored source file is deleted from object storage; its hash stays i
 
 Units are upserted by ``unit_ref``. Payments and statement lines are keyed by ``line_key``, a
 hash of their values (and of how many times the same values came before in the file), so loading
-a file again adds nothing. A payment of a unit that is not in the unit list is not stored: the
-report counts it as ``unknown_unit``. The whole load is one tenant transaction that also ends
-the import.
+a file again adds nothing. A row the file holds becomes the import's (``import_id``), so undoing
+an earlier import (``app.escrow.ledger.undo_import``) removes only what no later file holds. A
+statement line of money in keeps no description: it names the payer. A payment of a unit that
+is not in the unit list is not stored: the report counts it as ``unknown_unit``. The whole load
+is one tenant transaction that also ends the import.
 """
 
 import hashlib
@@ -27,7 +29,7 @@ from dataclasses import asdict
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Final
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -190,7 +192,8 @@ def _statement_values(
         amount = abs(money_in or Decimal(0)) - abs(money_out or Decimal(0))
     return {
         "posted_on": values["posted_on"],
-        "description": _text(values.get("description")) or "",
+        # money in: the description names the payer (a buyer), so it is never kept (ruling R25)
+        "description": "" if amount > 0 else _text(values.get("description")) or "",
         "amount": amount,
         "balance": balance,
     }
@@ -228,6 +231,7 @@ async def _load_units(
     }
     seen: set[str] = set()
     batch: list[dict[str, Any]] = []
+    held: list[str] = []  # units this file holds unchanged: they become this import's
     for number, raw in rows:
         values = map_row(
             profile, saved.mapping, value_maps, raw, report, number, saved.date_formats
@@ -243,6 +247,10 @@ async def _load_units(
         after = tuple(unit[c] for c in _UNIT_COLUMNS)
         if before == after:
             report.unchanged()
+            held.append(unit["unit_ref"])
+            if len(held) >= BATCH:
+                await _hold(session, EscrowUnit, EscrowUnit.unit_ref, account_id, ictx, held)
+                held = []
             continue
         report.updated() if before is not None else report.imported()
         batch.append(unit)
@@ -251,6 +259,26 @@ async def _load_units(
             batch = []
     if batch:
         await _write_units(session, ictx, account_id, batch)
+    if held:
+        await _hold(session, EscrowUnit, EscrowUnit.unit_ref, account_id, ictx, held)
+
+
+async def _hold(
+    session: AsyncSession,
+    table: type[EscrowUnit] | type[EscrowPayment] | type[EscrowStatementLine],
+    column: Any,
+    account_id: uuid.UUID,
+    ictx: ImportContext,
+    values: list[str],
+) -> None:
+    """Rows this file holds unchanged become this import's (``import_id``), so undoing an
+    earlier import never removes a row a later file still holds. Their values stay as they are.
+    """
+    await session.execute(
+        update(table)
+        .where(table.account_id == account_id, column.in_(values))
+        .values(import_id=ictx.import_id)
+    )
 
 
 async def _write_units(
@@ -264,6 +292,7 @@ async def _write_units(
                 "tenant_id": ictx.tenant_id,
                 "account_id": account_id,
                 "import_id": ictx.import_id,
+                "created_import_id": ictx.import_id,
             }
             for row in batch
         ]
@@ -311,6 +340,7 @@ async def _load_lines(
     )
     seen: dict[str, int] = {}
     batch: list[dict[str, Any]] = []
+    held: list[str] = []  # lines this file holds that are loaded already
     for number, raw in rows:
         values = map_row(
             profile, saved.mapping, value_maps, raw, report, number, saved.date_formats
@@ -338,6 +368,10 @@ async def _load_lines(
         key = _line_key(identity, seen)
         if key in keys:
             report.unchanged()
+            held.append(key)
+            if len(held) >= BATCH:
+                await _hold(session, table, table.line_key, account_id, ictx, held)
+                held = []
             continue
         keys.add(key)
         report.imported()
@@ -349,6 +383,8 @@ async def _load_lines(
             batch = []
     if batch:
         await _write_lines(session, ictx, account_id, table, batch)
+    if held:
+        await _hold(session, table, table.line_key, account_id, ictx, held)
 
 
 async def _write_lines(
@@ -401,9 +437,13 @@ async def _delete_source_files(ictx: ImportContext) -> None:
 
 def _proposal_without_other_columns(proposal: MappingProposal) -> dict[str, Any]:
     """The mapping to confirm, with sample values of the mapped columns only: another column
-    of the file (a buyer's name, an ID number) is never copied into the import's row."""
+        of the file (a buyer's name, an ID number), and the bank statement's description (a payer's
+    name), is never copied into the import's row."""
     body = asdict(proposal)
-    mapped = {header for header in proposal.mapping.values() if header}
+    # the statement's description column names payers (ruling R25): no sample of it either
+    mapped = {
+        header for field, header in proposal.mapping.items() if header and field != "description"
+    }
     body["sample_rows"] = [
         {header: value for header, value in sample.items() if header in mapped}
         for sample in proposal.sample_rows
