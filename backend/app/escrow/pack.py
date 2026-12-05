@@ -2,8 +2,9 @@
 draw relies on (certificates and evidence, as they were uploaded).
 
 The progress in the report is recomputed with the schedule update the draw froze, so a later
-import never changes a pack. No PDF engine and no AI: the report text is the draw's own text or
-the template below.
+schedule import never changes it. The money annex (released so far, balances) is read live, as at
+the draw's date, so a bank line or payment loaded or removed later changes it. No PDF engine and
+no AI: the report text is the draw's own text or the template below.
 """
 
 import io

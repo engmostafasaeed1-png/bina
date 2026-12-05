@@ -319,7 +319,7 @@ class EscrowPayment(Base):
     kind: Mapped[str] = mapped_column(Text)  # reservation | instalment | refund
     reference: Mapped[str | None] = mapped_column(Text)
     line_key: Mapped[str] = mapped_column(Text)  # hash of the values: a re-import adds nothing
-    import_id: Mapped[uuid.UUID | None]  # the latest import that held the line
+    import_id: Mapped[uuid.UUID | None]  # the import that first loaded the line
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
 
@@ -352,7 +352,57 @@ class EscrowStatementLine(Base):
     balance: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
     line_key: Mapped[str] = mapped_column(Text)
     draw_id: Mapped[uuid.UUID | None]  # a draw the line was confirmed against
-    import_id: Mapped[uuid.UUID | None]  # the latest import that held the line
+    import_id: Mapped[uuid.UUID | None]  # the import that first loaded the line
     line_no: Mapped[int | None]  # row number in the source file: order within a day
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+
+class EscrowPaymentImport(Base):
+    """An import that holds a payment (the first loader or a later file with the same line)."""
+
+    __tablename__ = "escrow_payment_imports"
+    __table_args__ = (
+        PrimaryKeyConstraint("payment_id", "import_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "payment_id"],
+            ["escrow_payments.tenant_id", "escrow_payments.id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "import_id"],
+            ["pmo_imports.tenant_id", "pmo_imports.id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    tenant_id: Mapped[uuid.UUID]
+    payment_id: Mapped[uuid.UUID]
+    import_id: Mapped[uuid.UUID]
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+
+
+class EscrowStatementLineImport(Base):
+    """An import that holds a statement line."""
+
+    __tablename__ = "escrow_statement_line_imports"
+    __table_args__ = (
+        PrimaryKeyConstraint("line_id", "import_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "line_id"],
+            ["escrow_statement_lines.tenant_id", "escrow_statement_lines.id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "import_id"],
+            ["pmo_imports.tenant_id", "pmo_imports.id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    tenant_id: Mapped[uuid.UUID]
+    line_id: Mapped[uuid.UUID]
+    import_id: Mapped[uuid.UUID]
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()

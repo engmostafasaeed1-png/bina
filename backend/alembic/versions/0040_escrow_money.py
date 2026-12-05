@@ -9,9 +9,10 @@ buyer payments file and a bank statement) and never typed in line by line.
 No buyer personal data is stored here. A unit and a payment carry only the unit reference and an
 optional opaque ``buyer_ref`` chosen by the developer; the uploaded file is deleted from object
 storage once it is loaded. Payments and statement lines are keyed by ``line_key`` (a hash of
-their values), so loading the same file again adds nothing; ``import_id`` is the latest import
-that held the row, so undoing an import removes only what no later import holds. A payment's
-kind is ``reservation``, ``instalment`` or ``refund`` (a refund is negative). A statement
+their values), so loading the same file again adds nothing; ``import_id`` is the import that
+first loaded the row, and ``escrow_payment_imports`` / ``escrow_statement_line_imports`` list
+every import that holds it, so undoing an import removes only what no other import holds. A
+payment's kind is ``reservation``, ``instalment`` or ``refund`` (a refund is negative). A statement
 line's amount is positive for money in and negative for money out (a line of money in keeps no
 description: it names the payer); ``draw_id`` holds a draw the line was confirmed against.
 
@@ -34,7 +35,13 @@ down_revision: str | None = "0039_escrow_report_job"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-_TABLES = ("escrow_units", "escrow_payments", "escrow_statement_lines")
+_TABLES = (
+    "escrow_units",
+    "escrow_payments",
+    "escrow_statement_lines",
+    "escrow_payment_imports",
+    "escrow_statement_line_imports",
+)
 _OLD_KINDS = ("p6_xer", "p6_xml", "aconex", "unifier", "erp")
 _SOURCE_KIND_CHECK = "pmo_imports_source_kind_check"
 
@@ -165,6 +172,34 @@ def upgrade() -> None:
     op.create_index(
         "escrow_statement_lines_date_idx", "escrow_statement_lines", ["account_id", "posted_on"]
     )
+
+    # which done imports hold each payment and statement line: an undo deletes a row only when
+    # no other import still holds it
+    for table, parent, column in (
+        ("escrow_payment_imports", "escrow_payments", "payment_id"),
+        ("escrow_statement_line_imports", "escrow_statement_lines", "line_id"),
+    ):
+        op.create_table(
+            table,
+            sa.Column("tenant_id", sa.Uuid(), nullable=False),
+            sa.Column(column, sa.Uuid(), nullable=False),
+            sa.Column("import_id", sa.Uuid(), nullable=False),
+            *_stamps(),
+            sa.PrimaryKeyConstraint(column, "import_id", name=f"{table}_pkey"),
+            sa.ForeignKeyConstraint(
+                ["tenant_id", column],
+                [f"{parent}.tenant_id", f"{parent}.id"],
+                name=f"{table}_tenant_row_fkey",
+                ondelete="cascade",
+            ),
+            sa.ForeignKeyConstraint(
+                ["tenant_id", "import_id"],
+                ["pmo_imports.tenant_id", "pmo_imports.id"],
+                name=f"{table}_tenant_import_fkey",
+                ondelete="cascade",
+            ),
+        )
+        op.create_index(f"{table}_import_idx", table, ["import_id"])
 
     for table in _TABLES:
         enable_tenant_rls(table)

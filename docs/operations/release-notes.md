@@ -46,7 +46,7 @@ The product cannot detect two things. Tell customers plainly:
 
 ### Correcting what was loaded
 
-- **Undo an escrow import.** On the import's page, a contracts manager or admin can undo an escrow import that finished loading. Its payments and bank lines are removed, and the units it created that no later file holds; units it only updated keep their row. A row a later file also held belongs to that later file and stays. The import then shows as undone, and the same file can be loaded again.
+- **Undo an escrow import.** On the import's page, a contracts manager or admin can undo an escrow import that finished loading. Its payments and bank lines are removed, and the units it created that no later file holds; units it only updated keep their row. A payment or bank line that another loaded file also holds stays, so undoing a cumulative re-export brings the figures back to the earlier file's. The import then shows as undone, and the same file can be loaded again. Undo the payments import first: undoing a units import leaves those units' payments counted in collected.
 - **Delete one payment or one bank line.** The payments table and the bank statement table have a delete action per row for a contracts manager or admin. Deleting a bank line also removes its match to a draw.
 - **Delete a draft draw, or correct its collected figure.** A draw that is still a draft can be deleted, which frees its stage for a new draw. Its collected amount and date can be changed while it is a draft; the suggested amount is worked out again.
 - All of these ask first and are written to the audit trail with ids and counts only.

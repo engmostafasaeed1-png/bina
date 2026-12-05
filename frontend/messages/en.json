@@ -4486,7 +4486,7 @@
     },
     "import": {
       "undo": "Undo this import",
-      "undoIntro": "Loaded the wrong file, or a file with mistakes? Undo the import: its payments and bank lines are removed, and the units it created that no later file holds. Units it only updated keep their row.",
+      "undoIntro": "Loaded the wrong file, or a file with mistakes? Undo the import: its payments and bank lines are removed, and the units it created that no later file holds. Units it only updated keep their row. A payment or bank line another loaded file also holds stays. Undo the payments import first: undoing a units import leaves those units' payments counted in collected.",
       "undoConfirm": "Undo this import? Its rows are removed and the money figures change at once. This cannot be undone, but you can import the file again.",
       "undoYes": "Undo the import",
       "cancel": "Cancel",

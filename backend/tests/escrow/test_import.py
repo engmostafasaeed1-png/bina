@@ -799,7 +799,7 @@ async def test_reimport_after_value_map_change_then_undo_leaves_no_duplicate(
             {"t": tenant, "v": '{"kind": {"Booking": "reservation"}}'},
         )
     first = await _import_id_of(owner_engine, tenant, "escrow_payments")
-    # first run: Booking is not mapped, both rows skipped; map it, load a copy of the file
+    # a copy of the file, read with Booking mapped to reservation: it holds the same lines
     redo = write(tmp_path, "p2.csv", PAY_HEADER + ",Note", [f"{x},n" for x in lines])
     await run_import(client, worker_ctx, tenant, project, redo, "escrow_payments")
     async with owner_engine.begin() as conn:
@@ -825,6 +825,10 @@ async def test_reimport_after_value_map_change_then_undo_leaves_no_duplicate(
     ][0]
     r = await client.post(f"/escrow/imports/{second}/undo", headers=bearer(tenant, MANAGER))
     assert r.status_code == 200, r.text
+    # the first import still holds the reservation lines (ruling R27): undo it as well
+    assert r.json() == {"units": 0, "payments": 0, "statement_lines": 0}
+    r = await client.post(f"/escrow/imports/{first[0]}/undo", headers=bearer(tenant, MANAGER))
+    assert r.json() == {"units": 0, "payments": 2, "statement_lines": 0}
     rows = await account_rows(owner_engine, "escrow_payments", project, "kind, reference")
     assert [(p["kind"], p["reference"]) for p in rows] == [
         ("instalment", "R-1"),
@@ -870,6 +874,98 @@ async def test_corrected_statement_then_undo_of_the_old_keeps_shared_lines(
     assert r.json() == {"units": 0, "payments": 0, "statement_lines": 1}
     found = await account_rows(owner_engine, "escrow_statement_lines", project, "posted_on")
     assert [str(x["amount"]) for x in found] == ["-40000.0000", "-20.0000"]
+
+
+PAYS_A = ["A-101,2026-03-05,100000,Reservation,R-1", "A-102,2026-04-05,50000,Instalment,R-2"]
+PAYS_B = [*PAYS_A, "A-103,2026-05-05,30000,Instalment,R-3"]  # a cumulative re-export
+
+
+async def _undo(client: httpx.AsyncClient, tenant: uuid.UUID, import_id: str) -> dict[str, int]:
+    r = await client.post(f"/escrow/imports/{import_id}/undo", headers=bearer(tenant, MANAGER))
+    assert r.status_code == 200, r.text
+    body: dict[str, int] = r.json()
+    return body
+
+
+async def _payments_a_then_b(
+    client: httpx.AsyncClient,
+    tenant: uuid.UUID,
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+) -> tuple[uuid.UUID, list[str]]:
+    project = await developer(client, owner_engine, store, tenant)
+    units = write(tmp_path, "u.csv", UNITS_HEADER, UNITS)
+    await run_import(client, worker_ctx, tenant, project, units, "escrow_units")
+    for name, lines in (("a.csv", PAYS_A), ("b.csv", PAYS_B)):
+        pays = write(tmp_path, name, PAY_HEADER, lines)
+        await run_import(client, worker_ctx, tenant, project, pays, "escrow_payments")
+    assert await _collected(tenant, project) == Decimal(180000)
+    return project, await _import_id_of(owner_engine, tenant, "escrow_payments")
+
+
+async def test_undo_of_a_cumulative_reimport_keeps_the_earlier_imports_rows(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+) -> None:
+    """Ruling R27: undoing the latest import keeps the payments an earlier import still holds."""
+    tenant = pmo_tenants[0]
+    project, (first, second) = await _payments_a_then_b(
+        client, tenant, worker_ctx, owner_engine, store, tmp_path
+    )
+    assert await _undo(client, tenant, second) == {"units": 0, "payments": 1, "statement_lines": 0}
+    assert await _collected(tenant, project) == Decimal(150000)
+    left = await account_rows(owner_engine, "escrow_payments", project, "paid_on")
+    assert [x["reference"] for x in left] == ["R-1", "R-2"]
+    # undoing both leaves nothing
+    assert await _undo(client, tenant, first) == {"units": 0, "payments": 2, "statement_lines": 0}
+    assert await _collected(tenant, project) == 0
+    assert await account_rows(owner_engine, "escrow_payments", project, "paid_on") == []
+
+
+async def test_undo_of_the_earlier_import_keeps_the_rows_a_later_one_holds(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project, (first, second) = await _payments_a_then_b(
+        client, tenant, worker_ctx, owner_engine, store, tmp_path
+    )
+    assert await _undo(client, tenant, first) == {"units": 0, "payments": 0, "statement_lines": 0}
+    assert await _collected(tenant, project) == Decimal(180000)
+    assert await _undo(client, tenant, second) == {"units": 0, "payments": 3, "statement_lines": 0}
+    assert await _collected(tenant, project) == 0
+    assert await account_rows(owner_engine, "escrow_payments", project, "paid_on") == []
+
+
+async def test_undo_of_a_cumulative_statement_keeps_the_earlier_statements_lines(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+    old = ["2026-05-09,Draw 1,,40000,110000", "2026-05-10,Fee,,25,109975"]
+    for name, lines in (("s1.csv", old), ("s2.csv", [*old, "2026-05-11,Fee,,10,109965"])):
+        statement = write(tmp_path, name, STATEMENT_HEADER, lines)
+        await run_import(client, worker_ctx, tenant, project, statement, "escrow_statement")
+    first, second = await _import_id_of(owner_engine, tenant, "escrow_statement")
+    assert await _undo(client, tenant, second) == {"units": 0, "payments": 0, "statement_lines": 1}
+    found = await account_rows(owner_engine, "escrow_statement_lines", project, "posted_on")
+    assert [str(x["amount"]) for x in found] == ["-40000.0000", "-25.0000"]
+    assert await _undo(client, tenant, first) == {"units": 0, "payments": 0, "statement_lines": 2}
 
 
 async def test_delete_one_payment_and_one_statement_line(

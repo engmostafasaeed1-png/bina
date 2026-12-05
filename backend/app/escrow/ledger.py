@@ -5,7 +5,7 @@ only narrows the list: its value is never echoed back or logged. Statement descr
 returned to the reader (their own bank data) and are never written to the audit trail."""
 
 import uuid
-from typing import Final
+from typing import Any, Final
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +19,9 @@ from app.escrow.models import (
     EscrowAccount,
     EscrowDraw,
     EscrowPayment,
+    EscrowPaymentImport,
     EscrowStatementLine,
+    EscrowStatementLineImport,
     EscrowUnit,
 )
 from app.escrow.money import suggest_matches
@@ -282,12 +284,12 @@ async def delete_statement_line(
 
 
 async def undo_import(session: AsyncSession, user: CurrentUser, import_id: uuid.UUID) -> UndoView:
-    """Undo an escrow import that finished loading: delete the payments and statement lines it
-    holds (``import_id``: no later file holds them) and the units it created that no later file
-    holds; a unit it only updated keeps its row. The import ends ``failed`` / ``undone`` and its
-    file no longer counts as imported, so the same file can be loaded again. 404
-    ``import_not_found`` (not an escrow import of an employer project of the company); 409
-    ``import_not_done``."""
+    """Undo an escrow import that finished loading: unlink it from the payments and statement
+    lines its file holds and delete those no other import still holds, and delete the units it
+    created that no later file holds; a unit it only updated keeps its row. The import ends
+    ``failed`` / ``undone`` and its file no longer counts as imported, so the same file can be
+    loaded again. 404 ``import_not_found`` (not an escrow import of an employer project of the
+    company); 409 ``import_not_done``."""
     row = (
         await session.execute(
             select(PmoImport).where(PmoImport.id == import_id, PmoImport.source_kind == "escrow")
@@ -310,18 +312,28 @@ async def undo_import(session: AsyncSession, user: CurrentUser, import_id: uuid.
     async def count(statement: Executable) -> int:
         return len((await session.execute(statement)).all())
 
-    payments = await count(
-        delete(EscrowPayment)
-        .where(EscrowPayment.account_id == account.id, EscrowPayment.import_id == import_id)
-        .returning(EscrowPayment.id)
-    )
-    lines = await count(
-        delete(EscrowStatementLine)
-        .where(
-            EscrowStatementLine.account_id == account.id,
-            EscrowStatementLine.import_id == import_id,
+    async def unhold(
+        table: type[EscrowPayment] | type[EscrowStatementLine],
+        link: type[EscrowPaymentImport] | type[EscrowStatementLineImport],
+        row_column: Any,
+    ) -> int:
+        """Delete the lines the import holds that no other import holds; unlink it from the rest."""
+        holders = select(link.import_id).where(row_column == table.id)
+        deleted = await count(
+            delete(table)
+            .where(
+                table.account_id == account.id,
+                holders.where(link.import_id == import_id).exists(),
+                ~holders.where(link.import_id != import_id).exists(),
+            )
+            .returning(table.id)
         )
-        .returning(EscrowStatementLine.id)
+        await session.execute(delete(link).where(link.import_id == import_id))
+        return deleted
+
+    payments = await unhold(EscrowPayment, EscrowPaymentImport, EscrowPaymentImport.payment_id)
+    lines = await unhold(
+        EscrowStatementLine, EscrowStatementLineImport, EscrowStatementLineImport.line_id
     )
     units = await count(
         delete(EscrowUnit)
