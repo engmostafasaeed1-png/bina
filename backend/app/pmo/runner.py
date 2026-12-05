@@ -278,21 +278,34 @@ async def _steps(job: ClaimedJob, ctx: "WorkerContext") -> None:
     await _store_outcome(job, row.id, outcome, report.to_json())
 
 
-async def discard_escrow_files(job: ClaimedJob, store: ObjectStore) -> None:
-    """Delete the stored file(s) of an escrow import that ended failed: they hold buyer data and
-    an escrow import is never retried from them. Other kinds of import keep their files."""
-    async with tenant_session(job.tenant_id) as session:
-        keys = list(
-            (
-                await session.execute(
-                    select(PmoImportFile.storage_key)
-                    .join(PmoImport, PmoImport.id == PmoImportFile.import_id)
-                    .where(PmoImport.id == job.ref_id, PmoImport.source_kind == "escrow")
-                )
-            ).scalars()
-        )
+async def delete_escrow_import_files(
+    session: AsyncSession, store: ObjectStore, import_id: uuid.UUID
+) -> None:
+    """Delete the stored file(s) of an escrow import that ended without being loaded: they hold
+    buyer data and an escrow import is never retried from them. Other kinds of import keep their
+    files. One failed delete never stops the rest; only the error class is logged."""
+    keys = list(
+        (
+            await session.execute(
+                select(PmoImportFile.storage_key)
+                .join(PmoImport, PmoImport.id == PmoImportFile.import_id)
+                .where(PmoImport.id == import_id, PmoImport.source_kind == "escrow")
+            )
+        ).scalars()
+    )
     for key in keys:
-        await store.delete(key)
+        try:
+            await store.delete(key)
+        except Exception as exc:
+            logger.warning(
+                "Escrow import %s: could not delete a file (%s)", import_id, type(exc).__name__
+            )
+
+
+async def discard_escrow_files(job: ClaimedJob, store: ObjectStore) -> None:
+    """``delete_escrow_import_files`` for the import of a job that ended failed or skipped."""
+    async with tenant_session(job.tenant_id) as session:
+        await delete_escrow_import_files(session, store, job.ref_id)
 
 
 async def run_import(job: ClaimedJob, ctx: "WorkerContext") -> None:

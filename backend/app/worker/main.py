@@ -16,6 +16,7 @@ from app.licensing.warnings import send_licence_warnings
 from app.logs import request_id_var, tenant_id_var
 from app.mail import SmtpMailer
 from app.notices.reminders import send_due_reminders
+from app.pmo.runner import discard_escrow_files
 from app.worker.ai_jobs import JobEndedError
 from app.worker.handlers import AFTER, HANDLERS, ON_SKIP, WorkerContext
 from app.worker.heartbeat import write_heartbeat
@@ -48,6 +49,11 @@ async def _run_job(job: ClaimedJob, ctx: WorkerContext) -> None:
         # The module is not licensed (or the licence is read-only): the model is never called.
         # The subject row shows the reason; the job ends ``skipped`` and is never retried.
         await ON_SKIP[job.kind](job, reason)
+        if job.kind == "pmo_import":  # an escrow import skipped for good keeps no buyer-data file
+            try:
+                await discard_escrow_files(job, ctx.store)
+            except Exception as exc:
+                logger.warning("Job %s: could not discard files (%s)", job.id, type(exc).__name__)
         await skip(job, reason)
         logger.info("Job %s (%s) skipped: %s", job.id, job.kind, reason)
         return

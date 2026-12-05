@@ -535,7 +535,9 @@ async def imports_summary(
 
 @import_read_router.get("/pmo/imports/{import_id}")
 async def get_import(
-    import_id: uuid.UUID, user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))]
+    import_id: uuid.UUID,
+    user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
+    store: Annotated[ObjectStore | None, Depends(get_object_store)] = None,
 ) -> ImportView:
     async with tenant_session(user.tenant_id) as session:
         row = (
@@ -557,6 +559,15 @@ async def get_import(
         status, error_code = await shown_status(
             session, "pmo_import", row.id, row.status, row.error_code, RUNNING
         )
+        if (
+            store is not None
+            and row.source_kind == "escrow"
+            and row.status in RUNNING
+            and status == "failed"
+        ):
+            # Its job died without ending it: fail it for good and drop the buyer-data file.
+            await uploads.reconcile_interrupted(session, store, row.id)
+            await session.refresh(row)
         report = row.report
         return ImportView(
             id=row.id,

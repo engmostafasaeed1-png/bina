@@ -107,10 +107,14 @@ def _unit_values(
         return None
     try:
         price = _money(values.get("price"))
-        raw_area = values.get("area_sqm")
-        area = None if raw_area is None else _quantized(raw_area, AREA_STEP, AREA_LIMIT)
     except ValueError:
         report.skip(row, "bad_amount", "price")
+        return None
+    raw_area = values.get("area_sqm")
+    try:
+        area = None if raw_area is None else _quantized(raw_area, AREA_STEP, AREA_LIMIT)
+    except ValueError:
+        report.skip(row, "bad_amount", "area_sqm")
         return None
     if price is None or price < 0 or (area is not None and area < 0):
         report.skip(row, "bad_amount", "price" if price is None or price < 0 else "area_sqm")
@@ -385,8 +389,12 @@ async def _delete_source_files(ictx: ImportContext) -> None:
     for key in keys:
         try:
             await ictx.store.delete(key)
-        except Exception:  # the data is loaded; say so loudly, never fail the import over it
-            logger.exception("Escrow import %s: could not delete its source file", ictx.import_id)
+        except Exception as exc:  # the data is loaded; say so loudly, never fail the import over it
+            logger.error(
+                "Escrow import %s: could not delete its source file (%s)",
+                ictx.import_id,
+                type(exc).__name__,
+            )
 
 
 def _proposal_without_other_columns(proposal: MappingProposal) -> dict[str, Any]:
@@ -412,10 +420,11 @@ class EscrowImporter:
             raise
         except ImportAbandoned:
             raise  # another run owns the import and still needs the file
-        except Exception:
+        except Exception as exc:
             # An escrow import is never retried from the stored file, so the file (buyer data)
             # goes now and the import ends failed.
-            logger.exception("Escrow import %s failed", ictx.import_id)
+            # Only the class: a database error's text quotes the row values (buyer data).
+            logger.error("Escrow import %s failed (%s)", ictx.import_id, type(exc).__name__)
             await _delete_source_files(ictx)
             raise ImportRefused("internal_error") from None
 

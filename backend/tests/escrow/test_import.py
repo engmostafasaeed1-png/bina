@@ -15,7 +15,7 @@ from app.worker.handlers import WorkerContext
 from tests.escrow.conftest import developer_project
 from tests.escrow.helpers import ACCOUNT, MANAGER, escrow_project, share_stage
 from tests.licensing.conftest import accept
-from tests.pmo.conftest import bearer, drain_jobs, seed_project, token, upload
+from tests.pmo.conftest import bearer, drain_jobs, seed_project, token, upload, xer_bytes
 from tests.pmo.test_mail_import import shown
 
 pytestmark = pytest.mark.usefixtures("oidc_patched", "pmo_tenants")
@@ -457,3 +457,115 @@ async def test_failed_escrow_import_keeps_no_file(
     assert body["error_code"] == "internal_error"
     assert await store.keys(f"{tenant}/pmo/{project}") == []
     assert "Zaid Unique" not in await trace_of(owner_engine, tenant, project, store)
+
+
+async def test_refund_and_area_overflow(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+    units = write(
+        tmp_path,
+        "u.csv",
+        UNITS_HEADER,
+        [UNITS[0], "A-999,2BR,99999999999,1,Available,,"],
+    )
+    done = await run_import(client, worker_ctx, tenant, project, units, "escrow_units")
+    assert done["report"]["skipped_rows"] == [
+        {"row": 3, "code": "bad_amount", "detail": "area_sqm"}
+    ]
+
+    payments = write(
+        tmp_path,
+        "p.csv",
+        "Unit No,Payment Date,Amount,Payment Type,Reference",
+        ["A-101,2026-05-01,20000,Refund,R-9"],  # a positive refund is still money going back
+    )
+    await run_import(client, worker_ctx, tenant, project, payments, "escrow_payments")
+    found = await account_rows(owner_engine, "escrow_payments", project, "reference")
+    assert [str(p["amount"]) for p in found] == ["-20000.0000"]
+
+
+async def _upload_and_kill_job(
+    client: httpx.AsyncClient,
+    owner_engine: AsyncEngine,
+    tenant: uuid.UUID,
+    project: uuid.UUID,
+    source_kind: str,
+    path: Path,
+    **options: Any,
+) -> str:
+    response = await upload(client, token(tenant, MANAGER), project, source_kind, path, **options)
+    assert response.status_code == 202, response.text
+    import_id = str(response.json()["import_id"])
+    async with owner_engine.begin() as conn:  # the worker died on the last attempt
+        await conn.execute(
+            text("update jobs set status = 'failed' where ref_id = :r"), {"r": import_id}
+        )
+    return import_id
+
+
+async def test_dead_job_removes_escrow_file_only(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+    path = write(tmp_path, "u.csv", UNITS_HEADER, UNITS)
+    import_id = await _upload_and_kill_job(
+        client, owner_engine, tenant, project, "escrow", path, profile_key="escrow_units"
+    )
+    assert len(await store.keys(f"{tenant}/pmo/{project}")) == 1
+
+    body = await shown(client, tenant, import_id)
+
+    assert (body["status"], body["error_code"]) == ("failed", "interrupted")
+    assert await store.keys(f"{tenant}/pmo/{project}") == []
+
+    other = await seed_project(tenant)  # another kind of import keeps its file
+    xer = tmp_path / "u.xer"
+    xer.write_bytes(xer_bytes())
+    p6 = await _upload_and_kill_job(client, owner_engine, tenant, other, "p6_xer", xer)
+    assert (await shown(client, tenant, p6))["status"] == "failed"
+    assert len(await store.keys(f"{tenant}/pmo/{other}")) == 1
+
+
+async def test_licence_skip_removes_escrow_file_only(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    worker_ctx: WorkerContext,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await developer(client, owner_engine, store, tenant)
+    path = write(tmp_path, "u.csv", UNITS_HEADER, UNITS)
+    other = await seed_project(tenant)
+    xer = tmp_path / "u.xer"
+    xer.write_bytes(xer_bytes())
+    plan: list[tuple[uuid.UUID, str, Path, dict[str, Any]]] = [
+        (project, "escrow", path, {"profile_key": "escrow_units"}),
+        (other, "p6_xer", xer, {}),
+    ]
+    for target, kind, file, extra in plan:
+        r = await upload(client, token(tenant, MANAGER), target, kind, file, **extra)
+        assert r.status_code == 202, r.text
+
+    async def lapsed(tenant_id: uuid.UUID, kind: str) -> str:
+        return "module_not_licensed"
+
+    monkeypatch.setattr("app.worker.main.licence_jobs.job_skip_reason", lapsed)
+    await drain_jobs(worker_ctx)
+
+    assert await store.keys(f"{tenant}/pmo/{project}") == []
+    assert len(await store.keys(f"{tenant}/pmo/{other}")) == 1
