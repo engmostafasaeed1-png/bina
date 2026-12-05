@@ -12,6 +12,11 @@ export function drawHref(projectId: string, drawId: string): string {
   return escrowHref(projectId, "draws", `&draw=${encodeURIComponent(drawId)}`);
 }
 
+/** The imports page with the escrow files chosen: `profile` is the escrow profile's key. */
+export function importHref(projectId: string, profile: string): string {
+  return `${projectHref(projectId, "imports")}?source=escrow&profile=${encodeURIComponent(profile)}`;
+}
+
 export const DRAW_STATUS_TONE: Record<DrawStatus, Tone> = {
   draft: "grey",
   submitted: "lapis",

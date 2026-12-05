@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { Avatar } from "@/components/ui/Avatar";
 import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
+import { DRAW_STATUS_TONE } from "@/components/escrow/shared";
 import { Pill } from "@/components/ui/Pill";
 import { Segmented } from "@/components/ui/Segmented";
 import { NavLink } from "@/components/ui/NavLink";
@@ -24,6 +25,7 @@ import {
   waitingTotal,
   type TableFilter,
 } from "@/lib/portfolio";
+import { SEVERITY_TONE } from "@/components/escrow/EscrowOverview";
 import { indexTone, type Tone } from "@/lib/status";
 
 const BAR: Record<"red" | "amber" | "neutral", string> = {
@@ -47,6 +49,8 @@ function Bar({ index, tone }: { index: number; tone: "red" | "amber" | "neutral"
   );
 }
 
+const ESCROW_RANK = { alert: 3, warn: 2, info: 1, none: 0 } as const;
+
 const MUTED = <span className="text-muted">{"—"}</span>;
 
 /** The projects, in the API's order (worst first), filtered. */
@@ -63,6 +67,7 @@ export function ProjectsTable({
 }) {
   const t = useTranslations("portfolio.table");
   const tw = useTranslations("portfolio.waiting");
+  const te = useTranslations("escrow");
   const ts = useTranslations("scheduleStatus");
   const shown = filterRows(rows, filter);
   const cols = shownColumns(rows);
@@ -116,6 +121,33 @@ export function ProjectsTable({
     return <Pill tone={tone}>{tw(`parts.${first.kind}`, { count: first.count })}</Pill>;
   };
 
+  const escrowCell = (r: PortfolioRow) => {
+    const e = r.escrow;
+    if (!e) return <span data-testid="escrow-cell">{MUTED}</span>;
+    const known = (["info", "warn", "alert"] as const).includes(e.worst_warning?.severity as never);
+    const code = e.worst_warning?.code ?? "";
+    return (
+      <span data-testid="escrow-cell" className="flex flex-wrap items-center gap-2">
+        {e.next_draw_status ? (
+          <Pill tone={DRAW_STATUS_TONE[e.next_draw_status]}>
+            {te(`draws.statuses.${e.next_draw_status}`)}
+          </Pill>
+        ) : (
+          <span className="text-muted">{t("noOpenDraw")}</span>
+        )}
+        {e.worst_warning && (
+          <Pill tone={known ? SEVERITY_TONE[e.worst_warning.severity] : "lapis"}>
+            {te(`severity.${known ? e.worst_warning.severity : "info"}`)}
+            {": "}
+            {te.has(`warnings.short.${code}`)
+              ? te(`warnings.short.${code}`)
+              : te("warnings.shortOther")}
+          </Pill>
+        )}
+      </span>
+    );
+  };
+
   const columns: Column<PortfolioRow>[] = [
     {
       key: "project",
@@ -156,6 +188,18 @@ export function ProjectsTable({
               ),
             sortValue: (r: PortfolioRow) =>
               typeof r.theirs_received === "number" ? r.theirs_received : null,
+          },
+        ]
+      : []),
+    ...(cols.escrow
+      ? [
+          {
+            key: "escrow",
+            header: t("columns.escrow"),
+            cell: escrowCell,
+            // The worse warning first; a project with no account goes last.
+            sortValue: (r: PortfolioRow) =>
+              r.escrow ? 3 - ESCROW_RANK[r.escrow.worst_warning?.severity ?? "none"] : null,
           },
         ]
       : []),

@@ -32,7 +32,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, cast
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
@@ -42,6 +42,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import record_event
 from app.auth import CurrentUser
 from app.db import tenant_session
+from app.escrow.draws import draw_summaries
+from app.escrow.models import EscrowAccount
+from app.escrow.warnings import step1_warnings
 from app.licensing import state
 from app.licensing.catalogue import READABLE_WHEN_DROPPED, ModuleKey
 from app.licensing.enforce import LicenceDenied
@@ -84,6 +87,22 @@ class Waiting(BaseModel):
     next_due: date | None  # the earliest due date among our running deadlines and reply-by dates
 
 
+OpenDrawStatus = Literal["draft", "submitted", "approved"]
+
+
+class EscrowWorstWarning(BaseModel):
+    code: str
+    severity: Literal["info", "warn", "alert"]
+
+
+class EscrowRow(BaseModel):
+    """The escrow column of an employer project that has an account: the status of its open draw
+    (draft, submitted or approved; none when no draw is open) and its worst warning."""
+
+    next_draw_status: OpenDrawStatus | None
+    worst_warning: EscrowWorstWarning | None
+
+
 class PortfolioRow(BaseModel):
     project_id: uuid.UUID
     name: str
@@ -95,6 +114,7 @@ class PortfolioRow(BaseModel):
     has_schedule: bool | Unavailable  # at least one schedule update was imported
     theirs_received: int | Unavailable  # the other side's notices received
     waiting: Waiting  # a part whose module is not licensed counts 0
+    escrow: EscrowRow | None = None  # an employer project with an escrow account, escrow licensed
 
 
 class LateProjects(BaseModel):
@@ -420,6 +440,51 @@ async def _data_health(session: AsyncSession, project_id: uuid.UUID) -> list[Sou
     ]
 
 
+_SEVERITY_RANK: Final = {"info": 0, "warn": 1, "alert": 2}
+_OPEN_DRAW: Final = ("draft", "submitted", "approved")
+
+
+async def _escrow_readable(user: CurrentUser) -> bool:
+    """Whether the company may read the escrow module (as ``module_guard`` allows a GET)."""
+    async with tenant_session(user.tenant_id) as session:
+        ent = await state.load_entitlements(session, user.tenant_id)
+    module: ModuleKey = "offplan_escrow"
+    return module in ent.licensed or (
+        module in READABLE_WHEN_DROPPED and module in ent.ever_licensed
+    )
+
+
+async def _escrow_rows(session: AsyncSession) -> dict[uuid.UUID, EscrowRow]:
+    """Per employer project that has an escrow account, its open draw and worst warning; only
+    those projects are read, with the escrow screen's own warnings and draw list."""
+    accounts = (
+        (
+            await session.execute(
+                select(EscrowAccount)
+                .join(Project, Project.id == EscrowAccount.project_id)
+                .where(Project.contract_role == "employer")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    found: dict[uuid.UUID, EscrowRow] = {}
+    for account in accounts:
+        open_draws = sorted(
+            (d for d in await draw_summaries(session, account.id) if d.status in _OPEN_DRAW),
+            key=lambda d: d.created_at,
+        )
+        warnings = await step1_warnings(session, account)
+        worst = max(warnings, key=lambda w: _SEVERITY_RANK[w.severity], default=None)
+        found[account.project_id] = EscrowRow(
+            next_draw_status=cast(OpenDrawStatus, open_draws[-1].status) if open_draws else None,
+            worst_warning=None
+            if worst is None
+            else EscrowWorstWarning(code=worst.kind, severity=worst.severity),
+        )
+    return found
+
+
 def _baseline_finish(updates: list[UpdateView]) -> datetime | None:
     return next((u.finish_date for u in updates if u.is_baseline), None)
 
@@ -452,11 +517,13 @@ async def get_portfolio_table(
     project overview's own."""
     readable = await _readable_modules(user, request)
     pmo, notices = "pmo" in readable, "notices_claims" in readable
+    escrow = await _escrow_readable(user)
     cost_visible = sees_cost(user)
     async with tenant_session(user.tenant_id) as session:
         projects = (await session.execute(select(Project))).scalars().all()
         on = await _today(session, user.tenant_id)
         clock_counts = await _clock_counts(session, on) if notices else {}
+        escrow_of = await _escrow_rows(session) if escrow else {}
         reply_by = await _next_reply_by(session) if pmo else {}
         if pmo:  # what each project needs is read once for all of them, not once per project
             ids = [p.id for p in projects]
@@ -485,6 +552,7 @@ async def get_portfolio_table(
                     change_records=0,
                     next_due=min(dues) if dues else None,
                 ),
+                escrow=escrow_of.get(project.id),
             )
             if pmo:
                 updates, ev = updates_of[project.id], evs[project.id]

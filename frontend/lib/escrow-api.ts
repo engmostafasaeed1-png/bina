@@ -84,7 +84,7 @@ export type FileView = {
   uploaded_at: string;
 };
 
-/** The warning codes this screen words; step 2 adds `sales_ahead` and `balance_mismatch`. */
+/** The warning codes this screen words (`sales_ahead` and `balance_mismatch` come from the money figures). */
 export const WARNING_CODES = [
   "draw_ready",
   "certificate_needed",
@@ -103,14 +103,74 @@ export type WarningView = {
   figures: Record<string, string>;
 };
 
+/** One month of the progress chart; a share is null while nothing is sold or certified yet. */
+export type MonthPoint = {
+  month: string;
+  collected_share_pct: string | null;
+  certified_pct: string | null;
+};
+
+/** Sold value, collected, released and balances of the account, in SAR (decimal strings). */
+export type MoneyView = {
+  sold_value: string;
+  collected: string;
+  released: string;
+  expected_balance: string;
+  bank_balance: string | null;
+  bank_balance_on: string | null;
+  collected_share_pct: string | null;
+  monthly: MonthPoint[];
+};
+
+export const UNIT_STATUSES = ["available", "reserved", "sold", "cancelled"] as const;
+export const PAYMENT_KINDS = ["reservation", "instalment", "refund"] as const;
+export const STATEMENT_STATUSES = ["matched", "unmatched"] as const;
+
+/** A unit of the sales list; the only thing about a buyer is the opaque `buyer_ref` code. */
+export type UnitView = {
+  id: string;
+  unit_ref: string;
+  wbs_code: string | null;
+  unit_type: string | null;
+  area_sqm: string | null;
+  price: string;
+  status: string;
+  sale_date: string | null;
+  buyer_ref: string | null;
+};
+
+/** A buyer's payment; a refund is negative. */
+export type PaymentView = {
+  id: string;
+  unit_ref: string;
+  paid_on: string;
+  amount: string;
+  kind: string;
+  reference: string | null;
+};
+
+/** A bank statement line: money out is negative. `draw_id` is the confirmed draw, `suggested_draw_id` the one it probably paid. */
+export type StatementLineView = {
+  id: string;
+  posted_on: string;
+  description: string;
+  amount: string;
+  balance: string | null;
+  draw_id: string | null;
+  suggested_draw_id: string | null;
+};
+
+/** What a list asks for: a text search, and a status (a payment's kind; a line's matched or unmatched). */
+export type LedgerFilters = { q?: string; status?: string };
+
 export type EscrowView = {
   account: AccountView | null;
   stages: StageView[];
   expected: ExpectedView;
   certificates: CertificateView[];
   warnings: WarningView[];
-  /** Step 2 (collected, sold and released figures); null until then. */
-  money: Record<string, unknown> | null;
+  /** Null until a unit, payment or bank line was loaded. */
+  money: MoneyView | null;
 };
 
 export const DRAW_STATUSES = ["draft", "submitted", "approved", "rejected", "paid"] as const;
@@ -187,6 +247,16 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+/** The most rows one list returns (backend `ledger.LIST_LIMIT`). */
+export const LEDGER_LIMIT = 1000;
+
+function ledgerQuery(filters: LedgerFilters): string {
+  const query = new URLSearchParams({ limit: String(LEDGER_LIMIT) });
+  if (filters.q) query.set("q", filters.q);
+  if (filters.status) query.set("status", filters.status);
+  return `?${query.toString()}`;
+}
+
 export const escrowApi = {
   getEscrow(projectId: string): Promise<EscrowView> {
     return request(`/projects/${id(projectId)}/escrow`);
@@ -227,6 +297,22 @@ export const escrowApi = {
   createDraw(projectId: string, body: DrawIn): Promise<DrawView> {
     return written(
       request(`/projects/${id(projectId)}/escrow/draws`, json("POST", body)),
+      OVERVIEW_PREFIX,
+    );
+  },
+  listUnits(projectId: string, filters: LedgerFilters = {}): Promise<UnitView[]> {
+    return request(`/projects/${id(projectId)}/escrow/units${ledgerQuery(filters)}`);
+  },
+  listPayments(projectId: string, filters: LedgerFilters = {}): Promise<PaymentView[]> {
+    return request(`/projects/${id(projectId)}/escrow/payments${ledgerQuery(filters)}`);
+  },
+  listStatement(projectId: string, filters: LedgerFilters = {}): Promise<StatementLineView[]> {
+    return request(`/projects/${id(projectId)}/escrow/statement${ledgerQuery(filters)}`);
+  },
+  /** Confirms a bank line against a draw, or clears it with `null`. */
+  matchLine(lineId: string, drawId: string | null): Promise<StatementLineView> {
+    return written(
+      request(`/escrow/statement-lines/${id(lineId)}/match`, json("POST", { draw_id: drawId })),
       OVERVIEW_PREFIX,
     );
   },
@@ -309,4 +395,15 @@ export function pctText(value: string | null | undefined, locale: string): strin
   const n = Number(value);
   if (!Number.isFinite(n)) return value;
   return `${new Intl.NumberFormat(`${locale}-u-nu-latn`, { maximumFractionDigits: 2 }).format(n)}%`;
+}
+
+/** A SAR amount in the figures of a warning: "SAR 250,000.00", Latin digits, as `Money` writes it. */
+export function sarText(value: string | null | undefined, locale: string): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return value;
+  return new Intl.NumberFormat(`${locale}-u-nu-latn`, {
+    style: "currency",
+    currency: "SAR",
+  }).format(n);
 }

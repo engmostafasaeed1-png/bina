@@ -1333,7 +1333,8 @@
       "sending": "Uploading…",
       "done": "Uploaded. The import is waiting to start.",
       "openImport": "Open the import",
-      "openEarlier": "Open the earlier import"
+      "openEarlier": "Open the earlier import",
+      "escrowFile": "Escrow file (XLSX or CSV)"
     },
     "bpCategories": {
       "change_order": "Change order",
@@ -1480,7 +1481,21 @@
       "item_number": "Item number",
       "phase": "Phase",
       "project_code": "Project code",
-      "purchasing_document": "Purchasing document"
+      "purchasing_document": "Purchasing document",
+      "unit_ref": "Unit",
+      "wbs_code": "WBS code",
+      "unit_type": "Unit type",
+      "area_sqm": "Area (m²)",
+      "price": "Price",
+      "sale_date": "Sale date",
+      "buyer_ref": "Buyer reference (a code)",
+      "paid_on": "Paid on",
+      "kind": "Payment kind",
+      "reference": "Reference",
+      "posted_on": "Posting date",
+      "amount_in": "Money in",
+      "amount_out": "Money out",
+      "balance": "Balance"
     },
     "enumValues": {
       "mail_type": {
@@ -1502,6 +1517,17 @@
         "receipt": "Receipt",
         "supplier_credit": "Supplier credit note",
         "customer_credit": "Customer credit note"
+      },
+      "status": {
+        "available": "Available",
+        "reserved": "Reserved",
+        "sold": "Sold",
+        "cancelled": "Cancelled"
+      },
+      "kind": {
+        "reservation": "Reservation",
+        "instalment": "Instalment",
+        "refund": "Refund"
       }
     },
     "profiles": {
@@ -1518,7 +1544,10 @@
       "generic_snapshot": "Any budget or commitment snapshot (CSV or XLSX)",
       "sap_budget": "Project budget per WBS element (CJE3 / project plan report, export to XLSX)",
       "sap_cji3_actuals": "CJI3 Display Actual Cost Line Items (ALV, export to XLSX)",
-      "sap_cji5_commitments": "CJI5 Display Commitment Line Items (ALV, export to XLSX)"
+      "sap_cji5_commitments": "CJI5 Display Commitment Line Items (ALV, export to XLSX)",
+      "escrow_units": "Unit list (CSV or XLSX)",
+      "escrow_payments": "Buyers' payments (CSV or XLSX)",
+      "escrow_statement": "Escrow bank statement (CSV or XLSX)"
     },
     "codes": {
       "missing_required": "A required value is missing.",
@@ -1989,7 +2018,8 @@
         "p6_xml": "In Primavera P6, use File › Export and choose the P6 XML format, or export XML from P6 on the web.",
         "aconex": "In Aconex, open Mail, select the mails and export the list to Excel. Download their attachments as one zip file.",
         "unifier": "In Unifier, open the business process log (for example Change Orders) and export it to Excel or CSV.",
-        "erp": "Export the cost report from your ERP (for example SAP CJI3 or CJI5) to Excel or CSV, without changing its columns."
+        "erp": "Export the cost report from your ERP (for example SAP CJI3 or CJI5) to Excel or CSV, without changing its columns.",
+        "escrow": "Export the unit list, the buyers' payments or the escrow bank statement from your own system to Excel or CSV. Choose which file it is below."
       },
       "check": {
         "currency": "Project currency: {value}",
@@ -2002,7 +2032,8 @@
       "openSettings": "Open the project settings",
       "notReady": "Finish step 2 to import.",
       "next": "Project 3D AI reads the file in the background. The report shows what was imported, and Last sync updates when it finishes."
-    }
+    },
+    "escrowHint": "Columns are matched by their header. Buyer names and IDs are never kept, and the buyer reference must be a code, not a name."
   },
   "platform": {
     "ownerOnly": "This page is for the Project 3D AI platform owner.",
@@ -2527,7 +2558,8 @@
         "schedule": "Schedule (SPI)",
         "cost": "Cost (CPI)",
         "notices": "Other side’s notices",
-        "waiting": "Waiting on you"
+        "waiting": "Waiting on you",
+        "escrow": "Escrow"
       },
       "roles": {
         "employer": "Developer",
@@ -2536,7 +2568,8 @@
       },
       "noCost": "No cost data",
       "overBudget": "{index} · over budget",
-      "nothing": "Nothing"
+      "nothing": "Nothing",
+      "noOpenDraw": "No open draw"
     }
   },
   "summary": {
@@ -4027,7 +4060,9 @@
       "label": "Escrow sections",
       "overview": "Overview",
       "draws": "Draws",
-      "setup": "Setup"
+      "setup": "Setup",
+      "units": "Units and payments",
+      "statement": "Bank statement"
     },
     "severity": {
       "info": "Info",
@@ -4063,21 +4098,45 @@
       "node": "WBS node",
       "activities": "Activities",
       "missingCodes": "Not in the latest update: {codes}",
-      "ambiguousCodes": "More than one node has these codes: {codes}"
+      "ambiguousCodes": "More than one node has these codes: {codes}",
+      "money": {
+        "label": "Escrow money",
+        "balance": "Escrow balance",
+        "noBank": "No bank statement loaded",
+        "bankHint": "Bank: {amount} on {date}",
+        "collected": "Collected",
+        "collectedHint": "{pct} of the sold value",
+        "released": "Released",
+        "sold": "Sold value",
+        "none": "No sales, payments or bank statement loaded yet.",
+        "openUnits": "Open units and payments",
+        "chartTitle": "Collected vs certified progress",
+        "collectedSeries": "Collected (% of sold value)",
+        "certifiedSeries": "Certified progress (%)"
+      }
     },
     "warnings": {
       "draw_ready": "{stage} is certified at {certified} (threshold {threshold}) and has no draw yet.",
       "certificate_needed": "The schedule shows {stage} reached ({expected} expected, threshold {threshold}). A certificate is needed.",
       "certificate_missing": "The draw for {stage} was submitted without a certificate.",
       "draw_waiting": "The draw for {stage} has waited {days} days (warning after {waiting_days}).",
-      "sales_ahead": "Sales are ahead of certified progress.",
-      "balance_mismatch": "The bank balance does not match the expected escrow balance.",
+      "sales_ahead": "Sales are ahead of certified progress: {collected} of the sold value is collected, against {certified} certified (more than {points} points apart).",
+      "balance_mismatch": "The bank balance differs from collected less released by {difference}, more than the {tolerance} allowed.",
       "other": "Escrow warning: {code}",
       "aStage": "a stage",
       "prepareDraw": "Prepare draw",
       "addCertificate": "Add certificate",
       "openDraw": "Open draw",
-      "open": "Open"
+      "open": "Open",
+      "short": {
+        "draw_ready": "Draw ready",
+        "certificate_needed": "Certificate needed",
+        "certificate_missing": "Certificate missing",
+        "draw_waiting": "Draw waiting",
+        "sales_ahead": "Sales ahead",
+        "balance_mismatch": "Balance differs"
+      },
+      "shortOther": "Check escrow"
     },
     "draws": {
       "title": "Draws",
@@ -4327,6 +4386,78 @@
       "line_not_outgoing": "Only a payment out of the account can be matched to a draw.",
       "draw_not_payable": "A draw can be matched to a bank line only once it is approved or paid.",
       "draw_already_matched": "The draw is already matched to another bank line."
+    },
+    "units": {
+      "unitsTitle": "Units",
+      "intro": "The sales list loaded from the developer's file. A buyer appears only as the code you chose (buyer reference); names and IDs are never kept.",
+      "paymentsTitle": "Buyers' payments",
+      "paymentsIntro": "Reservations, instalments and refunds (a refund is negative) as loaded from the payments file.",
+      "importUnits": "Import units",
+      "importPayments": "Import payments",
+      "search": "Search by unit",
+      "paymentSearch": "Search by unit or reference",
+      "unitsCaption": "Units of the escrow account",
+      "paymentsCaption": "Buyers' payments of the escrow account",
+      "loading": "Loading",
+      "emptyUnits": "No units loaded yet. Import the unit list to see sold value and collections.",
+      "emptyPayments": "No payments loaded yet. Import the payments file to see what was collected.",
+      "noMatch": "Nothing matches these filters.",
+      "capped": "Showing the first {n} rows. Narrow the search to see others.",
+      "columns": {
+        "unit": "Unit",
+        "wbs": "WBS",
+        "type": "Type",
+        "area": "Area (m²)",
+        "price": "Price",
+        "status": "Status",
+        "saleDate": "Sale date",
+        "buyerRef": "Buyer reference",
+        "paidOn": "Paid on",
+        "kind": "Kind",
+        "amount": "Amount",
+        "reference": "Reference"
+      },
+      "statuses": {
+        "available": "Available",
+        "reserved": "Reserved",
+        "sold": "Sold",
+        "cancelled": "Cancelled"
+      },
+      "kinds": {
+        "reservation": "Reservation",
+        "instalment": "Instalment",
+        "refund": "Refund"
+      }
+    },
+    "statement": {
+      "title": "Bank statement",
+      "intro": "The escrow account's bank lines. A payment out that matches an approved or paid draw is suggested; a person confirms it.",
+      "import": "Import statement",
+      "search": "Search the description",
+      "loading": "Loading",
+      "caption": "Bank statement lines of the escrow account",
+      "empty": "No bank statement loaded yet. Import the statement to match releases to draws.",
+      "noMatch": "Nothing matches these filters.",
+      "capped": "Showing the first {n} lines. Narrow the search to see others.",
+      "columns": {
+        "date": "Date",
+        "description": "Description",
+        "amount": "Amount",
+        "balance": "Balance",
+        "match": "Draw"
+      },
+      "statuses": {
+        "matched": "Matched",
+        "unmatched": "Not matched"
+      },
+      "matched": "Matched",
+      "unmatched": "Not matched",
+      "suggested": "Probably the draw for {draw}",
+      "aDraw": "a draw",
+      "confirm": "Confirm",
+      "clear": "Clear",
+      "pick": "Match to a draw",
+      "pickNone": "Choose a draw"
     }
   }
 }

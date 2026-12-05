@@ -135,3 +135,50 @@ async def test_escrow_only_tenant_can_poll_p6_import(
     summary = await client.get(f"/projects/{project}/pmo/imports/summary", headers=headers)
     assert summary.status_code == 403
     assert summary.json()["code"] == "module_not_licensed"
+
+
+async def test_escrow_only_tenant_lists_escrow_profiles_only(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    """The import screen and mapping editor of an escrow-only company read the escrow profiles;
+    the ERP and other PMO profiles, and every other PMO read, stay behind ``pmo``."""
+    tenant = pmo_tenants[0]
+    await _licence(tenant, owner_engine, "offplan_escrow")
+    project = await seed_project(tenant)
+    headers = bearer(tenant, ROLE, sub=SUB)
+
+    r = await client.get("/pmo/profiles", headers=headers)
+
+    assert r.status_code == 200, r.text
+    keys = {p["key"] for p in r.json()}
+    assert keys == {"escrow_units", "escrow_payments", "escrow_statement"}
+    summary = await client.get(f"/projects/{project}/pmo/imports/summary", headers=headers)
+    assert summary.status_code == 403
+    settings = await client.get(f"/projects/{project}/pmo/settings", headers=headers)
+    assert settings.status_code == 403
+
+
+async def test_pmo_tenant_lists_every_profile(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = pmo_tenants[0]
+    await _licence(tenant, owner_engine, "pmo")
+    headers = bearer(tenant, ROLE, sub=SUB)
+
+    r = await client.get("/pmo/profiles", headers=headers)
+
+    assert r.status_code == 200, r.text
+    keys = {p["key"] for p in r.json()}
+    assert {"escrow_units", "generic_lines", "aconex_mail_register"} <= keys
+
+
+async def test_profiles_refused_with_neither_licence(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = pmo_tenants[0]
+    await _licence(tenant, owner_engine, "notices_claims")
+
+    r = await client.get("/pmo/profiles", headers=bearer(tenant, ROLE, sub=SUB))
+
+    assert r.status_code == 403, r.text
+    assert r.json()["code"] == "module_not_licensed"

@@ -40,7 +40,8 @@ export function useCoreAccess() {
  * baseline flag and links (backend CAN_UPLOAD); `decide`: the PMO settings and the contract role
  * (CAN_DECIDE). Both need the licence to allow writing and a seat. `p6Upload`: a P6 schedule
  * import, which the off-plan escrow module allows too (sold without PMO, it needs the schedule
- * for expected progress); with escrow alone only the P6 kinds are offered.
+ * for expected progress); with escrow alone only the P6 kinds are offered. `escrowUpload`: the
+ * escrow files (units, payments, bank statement), which need the escrow licence.
  */
 export function usePmoAccess() {
   const roles = useRoles();
@@ -50,6 +51,7 @@ export function usePmoAccess() {
     upload: canUpload(roles) && write,
     decide: canDecide(roles) && write,
     p6Upload: canUpload(roles) && (write || canWrite(ent, "offplan_escrow")),
+    escrowUpload: canUpload(roles) && canWrite(ent, "offplan_escrow"),
   };
 }
 
@@ -60,5 +62,9 @@ export function usePmoAccess() {
 export function useEscrowAccess() {
   const roles = useRoles();
   const { data: ent } = useEntitlements();
-  return { decide: canDecide(roles) && canWrite(ent, "offplan_escrow") };
+  return {
+    decide: canDecide(roles) && canWrite(ent, "offplan_escrow"),
+    /** Import the units, payments and bank statement (backend CAN_UPLOAD). */
+    upload: canUpload(roles) && canWrite(ent, "offplan_escrow"),
+  };
 }

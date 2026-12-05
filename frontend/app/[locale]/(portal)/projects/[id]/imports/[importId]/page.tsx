@@ -31,7 +31,8 @@ import {
 /**
  * One import. While it is queued or parsing the page asks again every 3 s; it stops when the
  * import ends (done, failed, needs_mapping), when the page closes, and after 15 minutes. An
- * escrow-only licence (a P6 import from the escrow setup) reads it too; the mapping stays PMO's.
+ * escrow-only licence (a P6 import from the escrow setup) reads it too; the mapping stays PMO's,
+ * except for the escrow files, whose mapping the escrow licence confirms.
  */
 export default function PmoImportPage({
   params,
@@ -43,7 +44,7 @@ export default function PmoImportPage({
   const locale = useLocale() === "ar" ? "ar" : "en";
   const say = usePmoText();
   const toNotice = usePmoErrorNotice();
-  const { upload } = usePmoAccess();
+  const { upload, escrowUpload } = usePmoAccess();
   const pmo = isReadable(useEntitlements().data, "pmo");
   const names = useOwnerNames();
   const [view, setView] = useState<ImportView | null>(null);
@@ -86,8 +87,10 @@ export default function PmoImportPage({
     };
   }, [importId, round, toNotice]);
 
+  // The mapping of PMO imports is PMO's; the one of an escrow file is the escrow licence's.
+  const escrowFile = escrowUpload && view?.source_kind === "escrow";
   useEffect(() => {
-    if (!pmo) return; // the profiles are the mapping's, which is PMO's
+    if (!pmo && !escrowFile) return;
     let cancelled = false;
     pmoApi
       .listProfiles()
@@ -96,7 +99,7 @@ export default function PmoImportPage({
     return () => {
       cancelled = true;
     };
-  }, [pmo]);
+  }, [pmo, escrowFile]);
 
   const running = !!view && IMPORT_RUNNING.includes(view.status);
   const proposal = view?.mapping_proposal;
@@ -158,7 +161,7 @@ export default function PmoImportPage({
               errorCode={view.status === "failed" ? view.error_code : null}
             />
           )}
-          {view.status === "needs_mapping" && proposal && upload && (
+          {view.status === "needs_mapping" && proposal && (upload || escrowFile) && (
             <MappingEditor
               importId={view.id}
               proposal={proposal}

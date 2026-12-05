@@ -36,9 +36,9 @@ import { projectHref } from "@/lib/nav";
 import { useOwnerNames } from "@/lib/notices-api";
 import {
   IMPORT_RUNNING,
-  P6_SOURCE_KINDS,
+  importKinds,
   pmoApi,
-  PMO_SOURCE_KINDS,
+  SOURCE_KINDS,
   type ImportFilters,
   type ImportsSummary,
   type ImportSummary,
@@ -127,7 +127,12 @@ function Imports({ projectId, pmo }: { projectId: string; pmo: boolean }) {
   const say = usePmoText();
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = usePmoErrorNotice();
-  const { upload, p6Upload } = usePmoAccess();
+  const { upload, p6Upload, escrowUpload } = usePmoAccess();
+  const search = useSearchParams();
+  // A link from the escrow screens: `?source=escrow&profile=escrow_units`
+  const linked = search?.get("source");
+  const startSource = SOURCE_KINDS.find((k) => k === linked);
+  const startProfile = search?.get("profile") ?? undefined;
   const names = useOwnerNames();
   const [imports, setImports] = useState<ImportSummary[] | null>(null);
   const [settings, setSettings] = useState<PmoSettings | null>(null);
@@ -196,6 +201,16 @@ function Imports({ projectId, pmo }: { projectId: string; pmo: boolean }) {
       .getPmoSettings(projectId)
       .then((s) => !cancelled && setSettings(s))
       .catch(() => {}); // the upload panel then asks for the settings first
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, pmo]);
+
+  // The profiles: all of them with PMO, the escrow ones (which the API gives an escrow-only
+  // licence too) when only the escrow files need them.
+  useEffect(() => {
+    if (!pmo && !escrowUpload) return;
+    let cancelled = false;
     pmoApi
       .listProfiles()
       .then((list) => !cancelled && setProfiles(list))
@@ -203,8 +218,9 @@ function Imports({ projectId, pmo }: { projectId: string; pmo: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, [projectId, pmo]);
+  }, [pmo, escrowUpload]);
 
+  const kinds = importKinds({ pmo: upload, escrow: escrowUpload });
   const failedOn = filters.status === "failed";
   const sources = [...new Set((imports ?? []).map((i) => i.source_kind))];
   const cards: SummaryCard[] = [
@@ -255,12 +271,16 @@ function Imports({ projectId, pmo }: { projectId: string; pmo: boolean }) {
           }
         />
       )}
-      {p6Upload && (
+      {(p6Upload || escrowUpload) && (
         <div id="import-wizard" className="scroll-mt-4">
           <ImportUpload
             key={requested?.n ?? 0}
-            initialSource={requested?.kind}
-            kinds={upload ? PMO_SOURCE_KINDS : P6_SOURCE_KINDS}
+            initialSource={
+              requested?.kind ??
+              (startSource && kinds.includes(startSource) ? startSource : undefined)
+            }
+            initialProfile={requested ? undefined : startProfile}
+            kinds={kinds}
             projectId={projectId}
             settings={settings}
             profiles={profiles}

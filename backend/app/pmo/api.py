@@ -624,12 +624,17 @@ def _profile_view(profile: Profile) -> ProfileView:
     )
 
 
-@router.get("/pmo/profiles")
+@import_read_router.get("/pmo/profiles")
 async def list_profiles(
     user: Annotated[CurrentUser, Depends(require_roles(*CAN_READ))],
 ) -> list[ProfileView]:
-    """The built-in mapping profiles and the columns each one maps."""
-    return [_profile_view(p) for p in load_profiles().values()]
+    """The built-in mapping profiles and the columns each one maps. The route lets ``pmo`` or
+    ``offplan_escrow`` in; a company licensed for escrow alone gets the escrow profiles only,
+    which its import screen and mapping editor need."""
+    async with tenant_session(user.tenant_id) as session:
+        ent = await licence_state.load_entitlements(session, user.tenant_id)
+    pmo = "pmo" in ent.licensed
+    return [_profile_view(p) for p in load_profiles().values() if pmo or p.system == "escrow"]
 
 
 MAX_VALUE_MAP_ENTRIES = 2000

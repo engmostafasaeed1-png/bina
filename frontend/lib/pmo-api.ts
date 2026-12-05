@@ -55,10 +55,23 @@ export function erpSettingsComplete(s: PmoSettings | null): boolean {
 
 export const SOURCE_KINDS = ["p6_xer", "p6_xml", "aconex", "unifier", "erp", "escrow"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
-/** The kinds of the PMO import screen: the escrow files have their own screens. */
+/** The kinds of a PMO licence; the escrow files are offered with the escrow licence (`importKinds`). */
 export const PMO_SOURCE_KINDS: readonly SourceKind[] = SOURCE_KINDS.filter((k) => k !== "escrow");
-/** The P6 kinds: the only ones an escrow-only licence may import (backend `create_import`). */
+/** The P6 kinds: the ones either licence may import (backend `create_import`). */
 export const P6_SOURCE_KINDS: readonly SourceKind[] = ["p6_xer", "p6_xml"];
+
+/**
+ * The systems an upload offers: the P6 kinds always, the other PMO kinds with the PMO licence,
+ * and the escrow files (units, payments, bank statement) only with the escrow licence.
+ */
+export function importKinds(opts: { pmo: boolean; escrow: boolean }): readonly SourceKind[] {
+  return SOURCE_KINDS.filter((k) =>
+    P6_SOURCE_KINDS.includes(k) ? true : k === "escrow" ? opts.escrow : opts.pmo,
+  );
+}
+
+/** The off-plan escrow import profiles (units, payments, bank statement). */
+export const isEscrowProfile = (p: { system: string }): boolean => p.system === "escrow";
 
 export type ImportStatus = "queued" | "parsing" | "needs_mapping" | "done" | "failed";
 /** Statuses of an import whose job has not ended. */
@@ -158,6 +171,8 @@ export type ProfileView = {
 
 /** The canonical values an enum field may take (backend `profiles.ENUM_VALUES`). */
 export const ENUM_VALUES: Record<string, readonly string[]> = {
+  status: ["available", "reserved", "sold", "cancelled"], // an escrow unit's
+  kind: ["reservation", "instalment", "refund"], // an escrow payment's
   mail_type: [
     "letter",
     "instruction",

@@ -10,19 +10,27 @@ import ProjectDeadlinesPage from "@/app/[locale]/(portal)/projects/[id]/deadline
 import { DrawDetail } from "@/components/escrow/DrawDetail";
 import { EscrowSetup } from "@/components/escrow/EscrowSetup";
 import { Launchpad } from "@/components/home/Launchpad";
+import { ProjectsTable } from "@/components/overview/ProjectsTable";
 import { PmoProjectContext } from "@/components/pmo/usePmoProject";
+import { ApiError } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import type { Entitlements } from "@/lib/entitlements";
 import {
   escrowApi,
+  type DrawSummary,
   type DrawView,
   type EscrowView,
+  type MoneyView,
+  type PaymentView,
   type StageView,
+  type StatementLineView,
+  type UnitView,
   type WarningView,
 } from "@/lib/escrow-api";
 import { formatDual } from "@/lib/hijri";
 import { buildProjectTools } from "@/lib/nav";
 import { noticesApi } from "@/lib/notices-api";
+import type { PortfolioRow } from "@/lib/overview-api";
 import type { ContractRole, PmoProjectView } from "@/lib/pmo-api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
@@ -294,6 +302,8 @@ describe("escrow overview", () => {
     ).toEqual([
       "/projects/p1/escrow?tab=overview",
       "/projects/p1/escrow?tab=draws",
+      "/projects/p1/escrow?tab=units",
+      "/projects/p1/escrow?tab=statement",
       "/projects/p1/escrow?tab=setup",
     ]);
     expect(get).toHaveBeenCalledWith("p1");
@@ -620,6 +630,296 @@ describe("escrow setup", () => {
       ["s2", "Structure 50%", "30"],
       [null, "Roof", "55"],
     ]);
+  });
+});
+
+const money = (over: Partial<MoneyView> = {}): MoneyView => ({
+  sold_value: "20000000.0000",
+  collected: "5000000.0000",
+  released: "1000000.0000",
+  expected_balance: "4000000.0000",
+  bank_balance: "3990000.0000",
+  bank_balance_on: "2027-03-20",
+  collected_share_pct: "25.00",
+  monthly: [
+    { month: "2027-01", collected_share_pct: "10.00", certified_pct: "5.00" },
+    { month: "2027-02", collected_share_pct: "18.00", certified_pct: "20.00" },
+    { month: "2027-03", collected_share_pct: "25.00", certified_pct: null },
+  ],
+  ...over,
+});
+
+const unit = (over: Partial<UnitView> = {}): UnitView => ({
+  id: "u1",
+  unit_ref: "A-101",
+  wbs_code: "AR.T1",
+  unit_type: "2BR",
+  area_sqm: "120.5000",
+  price: "1500000.0000",
+  status: "sold",
+  sale_date: "2027-02-10",
+  buyer_ref: "B-17",
+  ...over,
+});
+
+const payment = (over: Partial<PaymentView> = {}): PaymentView => ({
+  id: "py1",
+  unit_ref: "A-101",
+  paid_on: "2027-02-12",
+  amount: "150000.0000",
+  kind: "reservation",
+  reference: "RC-9",
+  ...over,
+});
+
+const line = (over: Partial<StatementLineView> = {}): StatementLineView => ({
+  id: "l1",
+  posted_on: "2027-03-26",
+  description: "Release to developer",
+  amount: "-300000.0000",
+  balance: "3700000.0000",
+  draw_id: null,
+  suggested_draw_id: "d1",
+  ...over,
+});
+
+const summary = (over: Partial<DrawSummary> = {}): DrawSummary => ({
+  id: "d1",
+  stage_id: "s2",
+  stage_name: "Structure 50%",
+  status: "approved",
+  requested_amount: "300000.0000",
+  suggested_amount: "300000.0000",
+  amount_paid: null,
+  expected_pct: "41.20",
+  created_at: "2027-03-21T08:00:00Z",
+  submitted_at: "2027-03-22T08:00:00Z",
+  ...over,
+});
+
+const escrowPage = () => inProject("employer", <EscrowPage params={thenable({ id: "p1" })} />);
+
+describe("escrow money", () => {
+  it("overview shows money cards and chart", async () => {
+    window.localStorage.removeItem("manara.charts.hidden"); // the tests fold the charts at start
+    vi.spyOn(escrowApi, "listDraws").mockResolvedValue([]);
+    vi.spyOn(escrowApi, "getEscrow").mockResolvedValue(view({ money: money() }));
+    wrap(escrowPage());
+    const t = en.escrow.overview.money;
+    const strip = await screen.findByRole("region", { name: t.label });
+    for (const label of [t.balance, t.collected, t.released, t.sold]) {
+      expect(within(strip).getByText(label)).toBeInTheDocument();
+    }
+    expect(within(strip).getByText(/4,000,000/)).toBeInTheDocument();
+    expect(within(strip).getByText(/5,000,000/)).toBeInTheDocument();
+    expect(within(strip).getByText(/1,000,000/)).toBeInTheDocument();
+    expect(within(strip).getByText(/20,000,000/)).toBeInTheDocument();
+    // the bank figure and its date, Hijri beside Gregorian
+    expect(
+      within(strip).getByText(
+        t.bankHint
+          .replace("{amount}", "SAR 3,990,000.00")
+          .replace("{date}", formatDual("2027-03-20", "en")),
+      ),
+    ).toBeInTheDocument();
+    expect(within(strip).getByText(t.collectedHint.replace("{pct}", "25%"))).toBeInTheDocument();
+
+    const chart = await screen.findByTestId("chart-escrow-progress");
+    expect(chart).toHaveTextContent(t.chartTitle);
+    expect(chart).toHaveTextContent(t.collectedSeries);
+    expect(chart).toHaveTextContent(t.certifiedSeries);
+  });
+
+  it("overview without loaded sales asks for the units import, and has no chart", async () => {
+    vi.spyOn(escrowApi, "listDraws").mockResolvedValue([]);
+    vi.spyOn(escrowApi, "getEscrow").mockResolvedValue(view({ money: null }));
+    wrap(escrowPage());
+    expect(await screen.findByText(en.escrow.overview.money.none)).toBeInTheDocument();
+    expect(screen.queryByTestId("chart-escrow-progress")).toBeNull();
+  });
+
+  it("the new warnings are worded with their figures", async () => {
+    vi.spyOn(escrowApi, "listDraws").mockResolvedValue([]);
+    vi.spyOn(escrowApi, "getEscrow").mockResolvedValue(
+      view({
+        warnings: [
+          warning({
+            code: "sales_ahead",
+            stage_id: null,
+            figures: { collected_share_pct: "45.00", certified_pct: "20.00", points: "20.00" },
+          }),
+          warning({
+            code: "balance_mismatch",
+            severity: "alert",
+            stage_id: null,
+            figures: { difference: "250000.0000", tolerance: "10000.0000" },
+          }),
+        ],
+      }),
+    );
+    wrap(escrowPage());
+    const list = await screen.findByRole("list", { name: en.escrow.overview.warningsTitle });
+    const items = within(list).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("45%");
+    expect(items[0]).toHaveTextContent("20%");
+    expect(items[1]).toHaveTextContent("250,000");
+    expect(items[1]).toHaveTextContent("10,000");
+  });
+
+  it("units table filters by status in the address", async () => {
+    const units = vi.spyOn(escrowApi, "listUnits").mockResolvedValue([unit()]);
+    const payments = vi.spyOn(escrowApi, "listPayments").mockResolvedValue([payment()]);
+    vi.spyOn(escrowApi, "getEscrow").mockResolvedValue(view());
+    wrap(escrowPage(), { query: "tab=units&status=sold" });
+    await waitFor(() => expect(units).toHaveBeenCalledWith("p1", { status: "sold" }));
+    expect(payments).toHaveBeenCalledWith("p1", {});
+    const table = await screen.findByRole("table", { name: en.escrow.units.unitsCaption });
+    expect(within(table).getByText("A-101")).toBeInTheDocument();
+    expect(within(table).getByText("B-17")).toBeInTheDocument();
+    expect(within(table).getByText(en.escrow.units.statuses.sold)).toBeInTheDocument();
+    // only the opaque buyer reference is a column about buyers
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    expect(headers).toContain(en.escrow.units.columns.buyerRef);
+    expect(headers.filter((h) => /buyer|name|id\b/i.test(h ?? ""))).toEqual([
+      en.escrow.units.columns.buyerRef,
+    ]);
+    const pay = await screen.findByRole("table", { name: en.escrow.units.paymentsCaption });
+    expect(within(pay).getByText("RC-9")).toBeInTheDocument();
+
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: en.escrow.units.columns.status }),
+      "available",
+    );
+    await waitFor(() => expect(units).toHaveBeenLastCalledWith("p1", { status: "available" }));
+    expect(window.location.search).toContain("status=available");
+    // the search text goes to the API too
+    await userEvent.type(screen.getByRole("searchbox", { name: en.escrow.units.search }), "B2");
+    await waitFor(() =>
+      expect(units).toHaveBeenLastCalledWith("p1", { status: "available", q: "B2" }),
+    );
+  });
+
+  it("units tab links to the escrow import for those who may upload", async () => {
+    vi.spyOn(escrowApi, "listUnits").mockResolvedValue([]);
+    vi.spyOn(escrowApi, "listPayments").mockResolvedValue([]);
+    vi.spyOn(escrowApi, "getEscrow").mockResolvedValue(view());
+    const first = wrap(escrowPage(), { query: "tab=units" });
+    const units = await screen.findByRole("link", { name: en.escrow.units.importUnits });
+    expect(units).toHaveAttribute(
+      "href",
+      "/projects/p1/imports?source=escrow&profile=escrow_units",
+    );
+    expect(screen.getByRole("link", { name: en.escrow.units.importPayments })).toHaveAttribute(
+      "href",
+      "/projects/p1/imports?source=escrow&profile=escrow_payments",
+    );
+    first.unmount();
+
+    signedInAs("viewer");
+    wrap(escrowPage(), { query: "tab=units" });
+    await screen.findByText(en.escrow.units.unitsTitle);
+    expect(screen.queryByRole("link", { name: en.escrow.units.importUnits })).toBeNull();
+  });
+
+  it("statement match confirm calls the API", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(escrowApi, "getEscrow").mockResolvedValue(view());
+    vi.spyOn(escrowApi, "listDraws").mockResolvedValue([summary()]);
+    const list = vi
+      .spyOn(escrowApi, "listStatement")
+      .mockResolvedValue([
+        line(),
+        line({ id: "l2", amount: "500000.0000", suggested_draw_id: null }),
+      ]);
+    const match = vi
+      .spyOn(escrowApi, "matchLine")
+      .mockResolvedValue(line({ draw_id: "d1", suggested_draw_id: null }));
+    wrap(escrowPage(), { query: "tab=statement" });
+    await waitFor(() => expect(list).toHaveBeenCalledWith("p1", {}));
+    const rows = await screen.findAllByTestId("statement-line");
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).getByText(/Structure 50%/)).toBeInTheDocument();
+    expect(within(rows[0]).getByText(formatDual("2027-03-26", "en"))).toBeInTheDocument();
+    // money in has nothing to match
+    expect(within(rows[1]).queryByRole("button")).toBeNull();
+
+    await userEvent.click(
+      within(rows[0]).getByRole("button", { name: en.escrow.statement.confirm }),
+    );
+    await waitFor(() => expect(match).toHaveBeenCalledWith("l1", "d1"));
+    const clear = await within((await screen.findAllByTestId("statement-line"))[0]).findByRole(
+      "button",
+      { name: en.escrow.statement.clear },
+    );
+    await userEvent.click(clear);
+    await waitFor(() => expect(match).toHaveBeenLastCalledWith("l1", null));
+  });
+
+  it("statement shows the API's refusal in words and gives readers no buttons", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(escrowApi, "getEscrow").mockResolvedValue(view());
+    vi.spyOn(escrowApi, "listDraws").mockResolvedValue([summary()]);
+    vi.spyOn(escrowApi, "listStatement").mockResolvedValue([line()]);
+    vi.spyOn(escrowApi, "matchLine").mockRejectedValue(
+      new ApiError(409, "taken", "draw_already_matched"),
+    );
+    const first = wrap(escrowPage(), { query: "tab=statement" });
+    await userEvent.click(await screen.findByRole("button", { name: en.escrow.statement.confirm }));
+    expect(await screen.findByText(en.escrow.errors.draw_already_matched)).toBeInTheDocument();
+    first.unmount();
+
+    signedInAs("project_user");
+    wrap(escrowPage(), { query: "tab=statement" });
+    await screen.findAllByTestId("statement-line");
+    expect(screen.queryByRole("button", { name: en.escrow.statement.confirm })).toBeNull();
+    expect(screen.queryByRole("button", { name: en.escrow.statement.clear })).toBeNull();
+  });
+
+  it("portfolio shows escrow column only for projects with an account", () => {
+    const base: PortfolioRow = {
+      project_id: "pA",
+      name: "Tower A",
+      code: "TA",
+      contract_role: "employer",
+      spi: "1.00",
+      cpi: "1.00",
+      days_late: 0,
+      has_schedule: true,
+      theirs_received: 0,
+      waiting: { deadlines: 0, deadlines_week: 0, mail: 0, change_records: 0, next_due: null },
+      escrow: {
+        next_draw_status: "submitted",
+        worst_warning: { code: "certificate_missing", severity: "alert" },
+      },
+    };
+    const rows: PortfolioRow[] = [
+      base,
+      { ...base, project_id: "pB", name: "Villas B", escrow: null },
+      { ...base, project_id: "pC", name: "Mall C", contract_role: "contractor" },
+    ];
+    const table = (r: PortfolioRow[]) => (
+      <ProjectsTable rows={r} filter="all" onFilter={() => {}} now={new Date("2026-11-27")} />
+    );
+    const { rerender } = wrap(table(rows));
+    const header = en.portfolio.table.columns.escrow;
+    expect(screen.getByRole("columnheader", { name: header })).toBeInTheDocument();
+    const cells = screen.getAllByTestId("escrow-cell");
+    expect(cells).toHaveLength(3);
+    expect(cells[0]).toHaveTextContent(en.escrow.draws.statuses.submitted);
+    expect(cells[0]).toHaveTextContent(en.escrow.severity.alert);
+    // no account: nothing in the cell
+    expect(cells[1]).toHaveTextContent("—");
+    expect(cells[1]).not.toHaveTextContent(en.escrow.draws.statuses.submitted);
+
+    // no project has an escrow account: no column at all
+    rerender(
+      <NextIntlClientProvider locale="en" messages={en}>
+        {withEntitlements(table(rows.map((r) => ({ ...r, escrow: null }))))}
+      </NextIntlClientProvider>,
+    );
+    expect(screen.queryByRole("columnheader", { name: header })).toBeNull();
   });
 });
 

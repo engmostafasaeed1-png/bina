@@ -108,7 +108,12 @@ describe("kpiFigures", () => {
     expect(k.behind).toEqual([]);
     expect(k.over).toEqual([]);
     expect(k.waiting).toBe(0);
-    expect(shownColumns(rows)).toEqual({ schedule: false, cost: false, notices: false });
+    expect(shownColumns(rows)).toEqual({
+      schedule: false,
+      cost: false,
+      notices: false,
+      escrow: false,
+    });
   });
 
   it("splits developer side (employer, employer_agent) from contractor", () => {
@@ -216,8 +221,7 @@ describe("attentionItems", () => {
 });
 
 describe("scheduleStatus", () => {
-  const status = (spi: string, days_late: number | null) =>
-    scheduleStatus(row({ spi, days_late }));
+  const status = (spi: string, days_late: number | null) => scheduleStatus(row({ spi, days_late }));
   it.each([
     ["0.80", null, { tone: "red", wordsKey: "behindPlan" }],
     ["0.80", 0, { tone: "red", wordsKey: "behindPlan" }],

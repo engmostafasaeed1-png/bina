@@ -103,6 +103,7 @@ export function shownColumns(rows: readonly PortfolioRow[]) {
     schedule: rows.some((r) => !isUnavailable(r.spi)),
     cost: rows.some((r) => !isUnavailable(r.cpi)),
     notices: rows.some((r) => !isUnavailable(r.theirs_received)),
+    escrow: rows.some((r) => !!r.escrow),
   };
 }
 

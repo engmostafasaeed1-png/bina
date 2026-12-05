@@ -4,6 +4,8 @@ import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { dualDateText } from "@/components/pmo/DualDate";
+import { ChartPanel, useMonthName } from "@/components/ui/Charts";
+import { TrendChart } from "@/components/ui/ChartsMore";
 import { buttonClass } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { DataTable, type Column } from "@/components/ui/DataTable";
@@ -14,17 +16,19 @@ import { Link } from "@/i18n/navigation";
 import {
   escrowApi,
   pctText,
+  sarText,
   WARNING_CODES,
   type CertificateView,
   type DrawSummary,
   type EscrowView,
+  type MoneyView,
   type NodeView,
   type WarningSeverity,
   type WarningView,
 } from "@/lib/escrow-api";
 import type { Tone } from "@/lib/status";
 
-import { DRAW_STATUS_TONE, drawHref, escrowHref } from "./shared";
+import { DRAW_STATUS_TONE, drawHref, escrowHref, plainNumber } from "./shared";
 
 export const SEVERITY_TONE: Record<WarningSeverity, Tone> = {
   info: "lapis",
@@ -95,6 +99,10 @@ export function WarningItem({
         threshold: pct(f.threshold_pct),
         days: f.days ?? "—",
         waiting_days: f.waiting_days ?? "—",
+        collected: pct(f.collected_share_pct),
+        points: plainNumber(f.points) || "—",
+        difference: sarText(f.difference, locale) ?? "—",
+        tolerance: sarText(f.tolerance, locale) ?? "—",
       })
     : t("warnings.other", { code: warning.code });
   const link = warningLink(projectId, warning);
@@ -116,6 +124,80 @@ export function WarningItem({
         </Link>
       )}
     </li>
+  );
+}
+
+/** The balance, collected, released and sold value of the account, and the progress chart. */
+function MoneyPanel({ projectId, money }: { projectId: string; money: MoneyView | null }) {
+  const t = useTranslations("escrow.overview.money");
+  const locale = useLocale();
+  const lang = locale === "ar" ? "ar" : "en";
+  const monthName = useMonthName();
+  if (!money) {
+    return (
+      <p className="text-sm text-muted">
+        {t("none")}{" "}
+        <Link href={escrowHref(projectId, "units")} className="underline">
+          {t("openUnits")}
+        </Link>
+      </p>
+    );
+  }
+  const sar = (v: string) => sarText(v, locale) ?? v;
+  const cards: SummaryCard[] = [
+    {
+      key: "balance",
+      label: t("balance"),
+      value: sar(money.expected_balance),
+      tone: "lapis",
+      hint:
+        money.bank_balance !== null && money.bank_balance_on
+          ? t("bankHint", {
+              amount: sar(money.bank_balance),
+              date: dualDateText(money.bank_balance_on, lang),
+            })
+          : t("noBank"),
+    },
+    {
+      key: "collected",
+      label: t("collected"),
+      value: sar(money.collected),
+      tone: "green",
+      hint:
+        money.collected_share_pct === null
+          ? undefined
+          : t("collectedHint", { pct: pctText(money.collected_share_pct, locale) ?? "—" }),
+    },
+    { key: "released", label: t("released"), value: sar(money.released), tone: "amber" },
+    { key: "sold", label: t("sold"), value: sar(money.sold_value), tone: "grey" },
+  ];
+  const num = (v: string | null) => (v === null || v === "" ? null : Number(v));
+  return (
+    <div className="space-y-4">
+      <SummaryStrip cards={cards} label={t("label")} />
+      <ChartPanel screen="escrow">
+        <TrendChart
+          title={t("chartTitle")}
+          testId="chart-escrow-progress"
+          labels={money.monthly.map((m) => monthName(m.month))}
+          format={(v) => pctText(String(v), locale) ?? String(v)}
+          series={[
+            {
+              key: "collected",
+              label: t("collectedSeries"),
+              tone: "lapis",
+              values: money.monthly.map((m) => num(m.collected_share_pct)),
+            },
+            {
+              key: "certified",
+              label: t("certifiedSeries"),
+              tone: "green",
+              values: money.monthly.map((m) => num(m.certified_pct)),
+            },
+          ]}
+        />
+      </ChartPanel>
+    </div>
   );
 }
 
@@ -250,6 +332,7 @@ export function EscrowOverview({ projectId, escrow }: { projectId: string; escro
     <div className="space-y-6">
       <SummaryStrip cards={cards} label={tc("summaryLabel")} />
       <p className="text-sm text-muted">{tc("expectedNote")}</p>
+      <MoneyPanel projectId={projectId} money={escrow.money} />
 
       <Card as="section" aria-labelledby="escrow-warnings" className="space-y-3 p-4">
         <h2 id="escrow-warnings" className="font-display text-lg font-semibold">
