@@ -1,0 +1,111 @@
+"""CSV parsing of index values and payment periods: strict, all or nothing."""
+
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from app.escalation.csvio import CsvInvalid, RowError, parse_index_csv, parse_period_csv
+
+
+def test_parse_index_csv_with_header_and_bom() -> None:
+    data = "\ufeffmonth,value,status\n2025-01,120.0,final\n2025-02-01,121.5,provisional\n"
+
+    rows = parse_index_csv(data.encode("utf-8"))
+
+    assert rows == [
+        (date(2025, 1, 1), Decimal("120.0"), "final"),
+        (date(2025, 2, 1), Decimal("121.5"), "provisional"),
+    ]
+
+
+def test_parse_index_csv_without_header() -> None:
+    rows = parse_index_csv(b"2025-01,120\n")
+
+    assert rows == [(date(2025, 1, 1), Decimal("120"), "final")]
+
+
+def test_status_defaults_to_final() -> None:
+    rows = parse_index_csv(b"2025-01,120\n2025-02,121,\n")
+
+    assert [r[2] for r in rows] == ["final", "final"]
+
+
+def test_bad_rows_listed() -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse_index_csv(b"2025-13,1\n2025-03,abc\n")
+
+    assert caught.value.rows == [RowError(1, "bad_month"), RowError(2, "bad_value")]
+
+
+def test_bad_rows_counted_without_the_header() -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse_index_csv(b"month,value\n2025-01,1\n2025-02,x,sometimes\n")
+
+    assert caught.value.rows == [RowError(2, "bad_value"), RowError(2, "bad_status")]
+
+
+def test_month_must_be_the_first_day() -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse_index_csv(b"2025-01-15,1\n")
+
+    assert caught.value.rows == [RowError(1, "bad_month")]
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "nan", "inf", "1.1234567", "1000000000000"])
+def test_negative_or_zero_value_refused(value: str) -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse_index_csv(f"2025-01,{value}\n".encode())
+
+    assert caught.value.rows == [RowError(1, "bad_value")]
+
+
+def test_six_decimals_accepted() -> None:
+    assert parse_index_csv(b"2025-01,1.123456\n")[0][1] == Decimal("1.123456")
+
+
+def test_duplicate_month_refused() -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse_index_csv(b"2025-01,1\n2025-01-01,2\n")
+
+    assert caught.value.rows == [RowError(2, "duplicate_month")]
+
+
+def test_2001_rows_refused() -> None:
+    lines = [f"{2000 + i // 12}-{i % 12 + 1:02d},1" for i in range(2001)]
+
+    with pytest.raises(CsvInvalid) as caught:
+        parse_index_csv("\n".join(lines).encode())
+
+    assert [e.error for e in caught.value.rows] == ["too_many_rows"]
+
+
+def test_2000_rows_accepted() -> None:
+    lines = [f"{2000 + i // 12}-{i % 12 + 1:02d},1" for i in range(2000)]
+
+    assert len(parse_index_csv("\n".join(lines).encode())) == 2000
+
+
+def test_not_utf8_refused() -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse_index_csv(b"2025-01,\xff\xfe\n")
+
+    assert [e.error for e in caught.value.rows] == ["bad_encoding"]
+
+
+def test_parse_period_csv_with_note() -> None:
+    data = "month,amount,note\n2025-01,1000.50,first\n2025-02,0\n"
+
+    rows = parse_period_csv(data.encode("utf-8"))
+
+    assert rows == [
+        (date(2025, 1, 1), Decimal("1000.50"), "first"),
+        (date(2025, 2, 1), Decimal("0"), None),
+    ]
+
+
+def test_period_amount_negative_refused() -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse_period_csv(b"2025-01,-1\n")
+
+    assert caught.value.rows == [RowError(1, "bad_value")]
