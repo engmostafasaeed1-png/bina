@@ -14,6 +14,8 @@ from app.directory import KeycloakDirectory
 from app.directory import router as directory_router
 from app.documents.router import router as documents_router
 from app.documents.storage import ObjectStore
+from app.escalation.api import router as escalation_router
+from app.escalation.errors import EscalationError, escalation_error_handler
 from app.escrow.api import router as escrow_router
 from app.escrow.errors import EscrowError, escrow_error_handler
 from app.health import router as health_router
@@ -75,9 +77,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 async def validation_handler(request: Request, exc: Exception) -> Response:
     """PMO routes answer an unreadable request as ``{"detail", "code"}``, like their other 4xx."""
     assert isinstance(exc, RequestValidationError)
-    if request.url.path.startswith("/platform/") or "/escrow" in request.url.path:
+    path = request.url.path
+    if path.startswith("/platform/") or "/escrow" in path or "/escalation" in path:
         # Never echo the input: a platform request body can carry the AI key, an escrow one an
-        # account number.
+        # account number, an escalation one a pasted contract clause.
         errors = [{"type": e["type"], "loc": e["loc"], "msg": e["msg"]} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": errors, "code": "invalid_request"})
     if "/pmo/" in request.url.path or request.url.path.endswith("/pmo"):
@@ -129,6 +132,7 @@ def create_app() -> FastAPI:
     install_log_redaction()  # no submission token in the access log (whatever the format)
     app.add_middleware(RefuseNullInQuery)
     app.add_middleware(RequestIdMiddleware)  # outermost: every answer carries X-Request-ID
+    app.add_exception_handler(EscalationError, escalation_error_handler)
     app.add_exception_handler(EscrowError, escrow_error_handler)
     app.add_exception_handler(ForbiddenError, forbidden_handler)
     app.add_exception_handler(LicenceDenied, licence_denied_handler)
@@ -144,6 +148,7 @@ def create_app() -> FastAPI:
     app.include_router(notices_router)
     app.include_router(claims_router)
     app.include_router(escrow_router)
+    app.include_router(escalation_router)
     app.include_router(overview_router)
     app.include_router(platform_ai_router)
     app.include_router(platform_ai_providers_router)

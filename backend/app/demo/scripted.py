@@ -38,6 +38,7 @@ which do not exist when the pack is built (ruling F7):
   explanations (``outlier_explain``) get one demo note per outlier listed, citing page 1 of
   the first document.
 - the escrow draw report (``escrow_report``) is a fixed demo paragraph in the language asked for;
+- the escalation formula suggestion (``escalation_suggest``) is a fixed demo answer;
 - web research for market prices (``market_signals``) gets fixed demo signals (``DEMO_SIGNALS``),
   each citing one demo web page; any other research finds nothing. No search is run.
 """
@@ -86,6 +87,7 @@ from app.demo.pack import (
     DemoTruth,
     build_demo_truth,
 )
+from app.escalation.prompts import ESCALATION_SUGGEST_TASK
 from app.escrow.prompts import ESCROW_REPORT_TASK
 from app.notices.drafting import TASK as DRAFT_TASK
 from app.notices.letters import TASK as LETTER_TASK
@@ -371,6 +373,21 @@ ESCROW_REPORT_AR = (
 )
 
 
+# The escalation formula suggestion (``escalation_suggest``): a fixed demo answer, whatever the
+# clause says.
+ESCALATION_SUGGEST_ANSWER = """\
+fixed_portion: 0.20
+item: Reinforcing steel | 0.35
+item: Cement | 0.20
+item: Ready-mix concrete | 0.15
+item: Diesel | 0.10
+base_date_rule: 28 days before the latest date for submission of the Tender
+lag_months: 0
+threshold_pct: 5
+threshold_mode: excess
+cap_pct: 10"""
+
+
 def recommendation_draft(question: str, arabic: bool) -> str | None:
     """The award recommendation from the figures the message gives (``recommendation_figures``
     as JSON), or None when it names no ranked bidder. Every figure is one of the message's."""
@@ -549,6 +566,8 @@ class ScriptedDemoBackend:
         """Nothing to release; present to satisfy the backend protocol."""
 
     async def ask(self, req: AskRequest) -> AskResult:
+        if req.task == ESCALATION_SUGGEST_TASK:
+            return AskResult("answered", [AnswerPart(ESCALATION_SUGGEST_ANSWER, [])], MODEL, 0, 0)
         if req.task == ESCROW_REPORT_TASK:
             arabic = "Write Arabic only" in req.instructions
             text = ESCROW_REPORT_AR if arabic else ESCROW_REPORT_EN

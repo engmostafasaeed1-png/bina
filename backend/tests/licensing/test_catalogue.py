@@ -19,6 +19,7 @@ def test_every_job_kind_has_a_module() -> None:
         "pmo",
         "tender_analysis",
         "offplan_escrow",
+        "price_escalation",
     }
 
 
@@ -30,6 +31,7 @@ def test_catalogue_keys() -> None:
         "quote_levelling",
         "pmo",
         "offplan_escrow",
+        "price_escalation",
     )
     assert READABLE_WHEN_DROPPED == {"notices_claims"}
 

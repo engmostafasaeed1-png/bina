@@ -15,6 +15,7 @@ import {
   Settings,
   Shield,
   Sparkles,
+  TrendingUp,
   Upload,
   Vault,
   type LucideIcon,
@@ -39,6 +40,7 @@ const ICONS: Record<string, LucideIcon> = {
   gear: Cog,
   scale: Scale,
   vault: Vault,
+  "trending-up": TrendingUp,
 };
 
 /** A menu icon by name; an unknown name gets a plain circle. Decorative: the label names it. */

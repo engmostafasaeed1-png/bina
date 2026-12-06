@@ -24,6 +24,7 @@ KEYS = [
     "quote_levelling",
     "pmo",
     "offplan_escrow",
+    "price_escalation",
 ]
 
 

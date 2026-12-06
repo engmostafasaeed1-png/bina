@@ -36,6 +36,7 @@ JobKind = Literal[
     "agent_turn",
     "agent_review",
     "escrow_report",
+    "escalation_suggest",
 ]
 
 MAX_ATTEMPTS = 5  # also hard-coded in claim_next_job for expired leases

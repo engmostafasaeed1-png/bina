@@ -2,6 +2,32 @@
 
 Things to know when you upgrade. The newest release comes first.
 
+## Price escalation
+
+A new module that works out price escalation on a project's contract with a FIDIC-style formula: a fixed portion plus weighted price indices, each compared with its value in the base month. For every payment period it shows the price factor, the adjustment, the running total and the effect of a threshold or a cap. On a developer project (contract role `employer`) the wording is "exposure"; on a contractor project it is "claimable".
+
+### Upgrade and licence
+
+- **Run the database upgrade on deploy.** One migration is new: `0041_price_escalation`.
+- **New licence key: `price_escalation`.** Add it to a customer's licence to switch the module on (see `docs/operations/licensing.md`).
+- **It is sold alone.** It does not need `pmo`. With `pmo` as well, the payment periods can be pre-filled from the project's cost lines (a proposal the user checks and saves). With `notices_claims` as well, the screen links to the project's claims (the contract's claims tab on a developer project, meaning the employer or its agent, the deadlines on a contractor project).
+- **New job kind `escalation_suggest`** (the optional AI suggestion of the formula from a pasted clause; needs `price_escalation`). It goes through the existing AI gateway. There is no new import kind.
+
+### What the module does
+
+- A library of index series per company (name in English and Arabic, country, source, unit), each with monthly values marked provisional or final. A provisional value that is later replaced by a final one keeps the old figure, so a period shows how much its adjustment changed.
+- Per project: contract value, completion date, base month, optional lag, fixed portion, weights, an optional threshold (full or excess) and an optional cap on the total adjustment.
+- Results per period, a forecast to completion, warnings (threshold crossed, index value missing, cap near), a CSV export, and values or periods uploaded from CSV.
+- Only the FIDIC-style formula is supported. There is no other formula type.
+
+### Known limits
+
+- **Index values are entered by the customer, from the official source.** There is no external feed: values are typed or uploaded as CSV. The catalogue only lists common series and where they are published; its names are to be verified against the official source before a customer relies on them. The product states no law or contract requirement, and no value in it is official.
+- **The demo company's index values are demo figures.** The series are named "demo values — not official" and exist only in the demo company.
+- **Suggest needs the setup saved first.** The AI suggestion reads the pasted clause and proposes a formula for a project that already has a saved setup.
+- **A new clause pasted while a suggestion is running is not saved.** The running suggestion finishes for the clause it started with; paste the new clause again afterwards.
+- **Arabic wording is to be reviewed.** The Arabic screen text and export labels were written for this release and have not yet been reviewed by a native speaker.
+
 ## Off-plan escrow (Saudi Wafi)
 
 A new module for developers: it tracks an escrow account for an off-plan project, from sales and collections to the draws that ask for money to be released. It shows and works only on projects whose contract role is `employer`.

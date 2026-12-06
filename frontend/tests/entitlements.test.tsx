@@ -14,7 +14,13 @@ import { SeatNotice } from "@/components/licence/SeatNotice";
 import { api } from "@/lib/api";
 import { pmoApi } from "@/lib/pmo-api";
 import { getAccessToken } from "@/lib/auth";
-import { canMarkSent, canWrite, canWriteCore, isReadable } from "@/lib/entitlements";
+import {
+  canMarkSent,
+  canWrite,
+  canWriteCore,
+  isReadable,
+  MODULE_KEYS,
+} from "@/lib/entitlements";
 import { clearCache } from "@/lib/cache";
 import { JOB_ROLES, jobRoleKeys, loadRole } from "@/lib/launchpad";
 import {
@@ -71,6 +77,10 @@ afterEach(() => {
 });
 
 describe("entitlement helpers", () => {
+  it("MODULE_KEYS contains price_escalation", () => {
+    expect(MODULE_KEYS).toContain("price_escalation");
+  });
+
   it("canWrite needs a licensed module, no read-only and no missing seat", () => {
     expect(canWrite(entitlements(), "notices_claims")).toBe(true);
     expect(canWrite(entitlements({ read_only: true }), "notices_claims")).toBe(false);

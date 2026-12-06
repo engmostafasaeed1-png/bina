@@ -7,11 +7,17 @@ match. Every upload, accepted or refused, is written to the audit log.
 ## Module keys
 
 The `--modules` option takes these keys: `notices_claims`, `tender_analysis`, `contract_risk`,
-`quote_levelling`, `pmo` and `offplan_escrow`.
+`quote_levelling`, `pmo`, `offplan_escrow` and `price_escalation`.
 
 `offplan_escrow` is the Saudi Wafi off-plan escrow module for developer projects. It is sold alone
 and does not need `pmo`. The P6 schedule import is allowed with `pmo` or `offplan_escrow`; every
 other PMO import and screen still needs `pmo`. See `docs/operations/release-notes.md`.
+
+`price_escalation` is the price escalation module (FIDIC-style price adjustment formula, index
+series and a result per payment period). It is sold alone and does not need `pmo`: with `pmo` the
+payment periods can be pre-filled from the project's cost lines, and with `notices_claims` a
+project's escalation screen links to its claims. Its one job kind is `escalation_suggest` (the optional AI
+suggestion of the formula); it has no import kind. See `docs/operations/release-notes.md`.
 
 ## Before the first release
 

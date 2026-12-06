@@ -23,6 +23,7 @@
       "contract": "Contract & letters",
       "tenders": "Tenders",
       "escrow": "Escrow",
+      "escalation": "Price escalation",
       "deadlines": "Deadlines",
       "imports": "Imports",
       "settings": "Settings"
@@ -1165,7 +1166,8 @@
         "contract_risk": "Contract risk",
         "quote_levelling": "Quote levelling",
         "pmo": "Project management office",
-        "offplan_escrow": "Off-plan escrow"
+        "offplan_escrow": "Off-plan escrow",
+        "price_escalation": "Price escalation"
       },
       "pooledRow": "All modules (shared seats)",
       "pending": {
@@ -2716,6 +2718,10 @@
         "name": "Off-plan escrow",
         "value": "Wafi escrow draws against certified progress, with the draw pack."
       },
+      "escalation": {
+        "name": "Price escalation",
+        "value": "Index-based price adjustment of the contract, per payment period, with the forecast and warnings."
+      },
       "correspondence": {
         "name": "Correspondence",
         "value": "Aconex mail, what awaits a reply and what is overdue."
@@ -2773,6 +2779,10 @@
         "overview": "Escrow overview",
         "draws": "Escrow draws",
         "setup": "Escrow setup"
+      },
+      "escalation": {
+        "results": "Escalation results",
+        "indices": "Index library"
       },
       "correspondence": {
         "all": "All correspondence",
@@ -2992,6 +3002,16 @@
       "s2Body": "Expected progress comes from the latest P6 update; certificates decide when a stage is reached.",
       "s3": "Prepare and track draws",
       "s3Body": "Create a draw for a certified stage, attach the evidence and download the pack."
+    },
+    "escalation": {
+      "value": "Work out the price adjustment of the contract from the index values, per payment period, and see what it may add up to.",
+      "expect": "The adjustment per period, the cumulative and forecast figures and the warnings. The formula, the threshold and the cap come only from your setup.",
+      "s1": "Add the index values",
+      "s1Body": "Add the series your contract uses from the catalogue and enter their monthly values.",
+      "s2": "Enter the formula",
+      "s2Body": "Set the contract value, the base month, the fixed portion and the weights from the contract clause.",
+      "s3": "Read the results",
+      "s3Body": "Enter the payment periods and read the adjustment, the cumulative and the warnings."
     }
   },
   "charts": {
@@ -4491,6 +4511,318 @@
       "undoYes": "Undo the import",
       "cancel": "Cancel",
       "undone": "Removed {units} units, {payments} payments and {lines} bank lines."
+    }
+  },
+  "escalation": {
+    "notLicensedTitle": "Price escalation is not available",
+    "notLicensed": "Price escalation is not included in your company's licence.",
+    "loading": "Loading price escalation…",
+    "tabs": {
+      "label": "Price escalation sections",
+      "results": "Results",
+      "setup": "Setup",
+      "indices": "Indices"
+    },
+    "severity": {
+      "info": "Info",
+      "warn": "Warning"
+    },
+    "errors": {
+      "series_not_found": "The index series was not found.",
+      "series_name_taken": "A series with this English name already exists.",
+      "series_in_use": "The series is used in a contract formula. Remove it from the formula first.",
+      "unknown_catalogue_key": "That entry is not in the catalogue.",
+      "already_final": "A final index value cannot go back to provisional.",
+      "duplicate_month": "A month appears more than once in the list.",
+      "csv_invalid": "The file has rows that cannot be read. Nothing was saved.",
+      "file_too_large": "The file is larger than 1 MB.",
+      "project_not_found": "The project was not found.",
+      "setup_required": "Save the setup first.",
+      "base_month_required": "Give a base month or a tender date.",
+      "threshold_mode_mismatch": "Give the threshold mode together with the threshold, or neither.",
+      "weights_not_one": "The fixed portion and the weights must add up to exactly 1.0000.",
+      "no_items": "The formula needs at least one index.",
+      "too_many_items": "The formula can have at most 10 indices.",
+      "duplicate_series": "A series can appear only once in the formula.",
+      "clause_too_long": "The clause text is longer than 20,000 characters.",
+      "bad_weight": "Each weight must be above 0, and the fixed portion cannot be negative."
+    },
+    "csv": {
+      "uploading": "Uploading…",
+      "saved": "File saved: {created} added, {updated} changed.",
+      "rowsLabel": "Rows that could not be read",
+      "row": "Row {row}",
+      "more": "…and {count} more rows.",
+      "errors": {
+        "empty_file": "The file has no data rows.",
+        "bad_encoding": "The file is not UTF-8 text.",
+        "too_many_rows": "The file has more than 2,000 rows.",
+        "bad_month": "The month must be written YYYY-MM.",
+        "bad_value": "The value must be a positive number within the allowed digits.",
+        "bad_status": "The status must be provisional or final.",
+        "duplicate_month": "This month appears more than once in the file.",
+        "bad_note": "The note is longer than 500 characters or contains an invalid character.",
+        "bad_row": "This row cannot be read (a cell is too long or has an invalid character).",
+        "unknown": "This row cannot be read ({code})."
+      }
+    },
+    "results": {
+      "noSetup": "Price escalation is not set up yet",
+      "noSetupBody": "Enter the contract's price adjustment formula on the Setup tab to see the adjustment per period.",
+      "openSetup": "Open setup",
+      "warningsTitle": "Warnings",
+      "noWarnings": "No warnings.",
+      "warnings": {
+        "threshold_crossed": "In {month} the price factor Pn is {pn}: a move of {move} against the threshold of {threshold}.",
+        "index_missing": "Index values are missing ({series}) for {month}, so the adjustment is not available.",
+        "cap_near": "The cumulative adjustment of {cumulative} has used {used} of the cap of {cap}.",
+        "other": "Notice: {code}",
+        "startClaim": "Start a claim or notice"
+      },
+      "summaryLabel": "Escalation figures",
+      "cumulative": "Cumulative adjustment",
+      "forecast": "Forecast adjustment",
+      "forecastProvisional": "Uses provisional index values",
+      "wording": {
+        "exposure": "Exposure",
+        "claimable": "Claimable"
+      },
+      "wordingHint": {
+        "exposure": "Cumulative plus forecast: what the project may have to pay.",
+        "claimable": "Cumulative plus forecast: what you may claim."
+      },
+      "latestPn": "Latest Pn",
+      "capUsed": "Cap used",
+      "noCap": "No cap",
+      "capOf": "Cap {cap}",
+      "notAvailable": "Not available",
+      "col": {
+        "month": "Month",
+        "amount": "Amount",
+        "pn": "Pn",
+        "adjustment": "Adjustment",
+        "cumulative": "Cumulative",
+        "status": "Status"
+      },
+      "badges": {
+        "provisional": "Provisional",
+        "capped": "Capped",
+        "revision": "Revision {amount}"
+      },
+      "periodsTitle": "Payment periods",
+      "periodsCaption": "Price escalation per payment period",
+      "exportCsv": "Export CSV",
+      "noPeriods": "No payment periods yet. Add them below, upload a CSV or fill them from the PMO.",
+      "cumulativeChart": "Cumulative adjustment",
+      "ratioChart": "Index ratio against the base month",
+      "cumulativeSeries": "Cumulative adjustment",
+      "forecastTitle": "Forecast",
+      "forecastIntro": "The remaining contract value spread evenly over the months to the completion date, at the latest index values.",
+      "forecastRemaining": "Remaining value",
+      "forecastMonths": "Months to completion",
+      "forecastMonthly": "Per month",
+      "forecastPn": "Forecast Pn",
+      "forecastAdjustment": "Forecast adjustment",
+      "changeSetup": "Change the setup"
+    },
+    "periods": {
+      "title": "Payment periods",
+      "intro": "The amount of each month's payment application, in {currency}. The adjustment is worked out on these amounts.",
+      "readOnly": "You can read the periods but not change them.",
+      "proposal": {
+        "title": "Periods from the PMO",
+        "body": "The PMO cost lines give {count} months. Months already in the list are replaced; the others stay. Nothing is saved until you confirm.",
+        "skippedCurrency": "{count} cost lines in a currency other than {currency} were left out.",
+        "skippedNegative": "Months that net below zero (credit notes) were left out: {months}.",
+        "confirm": "Use these periods",
+        "cancel": "Cancel"
+      },
+      "empty": "No periods yet.",
+      "month": "Month",
+      "amount": "Amount ({currency})",
+      "note": "Note",
+      "remove": "Remove the period {month}",
+      "removeShort": "Remove",
+      "add": "Add a period",
+      "fillPmo": "Fill from PMO",
+      "save": "Save periods",
+      "saved": "Periods saved.",
+      "csv": "Upload periods (CSV)",
+      "csvHint": "Columns month, amount and an optional note. Months are added or updated; the others stay. Up to 2,000 rows, 1 MB.",
+      "monthInvalid": "Choose a month.",
+      "monthDuplicate": "This month is in the list twice.",
+      "amountInvalid": "Enter an amount with up to 4 decimals."
+    },
+    "setup": {
+      "readOnly": "You can read the setup but not change it.",
+      "formLabel": "Price escalation setup",
+      "contract": {
+        "title": "Contract",
+        "intro": "The figures and dates of the contract the adjustment is worked out for.",
+        "currency": "Currency",
+        "value": "Contract value",
+        "valueInvalid": "Enter an amount above 0 with up to 4 decimals.",
+        "completion": "Completion date",
+        "dateRequired": "Choose a date.",
+        "tender": "Tender date",
+        "baseMonth": "Base month",
+        "baseHint": "The month of the base index values I0. Filled from the tender date minus 28 days; you can change it.",
+        "baseRequired": "Give a base month or a tender date.",
+        "lag": "Lag in months",
+        "lagHint": "How many months before the payment month the index value is read (0 to 12).",
+        "lagInvalid": "Enter a whole number from 0 to 12."
+      },
+      "formula": {
+        "title": "Formula",
+        "intro": "Pn = a + Σ b × (In / I0). The fixed portion a and the weights b must add up to exactly 1.0000.",
+        "fixed": "Fixed portion (a)",
+        "fixedHint": "For example 0.30. Use 0 if none of the price is fixed.",
+        "weightInvalid": "Enter a number above 0 with up to 4 decimals.",
+        "fromClause": "Weights from the clause (match each to a series)",
+        "addAsRow": "Add as a row",
+        "noSeries": "The library has no index series yet.",
+        "openIndices": "Add series on the Indices tab",
+        "series": "Index series",
+        "pickSeries": "Choose a series",
+        "seriesRequired": "Choose a series.",
+        "seriesTwice": "A series can be used only once.",
+        "weight": "Weight (b)",
+        "label": "Label (optional)",
+        "remove": "Remove index {n}",
+        "removeShort": "Remove",
+        "addItem": "Add an index",
+        "sumMustBeOne": "The sum must be exactly 1.0000 before you can save."
+      },
+      "limits": {
+        "title": "Threshold and cap",
+        "intro": "Optional. Read the contract: neither is assumed.",
+        "threshold": "Threshold (%)",
+        "thresholdHint": "Leave empty if the contract has none.",
+        "percentInvalid": "Enter a percentage from 0 to 100.",
+        "mode": "Threshold mode",
+        "modes": {
+          "excess": "Only the part above the threshold",
+          "full": "The whole move once it is crossed"
+        },
+        "modeHint": {
+          "excess": "Only the part of the move above the threshold is adjusted.",
+          "full": "Once the threshold is crossed, the whole move is adjusted."
+        },
+        "cap": "Cap on the cumulative adjustment (% of contract value)",
+        "capHint": "Leave empty if there is no cap.",
+        "capInvalid": "Enter a percentage above 0 and up to 100.",
+        "pmoParty": "Contractor name in the PMO cost lines",
+        "pmoPartyHint": "Used by Fill from PMO to take only this contractor's invoices. Leave empty for all."
+      },
+      "fixErrors": "Some fields need attention before the setup can be saved.",
+      "save": "Save setup",
+      "saved": "Setup saved.",
+      "suggestTitle": "Suggest from the contract",
+      "suggestIntro": "Paste the price adjustment clause and the AI proposes the formula. Check it against the contract: nothing changes until you apply it and save."
+    },
+    "suggest": {
+      "clause": "Clause text",
+      "clauseHint": "Paste the price adjustment clause from the contract or its particular conditions.",
+      "tooLong": "The clause is longer than 20,000 characters.",
+      "ask": "Suggest",
+      "counter": "{count} / {max} characters",
+      "saveFirst": "Save the setup first.",
+      "pending": "Reading the clause…",
+      "skipped": "Your company has no AI available for this, so there is no suggestion. Enter the formula by hand.",
+      "failed": "The clause could not be read. Try again, or enter the formula by hand.",
+      "title": "Suggestion",
+      "notSaved": "This is a proposal only. Check it against the contract. It is not saved.",
+      "fixed": "Fixed portion",
+      "lag": "Lag in months",
+      "threshold": "Threshold",
+      "mode": "Threshold mode",
+      "modes": {
+        "excess": "Only the part above the threshold",
+        "full": "The whole move"
+      },
+      "cap": "Cap",
+      "sum": "Fixed portion plus weights",
+      "baseRule": "Base date rule:",
+      "items": "Indices named in the clause",
+      "mapNote": "The indices are named in words: map each to a series after applying.",
+      "apply": "Apply to form"
+    },
+    "indices": {
+      "title": "Index library",
+      "intro": "The index series your company uses, with their monthly values. They are shared by all projects.",
+      "empty": "No index series yet.",
+      "emptyBody": "Add one from the catalogue or create your own below.",
+      "caption": "Index series",
+      "col": {
+        "name": "Series",
+        "country": "Country",
+        "unit": "Unit",
+        "latest": "Latest value",
+        "status": "Status",
+        "actions": "Actions"
+      },
+      "countries": {
+        "SA": "Saudi Arabia",
+        "EG": "Egypt",
+        "AE": "United Arab Emirates",
+        "QA": "Qatar",
+        "other": "Other"
+      },
+      "noValues": "No values",
+      "statusNone": "No values",
+      "status": {
+        "provisional": "Provisional",
+        "final": "Final"
+      },
+      "delete": "Delete",
+      "deleteSeries": "Delete the series {name}",
+      "deleteQuestion": "Delete this series and its values?",
+      "deleteConfirm": "Yes, delete",
+      "deleteCancel": "Cancel",
+      "catalogue": {
+        "title": "Add from the catalogue",
+        "intro": "Common index series with the body that publishes them. The catalogue has names only, no values.",
+        "show": "Show the catalogue",
+        "hide": "Hide the catalogue",
+        "verify": "Verify the official source: check the publisher's current series before relying on it.",
+        "add": "Add",
+        "added": "Added"
+      },
+      "newSeries": {
+        "title": "New series",
+        "nameEn": "Name in English",
+        "nameAr": "Name in Arabic",
+        "country": "Country",
+        "unit": "Unit",
+        "source": "Where it is published",
+        "sourceHint": "The publisher and the series title, so others can check the values.",
+        "required": "Required.",
+        "save": "Add series"
+      },
+      "values": {
+        "title": "Values of {name}",
+        "intro": "One value per month. A final value replaces a provisional one; a final value cannot go back to provisional.",
+        "empty": "No values yet.",
+        "caption": "Monthly values of {name}",
+        "col": {
+          "month": "Month",
+          "value": "Value",
+          "status": "Status",
+          "note": "Note"
+        },
+        "replaced": "(was {value} provisional)",
+        "formLabel": "Add or change a monthly value",
+        "month": "Month",
+        "value": "Value",
+        "statusLabel": "Status",
+        "statusHint": "Provisional until the publisher confirms it.",
+        "monthInvalid": "Choose a month.",
+        "valueInvalid": "Enter a value above 0 with up to 6 decimals.",
+        "save": "Save value",
+        "saved": "Value saved.",
+        "csv": "Upload values (CSV)",
+        "csvHint": "Columns month, value and an optional status (provisional or final, final by default). Up to 2,000 rows, 1 MB. A file with any bad row is refused whole."
+      }
     }
   }
 }

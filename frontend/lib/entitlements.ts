@@ -8,6 +8,7 @@ export const MODULE_KEYS = [
   "quote_levelling",
   "pmo",
   "offplan_escrow",
+  "price_escalation",
 ] as const;
 export type ModuleKey = (typeof MODULE_KEYS)[number];
 

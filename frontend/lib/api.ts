@@ -87,6 +87,8 @@ export class ApiError extends Error {
     readonly existingId?: string,
     /** The status of the record that already exists (a PMO link: `existing_status`). */
     readonly existingStatus?: string,
+    /** The error body as the API sent it (a CSV refusal lists its bad `rows` in it). */
+    readonly body?: Record<string, unknown>,
   ) {
     super(detail ?? `Request failed with status ${status}`);
     this.name = "ApiError";
@@ -195,6 +197,7 @@ async function send(path: string, init: RequestInit): Promise<Response> {
       typeof b.code === "string" ? b.code : STATUS_CODES[res.status],
       typeof existing === "string" ? existing : undefined,
       typeof b.existing_status === "string" ? b.existing_status : undefined,
+      body && typeof body === "object" ? (body as Record<string, unknown>) : undefined,
     );
   }
   storage()?.removeItem(SIGN_IN_MARKER); // signed in and accepted: no loop

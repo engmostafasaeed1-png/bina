@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from app.ai.gateway import BackendResolver
 from app.directory import Directory
 from app.documents.storage import ObjectStore
+from app.escalation.suggest import escalation_suggest, skip_suggest
 from app.escrow import importer as _escrow_importer  # noqa: F401  (registers the escrow importer)
 from app.escrow.report import escrow_report, skip_report
 from app.mail import Mailer
@@ -78,6 +79,7 @@ HANDLERS: dict[JobKind, Handler] = {
     "agent_turn": agent_turn,
     "agent_review": agent_review,
     "escrow_report": escrow_report,
+    "escalation_suggest": escalation_suggest,
 }
 
 # Marks a job's subject row failed (``error_code`` = the licence reason) when the worker skips the
@@ -101,6 +103,7 @@ ON_SKIP: dict[JobKind, Callable[[ClaimedJob, str], Awaitable[None]]] = {
     "agent_turn": mark_turn_failed,
     "agent_review": mark_review_failed,
     "escrow_report": skip_report,  # no subject row: the job itself ends skipped
+    "escalation_suggest": skip_suggest,  # likewise
 }
 
 # Run after a job of these kinds, once its handler returned or raised, or its skip was marked

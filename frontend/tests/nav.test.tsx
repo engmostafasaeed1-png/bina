@@ -128,6 +128,7 @@ describe("project tools", () => {
       "correspondence",
       "contract",
       "tenders",
+      "escalation",
       "deadlines",
       "imports",
       "settings",
@@ -146,6 +147,7 @@ describe("project tools", () => {
       "overview",
       "contract",
       "tenders",
+      "escalation",
       "deadlines",
     ]);
   });
@@ -178,6 +180,7 @@ describe("project tools", () => {
       "correspondence",
       "contract",
       "tenders",
+      "escalation",
       "deadlines",
       "imports",
       "settings",
