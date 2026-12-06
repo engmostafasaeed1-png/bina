@@ -101,8 +101,8 @@ async def test_setup_roundtrip_worked_example(
     assert view["contract"]["fixed_portion"] == "0.2000"
     assert [i["weight"] for i in view["items"]] == ["0.4000", "0.2500", "0.1500"]
     assert [i["name_en"] for i in view["items"]] == ["Steel", "Cement", "Diesel"]
-    assert view["results"] is None
-    assert view["warnings"] == []
+    assert view["results"]["periods"] == []  # no periods yet; the results view is real now
+    assert [w["code"] for w in view["warnings"]] == ["index_missing"]  # no base values stored
     assert view["wording"] == "exposure"
     again = await client.put(
         f"/projects/{project}/escalation",

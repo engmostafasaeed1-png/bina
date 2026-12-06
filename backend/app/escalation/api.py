@@ -4,19 +4,22 @@ passes)."""
 
 import uuid
 from collections.abc import Callable, Coroutine
-from typing import Annotated, ClassVar, Final
+from typing import Annotated, ClassVar, Final, Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
+from app.audit import record_event
 from app.auth import CurrentUser, current_user
 from app.db import tenant_session
 from app.documents.router import SizeLimitedRoute
-from app.escalation import library, periods, setup
+from app.escalation import library, periods, setup, view
 from app.escalation.catalogue import CATALOGUE, CatalogueEntry
 from app.escalation.csvio import CsvInvalid, parse_index_csv, parse_period_csv
 from app.escalation.errors import MESSAGES, EscalationError
+from app.escalation.export import export_csv
 from app.escalation.schemas import (
     ContractIn,
     EscalationView,
@@ -162,16 +165,55 @@ async def post_values_csv(
         return await library.save_values(session, user, series_id, values, source="csv")
 
 
+@router.get("/projects/{project_id}/escalation")
+async def get_escalation(project_id: uuid.UUID, user: Readers) -> EscalationView:
+    """The setup, the calculation per period, the forecast and the warnings (``contract`` is
+    null before the setup is saved)."""
+    async with tenant_session(user.tenant_id) as session:
+        return await view.escalation_view(session, user, project_id, view.riyadh_today())
+
+
+@router.get("/projects/{project_id}/escalation/export.csv")
+async def get_export(
+    project_id: uuid.UUID, user: Readers, lang: Annotated[Literal["en", "ar"], Query()] = "en"
+) -> Response:
+    """The results as a CSV file (UTF-8 with BOM), audited."""
+    async with tenant_session(user.tenant_id) as session:
+        project = await setup.load_project(session, project_id)
+        full = await view.escalation_view(session, user, project_id, view.riyadh_today())
+        if full.contract is None:
+            raise EscalationError(409, "setup_required")
+        await record_event(
+            session,
+            user,
+            "escalation.exported",
+            "escalation_contract",
+            str(full.contract.id),
+            data={
+                "contract_id": str(full.contract.id),
+                "lang": lang,
+                "periods": len(full.contract.periods),
+            },
+        )
+        data = export_csv(full, lang)
+        filename = f"escalation-{project.code}.csv"
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.put("/projects/{project_id}/escalation")
 async def put_escalation(project_id: uuid.UUID, body: ContractIn, user: Deciders) -> EscalationView:
     """Create or update the project's setup (formula, base month, threshold, cap)."""
     async with tenant_session(user.tenant_id) as session:
-        contract = await setup.save_contract(session, user, project_id, body)
-        project = await setup.load_project(session, project_id)
-        ent = await state.load_entitlements(session, user.tenant_id)
-        return await setup.setup_view(
-            session, project, contract, pmo_available="pmo" in ent.licensed
-        )
+        await setup.save_contract(session, user, project_id, body)
+        return await view.escalation_view(session, user, project_id, view.riyadh_today())
 
 
 @router.put("/projects/{project_id}/escalation/periods")
@@ -182,13 +224,10 @@ async def put_periods(
 ) -> EscalationView:
     """Replace the list of payment periods."""
     async with tenant_session(user.tenant_id) as session:
-        project = await setup.load_project(session, project_id)
+        await setup.load_project(session, project_id)
         contract = await setup.require_contract(session, project_id, lock=True)
         await periods.save_periods(session, user, contract, body)
-        ent = await state.load_entitlements(session, user.tenant_id)
-        return await setup.setup_view(
-            session, project, contract, pmo_available="pmo" in ent.licensed
-        )
+        return await view.escalation_view(session, user, project_id, view.riyadh_today())
 
 
 @router.get("/projects/{project_id}/escalation/pmo-periods")

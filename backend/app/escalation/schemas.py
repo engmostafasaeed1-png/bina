@@ -210,6 +210,7 @@ class ResultsView(BaseModel):
 class WarningView(BaseModel):
     code: Literal["threshold_crossed", "index_missing", "cap_near"]
     severity: Literal["warn", "info"]
+    month: date | None = None
     figures: dict[str, Any]
 
 
