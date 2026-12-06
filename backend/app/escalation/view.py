@@ -156,6 +156,12 @@ def _results(formula: Formula, values: Values, calc: Calculation) -> ResultsView
                 capped=p.capped,
                 revision=p.revision,
                 missing=list(p.missing),
+                index_values={
+                    sid: None
+                    if (pt := values.get(sid, {}).get(p.index_month)) is None
+                    else pt.value
+                    for sid in formula.weights
+                },
             )
             for p in calc.periods
         ],

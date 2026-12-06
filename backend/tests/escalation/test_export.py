@@ -89,12 +89,14 @@ async def test_export_rows_and_bom(
     december = dict(zip(heading, data[1], strict=True))
     assert december["pn"] == "1.080000"
     assert december["adjustment"] == "75000.00"
-    assert december["Steel"] == "1.150000"
+    assert december["Steel"] == "138.000000"
+    assert december["Cement"] == "99.750000"
     assert december["amount"] == "2500000.00"
     january = dict(zip(heading, data[2], strict=True))
     assert january["pn"] == ""
     assert january["adjustment"] == ""
     assert january["factor"] == ""
+    assert january["Steel"] == ""  # no value stored for the index month: empty, not 0
     assert january["cumulative"] == "75000.00"
     assert ids  # the series exist
 

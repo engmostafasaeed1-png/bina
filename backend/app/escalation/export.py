@@ -49,6 +49,11 @@ _LABELS: Final[dict[Lang, dict[str, str]]] = {
 }
 
 
+def _safe(name: str) -> str:
+    """A user-entered name that a spreadsheet would read as a formula gets a leading quote."""
+    return "'" + name if name[:1] in ("=", "+", "-", "@") else name
+
+
 def _month(m: date) -> str:
     return f"{m.year:04d}-{m.month:02d}"
 
@@ -63,7 +68,7 @@ def _money(value: Decimal | None) -> str:
 
 def export_csv(view: EscalationView, lang: Lang) -> bytes:
     """The CSV of ``view`` (which must have its setup and results) in ``lang``. The column of
-    each index holds its ratio to the base month for the period's index month."""
+    each index holds its value Iᵢn at the period's index month."""
     label = _LABELS[lang]
     contract, results = view.contract, view.results
     assert contract is not None
@@ -73,11 +78,11 @@ def export_csv(view: EscalationView, lang: Lang) -> bytes:
     writer.writerow([f"# {label['base_month']}: {contract.base_month.isoformat()}"])
     writer.writerow([f"# {label['fixed_portion']}: {contract.fixed_portion}"])
     for item in view.items:
-        name = item.name_ar if lang == "ar" else item.name_en
+        name = _safe(item.name_ar if lang == "ar" else item.name_en)
         writer.writerow([f"# {name}: {item.weight}, {_text(item.base_value)}"])
     writer.writerow(
         [label["month"], label["amount"]]
-        + [item.name_ar if lang == "ar" else item.name_en for item in view.items]
+        + [_safe(item.name_ar if lang == "ar" else item.name_en) for item in view.items]
         + [
             label["pn"],
             label["factor"],
@@ -88,11 +93,10 @@ def export_csv(view: EscalationView, lang: Lang) -> bytes:
             label["revision"],
         ]
     )
-    ratios = {r.series_id: {month: ratio for month, ratio in r.points} for r in results.ratios}
     for p in results.periods:
         writer.writerow(
             [_month(p.month), _money(p.amount)]
-            + [_text(ratios.get(item.series_id, {}).get(p.index_month)) for item in view.items]
+            + [_text(p.index_values.get(item.series_id)) for item in view.items]
             + [
                 _text(p.pn),
                 _text(p.factor),

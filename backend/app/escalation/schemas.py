@@ -180,6 +180,7 @@ class PeriodView(BaseModel):
     capped: bool
     revision: Decimal | None
     missing: list[uuid.UUID]
+    index_values: dict[uuid.UUID, Decimal | None] = {}  # Iᵢn per series at index_month
 
 
 class ForecastView(BaseModel):
