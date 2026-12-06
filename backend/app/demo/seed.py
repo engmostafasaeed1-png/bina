@@ -19,6 +19,9 @@ functions the API uses, in-process (no HTTP):
    until ``done`` (a stop at ``needs_mapping`` confirms the proposed mapping and goes on): six
    P6 updates (the first is the baseline), the Aconex register with its PDFs, the Unifier
    change orders and the three Fusion exports; then the developer's own six P6 updates;
+   The developer's escrow account follows (``escrow``): five stages set from the schedule's
+   expected progress, certificates for stages 1 to 3, stages 1 and 2 drawn and paid, stage 3
+   ready to draw;
 6. the link proposals waited for (the rules and the model's step) and every proposed link
    confirmed;
 7. the letters filed against each main contract and read; every event they propose confirmed,
@@ -54,12 +57,14 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from io import BytesIO
 from typing import Any, cast
 
 from fastapi import UploadFile
 from sqlalchemy import select, text
+from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from starlette.datastructures import Headers
 
@@ -72,6 +77,15 @@ from app.demo.pack import (
     DEMO_SEED,
     DEVELOPER,
     ERP_PROJECT,
+    ESCROW_BANK,
+    ESCROW_CERTIFIER,
+    ESCROW_DRAWS,
+    ESCROW_LAST4,
+    ESCROW_LICENCE,
+    ESCROW_LICENCE_AGE_DAYS,
+    ESCROW_READY_CERTIFICATE_AGE,
+    ESCROW_SELLABLE_VALUE,
+    ESCROW_STAGES,
     FUSION_PROFILES,
     OWN_ORGANISATION,
     PROJECTS,
@@ -80,13 +94,33 @@ from app.demo.pack import (
     DemoFile,
     DemoPack,
     DemoTender,
+    EscrowRelease,
     ProjectKey,
     build_demo_pack,
+    escrow_certificate_pdf,
+    escrow_evidence_png,
+    escrow_money_files,
+    escrow_plan,
 )
 from app.demo.wipe import WipeReport, wipe_tenant
 from app.directory import Directory, DirectoryUser
 from app.documents.intake import discard_object, ingest_pdf
 from app.documents.storage import ObjectStore
+from app.escrow import draws as escrow_draws
+from app.escrow import ledger as escrow_ledger
+from app.escrow import setup as escrow_setup
+from app.escrow.files import store_file
+from app.escrow.models import EscrowDraw
+from app.escrow.money import suggest_matches
+from app.escrow.progress import expected_progress
+from app.escrow.schemas import (
+    AccountIn,
+    CertificateIn,
+    DrawChange,
+    DrawIn,
+    EvidenceIn,
+    StageIn,
+)
 from app.licensing import keys, seats
 from app.notices import clocks, letters
 from app.notices import register as notice_register
@@ -123,7 +157,7 @@ from app.worker.queue import ClaimedJob, JobKind
 DEMO_COMPANY = "Demo — Wadi Al-Noor Contracting"
 DEMO_COUNTRY = "SA"
 DEMO_SEATS = 5
-DEMO_MODULES = ("notices_claims", "pmo", "tender_analysis")
+DEMO_MODULES = ("notices_claims", "pmo", "tender_analysis", "offplan_escrow")
 LICENCE_DAYS = 365
 # The two messages put to the demo tender's agent, in one conversation: the first is answered from
 # the levelling, the past rates and the calculator; the second ends with a proposed risk check.
@@ -216,6 +250,7 @@ class SeedReport:
     projects: dict[str, uuid.UUID] = field(default_factory=dict)
     imports: int = 0
     developer_updates: int = 0
+    escrow_draws: int = 0
     duties_confirmed: int = 0
     links_confirmed: int = 0
     events_confirmed: int = 0
@@ -393,6 +428,19 @@ async def _check_wipeable(owner_engine: AsyncEngine, tenant_id: uuid.UUID) -> No
 
 
 # --- the steps ---------------------------------------------------------------------------
+
+
+def _morning(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, 9, tzinfo=UTC)
+
+
+def _typed_upload(filename: str, data: bytes, content_type: str) -> UploadFile:
+    return UploadFile(
+        BytesIO(data),
+        size=len(data),
+        filename=filename,
+        headers=Headers({"content-type": content_type}),
+    )
 
 
 def _upload(file: DemoFile) -> UploadFile:
@@ -574,6 +622,173 @@ class _Seeder:
             )
             await self._finish_import(created.import_id, "The developer's P6 import")
             self.report.developer_updates += 1
+
+    async def escrow(self) -> None:
+        """The developer project's escrow account (``app.demo.pack``): five stages whose
+        thresholds follow the schedule's latest expected progress, the engineer's certificates
+        for stages 1 to 3 (small generated PDFs), stages 1 and 2 drawn with a photograph as
+        evidence and paid, stage 3 left ready to draw. Everything goes through the escrow
+        services; the draws' dates are then set to fixed days before ``today``."""
+        project_id = self.projects[DEVELOPER]
+        today = self.pack.today
+        scope = [code for code, _ in self.pack.developer_schedule[-1].wbs[1:]]
+        async with tenant_session(self.user.tenant_id) as session:
+            account = await escrow_setup.save_account(
+                session,
+                self.user,
+                project_id,
+                AccountIn(
+                    licence_number=ESCROW_LICENCE,
+                    licence_date=today - timedelta(days=ESCROW_LICENCE_AGE_DAYS),
+                    bank_name=ESCROW_BANK,
+                    account_last4=ESCROW_LAST4,
+                    sellable_value=ESCROW_SELLABLE_VALUE,
+                    scope_wbs=scope,
+                ),
+            )
+            expected = (await expected_progress(session, account)).total.expected_pct
+            if expected is None:
+                raise SeedError("The developer schedule gave no expected progress for escrow.")
+            try:
+                plan = escrow_plan(expected)
+            except ValueError as exc:
+                raise SeedError(str(exc)) from None
+            stages = await escrow_setup.save_stages(
+                session,
+                self.user,
+                account,
+                [
+                    StageIn(
+                        name=name,
+                        threshold_pct=threshold,
+                        release_kind="cumulative_share",
+                        release_share_pct=share,
+                    )
+                    for (name, share), threshold in zip(ESCROW_STAGES, plan.thresholds, strict=True)
+                ],
+            )
+            ages = [story.certificate_age for story in ESCROW_DRAWS] + [
+                ESCROW_READY_CERTIFICATE_AGE
+            ]
+            certificates = []
+            for stage, certified, age in zip(stages, plan.certified, ages, strict=False):
+                issued_on = today - timedelta(days=age)
+                pdf = escrow_certificate_pdf(stage.name, certified, issued_on)
+                file = await store_file(
+                    session,
+                    self.store,
+                    self.user,
+                    project_id,
+                    "certificate",
+                    _typed_upload(f"certificate-{stage.position}.pdf", pdf, "application/pdf"),
+                )
+                certificates.append(
+                    await escrow_setup.add_certificate(
+                        session,
+                        self.user,
+                        account,
+                        CertificateIn(
+                            issued_on=issued_on,
+                            issued_by=ESCROW_CERTIFIER,
+                            certified_pct=certified,
+                            file_id=file.id,
+                        ),
+                    )
+                )
+            certificate_ids = [c.id for c in certificates]
+            stage_ids = [s.id for s in stages]
+
+        releases: list[EscrowRelease] = []
+        for story in ESCROW_DRAWS:
+            index = story.stage - 1
+            async with tenant_session(self.user.tenant_id) as session:
+                account = await escrow_setup.require_account(session, project_id)
+                photo = await store_file(
+                    session,
+                    self.store,
+                    self.user,
+                    project_id,
+                    "evidence",
+                    _typed_upload(
+                        f"site-photo-stage-{story.stage}.png",
+                        escrow_evidence_png(story.stage),
+                        "image/png",
+                    ),
+                )
+                draw = await escrow_draws.create_draw(
+                    session,
+                    self.user,
+                    account,
+                    DrawIn(
+                        stage_id=stage_ids[index],
+                        collected_to_date=story.collected,
+                        collected_as_of=today - timedelta(days=story.created_age),
+                        certificate_ids=[certificate_ids[index]],
+                        evidence=[EvidenceIn(file_id=photo.id)],
+                    ),
+                )
+                draw_id, amount = draw.id, draw.requested_amount
+            for status in ("submitted", "approved", "paid"):
+                async with tenant_session(self.user.tenant_id) as session:
+                    await escrow_draws.change_draw(
+                        session,
+                        self.user,
+                        draw_id,
+                        DrawChange(status=status, amount_paid=amount if status == "paid" else None),
+                    )
+            at = {
+                name: _morning(today - timedelta(days=age))
+                for name, age in (
+                    ("created_at", story.created_age),
+                    ("submitted_at", story.submitted_age),
+                    ("approved_at", story.approved_age),
+                    ("paid_at", story.paid_age),
+                )
+            }
+            async with tenant_session(self.user.tenant_id) as session:
+                await session.execute(
+                    sql_update(EscrowDraw)
+                    .where(EscrowDraw.id == draw_id)
+                    .values(**at, updated_at=at["paid_at"])
+                )
+            self.report.escrow_draws += 1
+            releases.append(
+                EscrowRelease(today - timedelta(days=story.paid_age), amount, len(releases) + 1)
+            )
+        await self._escrow_money(plan.certified[-1], releases)
+
+    async def _escrow_money(self, certified: Decimal, releases: list[EscrowRelease]) -> None:
+        """The unit list, 14 months of buyers' payments and the bank statement go in through the
+        escrow import; the statement's two outgoing lines are then confirmed against the paid
+        draws (by the suggested match), which audits them."""
+        project_id = self.projects[DEVELOPER]
+        try:
+            files = escrow_money_files(self.pack.today, self.pack.seed, certified, releases)
+        except ValueError as exc:
+            raise SeedError(str(exc)) from None
+        for key, file in zip(
+            ("escrow_units", "escrow_payments", "escrow_statement"), files, strict=True
+        ):
+            created = await pmo_api.create_import(
+                project_id=project_id,
+                user=self.user,
+                store=self.store,
+                source_kind="escrow",
+                file=_upload(file),
+                attachments=None,
+                profile_key=key,
+                is_baseline=None,
+                bp_type=None,
+                bp_category=None,
+            )
+            await self._finish_import(created.import_id, f"The {key} import")
+        async with tenant_session(self.user.tenant_id) as session:
+            account = await escrow_setup.require_account(session, project_id)
+            found = await suggest_matches(session, account)
+            if len(found) != len(releases):
+                raise SeedError("The statement's releases did not match the paid draws.")
+            for match in found:
+                await escrow_ledger.match_line(session, self.user, match.line_id, match.draw_id)
 
     async def imports(self) -> None:
         project_id = self.projects[CONTRACTOR]
@@ -897,6 +1112,7 @@ async def seed(
     await seeder.contracts_and_registers()
     await seeder.imports()
     await seeder.developer_imports()
+    await seeder.escrow()
     await seeder.links()
     await seeder.letters()
     await seeder.tender()

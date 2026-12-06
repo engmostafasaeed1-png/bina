@@ -1,5 +1,5 @@
 import { isReadable, seesCost, type Entitlements, type ModuleKey } from "@/lib/entitlements";
-import type { PmoProjectView } from "@/lib/pmo-api";
+import type { ContractRole, PmoProjectView } from "@/lib/pmo-api";
 
 /** The tools of one project, each at `/[locale]/projects/[id]/<tool>`. */
 export const PROJECT_TOOLS = [
@@ -10,6 +10,7 @@ export const PROJECT_TOOLS = [
   "correspondence",
   "contract",
   "tenders",
+  "escrow",
   "deadlines",
   "imports",
   "settings",
@@ -95,8 +96,13 @@ export function buildNavItems(
 /**
  * `module`: the licence module the tool belongs to; none means Core (always shown).
  * `cost`: shown only to a user who sees cost figures (not a viewer; not while loading).
+ * `employerOnly`: shown only on a project known to be the company's own as employer (the
+ * developer; not the employer's agent), never while the role is unknown.
  */
-const TOOLS: Record<ProjectTool, { icon: string; module?: ModuleKey; cost?: boolean }> = {
+const TOOLS: Record<
+  ProjectTool,
+  { icon: string; module?: ModuleKey; cost?: boolean; employerOnly?: boolean }
+> = {
   overview: { icon: "layout" },
   schedule: { icon: "calendar", module: "pmo" },
   cost: { icon: "coins", module: "pmo", cost: true },
@@ -104,15 +110,24 @@ const TOOLS: Record<ProjectTool, { icon: string; module?: ModuleKey; cost?: bool
   correspondence: { icon: "mail", module: "pmo" },
   contract: { icon: "book" },
   tenders: { icon: "scale", module: "tender_analysis" },
+  escrow: { icon: "vault", module: "offplan_escrow", employerOnly: true },
   deadlines: { icon: "clock", module: "notices_claims" },
   imports: { icon: "upload", module: "pmo" },
   settings: { icon: "gear", module: "pmo" },
 };
 
-/** The project tool is shown to this user (its module readable; Cost only if they see cost). */
-export function toolShown(tool: ProjectTool, ent: Entitlements | null): boolean {
-  const { module: licenceModule, cost } = TOOLS[tool];
+/**
+ * The project tool is shown to this user (its module readable; Cost only if they see cost;
+ * Escrow only on an employer project, `role` being the project's contract role when known).
+ */
+export function toolShown(
+  tool: ProjectTool,
+  ent: Entitlements | null,
+  role?: ContractRole | null,
+): boolean {
+  const { module: licenceModule, cost, employerOnly } = TOOLS[tool];
   if (cost && !seesCost(ent)) return false;
+  if (employerOnly && role !== "employer") return false;
   return !licenceModule || isReadable(ent, licenceModule);
 }
 
@@ -122,8 +137,9 @@ export function buildProjectTools(
   projectId: string,
   activeTool: ProjectTool | undefined,
   ent: Entitlements | null,
+  role?: ContractRole | null,
 ): NavItem[] {
-  return PROJECT_TOOLS.filter((tool) => toolShown(tool, ent)).map((tool) => ({
+  return PROJECT_TOOLS.filter((tool) => toolShown(tool, ent, role)).map((tool) => ({
     key: tool,
     href: projectHref(projectId, tool),
     icon: TOOLS[tool].icon,
@@ -137,8 +153,9 @@ export function switchProjectHref(
   toId: string,
   tool: ProjectTool,
   ent: Entitlements | null,
+  role?: ContractRole | null,
 ): string {
-  return projectHref(toId, toolShown(tool, ent) ? tool : "overview");
+  return projectHref(toId, toolShown(tool, ent, role) ? tool : "overview");
 }
 
 /** The project and tool of a locale-less `/projects/[id]/<tool>` pathname; null elsewhere. */

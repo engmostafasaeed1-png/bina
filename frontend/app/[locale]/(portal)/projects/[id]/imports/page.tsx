@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, use, useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { useEntitlements } from "@/components/licence/EntitlementsProvider";
 import { usePmoAccess } from "@/components/licence/useAccess";
 import { ToolHeader } from "@/components/pmo/ToolHeader";
 import { ImportHistory } from "@/components/pmo/ImportHistory";
@@ -30,11 +31,14 @@ import {
 } from "@/components/ui/Charts";
 import { StackedBars } from "@/components/ui/ChartsMore";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
+import { isReadable } from "@/lib/entitlements";
 import { projectHref } from "@/lib/nav";
 import { useOwnerNames } from "@/lib/notices-api";
 import {
   IMPORT_RUNNING,
+  importKinds,
   pmoApi,
+  SOURCE_KINDS,
   type ImportFilters,
   type ImportsSummary,
   type ImportSummary,
@@ -50,6 +54,10 @@ import { useListFilters } from "@/lib/useListFilters";
  * Imports | Links, chosen by `?tab=imports|links` (imports by default). Imports: upload a file
  * (users who may upload) and the project's import history (everyone). Links: the links between
  * what the imports hold.
+ *
+ * An off-plan escrow licence without PMO reaches this page from the escrow setup to import a P6
+ * schedule: it gets the upload with the P6 kinds only and the import history, and none of the
+ * PMO parts (the Links tab, the sync cards, the settings, the profiles), which the API refuses it.
  */
 export default function PmoImportsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = use(params);
@@ -62,9 +70,10 @@ export default function PmoImportsPage({ params }: { params: Promise<{ id: strin
 
 function ImportsAndLinks({ projectId }: { projectId: string }) {
   const t = useTranslations("pmo");
+  const pmo = isReadable(useEntitlements().data, "pmo");
   const tabs = [
     { key: "imports", label: t("tabs.imports") },
-    { key: "links", label: t("tabs.links") },
+    ...(pmo ? ([{ key: "links", label: t("tabs.links") }] as const) : []),
   ] as const;
   const current = pickTab(tabs, useSearchParams()?.get("tab"));
   return (
@@ -79,7 +88,7 @@ function ImportsAndLinks({ projectId }: { projectId: string }) {
       {current === "links" ? (
         <LinksPanel projectId={projectId} />
       ) : (
-        <Imports projectId={projectId} />
+        <Imports projectId={projectId} pmo={pmo} />
       )}
     </div>
   );
@@ -109,7 +118,7 @@ function lastTone(last: ImportSummary | null): Tone {
  * tab does not read them and its tab link drops them). The Failed card ignores the status
  * filter and follows the dates, so a click shows exactly the rows it counts.
  */
-function Imports({ projectId }: { projectId: string }) {
+function Imports({ projectId, pmo }: { projectId: string; pmo: boolean }) {
   const t = useTranslations("pmo.history");
   const tSummary = useTranslations("summary.imports");
   const tc = useTranslations("charts.titles");
@@ -118,7 +127,12 @@ function Imports({ projectId }: { projectId: string }) {
   const say = usePmoText();
   const locale = useLocale() === "ar" ? "ar" : "en";
   const toNotice = usePmoErrorNotice();
-  const { upload } = usePmoAccess();
+  const { upload, p6Upload, escrowUpload } = usePmoAccess();
+  const search = useSearchParams();
+  // A link from the escrow screens: `?source=escrow&profile=escrow_units`
+  const linked = search?.get("source");
+  const startSource = SOURCE_KINDS.find((k) => k === linked);
+  const startProfile = search?.get("profile") ?? undefined;
   const names = useOwnerNames();
   const [imports, setImports] = useState<ImportSummary[] | null>(null);
   const [settings, setSettings] = useState<PmoSettings | null>(null);
@@ -162,14 +176,15 @@ function Imports({ projectId }: { projectId: string }) {
     [projectId, range],
   );
 
-  // The cards run beside the list and follow only the dates.
+  // The cards run beside the list and follow only the dates (PMO only).
   useEffect(() => {
+    if (!pmo) return;
     let cancelled = false;
     void loadSummary(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [loadSummary]);
+  }, [loadSummary, pmo]);
 
   useEffect(() => {
     let cancelled = false;
@@ -180,11 +195,22 @@ function Imports({ projectId }: { projectId: string }) {
   }, [loadImports]);
 
   useEffect(() => {
+    if (!pmo) return;
     let cancelled = false;
     pmoApi
       .getPmoSettings(projectId)
       .then((s) => !cancelled && setSettings(s))
       .catch(() => {}); // the upload panel then asks for the settings first
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, pmo]);
+
+  // The profiles: all of them with PMO, the escrow ones (which the API gives an escrow-only
+  // licence too) when only the escrow files need them.
+  useEffect(() => {
+    if (!pmo && !escrowUpload) return;
+    let cancelled = false;
     pmoApi
       .listProfiles()
       .then((list) => !cancelled && setProfiles(list))
@@ -192,8 +218,9 @@ function Imports({ projectId }: { projectId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, [pmo, escrowUpload]);
 
+  const kinds = importKinds({ pmo: upload, escrow: escrowUpload });
   const failedOn = filters.status === "failed";
   const sources = [...new Set((imports ?? []).map((i) => i.source_kind))];
   const cards: SummaryCard[] = [
@@ -225,7 +252,7 @@ function Imports({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-6">
-      {!summaryFailed && (
+      {pmo && !summaryFailed && (
         <SyncStatus
           projectId={projectId}
           summary={summary}
@@ -244,11 +271,16 @@ function Imports({ projectId }: { projectId: string }) {
           }
         />
       )}
-      {upload && (
+      {(p6Upload || escrowUpload) && (
         <div id="import-wizard" className="scroll-mt-4">
           <ImportUpload
             key={requested?.n ?? 0}
-            initialSource={requested?.kind}
+            initialSource={
+              requested?.kind ??
+              (startSource && kinds.includes(startSource) ? startSource : undefined)
+            }
+            initialProfile={requested ? undefined : startProfile}
+            kinds={kinds}
             projectId={projectId}
             settings={settings}
             profiles={profiles}
@@ -259,7 +291,7 @@ function Imports({ projectId }: { projectId: string }) {
           />
         </div>
       )}
-      {!summaryFailed && (
+      {pmo && !summaryFailed && (
         <SummaryStrip cards={cards} loading={summary === null} label={t("summaryLabel")} />
       )}
       {imports && imports.length > 0 && (

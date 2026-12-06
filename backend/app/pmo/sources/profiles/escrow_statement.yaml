@@ -1,0 +1,18 @@
+# DRAFT: the escrow account's bank statement (CSV or XLSX). The amount is one signed column, or
+# two columns (money in, money out). The description is kept as the bank wrote it.
+key: escrow_statement
+system: escrow
+record: escrow_statement
+status: draft
+source_report: "Escrow account bank statement (CSV or XLSX)"
+decimal: "."
+date_formats: ["%Y-%m-%d", "%d/%m/%Y", "%d.%m.%Y", "%m/%d/%Y"]
+date_order: dmy  # day first or month first when every date of a column fits both
+fields:
+  posted_on: {header: ["Date", "Posting Date", "Value Date", "Transaction Date", "التاريخ"], required: true}
+  description: {header: ["Description", "Narration", "Details", "Transaction Details", "البيان", "الوصف"]}
+  amount_in: {header: ["Credit", "Deposit", "Money In", "Amount In", "دائن", "إيداع"], type: amount}
+  amount_out: {header: ["Debit", "Withdrawal", "Money Out", "Amount Out", "مدين", "سحب"], type: amount}
+  amount: {header: ["Amount", "Signed Amount", "المبلغ"], type: amount}
+  balance: {header: ["Balance", "Running Balance", "الرصيد"], type: amount}
+value_maps: {}

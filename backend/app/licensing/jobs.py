@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Literal
 
 from app.db import tenant_session
 from app.licensing import state
-from app.licensing.catalogue import JOB_MODULES
+from app.licensing.catalogue import JOB_ANY_MODULES, JOB_MODULES
 
 if TYPE_CHECKING:
     from app.worker.queue import JobKind
@@ -28,7 +28,7 @@ async def job_skip_reason(tenant_id: uuid.UUID, kind: "JobKind") -> SkipReason |
     """
     async with tenant_session(tenant_id) as session:
         ent = await state.load_entitlements(session, tenant_id)
-    if JOB_MODULES[kind] not in ent.licensed:
+    if not any(m in ent.licensed for m in JOB_ANY_MODULES.get(kind, (JOB_MODULES[kind],))):
         return "module_not_licensed"
     if ent.read_only:
         return "licence_expired_read_only"

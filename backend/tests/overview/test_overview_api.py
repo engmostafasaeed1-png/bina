@@ -636,3 +636,121 @@ async def test_change_records_by_status_and_approved(
         "SAR": 150.0,
         "USD": 25.0,
     }
+
+
+async def _escrow_project(
+    client: httpx.AsyncClient,
+    owner: AsyncEngine,
+    tenant: uuid.UUID,
+    name: str,
+    role: str,
+    account: bool = True,
+) -> uuid.UUID:
+    project = await _project(tenant, name)
+    async with owner.begin() as conn:
+        await conn.execute(
+            text("update projects set contract_role = :r where id = :p"), {"r": role, "p": project}
+        )
+    if account:
+        manager = _bearer(tenant, "contracts_manager")
+        made = await client.put(
+            f"/projects/{project}/escrow",
+            headers=manager,
+            json={"licence_number": "WAFI-1", "bank_name": "Bank", "account_last4": "4321"},
+        )
+        assert made.status_code == 200, made.text
+        stage = {
+            "name": "Foundations",
+            "threshold_pct": "10",
+            "release_kind": "cumulative_share",
+            "release_share_pct": "10",
+        }
+        staged = await client.put(
+            f"/projects/{project}/escrow/stages", headers=manager, json=[stage]
+        )
+        assert staged.status_code == 200, staged.text
+        cert = await client.post(
+            f"/projects/{project}/escrow/certificates",
+            headers=manager,
+            json={"issued_on": "2026-06-01", "issued_by": "Engineer", "certified_pct": "50"},
+        )
+        assert cert.status_code == 201, cert.text
+    return project
+
+
+async def test_portfolio_escrow_column(
+    client: httpx.AsyncClient,
+    own_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only an employer project with an escrow account has the column: its open draw status and
+    its worst warning (alert before warn before info); every other row has none."""
+    tenant = own_tenants[0]
+    ready = await _escrow_project(client, owner_engine, tenant, "Ready", "employer")
+    waiting = await _escrow_project(client, owner_engine, tenant, "Waiting", "employer")
+    await _escrow_project(client, owner_engine, tenant, "Bare", "employer", account=False)
+    await _escrow_project(client, owner_engine, tenant, "Builder", "contractor", account=False)
+    manager = _bearer(tenant, "contracts_manager")
+
+    stage = (await client.get(f"/projects/{waiting}/escrow", headers=manager)).json()["stages"][0]
+    draw = await client.post(
+        f"/projects/{waiting}/escrow/draws",
+        headers=manager,
+        json={"stage_id": stage["id"], "requested_amount": "1000"},
+    )
+    assert draw.status_code == 201, draw.text
+    moved = await client.patch(
+        f"/escrow/draws/{draw.json()['id']}", headers=manager, json={"status": "submitted"}
+    )
+    assert moved.status_code == 200, moved.text
+
+    rows = {r["name"]: r for r in (await client.get(TABLE, headers=manager)).json()}
+
+    # a stage that can be drawn: a warning, no draw yet
+    assert rows["Ready"]["project_id"] == str(ready)
+    assert rows["Ready"]["escrow"] == {
+        "next_draw_status": None,
+        "worst_warning": {"code": "draw_ready", "severity": "warn"},
+    }
+    # a submitted draw with no certificate attached: the alert outranks the rest
+    assert rows["Waiting"]["escrow"] == {
+        "next_draw_status": "submitted",
+        "worst_warning": {"code": "certificate_missing", "severity": "alert"},
+    }
+    assert rows["Bare"]["escrow"] is None
+    assert rows["Builder"]["escrow"] is None
+
+    # without the escrow licence the column is empty everywhere
+    monkeypatch.setattr(state, "load_entitlements", _only("pmo"))
+    rows = {r["name"]: r for r in (await client.get(TABLE, headers=manager)).json()}
+    assert all(r["escrow"] is None for r in rows.values())
+
+
+async def test_escrow_only_company_reads_the_portfolio(
+    client: httpx.AsyncClient,
+    own_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ruling R26: the escrow licence alone opens the portfolio; PMO and notices blocks stay
+    not licensed."""
+    tenant = own_tenants[0]
+    project = await _escrow_project(client, owner_engine, tenant, "Ready", "employer")
+    monkeypatch.setattr(state, "load_entitlements", _only("offplan_escrow"))
+    manager = _bearer(tenant, "contracts_manager")
+
+    response = await client.get(TABLE, headers=manager)
+    assert response.status_code == 200, response.text
+    (row,) = [r for r in response.json() if r["project_id"] == str(project)]
+    assert row["escrow"] == {
+        "next_draw_status": None,
+        "worst_warning": {"code": "draw_ready", "severity": "warn"},
+    }
+    assert row["spi"] == row["cpi"] == row["days_late"] == NOT_LICENSED
+    assert row["has_schedule"] == row["theirs_received"] == NOT_LICENSED
+    overview = await client.get(f"/projects/{project}/overview", headers=manager)
+    assert overview.status_code == 200, overview.text
+    assert overview.json()["finish_trend"] == overview.json()["deadlines"] == NOT_LICENSED
+    late = await client.get("/overview/projects/late", headers=manager)
+    assert late.status_code == 200 and late.json() == NOT_LICENSED

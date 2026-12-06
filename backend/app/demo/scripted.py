@@ -37,6 +37,7 @@ which do not exist when the pack is built (ruling F7):
   exposure citing page 1 of the first contract document and of the bid letter; the outlier
   explanations (``outlier_explain``) get one demo note per outlier listed, citing page 1 of
   the first document.
+- the escrow draw report (``escrow_report``) is a fixed demo paragraph in the language asked for;
 - web research for market prices (``market_signals``) gets fixed demo signals (``DEMO_SIGNALS``),
   each citing one demo web page; any other research finds nothing. No search is run.
 """
@@ -85,6 +86,7 @@ from app.demo.pack import (
     DemoTruth,
     build_demo_truth,
 )
+from app.escrow.prompts import ESCROW_REPORT_TASK
 from app.notices.drafting import TASK as DRAFT_TASK
 from app.notices.letters import TASK as LETTER_TASK
 from app.notices.register import TASK as REGISTER_TASK
@@ -357,6 +359,18 @@ def _figure(value: Any) -> str:
     return text
 
 
+# The escrow draw report (``escrow_report``): fixed demo text, whatever the facts say.
+ESCROW_REPORT_EN = (
+    "Demo report: the tower is progressing according to the schedule update. The progress shown "
+    "is expected progress from the schedule; the engineer's certificate attached to this request "
+    "is the figure that shows whether the stage is reached."
+)
+ESCROW_REPORT_AR = (
+    "تقرير تجريبي: يسير العمل في البرج وفق تحديث الجدول الزمني. التقدّم المعروض هو تقدّم متوقع "
+    "من الجدول الزمني، وشهادة المهندس المرفقة بهذا الطلب هي ما يبيّن بلوغ المرحلة."
+)
+
+
 def recommendation_draft(question: str, arabic: bool) -> str | None:
     """The award recommendation from the figures the message gives (``recommendation_figures``
     as JSON), or None when it names no ranked bidder. Every figure is one of the message's."""
@@ -535,6 +549,10 @@ class ScriptedDemoBackend:
         """Nothing to release; present to satisfy the backend protocol."""
 
     async def ask(self, req: AskRequest) -> AskResult:
+        if req.task == ESCROW_REPORT_TASK:
+            arabic = "Write Arabic only" in req.instructions
+            text = ESCROW_REPORT_AR if arabic else ESCROW_REPORT_EN
+            return AskResult("answered", [AnswerPart(text, [])], MODEL, 0, 0)
         if req.task == RECOMMENDATION_TASK:
             arabic = "Write Arabic only" in req.instructions
             text = recommendation_draft(req.question, arabic) or (

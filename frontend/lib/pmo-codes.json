@@ -15,7 +15,9 @@
     "attachment_encrypted",
     "attachment_unmatched",
     "unmapped_doc_type",
-    "cell_too_long"
+    "cell_too_long",
+    "unknown_unit",
+    "unmapped_value"
   ],
   "import_errors": [
     "already_imported",
@@ -35,7 +37,10 @@
     "no_header",
     "link_exists",
     "internal_error",
-    "interrupted"
+    "interrupted",
+    "escrow_not_set_up",
+    "mapping_expired",
+    "undone"
   ],
   "warnings": [
     "decoded_cp1256",
@@ -48,7 +53,13 @@
     "date_order_assumed"
   ],
   "link_warnings": ["ai_budget_reached"],
-  "link_errors": ["no_ai_key", "ai_off", "spend_cap_reached", "provider_off", "provider_not_passed"],
+  "link_errors": [
+    "no_ai_key",
+    "ai_off",
+    "spend_cap_reached",
+    "provider_off",
+    "provider_not_passed"
+  ],
   "ev_reasons": ["no_schedule", "no_links", "no_budget", "no_baseline", "no_counted_elements"],
   "cpi_reasons": ["no_actuals"],
   "request_errors": [

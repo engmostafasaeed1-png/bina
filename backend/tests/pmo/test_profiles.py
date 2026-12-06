@@ -37,6 +37,9 @@ BUILT_IN = {
     "b1_project_commitments",
     "generic_lines",
     "generic_snapshot",
+    "escrow_units",
+    "escrow_payments",
+    "escrow_statement",
 }
 
 

@@ -34,6 +34,13 @@ export type Waiting = {
   next_due: string | null;
 };
 
+/** The escrow column of an employer project that has an account (backend `EscrowRow`). */
+export type EscrowSummary = {
+  /** The open draw's status; null when no draw is open. */
+  next_draw_status: "draft" | "submitted" | "approved" | null;
+  worst_warning: { code: string; severity: "info" | "warn" | "alert" } | null;
+};
+
 /** One row of `GET /overview/portfolio/table`, already sorted worst-first. */
 export type PortfolioRow = {
   project_id: string;
@@ -50,6 +57,8 @@ export type PortfolioRow = {
   /** The other side's notices received. */
   theirs_received: OrUnavailable<number>;
   waiting: Waiting;
+  /** Null unless the project is the company's own as employer, has an escrow account and the escrow module is licensed. */
+  escrow?: EscrowSummary | null;
 };
 
 export type OverviewTrendPoint = { data_date: string; finish: string | null };

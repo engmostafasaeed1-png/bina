@@ -45,7 +45,7 @@ export function ProjectCrumb({ id, name, tool, projects }: Props) {
   const choose = (p: PmoProjectView | undefined) => {
     if (!p) return;
     close(false);
-    void navigateWithTransition(router, switchProjectHref(p.id, tool, ent));
+    void navigateWithTransition(router, switchProjectHref(p.id, tool, ent, p.contract_role));
   };
 
   useEffect(() => {

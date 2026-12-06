@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
+import { EscrowWarningsLink } from "@/components/escrow/EscrowWarningsLink";
 import { SeatNotice } from "@/components/licence/SeatNotice";
 import { useNoticesAccess } from "@/components/licence/useAccess";
 import { DeadlineDetail } from "@/components/notices/DeadlineDetail";
@@ -263,6 +264,7 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
       />
       <div className="mb-4 space-y-3 empty:hidden">
         {fixedProjectId && <p className="text-sm text-muted">{t("intro")}</p>}
+        {fixedProjectId && <EscrowWarningsLink projectId={fixedProjectId} />}
         {projectId && projectMissing && (
           <p
             role="alert"

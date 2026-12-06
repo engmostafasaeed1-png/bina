@@ -111,7 +111,9 @@ class ImportContext:
             raise ImportAbandoned(str(self.job.id))
 
 
-async def commit_point(session: AsyncSession, ictx: ImportContext, *, done: bool) -> None:
+async def commit_point(
+    session: AsyncSession, ictx: ImportContext, *, done: bool, propose: bool = True
+) -> None:
     """Run in every transaction of an importer that commits records, just before it commits.
 
     It proves this run is still the job's current run (a forced heartbeat, then an update of
@@ -119,6 +121,7 @@ async def commit_point(session: AsyncSession, ictx: ImportContext, *, done: bool
     transaction rolls back) and stores the running report with the records, so a failure later
     still reports what is in history. With ``done`` the import also ends (``done``) here and
     asks for link proposals (``links.request_proposals``), so only a committed import queues them.
+    ``propose=False`` ends the import without that request (the escrow import has no links).
     """
     await ictx.heartbeat(force=True)
     ending = ", status = 'done', finished_at = now()" if done else ""
@@ -132,7 +135,7 @@ async def commit_point(session: AsyncSession, ictx: ImportContext, *, done: bool
     )
     if not current.rowcount:  # type: ignore[attr-defined]
         raise ImportAbandoned(str(ictx.import_id))
-    if done:
+    if done and propose:
         await request_proposals(session, ictx.tenant_id, ictx.project_id)
 
 
@@ -275,6 +278,41 @@ async def _steps(job: ClaimedJob, ctx: "WorkerContext") -> None:
     await _store_outcome(job, row.id, outcome, report.to_json())
 
 
+async def delete_escrow_import_files(
+    session: AsyncSession, store: ObjectStore, import_id: uuid.UUID
+) -> None:
+    """Delete the stored file(s) of an escrow import that ended without being loaded: they hold
+    buyer data and an escrow import is never retried from them. Other kinds of import keep their
+    files. One failed delete never stops the rest; only the error class is logged."""
+    keys = list(
+        (
+            await session.execute(
+                select(PmoImportFile.storage_key)
+                .join(PmoImport, PmoImport.id == PmoImportFile.import_id)
+                .where(PmoImport.id == import_id, PmoImport.source_kind == "escrow")
+            )
+        ).scalars()
+    )
+    for key in keys:
+        try:
+            await store.delete(key)
+        except Exception as exc:
+            logger.warning(
+                "Escrow import %s: could not delete a file (%s)", import_id, type(exc).__name__
+            )
+
+
+async def discard_escrow_files(job: ClaimedJob, store: ObjectStore) -> None:
+    """``delete_escrow_import_files`` for the import of a job that ended failed or skipped."""
+    async with tenant_session(job.tenant_id) as session:
+        await delete_escrow_import_files(session, store, job.ref_id)
+
+
 async def run_import(job: ClaimedJob, ctx: "WorkerContext") -> None:
     """Worker handler for ``pmo_import`` jobs (``job.ref_id`` is the import id)."""
-    await run_ai_job(job, lambda: _steps(job, ctx), mark_import_failed)
+
+    async def mark_failed(failed: ClaimedJob, code: str) -> None:
+        await mark_import_failed(failed, code)
+        await discard_escrow_files(failed, ctx.store)
+
+    await run_ai_job(job, lambda: _steps(job, ctx), mark_failed)

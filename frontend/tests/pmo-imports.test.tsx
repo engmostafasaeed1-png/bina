@@ -18,6 +18,7 @@ import { ago, systemSync } from "@/components/pmo/SyncStatus";
 import { ApiError } from "@/lib/api";
 import { getAccessToken } from "@/lib/auth";
 import type { Entitlements } from "@/lib/entitlements";
+import { escrowApi } from "@/lib/escrow-api";
 import { noticesApi } from "@/lib/notices-api";
 import {
   pmoApi,
@@ -28,6 +29,8 @@ import {
   type PmoProjectView,
   type PmoSettings,
   type ProfileView,
+  PMO_SOURCE_KINDS,
+  SOURCE_KINDS,
 } from "@/lib/pmo-api";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
@@ -96,6 +99,31 @@ const settings = (over: Partial<PmoSettings> = {}): PmoSettings => ({
   p6_project_code: null,
   ...over,
 });
+
+const ESCROW_PROFILES: ProfileView[] = [
+  {
+    key: "escrow_units",
+    system: "escrow",
+    record: "offplan_unit",
+    status: "draft",
+    source_report: "Off-plan unit list (CSV or XLSX)",
+    line_identity_mode: null,
+    fields: [
+      { name: "unit_ref", required: true, type: "text" },
+      { name: "price", required: true, type: "amount" },
+      { name: "status", required: false, type: "enum" },
+    ],
+  },
+  {
+    key: "escrow_payments",
+    system: "escrow",
+    record: "offplan_payment",
+    status: "draft",
+    source_report: "Off-plan payments (CSV or XLSX)",
+    line_identity_mode: null,
+    fields: [{ name: "unit_ref", required: true, type: "text" }],
+  },
+];
 
 const PROFILES: ProfileView[] = [
   {
@@ -721,7 +749,13 @@ describe("imports screen", () => {
     [
       "unseated project user (per-module seats)",
       ["project_user"],
-      entitlements({ seat_mode: "per_module" }, { pmo: { seated: false, needs_seat: true } }),
+      entitlements(
+        { seat_mode: "per_module" },
+        {
+          pmo: { seated: false, needs_seat: true },
+          offplan_escrow: { seated: false, needs_seat: true },
+        },
+      ),
     ],
     [
       "project user on a read-only licence",
@@ -1319,5 +1353,243 @@ describe("import wizard and last sync", () => {
     expect(ago("2026-11-27T12:00:00Z", "en", now)).toBe("2 days ago");
     expect(ago("2026-11-26T12:00:00Z", "ar", now)).toMatch(/3/);
     expect(ago("not a date", "en", now)).toBe("");
+  });
+});
+
+describe("escrow-only licence (P6 schedule for the escrow tool)", () => {
+  const escrowOnly = () => entitlements({}, { pmo: { licensed: false, readable: false } });
+  const kindsOffered = async () =>
+    within(await screen.findByLabelText(en.pmo.upload.source))
+      .getAllByRole("option")
+      .map((o) => (o as HTMLOptionElement).value);
+
+  const pmoOnly = () => entitlements({}, { offplan_escrow: { licensed: false, readable: false } });
+
+  it("escrow-only licence can upload a P6 schedule or the escrow files, nothing else of PMO", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    renderImports("en", escrowOnly());
+    expect(await kindsOffered()).toEqual(["p6_xer", "p6_xml", "escrow"]);
+    expect(screen.queryByRole("link", { name: en.pmo.tabs.links })).not.toBeInTheDocument();
+    expect(pmoApi.getImportsSummary).not.toHaveBeenCalled();
+    expect(pmoApi.getPmoSettings).not.toHaveBeenCalled();
+    // the profiles (the escrow ones, for an escrow-only company) are what the escrow files need
+    expect(pmoApi.listProfiles).toHaveBeenCalled();
+  });
+
+  it("a licence with both modules sees every source kind", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    renderImports();
+    expect(await kindsOffered()).toEqual([...SOURCE_KINDS]);
+  });
+
+  it("pmo without escrow cannot choose the escrow files", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    renderImports("en", pmoOnly());
+    expect(await kindsOffered()).toEqual([...PMO_SOURCE_KINDS]);
+  });
+
+  it("an escrow-only licence imports the escrow units from the linked profile", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([...ESCROW_PROFILES]);
+    const send = vi.spyOn(pmoApi, "uploadImport").mockResolvedValue({ import_id: "imp-5" });
+    const user = userEvent.setup();
+    wrap(
+      <SearchParamsContext.Provider
+        value={new URLSearchParams("source=escrow&profile=escrow_units") as never}
+      >
+        <Suspense fallback={null}>
+          <PmoImportsPage params={params({ id: "p1" })} />
+        </Suspense>
+      </SearchParamsContext.Provider>,
+      "en",
+      escrowOnly(),
+    );
+    const source = await screen.findByLabelText(en.pmo.upload.source);
+    expect(source).toHaveValue("escrow");
+    // columns matched by header; no buyer names or IDs kept; the reference is a code
+    expect(screen.getByTestId("escrow-hint")).toHaveTextContent(en.pmo.escrowHint);
+    const profile = await screen.findByLabelText(en.pmo.upload.profile);
+    await waitFor(() => expect(profile).toHaveValue("escrow_units"));
+    const file = new File(["Unit,Price"], "units.csv");
+    await user.upload(screen.getByLabelText(en.pmo.upload.escrowFile), file);
+    await user.click(screen.getByRole("button", { name: en.pmo.upload.submit }));
+    expect(send).toHaveBeenCalledWith("p1", "escrow", file, null, {
+      profile_key: "escrow_units",
+      date_order: undefined,
+    });
+  });
+
+  it("the escrow hint is in Arabic too", () => {
+    expect(ar.pmo.escrowHint).toBeTruthy();
+    expect(ar.pmo.escrowHint).not.toBe(en.pmo.escrowHint);
+  });
+
+  it("an escrow-only licence confirms the mapping of an escrow import", async () => {
+    signedInAs("project_user");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([...ESCROW_PROFILES]);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({
+        source_kind: "escrow",
+        profile_key: "escrow_units",
+        status: "needs_mapping",
+        filenames: ["units.csv"],
+        report: null,
+        mapping_proposal: {
+          profile_key: "escrow_units",
+          headers: ["Unit", "Price"],
+          mapping: { unit_ref: "Unit", price: "Price", status: null },
+          missing_required: [],
+          sample_rows: [],
+        },
+      }),
+    );
+    wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
+      </Suspense>,
+      "en",
+      escrowOnly(),
+    );
+    expect(await screen.findByTestId("mapping-editor")).toBeInTheDocument();
+    expect(screen.getByTestId("escrow-hint")).toHaveTextContent(en.pmo.escrowHint);
+  });
+
+  it("escrow-only licence can open an import report", async () => {
+    signedInAs("project_user");
+    const profiles = vi.spyOn(pmoApi, "listProfiles").mockResolvedValue(PROFILES);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({
+        source_kind: "p6_xer",
+        profile_key: null,
+        status: "needs_mapping",
+        filenames: ["update-07.xer"],
+        report: report(),
+        mapping_proposal: proposal(),
+      }),
+    );
+    wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
+      </Suspense>,
+      "en",
+      escrowOnly(),
+    );
+    expect(await screen.findByRole("heading", { level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("update-07.xer")).toBeInTheDocument();
+    expect(screen.queryByTestId("mapping-editor")).not.toBeInTheDocument();
+    expect(profiles).not.toHaveBeenCalled();
+  });
+
+  it("a decider undoes a finished escrow import after the question", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([...ESCROW_PROFILES]);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    const get = vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({
+        source_kind: "escrow",
+        profile_key: "escrow_payments",
+        status: "done",
+        filenames: ["payments.csv"],
+        report: report(),
+      }),
+    );
+    const undo = vi
+      .spyOn(escrowApi, "undoImport")
+      .mockResolvedValue({ units: 0, payments: 12, statement_lines: 0 });
+    wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
+      </Suspense>,
+      "en",
+      escrowOnly(),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: en.escrow.import.undo }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent(en.escrow.import.undoConfirm);
+    get.mockResolvedValue(
+      importView({
+        source_kind: "escrow",
+        profile_key: "escrow_payments",
+        status: "failed",
+        error_code: "undone",
+        filenames: ["payments.csv"],
+        report: report(),
+      }),
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: en.escrow.import.undoYes }));
+    await waitFor(() => expect(undo).toHaveBeenCalledWith("imp-1"));
+    expect(
+      await screen.findByText("Removed 0 units, 12 payments and 0 bank lines."),
+    ).toBeInTheDocument();
+    expect(await screen.findByText(en.pmo.codes.undone)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en.escrow.import.undo })).toBeNull();
+  });
+
+  it("a reader, and a PMO import, offer no undo", async () => {
+    signedInAs("project_user");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([...ESCROW_PROFILES]);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({ source_kind: "escrow", status: "done", report: report() }),
+    );
+    const first = wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
+      </Suspense>,
+    );
+    await screen.findByTestId("import-status");
+    expect(screen.queryByRole("button", { name: en.escrow.import.undo })).toBeNull();
+    first.unmount();
+    signedInAs("contracts_manager");
+    vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({ status: "done", report: report() }),
+    );
+    wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
+      </Suspense>,
+    );
+    await screen.findByTestId("import-status");
+    await rolesSettled();
+    expect(screen.queryByRole("button", { name: en.escrow.import.undo })).toBeNull();
+  });
+
+  it("the statement's mapping says incoming descriptions are not kept", async () => {
+    signedInAs("project_user");
+    vi.spyOn(pmoApi, "listProfiles").mockResolvedValue([...ESCROW_PROFILES]);
+    vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+    vi.spyOn(pmoApi, "getImport").mockResolvedValue(
+      importView({
+        source_kind: "escrow",
+        profile_key: "escrow_statement",
+        status: "needs_mapping",
+        filenames: ["statement.csv"],
+        report: null,
+        mapping_proposal: {
+          profile_key: "escrow_statement",
+          headers: ["Date", "Amount"],
+          mapping: { posted_on: "Date", amount: "Amount", description: null },
+          missing_required: [],
+          sample_rows: [],
+        },
+      }),
+    );
+    wrap(
+      <Suspense fallback={null}>
+        <PmoImportPage params={params({ id: "p1", importId: "imp-1" })} />
+      </Suspense>,
+      "en",
+      escrowOnly(),
+    );
+    expect(await screen.findByTestId("escrow-hint-statement")).toHaveTextContent(
+      en.pmo.escrowHintStatement,
+    );
+    expect(ar.pmo.escrowHintStatement).toBeTruthy();
   });
 });

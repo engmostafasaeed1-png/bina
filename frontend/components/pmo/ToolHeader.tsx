@@ -21,6 +21,7 @@ const TOOL_GUIDES: Partial<Record<ProjectTool, GuideKey>> = {
   imports: "imports",
   settings: "projectSettings",
   tenders: "tenders",
+  escrow: "escrow",
 };
 
 /**

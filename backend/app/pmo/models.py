@@ -20,7 +20,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.documents.models import Base
 from app.projects import models as _projects  # noqa: F401  (the tables the keys point at)
 
-SourceKind = Literal["p6_xer", "p6_xml", "aconex", "unifier", "erp"]
+SourceKind = Literal["p6_xer", "p6_xml", "aconex", "unifier", "erp", "escrow"]
 FileRole = Literal["primary", "attachments"]
 ImportStatus = Literal["queued", "parsing", "needs_mapping", "done", "failed"]
 RUNNING: tuple[str, ...] = ("queued", "parsing")  # statuses of an import whose job has not ended

@@ -144,6 +144,7 @@ describe("side menu", () => {
       "Correspondence",
       "Contract & letters",
       "Tenders",
+      "Escrow", // Tower A is an employer project
       "Deadlines",
       "Imports",
       "Settings",

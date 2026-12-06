@@ -22,7 +22,7 @@ from app.documents.intake import discard_object
 from app.documents.storage import ObjectStore
 from app.pmo.models import RUNNING, FileRole, PmoImport, PmoImportFile, SourceKind
 from app.pmo.reasons import PmoError
-from app.pmo.runner import fail_import
+from app.pmo.runner import delete_escrow_import_files, fail_import
 from app.pmo.sources.tabular import detect_utf16
 from app.worker.ai_jobs import latest_job_failed
 
@@ -46,6 +46,7 @@ ALLOWED: Final[dict[SourceKind, dict[FileRole, frozenset[FileKind]]]] = {
     },
     "unifier": {"primary": frozenset({"csv", "xlsx"})},
     "erp": {"primary": frozenset({"csv", "xlsx"})},
+    "escrow": {"primary": frozenset({"csv", "xlsx"})},
 }
 
 
@@ -145,7 +146,9 @@ async def find_active_duplicate(
     return await _duplicate_of(session, project_id, sha256)
 
 
-async def _reconcile_interrupted(session: AsyncSession, import_id: uuid.UUID) -> bool:
+async def reconcile_interrupted(
+    session: AsyncSession, store: ObjectStore, import_id: uuid.UUID
+) -> bool:
     """Fail an import that still looks running but whose job ended ``failed`` or ``skipped``.
 
     The worker leaves such an import ``parsing`` (``claim_next_job`` fails a job whose last
@@ -159,6 +162,7 @@ async def _reconcile_interrupted(session: AsyncSession, import_id: uuid.UUID) ->
     if status not in RUNNING or not await latest_job_failed(session, "pmo_import", import_id):
         return False
     await fail_import(session, import_id, "interrupted")
+    await delete_escrow_import_files(session, store, import_id)  # escrow only: buyer data
     return True
 
 
@@ -199,7 +203,7 @@ async def store_upload(
     """
     sha256, size = await _digest(upload)
     existing = await find_active_duplicate(session, project_id, sha256)
-    if existing is not None and await _reconcile_interrupted(session, existing):
+    if existing is not None and await reconcile_interrupted(session, store, existing):
         existing = None  # its job died: it is failed now, with inactive files, so this may go on
     if existing is not None:
         raise PmoError(409, "already_imported", existing_import_id=str(existing))

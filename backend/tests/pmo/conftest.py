@@ -51,6 +51,10 @@ async def _nothing(ctx: WorkerContext) -> int:
     return 0
 
 
+async def _nothing_swept(store: ObjectStore) -> int:
+    return 0
+
+
 @pytest_asyncio.fixture
 async def pmo_tenants(
     tenants: list[uuid.UUID], owner_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
@@ -64,6 +68,7 @@ async def pmo_tenants(
     """
     monkeypatch.setattr(worker_main, "send_due_reminders", _nothing)
     monkeypatch.setattr(worker_main, "send_licence_warnings", _nothing)
+    monkeypatch.setattr(worker_main, "sweep_escrow_imports", _nothing_swept)
     _OWN_TENANTS[:] = tenants
     yield tenants
     _OWN_TENANTS.clear()

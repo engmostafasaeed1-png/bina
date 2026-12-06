@@ -14,6 +14,8 @@ from app.directory import KeycloakDirectory
 from app.directory import router as directory_router
 from app.documents.router import router as documents_router
 from app.documents.storage import ObjectStore
+from app.escrow.api import router as escrow_router
+from app.escrow.errors import EscrowError, escrow_error_handler
 from app.health import router as health_router
 from app.licensing.enforce import LicenceDenied, licence_denied_handler
 from app.licensing.keys import require_release_keys
@@ -35,6 +37,7 @@ from app.platform.import_check_api import upload_router as platform_import_uploa
 from app.platform.secrets import SecretsKeyMissing, SecretUnreadable
 from app.pmo.api import pmo_error_handler
 from app.pmo.api import router as pmo_router
+from app.pmo.api import upload_guarded_router as pmo_upload_router
 from app.pmo.reasons import MESSAGES, PmoError
 from app.projects.router import router as projects_router
 from app.qa.router import router as qa_router
@@ -72,8 +75,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 async def validation_handler(request: Request, exc: Exception) -> Response:
     """PMO routes answer an unreadable request as ``{"detail", "code"}``, like their other 4xx."""
     assert isinstance(exc, RequestValidationError)
-    if request.url.path.startswith("/platform/"):
-        # Never echo the input: a platform request body can carry the AI key.
+    if request.url.path.startswith("/platform/") or "/escrow" in request.url.path:
+        # Never echo the input: a platform request body can carry the AI key, an escrow one an
+        # account number.
         errors = [{"type": e["type"], "loc": e["loc"], "msg": e["msg"]} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": errors, "code": "invalid_request"})
     if "/pmo/" in request.url.path or request.url.path.endswith("/pmo"):
@@ -125,6 +129,7 @@ def create_app() -> FastAPI:
     install_log_redaction()  # no submission token in the access log (whatever the format)
     app.add_middleware(RefuseNullInQuery)
     app.add_middleware(RequestIdMiddleware)  # outermost: every answer carries X-Request-ID
+    app.add_exception_handler(EscrowError, escrow_error_handler)
     app.add_exception_handler(ForbiddenError, forbidden_handler)
     app.add_exception_handler(LicenceDenied, licence_denied_handler)
     app.add_exception_handler(PmoError, pmo_error_handler)
@@ -138,6 +143,7 @@ def create_app() -> FastAPI:
     app.include_router(me_router)
     app.include_router(notices_router)
     app.include_router(claims_router)
+    app.include_router(escrow_router)
     app.include_router(overview_router)
     app.include_router(platform_ai_router)
     app.include_router(platform_ai_providers_router)
@@ -148,6 +154,7 @@ def create_app() -> FastAPI:
     app.include_router(platform_import_check_router)
     app.include_router(platform_import_upload_router)
     app.include_router(pmo_router)
+    app.include_router(pmo_upload_router)
     app.include_router(projects_router)
     app.include_router(qa_router)
     app.include_router(settings_router)

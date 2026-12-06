@@ -13,9 +13,10 @@ import {
   DATE_ORDERS,
   erpSettingsComplete,
   isErpProfile,
+  isEscrowProfile,
   pmoApi,
   profileNeeds,
-  SOURCE_KINDS,
+  PMO_SOURCE_KINDS,
   type DateOrder,
   type ImportOptions,
   type PmoSettings,
@@ -38,6 +39,7 @@ const ACCEPT: Record<SourceKind, string> = {
   aconex: ".xlsx,.csv",
   unifier: ".xlsx,.csv",
   erp: ".xlsx,.csv",
+  escrow: ".xlsx,.csv",
 };
 
 function FileInput({
@@ -200,12 +202,18 @@ export function ImportUpload({
   profiles,
   onUploaded,
   initialSource = "p6_xer",
+  initialProfile,
+  kinds = PMO_SOURCE_KINDS,
 }: {
   projectId: string;
   settings: PmoSettings | null;
   profiles: ProfileView[];
   onUploaded: (importId: string) => void;
   initialSource?: SourceKind;
+  /** The escrow profile to start on (from a link of the escrow screens). */
+  initialProfile?: string;
+  /** The systems offered (an escrow-only licence: the P6 kinds alone). */
+  kinds?: readonly SourceKind[];
 }) {
   const t = useTranslations("pmo");
   const tw = useTranslations("pmo.wizard");
@@ -219,7 +227,7 @@ export function ImportUpload({
   const [p6Code, setP6Code] = useState("");
   const [bpType, setBpType] = useState("");
   const [bpCategory, setBpCategory] = useState("");
-  const [profileKey, setProfileKey] = useState("");
+  const [profileKey, setProfileKey] = useState(initialProfile ?? "");
   const [recordKind, setRecordKind] = useState("");
   const [asOf, setAsOf] = useState("");
   const [periodStart, setPeriodStart] = useState("");
@@ -237,10 +245,13 @@ export function ImportUpload({
   );
   const profile = erpProfiles.find((p) => p.key === profileKey);
   const needs = profile ? profileNeeds(profile) : null;
+  const escrowProfiles = profiles.filter(isEscrowProfile);
+  const escrowProfile = escrowProfiles.find((p) => p.key === profileKey);
 
   const ready =
     !erpBlocked &&
     (source === "aconex" ? !!(file || attachments) : !!file) &&
+    (source !== "escrow" || !!escrowProfile) &&
     (source !== "unifier" || bpType.trim() !== "") &&
     (source !== "erp" ||
       (!!profile &&
@@ -255,6 +266,7 @@ export function ImportUpload({
     if (source === "unifier")
       return { bp_type: bpType.trim(), bp_category: bpCategory, date_order };
     if (source === "aconex") return { date_order };
+    if (source === "escrow") return { profile_key: escrowProfile?.key, date_order };
     if (source === "erp" && profile && needs) {
       return {
         date_order,
@@ -317,7 +329,7 @@ export function ImportUpload({
                 setFormKey((k) => k + 1);
               }}
             >
-              {SOURCE_KINDS.map((s) => (
+              {kinds.map((s) => (
                 <option key={s} value={s}>
                   {t(`sources.${s}`)}
                 </option>
@@ -383,6 +395,43 @@ export function ImportUpload({
                     </option>
                   ))}
                 </Field>
+              </>
+            )}
+
+            {source === "escrow" && (
+              <>
+                <p data-testid="escrow-hint" className="text-sm text-muted">
+                  {t("escrowHint")}
+                </p>
+                {profileKey === "escrow_statement" && (
+                  <p data-testid="escrow-hint-statement" className="text-sm text-muted">
+                    {t("escrowHintStatement")}
+                  </p>
+                )}
+                {escrowProfiles.length === 0 ? (
+                  <p className="text-sm text-muted">{t("upload.noProfiles")}</p>
+                ) : (
+                  <Field
+                    as="select"
+                    label={t("upload.profile")}
+                    value={profileKey}
+                    onChange={(e) => setProfileKey(e.target.value)}
+                  >
+                    <option value="">{t("upload.choose")}</option>
+                    {escrowProfiles.map((p) => (
+                      <option key={p.key} value={p.key}>
+                        {say.profile(p)}
+                      </option>
+                    ))}
+                  </Field>
+                )}
+                {escrowProfile && (
+                  <FileInput
+                    text={t("upload.escrowFile")}
+                    accept={ACCEPT.escrow}
+                    onChange={setFile}
+                  />
+                )}
               </>
             )}
 

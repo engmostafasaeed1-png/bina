@@ -14,7 +14,12 @@ from app.worker.queue import JobKind
 def test_every_job_kind_has_a_module() -> None:
     assert set(JOB_MODULES) == set(get_args(JobKind))
     assert set(JOB_MODULES.values()) <= set(MODULES)
-    assert set(JOB_MODULES.values()) == {"notices_claims", "pmo", "tender_analysis"}
+    assert set(JOB_MODULES.values()) == {
+        "notices_claims",
+        "pmo",
+        "tender_analysis",
+        "offplan_escrow",
+    }
 
 
 def test_catalogue_keys() -> None:
@@ -24,6 +29,7 @@ def test_catalogue_keys() -> None:
         "contract_risk",
         "quote_levelling",
         "pmo",
+        "offplan_escrow",
     )
     assert READABLE_WHEN_DROPPED == {"notices_claims"}
 

@@ -32,7 +32,7 @@ from tests.pmo.test_mail_import import rows, shown
 CM = "contracts_manager"
 REF = "P-1001"
 ERP_PROFILES = sorted(
-    key for key, p in load_profiles().items() if p.system not in ("aconex", "unifier")
+    key for key, p in load_profiles().items() if p.system not in ("aconex", "unifier", "escrow")
 )
 FIELD_OF_KIND = {
     "budget": "budget",

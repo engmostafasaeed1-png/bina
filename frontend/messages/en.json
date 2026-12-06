@@ -22,6 +22,7 @@
       "correspondence": "Correspondence",
       "contract": "Contract & letters",
       "tenders": "Tenders",
+      "escrow": "Escrow",
       "deadlines": "Deadlines",
       "imports": "Imports",
       "settings": "Settings"
@@ -1163,7 +1164,8 @@
         "tender_analysis": "Tender analysis",
         "contract_risk": "Contract risk",
         "quote_levelling": "Quote levelling",
-        "pmo": "Project management office"
+        "pmo": "Project management office",
+        "offplan_escrow": "Off-plan escrow"
       },
       "pooledRow": "All modules (shared seats)",
       "pending": {
@@ -1286,7 +1288,8 @@
       "p6_xml": "P6 schedule (XML)",
       "aconex": "Aconex mail register",
       "unifier": "Unifier records",
-      "erp": "ERP cost"
+      "erp": "ERP cost",
+      "escrow": "Escrow units, payments and statements"
     },
     "statuses": {
       "queued": "Waiting to start",
@@ -1330,7 +1333,8 @@
       "sending": "Uploading…",
       "done": "Uploaded. The import is waiting to start.",
       "openImport": "Open the import",
-      "openEarlier": "Open the earlier import"
+      "openEarlier": "Open the earlier import",
+      "escrowFile": "Escrow file (XLSX or CSV)"
     },
     "bpCategories": {
       "change_order": "Change order",
@@ -1477,7 +1481,21 @@
       "item_number": "Item number",
       "phase": "Phase",
       "project_code": "Project code",
-      "purchasing_document": "Purchasing document"
+      "purchasing_document": "Purchasing document",
+      "unit_ref": "Unit",
+      "wbs_code": "WBS code",
+      "unit_type": "Unit type",
+      "area_sqm": "Area (m²)",
+      "price": "Price",
+      "sale_date": "Sale date",
+      "buyer_ref": "Buyer reference (a code)",
+      "paid_on": "Paid on",
+      "kind": "Payment kind",
+      "reference": "Reference",
+      "posted_on": "Posting date",
+      "amount_in": "Money in",
+      "amount_out": "Money out",
+      "balance": "Balance"
     },
     "enumValues": {
       "mail_type": {
@@ -1499,6 +1517,17 @@
         "receipt": "Receipt",
         "supplier_credit": "Supplier credit note",
         "customer_credit": "Customer credit note"
+      },
+      "status": {
+        "available": "Available",
+        "reserved": "Reserved",
+        "sold": "Sold",
+        "cancelled": "Cancelled"
+      },
+      "kind": {
+        "reservation": "Reservation",
+        "instalment": "Instalment",
+        "refund": "Refund"
       }
     },
     "profiles": {
@@ -1515,7 +1544,10 @@
       "generic_snapshot": "Any budget or commitment snapshot (CSV or XLSX)",
       "sap_budget": "Project budget per WBS element (CJE3 / project plan report, export to XLSX)",
       "sap_cji3_actuals": "CJI3 Display Actual Cost Line Items (ALV, export to XLSX)",
-      "sap_cji5_commitments": "CJI5 Display Commitment Line Items (ALV, export to XLSX)"
+      "sap_cji5_commitments": "CJI5 Display Commitment Line Items (ALV, export to XLSX)",
+      "escrow_units": "Unit list (CSV or XLSX)",
+      "escrow_payments": "Buyers' payments (CSV or XLSX)",
+      "escrow_statement": "Escrow bank statement (CSV or XLSX)"
     },
     "codes": {
       "missing_required": "A required value is missing.",
@@ -1534,6 +1566,8 @@
       "attachment_unmatched": "The attachment matches no row of the register.",
       "unmapped_doc_type": "The document type is not mapped.",
       "cell_too_long": "A cell is longer than the 32,767 characters a spreadsheet cell can hold.",
+      "unknown_unit": "The unit is not in the unit list of this escrow account.",
+      "unmapped_value": "A status or payment type in the row is not mapped.",
       "already_imported": "This file was already imported into this project.",
       "wrong_file_type": "This file type is not accepted for this kind of import.",
       "too_large": "The file is larger than the 512 MB limit.",
@@ -1552,6 +1586,7 @@
       "link_exists": "This link already exists.",
       "internal_error": "The import failed because of a system error. Try again later.",
       "interrupted": "The import was interrupted before it finished. Upload the file again.",
+      "escrow_not_set_up": "Set up the project's escrow account before importing units, payments or statements.",
       "decoded_cp1256": "The file was not in UTF-8 and was read as Windows-1256 (Arabic).",
       "data_date_from_next_data_date": "The data date was taken from the next data date.",
       "data_date_option_ignored": "The data date you entered was ignored: the file has its own.",
@@ -1588,7 +1623,9 @@
       "bp_type_required": "Enter the business process type of the records, such as Change Order.",
       "cost_element_not_found": "Cost element not found.",
       "invalid_link": "Give exactly the two records this kind of link joins.",
-      "reject_reason_required": "Enter why the link is rejected, in at most 500 characters."
+      "reject_reason_required": "Enter why the link is rejected, in at most 500 characters.",
+      "mapping_expired": "The columns were not confirmed within 7 days, so the file was deleted. Upload it again.",
+      "undone": "This import was undone: the rows it loaded were removed."
     },
     "filters": {
       "any": "Any",
@@ -1983,7 +2020,8 @@
         "p6_xml": "In Primavera P6, use File › Export and choose the P6 XML format, or export XML from P6 on the web.",
         "aconex": "In Aconex, open Mail, select the mails and export the list to Excel. Download their attachments as one zip file.",
         "unifier": "In Unifier, open the business process log (for example Change Orders) and export it to Excel or CSV.",
-        "erp": "Export the cost report from your ERP (for example SAP CJI3 or CJI5) to Excel or CSV, without changing its columns."
+        "erp": "Export the cost report from your ERP (for example SAP CJI3 or CJI5) to Excel or CSV, without changing its columns.",
+        "escrow": "Export the unit list, the buyers' payments or the escrow bank statement from your own system to Excel or CSV. Choose which file it is below."
       },
       "check": {
         "currency": "Project currency: {value}",
@@ -1996,7 +2034,9 @@
       "openSettings": "Open the project settings",
       "notReady": "Finish step 2 to import.",
       "next": "Project 3D AI reads the file in the background. The report shows what was imported, and Last sync updates when it finishes."
-    }
+    },
+    "escrowHint": "Columns are matched by their header, and only the columns you map are read: buyer names and IDs in any other column are never kept. Map no column that holds names to any field; the buyer reference must be a code, not a name.",
+    "escrowHintStatement": "For a bank statement, the description of money coming in is not kept: it names the payer."
   },
   "platform": {
     "ownerOnly": "This page is for the Project 3D AI platform owner.",
@@ -2521,7 +2561,8 @@
         "schedule": "Schedule (SPI)",
         "cost": "Cost (CPI)",
         "notices": "Other side’s notices",
-        "waiting": "Waiting on you"
+        "waiting": "Waiting on you",
+        "escrow": "Escrow"
       },
       "roles": {
         "employer": "Developer",
@@ -2530,7 +2571,8 @@
       },
       "noCost": "No cost data",
       "overBudget": "{index} · over budget",
-      "nothing": "Nothing"
+      "nothing": "Nothing",
+      "noOpenDraw": "No open draw"
     }
   },
   "summary": {
@@ -2670,6 +2712,10 @@
         "name": "Tenders",
         "value": "Tender documents, the BOQ, bid levelling and the award recommendation."
       },
+      "escrow": {
+        "name": "Off-plan escrow",
+        "value": "Wafi escrow draws against certified progress, with the draw pack."
+      },
       "correspondence": {
         "name": "Correspondence",
         "value": "Aconex mail, what awaits a reply and what is overdue."
@@ -2722,6 +2768,11 @@
         "all": "All tenders",
         "findings": "Findings to review",
         "library": "Rate library"
+      },
+      "escrow": {
+        "overview": "Escrow overview",
+        "draws": "Escrow draws",
+        "setup": "Escrow setup"
       },
       "correspondence": {
         "all": "All correspondence",
@@ -2931,6 +2982,16 @@
       "s2Body": "Import the BOQ and the priced bids in Arabic, English or both.",
       "s3": "Level the bids",
       "s3Body": "See totals, outliers, unbalanced pricing and the ranking, all worked out by the rules."
+    },
+    "escrow": {
+      "value": "Prepare each escrow draw from certified progress, with the figures the bank and Wafi ask for.",
+      "expect": "The escrow figures, the warnings and the draws of this project. The stages and the release figures come only from your setup.",
+      "s1": "Set up the escrow account",
+      "s1Body": "Enter the Wafi licence, the bank (last 4 digits only) and the draw stages from the licence.",
+      "s2": "Import the P6 schedule",
+      "s2Body": "Expected progress comes from the latest P6 update; certificates decide when a stage is reached.",
+      "s3": "Prepare and track draws",
+      "s3Body": "Create a draw for a certified stage, attach the evidence and download the pack."
     }
   },
   "charts": {
@@ -3990,6 +4051,446 @@
       "too_many_files": "This envelope already holds 20 files.",
       "submission_closed": "The deadline has passed: uploads are closed.",
       "generic": "Something went wrong. Try again."
+    }
+  },
+  "escrow": {
+    "notForProject": "Escrow is for developer projects",
+    "notForProjectBody": "The escrow tool works on a project where your company is the employer (the developer). If the project's contract role is wrong, change it in the project's settings.",
+    "notLicensed": "Off-plan escrow is not in your company's licence.",
+    "loading": "Loading escrow…",
+    "notStated": "Not stated",
+    "tabs": {
+      "label": "Escrow sections",
+      "overview": "Overview",
+      "draws": "Draws",
+      "setup": "Setup",
+      "units": "Units and payments",
+      "statement": "Bank statement"
+    },
+    "severity": {
+      "info": "Info",
+      "warn": "Warning",
+      "alert": "Alert"
+    },
+    "deadlinesLink": "Escrow: {n, plural, one {# warning} other {# warnings}}",
+    "overview": {
+      "summaryLabel": "Escrow figures",
+      "certified": "Certified progress",
+      "certifiedOn": "Certificate of {date}",
+      "noCertificate": "No certificate for the whole project yet",
+      "expected": "Expected progress",
+      "fromSchedule": "From schedule {date}",
+      "byHand": "Entered by hand",
+      "noSchedule": "No schedule",
+      "notAvailable": "Not available",
+      "nextStage": "Next stage",
+      "nextStageHint": "Reached at {threshold} certified",
+      "noStages": "No stages set up",
+      "allDrawn": "Every stage has a draw",
+      "openDraw": "Open draw",
+      "noOpenDraw": "None",
+      "openDrawHint": "{stage}",
+      "warningsTitle": "Warnings",
+      "noWarnings": "No warnings: nothing needs doing on escrow today.",
+      "expectedNote": "Expected progress comes from the schedule and is a guide only. A stage is reached when a certificate says so.",
+      "noAccount": "Set up the escrow account first",
+      "noAccountBody": "Enter the Wafi licence, the bank and the draw stages on the Setup tab.",
+      "openSetup": "Open setup",
+      "nodesTitle": "Expected progress by WBS node",
+      "nodesCaption": "Expected progress of each WBS node in the escrow scope",
+      "node": "WBS node",
+      "activities": "Activities",
+      "missingCodes": "Not in the latest update: {codes}",
+      "ambiguousCodes": "More than one node has these codes: {codes}",
+      "money": {
+        "label": "Escrow money",
+        "balance": "Escrow balance",
+        "noBank": "No bank statement loaded",
+        "bankHint": "Bank: {amount} on {date}",
+        "collected": "Collected",
+        "collectedHint": "{pct} of the sold value",
+        "released": "Released",
+        "sold": "Sold value",
+        "none": "No sales, payments or bank statement loaded yet.",
+        "openUnits": "Open units and payments",
+        "chartTitle": "Collected vs certified progress",
+        "collectedSeries": "Collected (% of sold value)",
+        "certifiedSeries": "Certified progress (%)"
+      }
+    },
+    "warnings": {
+      "draw_ready": "{stage} is certified at {certified} (threshold {threshold}) and has no draw yet.",
+      "certificate_needed": "The schedule shows {stage} reached ({expected} expected, threshold {threshold}). A certificate is needed.",
+      "certificate_missing": "The draw for {stage} was submitted without a certificate.",
+      "draw_waiting": "The draw for {stage} has waited {days} days (warning after {waiting_days}).",
+      "sales_ahead": "Sales are ahead of certified progress: {collected} of the sold value is collected, against {certified} certified (more than {points} points apart).",
+      "balance_mismatch": "The bank balance differs from collected less released by {difference}, more than the {tolerance} allowed.",
+      "other": "Escrow warning: {code}",
+      "aStage": "a stage",
+      "prepareDraw": "Prepare draw",
+      "addCertificate": "Add certificate",
+      "openDraw": "Open draw",
+      "open": "Open",
+      "short": {
+        "draw_ready": "Draw ready",
+        "certificate_needed": "Certificate needed",
+        "certificate_missing": "Certificate missing",
+        "draw_waiting": "Draw waiting",
+        "sales_ahead": "Sales ahead",
+        "balance_mismatch": "Balance differs"
+      },
+      "shortOther": "Check escrow"
+    },
+    "draws": {
+      "title": "Draws",
+      "intro": "Each draw belongs to one stage. Open a draw to see its timeline, its figures and the pack.",
+      "loading": "Loading draws…",
+      "empty": "No draws yet.",
+      "tableCaption": "The escrow draws of this project",
+      "columns": {
+        "stage": "Stage",
+        "status": "Status",
+        "requested": "Requested",
+        "suggested": "Suggested",
+        "paid": "Paid",
+        "created": "Created",
+        "submitted": "Submitted"
+      },
+      "filters": {
+        "search": "Search stages",
+        "noMatch": "No draw matches these filters.",
+        "shown": "{shown} of {total} draws"
+      },
+      "statuses": {
+        "draft": "Draft",
+        "submitted": "Submitted",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "paid": "Paid"
+      },
+      "new": {
+        "title": "Prepare a draw",
+        "open": "Prepare draw",
+        "stage": "Stage",
+        "requested": "Requested amount (SAR)",
+        "requestedHint": "Leave empty to use the suggested amount.",
+        "collected": "Collected to date (SAR)",
+        "collectedAsOf": "Collected as of",
+        "certificates": "Certificates to attach",
+        "create": "Create draft",
+        "creating": "Creating…",
+        "cancel": "Cancel",
+        "noFreeStage": "Every stage already has a draw.",
+        "amountInvalid": "Enter an amount in SAR, for example 250000 or 250000.50."
+      }
+    },
+    "draw": {
+      "back": "All draws",
+      "loading": "Loading the draw…",
+      "notFound": "This draw was not found.",
+      "title": "Draw: {stage}",
+      "timeline": {
+        "title": "Timeline",
+        "created": "Created",
+        "submitted": "Submitted",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "paid": "Paid"
+      },
+      "amounts": {
+        "title": "Amounts",
+        "suggested": "Suggested",
+        "requested": "Requested",
+        "paid": "Paid",
+        "collected": "Collected to date",
+        "collectedAsOf": "Collected as of {date}",
+        "expected": "Expected progress when created",
+        "noSuggestion": "No suggestion",
+        "how": "How the suggestion was worked out",
+        "editRequested": "Requested amount (SAR)",
+        "saveRequested": "Save amount",
+        "note": "Decision note",
+        "editCollected": "Collected to date (SAR)",
+        "editCollectedAsOf": "Collected as of",
+        "saveCollected": "Save collected"
+      },
+      "certificates": {
+        "title": "Certificates",
+        "none": "No certificate is linked to this draw.",
+        "item": "{pct} certified, {scope}, by {by}",
+        "wholeProject": "whole project",
+        "choose": "Certificates of this draw",
+        "save": "Save certificates"
+      },
+      "evidence": {
+        "title": "Evidence",
+        "none": "No evidence is attached.",
+        "upload": "Upload a photo or document",
+        "uploading": "Uploading…",
+        "documents": "Project documents",
+        "noDocuments": "This project has no contract documents to pick.",
+        "file": "Uploaded file",
+        "fileNamed": "Uploaded file: {name}",
+        "download": "Download",
+        "remove": "Remove",
+        "save": "Save evidence",
+        "saving": "Saving…",
+        "saved": "Evidence saved."
+      },
+      "report": {
+        "title": "Progress report",
+        "en": "Report text (English)",
+        "ar": "Report text (Arabic)",
+        "save": "Save report",
+        "saving": "Saving…",
+        "saved": "Report saved.",
+        "writeAi": "Write with AI",
+        "aiWriting": "The AI is writing the report. It appears here when ready.",
+        "aiNone": "No AI text came back: the template text stays. Your company may have no AI set up.",
+        "aiDone": "The AI wrote the report. Read it before you submit the draw.",
+        "templateNote": "Left empty, the pack uses the template text.",
+        "locked": "The report can be changed only while the draw is a draft.",
+        "empty": "No report text: the pack uses the template text.",
+        "source": {
+          "template": "Template text",
+          "ai": "Written by AI"
+        }
+      },
+      "actions": {
+        "title": "Status",
+        "to": {
+          "submitted": "Submit",
+          "approved": "Approve",
+          "rejected": "Reject",
+          "paid": "Mark paid"
+        },
+        "amountPaid": "Amount paid (SAR)",
+        "note": "Decision note (optional)",
+        "copy": "Copy to new draft",
+        "pack": "Download pack",
+        "downloading": "Downloading…",
+        "readOnly": "Only a contracts manager or an admin can change draws.",
+        "done": "No further step: the draw is {status}.",
+        "delete": "Delete draft",
+        "deleteConfirm": "Delete this draft draw? Its stage is free for a new draw. This cannot be undone.",
+        "deleteYes": "Delete the draft",
+        "cancel": "Cancel"
+      }
+    },
+    "setup": {
+      "readOnly": "Only a contracts manager or an admin can change the escrow setup.",
+      "needAccount": "Save the account first: the stages, certificates and expected progress belong to it.",
+      "account": {
+        "title": "Escrow account",
+        "licence": "Wafi licence number",
+        "licenceDate": "Licence date",
+        "bank": "Bank",
+        "last4": "Account, last 4 digits",
+        "last4Hint": "Only the last 4 digits are kept. Never enter the full IBAN.",
+        "last4Invalid": "Enter exactly 4 digits: the last 4 of the account.",
+        "masked": "•••• {last4}",
+        "sellable": "Total sellable value (SAR, optional)",
+        "waiting": "Warn when a draw waits more than (days)",
+        "waitingInvalid": "Enter a whole number of days from 0 to 365.",
+        "currency": "Currency: SAR",
+        "save": "Save account",
+        "saving": "Saving…",
+        "saved": "Account saved.",
+        "required": "Enter the licence number and the bank.",
+        "amountInvalid": "Enter an amount in SAR, for example 250000000."
+      },
+      "scope": {
+        "title": "Progress scope",
+        "intro": "The WBS nodes that make up this escrow project. None chosen: the whole schedule.",
+        "whole": "Whole schedule",
+        "fromUpdate": "Nodes of the latest schedule update",
+        "freeText": "No schedule yet: type the WBS codes.",
+        "code": "WBS code",
+        "add": "Add code",
+        "remove": "Remove {code}"
+      },
+      "stages": {
+        "title": "Draw stages",
+        "intro": "Type the thresholds and the releases as the Wafi licence states them. The release rules come only from here.",
+        "mode": "Shares typed as",
+        "modeCumulative": "Cumulative, as the licence totals them",
+        "modePerStage": "Each stage's own share",
+        "none": "No stages yet.",
+        "name": "Stage name",
+        "threshold": "Certified threshold %",
+        "kind": "Release",
+        "kinds": {
+          "cumulative_share": "Share of collected funds",
+          "fixed_amount": "Fixed amount"
+        },
+        "share": "Cumulative share %",
+        "stageShare": "This stage's share %",
+        "cumulative": "Cumulative",
+        "amount": "Amount (SAR)",
+        "wbs": "WBS node (optional)",
+        "add": "Add stage",
+        "remove": "Remove stage",
+        "up": "Move up",
+        "down": "Move down",
+        "save": "Save stages",
+        "saving": "Saving…",
+        "saved": "Stages saved.",
+        "invalid": "Each stage needs a name, a threshold from 0 to 100 and its release (a share from 0 to 100, or an amount).",
+        "overHundred": "The cumulative share passes 100%."
+      },
+      "certificates": {
+        "title": "Certificates",
+        "intro": "The consultant's progress certificates. Only certified progress decides whether a stage is reached.",
+        "none": "No certificates yet.",
+        "caption": "Progress certificates",
+        "issuedOn": "Issued on",
+        "issuedBy": "Issued by",
+        "wbs": "WBS node (optional)",
+        "scope": "Scope",
+        "pct": "Certified %",
+        "file": "Certificate file (optional)",
+        "download": "Download",
+        "wholeProject": "Whole project",
+        "add": "Add certificate",
+        "adding": "Adding…",
+        "added": "Certificate added.",
+        "invalid": "Enter the date, who issued it and a percentage from 0 to 100."
+      },
+      "manual": {
+        "title": "Expected progress by hand",
+        "intro": "This project has no P6 schedule. Type the expected progress until one is imported.",
+        "asOf": "As of",
+        "wbs": "WBS node (optional)",
+        "pct": "Expected %",
+        "save": "Save expected progress",
+        "saving": "Saving…",
+        "saved": "Expected progress saved.",
+        "invalid": "Enter the date and a percentage from 0 to 100."
+      },
+      "p6": {
+        "title": "P6 schedule",
+        "body": "Expected progress comes from the latest P6 update of this project.",
+        "link": "Import a P6 schedule"
+      }
+    },
+    "errors": {
+      "escrow_not_available": "Escrow is available only on a project where your company is the employer.",
+      "no_account": "Set up the escrow account first.",
+      "stage_has_draw": "A stage that has a draw cannot be removed or have its release changed.",
+      "unknown_stage": "A stage in the list does not belong to this escrow account.",
+      "unknown_file": "The file is not one of this project's escrow files.",
+      "file_not_found": "The file was not found.",
+      "schedule_exists": "This project has a P6 schedule: expected progress comes from it.",
+      "too_large": "The file is larger than 25 MB.",
+      "draw_not_found": "The draw was not found.",
+      "unknown_certificate": "A certificate in the list is not one of this account's certificates.",
+      "unknown_document": "A document in the list is not one of this project's documents.",
+      "amount_needed": "Enter the requested amount, or the collected amount to get a suggestion.",
+      "amount_paid_needed": "Enter the amount paid to mark the draw as paid.",
+      "amount_paid_unexpected": "The amount paid is entered only when marking the draw as paid.",
+      "draw_locked": "Amounts, certificates, evidence and the report change only while the draw is a draft.",
+      "nothing_to_change": "Nothing to change.",
+      "bad_transition": "The draw cannot move to that status from where it is.",
+      "statement_line_not_found": "Statement line not found.",
+      "unknown_draw": "The draw is not one of this account's draws.",
+      "line_not_outgoing": "Only a payment out of the account can be matched to a draw.",
+      "draw_not_payable": "A draw can be matched to a bank line only once it is approved or paid.",
+      "draw_already_matched": "The draw is already matched to another bank line.",
+      "draw_not_draft": "Only a draft draw can be deleted.",
+      "payment_not_found": "The payment was not found. It may have been deleted already.",
+      "import_not_found": "The escrow import was not found.",
+      "import_not_done": "Only an escrow import that finished loading can be undone.",
+      "pack_too_large": "The draw's files together are larger than 200 MB. Attach fewer or smaller files, then download the pack again."
+    },
+    "units": {
+      "unitsTitle": "Units",
+      "intro": "The sales list loaded from the developer's file. A buyer appears only as the code you chose (buyer reference). Columns you do not map are never read, so names and IDs in them are not kept; never map a column that holds names to any field.",
+      "paymentsTitle": "Buyers' payments",
+      "paymentsIntro": "Reservations, instalments and refunds (a refund is negative) as loaded from the payments file.",
+      "importUnits": "Import units",
+      "importPayments": "Import payments",
+      "search": "Search by unit",
+      "paymentSearch": "Search by unit or reference",
+      "unitsCaption": "Units of the escrow account",
+      "paymentsCaption": "Buyers' payments of the escrow account",
+      "loading": "Loading",
+      "emptyUnits": "No units loaded yet. Import the unit list to see sold value and collections.",
+      "emptyPayments": "No payments loaded yet. Import the payments file to see what was collected.",
+      "noMatch": "Nothing matches these filters.",
+      "capped": "Showing the first {n} rows. Narrow the search to see others.",
+      "columns": {
+        "unit": "Unit",
+        "wbs": "WBS",
+        "type": "Type",
+        "area": "Area (m²)",
+        "price": "Price",
+        "status": "Status",
+        "saleDate": "Sale date",
+        "buyerRef": "Buyer reference",
+        "paidOn": "Paid on",
+        "kind": "Kind",
+        "amount": "Amount",
+        "reference": "Reference",
+        "remove": "Delete"
+      },
+      "statuses": {
+        "available": "Available",
+        "reserved": "Reserved",
+        "sold": "Sold",
+        "cancelled": "Cancelled"
+      },
+      "kinds": {
+        "reservation": "Reservation",
+        "instalment": "Instalment",
+        "refund": "Refund"
+      },
+      "remove": "Delete",
+      "removeConfirm": "Delete this payment? Collected and the warnings change at once. This cannot be undone; to load it again, import a file that holds it.",
+      "removeYes": "Delete the payment",
+      "cancel": "Cancel"
+    },
+    "statement": {
+      "title": "Bank statement",
+      "intro": "The escrow account's bank lines. A payment out that matches an approved or paid draw is suggested; a person confirms it. The description of money coming in is not kept, as it names the payer.",
+      "import": "Import statement",
+      "search": "Search the description",
+      "loading": "Loading",
+      "caption": "Bank statement lines of the escrow account",
+      "empty": "No bank statement loaded yet. Import the statement to match releases to draws.",
+      "noMatch": "Nothing matches these filters.",
+      "capped": "Showing the first {n} lines. Narrow the search to see others.",
+      "columns": {
+        "date": "Date",
+        "description": "Description",
+        "amount": "Amount",
+        "balance": "Balance",
+        "match": "Draw",
+        "remove": "Delete"
+      },
+      "statuses": {
+        "matched": "Matched",
+        "unmatched": "Not matched"
+      },
+      "matched": "Matched",
+      "unmatched": "Not matched",
+      "suggested": "Probably the draw for {draw}",
+      "aDraw": "a draw",
+      "confirm": "Confirm",
+      "clear": "Clear",
+      "pick": "Match to a draw",
+      "pickNone": "Choose a draw",
+      "remove": "Delete",
+      "removeConfirm": "Delete this bank line? Its match to a draw goes with it, and the bank balance may change. This cannot be undone; to load it again, import a file that holds it.",
+      "removeYes": "Delete the line",
+      "cancel": "Cancel"
+    },
+    "import": {
+      "undo": "Undo this import",
+      "undoIntro": "Loaded the wrong file, or a file with mistakes? Undo the import: its payments and bank lines are removed, and the units it created that no later file holds. Units it only updated keep their row. A payment or bank line another loaded file also holds stays. Undo the payments import first: undoing a units import leaves those units' payments counted in collected.",
+      "undoConfirm": "Undo this import? Its rows are removed and the money figures change at once. This cannot be undone, but you can import the file again.",
+      "undoYes": "Undo the import",
+      "cancel": "Cancel",
+      "undone": "Removed {units} units, {payments} payments and {lines} bank lines."
     }
   }
 }

@@ -53,6 +53,7 @@ export function MappingEditor({
   onConfirmed: () => void;
 }) {
   const t = useTranslations("pmo.mapping");
+  const tPmo = useTranslations("pmo");
   const say = usePmoText();
   const toNotice = usePmoErrorNotice();
   const fields = fieldsOf(proposal, profile);
@@ -63,6 +64,8 @@ export function MappingEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorNotice | null>(null);
 
+  // An escrow file has no sample values (no buyer data is read back): say how it is matched.
+  const escrowFile = proposal.profile_key.startsWith("escrow_");
   const missing = fields.filter((f) => f.required && !mapping[f.name]);
   const samples = proposal.sample_rows.slice(0, SAMPLE_ROWS);
 
@@ -144,6 +147,16 @@ export function MappingEditor({
           <ProfileBadge profile={profile} />
         </div>
         <p className="text-sm text-muted">{t("intro")}</p>
+        {escrowFile && (
+          <p data-testid="escrow-hint" className="text-sm text-muted">
+            {tPmo("escrowHint")}
+          </p>
+        )}
+        {proposal.profile_key === "escrow_statement" && (
+          <p data-testid="escrow-hint-statement" className="text-sm text-muted">
+            {tPmo("escrowHintStatement")}
+          </p>
+        )}
         <div className="overflow-hidden rounded-[var(--radius-ctl)] border border-line">
           <DataTable
             caption={t("tableCaption")}
