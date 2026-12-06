@@ -133,6 +133,7 @@ class PeriodIn(BaseModel):
 class PmoProposal(BaseModel):
     rows: list[PeriodIn]
     skipped_other_currency: int
+    skipped_negative_months: list[date] = []  # months whose invoices net below zero
 
 
 class ItemView(BaseModel):

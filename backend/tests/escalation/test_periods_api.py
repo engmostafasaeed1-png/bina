@@ -421,6 +421,7 @@ async def test_pmo_proposal_contractor_uses_customer_invoices(
     assert r.json() == {
         "rows": [{"month": "2025-11-01", "amount": "1500000.0000", "source": "pmo", "note": None}],
         "skipped_other_currency": 0,
+        "skipped_negative_months": [],
     }
 
 
@@ -513,3 +514,32 @@ async def test_pmo_proposal_writes_nothing(
     assert len(r.json()["rows"]) == 1
     assert await _stored(owner_engine, project) == []
     assert await _audit(owner_engine, tenant, "escalation.periods_saved") == 0
+
+
+async def test_pmo_proposal_skips_months_that_net_negative(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await make_project(owner_engine, store, tenant, "contractor")
+    await _setup(client, tenant, project)
+    await _cost_lines(
+        owner_engine,
+        tenant,
+        project,
+        [
+            ("customer_invoice", "Owner", "2025-10-03", "100", "SAR", None),
+            ("customer_invoice", "Owner", "2025-10-20", "-300", "SAR", None),
+            ("customer_invoice", "Owner", "2025-11-03", "100", "SAR", None),
+            ("customer_invoice", "Owner", "2025-11-20", "-100", "SAR", None),
+        ],
+    )
+
+    r = await _proposal(client, tenant, project)
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [(x["month"], x["amount"]) for x in body["rows"]] == [("2025-11-01", "0.0000")]
+    assert body["skipped_negative_months"] == ["2025-10-01"]

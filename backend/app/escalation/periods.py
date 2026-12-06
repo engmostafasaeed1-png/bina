@@ -125,7 +125,8 @@ async def pmo_proposal(
     A contractor invoices the employer (customer invoices); an employer or its agent is invoiced
     by the contractor (supplier invoices, narrowed to the contract's ``pmo_party`` when set,
     compared without regard to case). Only lines in the contract's currency are summed; the
-    others are counted. Nothing is written.
+    others are counted. A month that nets below zero (credit notes) is left out and listed in
+    ``skipped_negative_months``; a zero month stays. Nothing is written.
     """
     contractor = project.contract_role == "contractor"
     query = select(CostLine.posting_date, CostLine.amount_project, CostLine.project_currency).where(
@@ -150,6 +151,8 @@ async def pmo_proposal(
         rows=[
             PeriodIn(month=month, amount=total.quantize(_MONEY), source="pmo")
             for month, total in sorted(totals.items())
+            if total >= 0
         ],
         skipped_other_currency=skipped,
+        skipped_negative_months=sorted(m for m, total in totals.items() if total < 0),
     )
