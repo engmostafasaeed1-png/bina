@@ -116,7 +116,7 @@ Threshold boundary: steel 127.5, cement 100.9375, diesel 85.0 (all ratios 1.0625
 Cap: cap 0.5 % → SAR 100,000; `full` mode raw 200,000 → applied **SAR 100,000.00**, `capped`.
 
 ### 5.5 Warnings (computed on read)
-- **`threshold_crossed`** (warn): the latest period with a computed Pn has |Pn − 1| above the threshold — "an adjustment claim or notice is due". Only when a threshold is set (**our call**: without one every period adjusts and nothing is "crossed"). When `notices_claims` is licensed the warning carries a link: on employer projects to the Contract tool's Claims tab, on contractor and employer_agent projects to the Deadlines tool. Link only; nothing is created.
+- **`threshold_crossed`** (warn): the latest period with a computed Pn has |Pn − 1| above the threshold — "an adjustment claim or notice is due". Only when a threshold is set (**our call**: without one every period adjusts and nothing is "crossed"). When `notices_claims` is licensed the warning carries a link: on employer and employer_agent projects (the developer side, like the rest of the app) to the Contract tool's Claims tab, on contractor projects to the Deadlines tool. Link only; nothing is created.
 - **`index_missing`** (info): one per period (and one for the base month) that lacks a value; figures name the month and the series.
 - **`cap_near`** (warn): |cumulative adjustment| ≥ 90 % of the cap (includes reached). Based on actual periods only, not the forecast (**our call**).
 
@@ -133,7 +133,7 @@ Project → **Price escalation** tool (tabs in the address, like escrow):
 - Launchpad: a "Price escalation" tile with the functions Results and Indices.
 
 ### 5.8 Export
-`GET …/escalation/export.csv`: one row per period — month, amount, one column per series (Iᵢn), Pn, factor, adjustment, cumulative, provisional, capped, revision — then the base values and the formula on header lines, in the user's language (UTF-8 with BOM so Excel opens Arabic correctly). Audit event `escalation.exported`.
+`GET …/escalation/export.csv`: one row per period — month, amount, one column per series (Iᵢn), Pn, factor, adjustment, cumulative, provisional, capped, revision — then the formula on header lines (currency, contract value, base month, lag, fixed portion, threshold with its mode or none, cap or none, and each index with its weight and base value), in the user's language (UTF-8 with BOM so Excel opens Arabic correctly). Audit event `escalation.exported`.
 
 ### 5.9 Demo (deterministic, generated in the pack)
 - **AR-P1** (developer, SAR): contract with the demo contractor, contract value SAR 96,000,000, completion 10 months after today; a = 0.20, steel 0.35, cement 0.20, ready-mix 0.15, diesel 0.10; threshold 5 % excess; cap 10 %. Library series labelled "demo values — not official". 12 monthly periods ending last month; steel and cement rise so |Pn − 1| climbs from under 1 % to over 6 %: periods 11 and 12 exceed 5 % (`threshold_crossed` on first open), period 12's steel value is provisional, period 11's steel value was revised from provisional to final (a visible revision). No `cap_near`.

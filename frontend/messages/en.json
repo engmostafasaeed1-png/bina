@@ -4552,7 +4552,19 @@
       "saved": "File saved: {created} added, {updated} changed.",
       "rowsLabel": "Rows that could not be read",
       "row": "Row {row}",
-      "more": "…and {count} more rows."
+      "more": "…and {count} more rows.",
+      "errors": {
+        "empty_file": "The file has no data rows.",
+        "bad_encoding": "The file is not UTF-8 text.",
+        "too_many_rows": "The file has more than 2,000 rows.",
+        "bad_month": "The month must be written YYYY-MM.",
+        "bad_value": "The value must be a positive number within the allowed digits.",
+        "bad_status": "The status must be provisional or final.",
+        "duplicate_month": "This month appears more than once in the file.",
+        "bad_note": "The note is longer than 500 characters or contains an invalid character.",
+        "bad_row": "This row cannot be read (a cell is too long or has an invalid character).",
+        "unknown": "This row cannot be read ({code})."
+      }
     },
     "results": {
       "noSetup": "Price escalation is not set up yet",

@@ -13,6 +13,19 @@ import {
   type Saved,
 } from "@/lib/escalation-api";
 
+/** The row error codes of the API's CSV parser (`app/escalation/csvio.py`). */
+const KNOWN_ROW_ERRORS: ReadonlySet<string> = new Set([
+  "empty_file",
+  "bad_encoding",
+  "too_many_rows",
+  "bad_month",
+  "bad_value",
+  "bad_status",
+  "duplicate_month",
+  "bad_note",
+  "bad_row",
+]);
+
 /**
  * A CSV file picker that uploads at once. The API takes the whole file or none of it: when it
  * refuses (422 `csv_invalid`) the bad rows are listed here with their line number and why, and
@@ -36,6 +49,9 @@ export function CsvUpload({
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [rows, setRows] = useState<CsvRowError[]>([]);
   const [done, setDone] = useState<Saved | null>(null);
+
+  const rowMessage = (code: string) =>
+    KNOWN_ROW_ERRORS.has(code) ? t(`errors.${code}`) : t("errors.unknown", { code });
 
   async function send(file: File) {
     setBusy(true);
@@ -89,10 +105,12 @@ export function CsvUpload({
       {error && <Notice notice={error} />}
       {rows.length > 0 && (
         <ul aria-label={t("rowsLabel")} data-testid="csv-errors" className="space-y-1 text-sm">
-          {rows.slice(0, 50).map((r) => (
-            <li key={r.row} className="flex gap-2">
-              <span className="font-medium tabular-nums">{t("row", { row: r.row })}</span>
-              <span dir="auto">{r.error}</span>
+          {rows.slice(0, 50).map((r, i) => (
+            <li key={`${r.row}-${r.error}-${i}`} className="flex gap-2">
+              {r.row > 0 && (
+                <span className="font-medium tabular-nums">{t("row", { row: r.row })}</span>
+              )}
+              <span dir="auto">{rowMessage(r.error)}</span>
             </li>
           ))}
           {rows.length > 50 && (

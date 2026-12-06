@@ -10,7 +10,7 @@ A new module that works out price escalation on a project's contract with a FIDI
 
 - **Run the database upgrade on deploy.** One migration is new: `0041_price_escalation`.
 - **New licence key: `price_escalation`.** Add it to a customer's licence to switch the module on (see `docs/operations/licensing.md`).
-- **It is sold alone.** It does not need `pmo`. With `pmo` as well, the payment periods can be pre-filled from the project's cost lines (a proposal the user checks and saves). With `notices_claims` as well, the screen links to the project's claims (the contract's claims tab on a developer project, the deadlines on a contractor project).
+- **It is sold alone.** It does not need `pmo`. With `pmo` as well, the payment periods can be pre-filled from the project's cost lines (a proposal the user checks and saves). With `notices_claims` as well, the screen links to the project's claims (the contract's claims tab on a developer project, meaning the employer or its agent, the deadlines on a contractor project).
 - **New job kind `escalation_suggest`** (the optional AI suggestion of the formula from a pasted clause; needs `price_escalation`). It goes through the existing AI gateway. There is no new import kind.
 
 ### What the module does

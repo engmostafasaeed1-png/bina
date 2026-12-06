@@ -510,8 +510,10 @@ describe("escalation indices", () => {
         undefined,
         {
           rows: [
-            { row: 3, error: "month must be YYYY-MM" },
-            { row: 7, error: "value must be above 0" },
+            { row: 3, error: "bad_month" },
+            { row: 3, error: "bad_value" },
+            { row: 7, error: "future_code" },
+            { row: 0, error: "empty_file" },
           ],
         },
       ),
@@ -533,9 +535,15 @@ describe("escalation indices", () => {
     await userEvent.upload(screen.getByLabelText(T.indices.values.csv), file);
     await waitFor(() => expect(upload).toHaveBeenCalledWith("s1", file));
     const list = await screen.findByTestId("csv-errors");
-    expect(within(list).getByText("Row 3")).toBeInTheDocument();
-    expect(within(list).getByText("month must be YYYY-MM")).toBeInTheDocument();
+    expect(within(list).getAllByText("Row 3")).toHaveLength(2);
+    expect(within(list).getByText(T.csv.errors.bad_month)).toBeInTheDocument();
+    expect(within(list).getByText(T.csv.errors.bad_value)).toBeInTheDocument();
     expect(within(list).getByText("Row 7")).toBeInTheDocument();
+    // a code the screen does not know yet still reads as a sentence, with the code in it
+    expect(within(list).getByText("This row cannot be read (future_code).")).toBeInTheDocument();
+    // a file-level error has no row number
+    expect(within(list).getByText(T.csv.errors.empty_file)).toBeInTheDocument();
+    expect(within(list).queryByText("Row 0")).not.toBeInTheDocument();
     expect(screen.getByText(T.errors.csv_invalid)).toBeInTheDocument();
   });
 
@@ -583,6 +591,24 @@ describe("escalation words", () => {
     expect(ar.home.modules.escalation.name).toBeTruthy();
     expect(ar.licence.admin.modules.price_escalation).toBeTruthy();
     expect(en.nav.tools.escalation).toBe("Price escalation");
+  });
+
+  it("every CSV row error code has a sentence in both languages", () => {
+    for (const code of [
+      "empty_file",
+      "bad_encoding",
+      "too_many_rows",
+      "bad_month",
+      "bad_value",
+      "bad_status",
+      "duplicate_month",
+      "bad_note",
+      "bad_row",
+      "unknown",
+    ]) {
+      expect(en.escalation.csv.errors).toHaveProperty(code);
+      expect(ar.escalation.csv.errors).toHaveProperty(code);
+    }
   });
 
   it("every error code of the API has a sentence", () => {
