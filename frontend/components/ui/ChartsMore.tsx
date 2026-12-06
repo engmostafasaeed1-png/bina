@@ -141,6 +141,7 @@ export function TrendChart({
   series,
   format,
   area = false,
+  fitToData = false,
   testId,
 }: {
   title: string;
@@ -148,6 +149,8 @@ export function TrendChart({
   series: readonly Series[];
   format?: (value: number) => string;
   area?: boolean;
+  /** Scale the axis to the figures instead of starting at zero (for ratios near 1). */
+  fitToData?: boolean;
   testId?: string;
 }) {
   const number = useChartNumber();
@@ -161,8 +164,10 @@ export function TrendChart({
   const LEFT = 56;
   const BOTTOM = 22;
   const n = labels.length;
-  const low = Math.min(0, ...values);
-  const high = Math.max(...values, low + 1);
+  const spread = Math.max(...values) - Math.min(...values);
+  const margin = spread > 0 ? spread * 0.1 : 0.01;
+  const low = fitToData ? Math.min(...values) - margin : Math.min(0, ...values);
+  const high = fitToData ? Math.max(...values) + margin : Math.max(...values, low + 1);
   const x = (i: number) => {
     const ltr = n > 1 ? LEFT + (i * (W - LEFT - PAD)) / (n - 1) : (W + LEFT) / 2;
     return rtl ? W - ltr : ltr;
@@ -227,12 +232,12 @@ export function TrendChart({
               );
             })}
             {labels.map((label, i) =>
-              i % step === 0 || i === n - 1 ? (
+              (i % step === 0 && n - 1 - i >= step) || i === n - 1 ? (
                 <text
                   key={i}
                   x={x(i)}
                   y={H - 6}
-                  textAnchor="middle"
+                  textAnchor={i === n - 1 ? "end" : "middle"}
                   fontSize="11"
                   fill="var(--color-muted)"
                 >

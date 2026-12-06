@@ -16,6 +16,7 @@ import {
   CURRENCIES,
   defaultBaseMonth,
   escalationApi,
+  moneyText,
   THRESHOLD_MODES,
   plainDecimal,
   unitsText,
@@ -237,6 +238,9 @@ export function EscalationSetup({
                 dir="ltr"
                 value={value}
                 onChange={(e) => touch(setValue)(e.target.value)}
+                hint={
+                  MONEY.test(value) ? (moneyText(value, currency, locale) ?? undefined) : undefined
+                }
                 error={show(!MONEY.test(value) || Number(value) <= 0, t("contract.valueInvalid"))}
               />
               <Field
