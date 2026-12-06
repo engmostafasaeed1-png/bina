@@ -15,6 +15,15 @@ MESSAGES: dict[str, str] = {
     "duplicate_month": "A month appears more than once in the list.",
     "csv_invalid": "The file has rows that cannot be read; nothing was saved.",
     "file_too_large": "The file is larger than 1 MB.",
+    "project_not_found": "Project not found.",
+    "setup_required": "Save the contract setup first.",
+    "base_month_required": "Give a base month or a tender date.",
+    "threshold_mode_mismatch": "Give the threshold mode together with the threshold, or neither.",
+    "weights_not_one": "The fixed portion and the weights must add up to exactly 1.0000.",
+    "no_items": "The formula needs at least one index.",
+    "too_many_items": "The formula can have at most 10 indices.",
+    "duplicate_series": "A series can appear only once in the formula.",
+    "bad_weight": "Each weight must be above 0 and the fixed portion cannot be negative.",
 }
 
 

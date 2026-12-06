@@ -24,7 +24,9 @@ _MONEY_DIGITS: Final = (16, 4)  # Numeric(20, 4)
 class RowError:
     row: int
     error: (
-        str  # bad_month | bad_value | bad_status | duplicate_month | too_many_rows | bad_encoding
+        # bad_month | bad_value | bad_status | duplicate_month | too_many_rows | bad_encoding |
+        # empty_file (row 0: nothing but blank lines or a header)
+        str
     )
 
 
@@ -74,6 +76,8 @@ def _rows(data: bytes) -> list[list[str]]:
     ]
     if rows and not _MONTH_SHAPE.match(rows[0][0]):
         rows = rows[1:]  # header
+    if not rows:
+        raise CsvInvalid([RowError(0, "empty_file")])
     if len(rows) > MAX_ROWS:
         raise CsvInvalid([RowError(MAX_ROWS + 1, "too_many_rows")])
     return rows

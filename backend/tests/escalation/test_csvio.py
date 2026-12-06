@@ -109,3 +109,28 @@ def test_period_amount_negative_refused() -> None:
         parse_period_csv(b"2025-01,-1\n")
 
     assert caught.value.rows == [RowError(1, "bad_value")]
+
+
+@pytest.mark.parametrize(
+    "data", [b"", b"\n\n", b"\xef\xbb\xbf", b"month,value,status\n", b"month,value\n\n"]
+)
+def test_index_csv_without_data_rows_is_empty_file(data: bytes) -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse_index_csv(data)
+
+    assert caught.value.rows == [RowError(0, "empty_file")]
+
+
+@pytest.mark.parametrize("data", [b"", b"\n\n", b"\xef\xbb\xbf", b"month,amount,note\n"])
+def test_period_csv_without_data_rows_is_empty_file(data: bytes) -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse_period_csv(data)
+
+    assert caught.value.rows == [RowError(0, "empty_file")]
+
+
+def test_period_csv_amount_with_five_decimals_refused() -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse_period_csv(b"2025-01,1.00001\n")
+
+    assert caught.value.rows == [RowError(1, "bad_value")]

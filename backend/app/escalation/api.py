@@ -13,17 +13,22 @@ from pydantic import Field
 from app.auth import CurrentUser, current_user
 from app.db import tenant_session
 from app.documents.router import SizeLimitedRoute
-from app.escalation import library
+from app.escalation import library, periods, setup
 from app.escalation.catalogue import CATALOGUE, CatalogueEntry
-from app.escalation.csvio import CsvInvalid, parse_index_csv
+from app.escalation.csvio import CsvInvalid, parse_index_csv, parse_period_csv
 from app.escalation.errors import MESSAGES, EscalationError
 from app.escalation.schemas import (
+    ContractIn,
+    EscalationView,
+    PeriodIn,
+    PmoProposal,
     SeriesIn,
     SeriesView,
     ValueIn,
     ValuesSaved,
     ValueView,
 )
+from app.licensing import state
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
 from app.roles import (
     CAN_DECIDE,
@@ -75,6 +80,20 @@ class CsvUploadRoute(SizeLimitedRoute):
             return await size_checked(request)
 
         return handler
+
+
+async def _parse_csv[T](file: UploadFile, parser: Callable[[bytes], T]) -> T:
+    """Read an uploaded CSV (at most 1 MB, else 413 ``file_too_large``) and parse it all or
+    nothing: any bad row is 422 ``csv_invalid`` with ``rows: [{row, error}]``."""
+    data = await file.read(MAX_CSV_BYTES + 1)
+    if len(data) > MAX_CSV_BYTES:
+        raise EscalationError(413, "file_too_large")
+    try:
+        return parser(data)
+    except CsvInvalid as exc:
+        raise EscalationError(
+            422, "csv_invalid", {"rows": [{"row": r.row, "error": r.error} for r in exc.rows]}
+        ) from None
 
 
 router = APIRouter(tags=["escalation"], dependencies=[Depends(module_guard(MODULE))])
@@ -137,18 +156,66 @@ async def post_values_csv(
 ) -> ValuesSaved:
     """Upload ``month,value[,status]``. All or nothing: any bad row is 422 ``csv_invalid`` with
     ``rows: [{row, error}]``."""
-    data = await file.read(MAX_CSV_BYTES + 1)
-    if len(data) > MAX_CSV_BYTES:
-        raise EscalationError(413, "file_too_large")
-    try:
-        parsed = parse_index_csv(data)
-    except CsvInvalid as exc:
-        raise EscalationError(
-            422, "csv_invalid", {"rows": [{"row": r.row, "error": r.error} for r in exc.rows]}
-        ) from None
+    parsed = await _parse_csv(file, parse_index_csv)
     values = [ValueIn(month=m, value=v, status=s) for m, v, s in parsed]
     async with tenant_session(user.tenant_id) as session:
         return await library.save_values(session, user, series_id, values, source="csv")
+
+
+@router.put("/projects/{project_id}/escalation")
+async def put_escalation(project_id: uuid.UUID, body: ContractIn, user: Deciders) -> EscalationView:
+    """Create or update the project's setup (formula, base month, threshold, cap)."""
+    async with tenant_session(user.tenant_id) as session:
+        contract = await setup.save_contract(session, user, project_id, body)
+        project = await setup.load_project(session, project_id)
+        ent = await state.load_entitlements(session, user.tenant_id)
+        return await setup.setup_view(
+            session, project, contract, pmo_available="pmo" in ent.licensed
+        )
+
+
+@router.put("/projects/{project_id}/escalation/periods")
+async def put_periods(
+    project_id: uuid.UUID,
+    body: Annotated[list[PeriodIn], Field(max_length=periods.MAX_PERIODS)],
+    user: Deciders,
+) -> EscalationView:
+    """Replace the list of payment periods."""
+    async with tenant_session(user.tenant_id) as session:
+        project = await setup.load_project(session, project_id)
+        contract = await setup.require_contract(session, project_id, lock=True)
+        await periods.save_periods(session, user, contract, body)
+        ent = await state.load_entitlements(session, user.tenant_id)
+        return await setup.setup_view(
+            session, project, contract, pmo_available="pmo" in ent.licensed
+        )
+
+
+@router.get("/projects/{project_id}/escalation/pmo-periods")
+async def get_pmo_periods(project_id: uuid.UUID, user: Readers) -> PmoProposal:
+    """The amounts invoiced per month in the PMO cost lines, as a proposal (nothing is saved).
+    Needs the ``pmo`` licence as well."""
+    async with tenant_session(user.tenant_id) as session:
+        ent = await state.load_entitlements(session, user.tenant_id)
+        if "pmo" not in ent.licensed:
+            raise LicenceDenied("module_not_licensed")
+        project = await setup.load_project(session, project_id)
+        contract = await setup.require_contract(session, project_id)
+        return await periods.pmo_proposal(session, project, contract)
+
+
+@upload_router.post("/projects/{project_id}/escalation/periods/csv")
+async def post_periods_csv(
+    project_id: uuid.UUID, file: Annotated[UploadFile, File()], user: Uploaders
+) -> ValuesSaved:
+    """Upload ``month,amount[,note]``: months are added or updated, the others stay. All or
+    nothing."""
+    parsed = await _parse_csv(file, parse_period_csv)
+    rows = [PeriodIn(month=m, amount=a, source="csv", note=n) for m, a, n in parsed]
+    async with tenant_session(user.tenant_id) as session:
+        await setup.load_project(session, project_id)
+        contract = await setup.require_contract(session, project_id, lock=True)
+        return await periods.upsert_periods(session, user, contract, rows, source="csv")
 
 
 router.include_router(upload_router)
