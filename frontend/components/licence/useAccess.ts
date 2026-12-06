@@ -56,6 +56,21 @@ export function usePmoAccess() {
 }
 
 /**
+ * What the user may change in the price escalation module: the setup, the periods, the index
+ * library and its values (backend CAN_DECIDE), and the CSV uploads (CAN_UPLOAD); each needs the
+ * licence to allow writing and a seat.
+ */
+export function useEscalationAccess() {
+  const roles = useRoles();
+  const { data: ent } = useEntitlements();
+  const write = canWrite(ent, "price_escalation");
+  return {
+    decide: canDecide(roles) && write,
+    upload: canUpload(roles) && write,
+  };
+}
+
+/**
  * What the user may change in the escrow module: the setup, stages, certificates and draws
  * (backend CAN_DECIDE: contracts manager or admin), with the licence allowing writes and a seat.
  */

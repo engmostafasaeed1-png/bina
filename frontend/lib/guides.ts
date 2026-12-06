@@ -22,13 +22,15 @@ export type GuideKey =
   | "companies"
   | "importCheck"
   | "tenders"
-  | "escrow";
+  | "escrow"
+  | "escalation";
 
 type Href = string | ((projectId: string) => string);
 export type GuideSpec = { steps: [Href | null, Href | null, Href | null] };
 
 const imports = (id: string) => `/projects/${id}/imports`;
 const settings = (id: string) => `/projects/${id}/settings`;
+const escalationTab = (tab: string) => (id: string) => `/projects/${id}/escalation?tab=${tab}`;
 const escrowTab = (tab: string) => (id: string) => `/projects/${id}/escrow?tab=${tab}`;
 
 export const GUIDES: Record<GuideKey, GuideSpec> = {
@@ -51,6 +53,9 @@ export const GUIDES: Record<GuideKey, GuideSpec> = {
   importCheck: { steps: [null, null, null] },
   tenders: { steps: [null, null, null] },
   escrow: { steps: [escrowTab("setup"), imports, escrowTab("draws")] },
+  escalation: {
+    steps: [escalationTab("indices"), escalationTab("setup"), escalationTab("results")],
+  },
 };
 
 /** A step's address, or null when it has none here (a project link outside a project). */

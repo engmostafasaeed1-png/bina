@@ -111,6 +111,15 @@ export const LAUNCH_MODULES: readonly LaunchModule[] = [
     ],
   },
   {
+    key: "escalation",
+    icon: "trending-up",
+    module: "price_escalation",
+    functions: [
+      { key: "results", tool: "escalation" },
+      { key: "indices", tool: "escalation", rest: "?tab=indices" },
+    ],
+  },
+  {
     key: "correspondence",
     icon: "mail",
     module: "pmo",
