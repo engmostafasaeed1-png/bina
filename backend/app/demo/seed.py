@@ -21,7 +21,8 @@ functions the API uses, in-process (no HTTP):
    change orders and the three Fusion exports; then the developer's own six P6 updates;
    The developer's escrow account follows (``escrow``): five stages set from the schedule's
    expected progress, certificates for stages 1 to 3, stages 1 and 2 drawn and paid, stage 3
-   ready to draw;
+   ready to draw; then price escalation on both projects (``escalation``): four library
+   series of demo figures, AR-P1 over its threshold and C2-MARINE within it;
 6. the link proposals waited for (the rules and the model's step) and every proposed link
    confirmed;
 7. the letters filed against each main contract and read; every event they propose confirmed,
@@ -77,6 +78,12 @@ from app.demo.pack import (
     DEMO_SEED,
     DEVELOPER,
     ERP_PROJECT,
+    ESCALATION_AR_P1,
+    ESCALATION_C2,
+    ESCALATION_NOTE,
+    ESCALATION_SERIES,
+    ESCALATION_SOURCE,
+    ESCALATION_UNIT,
     ESCROW_BANK,
     ESCROW_CERTIFIER,
     ESCROW_DRAWS,
@@ -94,9 +101,12 @@ from app.demo.pack import (
     DemoFile,
     DemoPack,
     DemoTender,
+    EscalationStory,
     EscrowRelease,
     ProjectKey,
     build_demo_pack,
+    escalation_base_month,
+    escalation_period_months,
     escrow_certificate_pdf,
     escrow_evidence_png,
     escrow_money_files,
@@ -106,6 +116,11 @@ from app.demo.wipe import WipeReport, wipe_tenant
 from app.directory import Directory, DirectoryUser
 from app.documents.intake import discard_object, ingest_pdf
 from app.documents.storage import ObjectStore
+from app.escalation import library as escalation_library
+from app.escalation import periods as escalation_periods
+from app.escalation import setup as escalation_setup
+from app.escalation.schemas import ContractIn as EscalationContractIn
+from app.escalation.schemas import ItemIn, PeriodIn, SeriesIn, ValueIn
 from app.escrow import draws as escrow_draws
 from app.escrow import ledger as escrow_ledger
 from app.escrow import setup as escrow_setup
@@ -256,6 +271,13 @@ class SeedReport:
     events_confirmed: int = 0
     tender_id: uuid.UUID | None = None  # the demo tender "Main works — Phase 1"
     wiped: WipeReport | None = None
+
+
+def _add_months(day: date, n: int) -> date:
+    total = day.year * 12 + (day.month - 1) + n
+    month = total % 12 + 1
+    year = total // 12
+    return date(year, month, min(day.day, 28))
 
 
 # --- waiting on the worker ---------------------------------------------------------------
@@ -757,6 +779,87 @@ class _Seeder:
             )
         await self._escrow_money(plan.certified[-1], releases)
 
+    async def escalation(self) -> None:
+        """Price escalation on both projects (``app.demo.pack``): four library series of demo
+        figures, then AR-P1's setup (12 periods, over its threshold) and C2-MARINE's (6 periods,
+        within it). Everything goes through the escalation services. A steel month that was
+        revised is saved provisional first and then final, as it happens in real life."""
+        series_ids: dict[str, uuid.UUID] = {}
+        async with tenant_session(self.user.tenant_id) as session:
+            for story in ESCALATION_SERIES:
+                series = await escalation_library.save_series(
+                    session,
+                    self.user,
+                    None,
+                    SeriesIn(
+                        name_en=story.name_en,
+                        name_ar=story.name_ar,
+                        country="SA",
+                        source=ESCALATION_SOURCE,
+                        unit=ESCALATION_UNIT,
+                    ),
+                )
+                series_ids[story.key] = series.id
+                rows = self.pack.escalation_values[story.key]
+                first = [
+                    ValueIn(
+                        month=month,
+                        value=earlier if earlier is not None else value,
+                        status="provisional" if earlier is not None else status,
+                        note=ESCALATION_NOTE,
+                    )
+                    for month, value, status, earlier in rows
+                ]
+                await escalation_library.save_values(
+                    session, self.user, series.id, first, source="manual"
+                )
+                final = [
+                    ValueIn(month=month, value=value, status="final", note=ESCALATION_NOTE)
+                    for month, value, _, earlier in rows
+                    if earlier is not None
+                ]
+                if final:
+                    await escalation_library.save_values(
+                        session, self.user, series.id, final, source="manual"
+                    )
+        for key, setup in ((DEVELOPER, ESCALATION_AR_P1), (CONTRACTOR, ESCALATION_C2)):
+            await self._escalation_setup(self.projects[key], setup, series_ids)
+
+    async def _escalation_setup(
+        self, project_id: uuid.UUID, story: EscalationStory, series_ids: Mapping[str, uuid.UUID]
+    ) -> None:
+        today = self.pack.today
+        months = escalation_period_months(story, today)
+        async with tenant_session(self.user.tenant_id) as session:
+            contract = await escalation_setup.save_contract(
+                session,
+                self.user,
+                project_id,
+                EscalationContractIn(
+                    currency="SAR",
+                    contract_value=story.contract_value,
+                    completion_date=_add_months(today, story.completion_months),
+                    base_month=escalation_base_month(story, today),
+                    fixed_portion=story.fixed,
+                    items=[
+                        ItemIn(series_id=series_ids[key], weight=weight)
+                        for key, weight in story.weights
+                    ],
+                    threshold_pct=story.threshold_pct,
+                    threshold_mode=story.threshold_mode,
+                    cap_pct=story.cap_pct,
+                ),
+            )
+            await escalation_periods.save_periods(
+                session,
+                self.user,
+                contract,
+                [
+                    PeriodIn(month=month, amount=amount)
+                    for month, amount in zip(months, story.amounts, strict=True)
+                ],
+            )
+
     async def _escrow_money(self, certified: Decimal, releases: list[EscrowRelease]) -> None:
         """The unit list, 14 months of buyers' payments and the bank statement go in through the
         escrow import; the statement's two outgoing lines are then confirmed against the paid
@@ -1113,6 +1216,7 @@ async def seed(
     await seeder.imports()
     await seeder.developer_imports()
     await seeder.escrow()
+    await seeder.escalation()
     await seeder.links()
     await seeder.letters()
     await seeder.tender()

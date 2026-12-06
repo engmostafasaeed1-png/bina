@@ -591,6 +591,7 @@ class DemoPack:
     # The developer project's own six P6 updates (the first the baseline), and their XER files.
     developer_schedule: tuple[SynthUpdate, ...] = ()
     developer_p6_updates: tuple[DemoFile, ...] = ()
+    escalation_values: Mapping[str, list["EscalationRow"]] = field(default_factory=dict)
 
 
 ERP_PROJECT = "C2-1001"
@@ -1123,6 +1124,7 @@ def build_demo_pack(today: date, seed: int = DEMO_SEED) -> DemoPack:
         tender=build_demo_tender(today),
         developer_schedule=tuple(developer),
         developer_p6_updates=tuple(developer_updates),
+        escalation_values=escalation_values(today),
     )
 
 
@@ -2079,3 +2081,171 @@ __all__ = [
     "tender_rates",
     "tender_truth",
 ]
+
+
+# --- the demo price escalation (both projects) ------------------------------------------------
+#
+# Four library series with demo figures (never official index values: every name says so) and two
+# setups that use them. AR-P1 (the developer's project) has 12 monthly periods against a base
+# month 24 months before the latest one: the weighted price move is under 1 % in period 1 and
+# above 6 % in period 12, over the 5 % threshold (excess mode) from period 9, with the latest
+# month's steel value provisional and period 11's steel value final after a visible revision.
+# C2-MARINE (the contractor's project) uses steel and diesel from a base month 6 months before
+# the latest one: six periods, all within its 5 % threshold. Everything is derived from the
+# month of ``today``, so a second run gives the same figures.
+
+EscalationRow = tuple[date, Decimal, Literal["provisional", "final"], Decimal | None]
+
+ESCALATION_SOURCE = "Demo values for the demo company only"
+ESCALATION_NOTE = "Demo figure, not an official value"
+ESCALATION_UNIT = "index points"
+
+
+@dataclass(frozen=True)
+class EscalationSeriesStory:
+    key: str
+    name_en: str
+    name_ar: str
+    scale: Decimal  # the series' share of the weighted price move (the weights times it sum to 1)
+
+
+ESCALATION_SERIES: tuple[EscalationSeriesStory, ...] = (
+    EscalationSeriesStory(
+        "steel",
+        "Steel rebar (demo values — not official)",
+        "حديد التسليح (قيم تجريبية — غير رسمية)",
+        Decimal("1.625"),
+    ),
+    EscalationSeriesStory(
+        "cement",
+        "Cement (demo values — not official)",
+        "الإسمنت (قيم تجريبية — غير رسمية)",
+        Decimal("1.125"),
+    ),
+    EscalationSeriesStory(
+        "ready_mix",
+        "Ready-mix concrete (demo values — not official)",
+        "الخرسانة الجاهزة (قيم تجريبية — غير رسمية)",
+        Decimal("0.875"),
+    ),
+    EscalationSeriesStory(
+        "diesel",
+        "Diesel (demo values — not official)",
+        "الديزل (قيم تجريبية — غير رسمية)",
+        Decimal("0.75"),
+    ),
+)
+
+_ESCALATION_BASE_LEVEL = Decimal(100)
+_ESCALATION_QUIET_STEP = Decimal("0.0005")  # weighted move per month up to the first period
+_ESCALATION_STEP = Decimal("0.0055")  # per month after it
+_ESCALATION_FIRST_PERIOD = 13  # months from the base month to AR-P1's first period
+_ESCALATION_MONTHS = 24  # base month to the latest month, AR-P1
+_ESCALATION_REVISED_PERIOD = 11  # AR-P1's period whose steel value was revised
+_ESCALATION_REVISION = Decimal("1.80")  # the provisional steel figure was this far below the final
+
+
+def _month_start(day: date) -> date:
+    return day.replace(day=1)
+
+
+def _months_before(month: date, n: int) -> date:
+    total = month.year * 12 + (month.month - 1) - n
+    return date(total // 12, total % 12 + 1, 1)
+
+
+def escalation_last_month(today: date) -> date:
+    """The latest month with index values: the month before ``today``'s."""
+    return _months_before(_month_start(today), 1)
+
+
+def _weighted_move(k: int) -> Decimal:
+    """The weighted price move k months after the base month: quiet at first, rising later."""
+    quiet = _ESCALATION_FIRST_PERIOD
+    if k <= quiet:
+        return _ESCALATION_QUIET_STEP * k
+    return _ESCALATION_QUIET_STEP * quiet + _ESCALATION_STEP * (k - quiet)
+
+
+def escalation_values(today: date) -> dict[str, list[EscalationRow]]:
+    """Monthly demo values for every series, from AR-P1's base month to the latest month, as
+    ``(month, value, status, provisional_value)``. The latest steel value is provisional; the
+    steel value of period 11 is final and replaced a provisional one."""
+    last = escalation_last_month(today)
+    revised_month = _months_before(last, 12 - _ESCALATION_REVISED_PERIOD)
+    out: dict[str, list[EscalationRow]] = {}
+    for story in ESCALATION_SERIES:
+        rows: list[EscalationRow] = []
+        for k in range(_ESCALATION_MONTHS + 1):
+            month = _months_before(last, _ESCALATION_MONTHS - k)
+            value = (_ESCALATION_BASE_LEVEL * (1 + _weighted_move(k) * story.scale)).quantize(
+                Decimal("0.01")
+            )
+            status: Literal["provisional", "final"] = "final"
+            earlier: Decimal | None = None
+            if story.key == "steel" and month == last:
+                status = "provisional"
+            if story.key == "steel" and month == revised_month:
+                earlier = value - _ESCALATION_REVISION
+            rows.append((month, value, status, earlier))
+        out[story.key] = rows
+    return out
+
+
+@dataclass(frozen=True)
+class EscalationStory:
+    """One project's setup: formula as ``(series key, weight)``, the periods' amounts (oldest
+    first, the last in the latest month) and the base month's distance before the first one."""
+
+    currency: str
+    contract_value: Decimal
+    completion_months: int  # months after today
+    fixed: Decimal
+    weights: tuple[tuple[str, Decimal], ...]
+    threshold_pct: Decimal
+    threshold_mode: Literal["full", "excess"]
+    cap_pct: Decimal | None
+    amounts: tuple[Decimal, ...]
+    base_before_first: int
+
+
+ESCALATION_AR_P1 = EscalationStory(
+    currency="SAR",
+    contract_value=Decimal(96_000_000),
+    completion_months=10,
+    fixed=Decimal("0.20"),
+    weights=(
+        ("steel", Decimal("0.35")),
+        ("cement", Decimal("0.20")),
+        ("ready_mix", Decimal("0.15")),
+        ("diesel", Decimal("0.10")),
+    ),
+    threshold_pct=Decimal(5),
+    threshold_mode="excess",
+    cap_pct=Decimal(10),
+    amounts=tuple(Decimal(3_200_000 + 400_000 * i) for i in range(12)),
+    base_before_first=13,
+)
+
+ESCALATION_C2 = EscalationStory(
+    currency="SAR",
+    contract_value=Decimal(48_000_000),
+    completion_months=8,
+    fixed=Decimal("0.30"),
+    weights=(("steel", Decimal("0.40")), ("diesel", Decimal("0.30"))),
+    threshold_pct=Decimal(5),
+    threshold_mode="full",
+    cap_pct=None,
+    amounts=tuple(Decimal(2_400_000 + 300_000 * i) for i in range(6)),
+    base_before_first=1,
+)
+
+
+def escalation_period_months(story: EscalationStory, today: date) -> list[date]:
+    """The story's period months, oldest first, ending with the latest month."""
+    last = escalation_last_month(today)
+    return [_months_before(last, len(story.amounts) - 1 - i) for i in range(len(story.amounts))]
+
+
+def escalation_base_month(story: EscalationStory, today: date) -> date:
+    return _months_before(escalation_period_months(story, today)[0], story.base_before_first)
