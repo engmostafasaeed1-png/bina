@@ -23,6 +23,7 @@ MESSAGES: dict[str, str] = {
     "no_items": "The formula needs at least one index.",
     "too_many_items": "The formula can have at most 10 indices.",
     "duplicate_series": "A series can appear only once in the formula.",
+    "clause_too_long": "The clause text is longer than 20,000 characters.",
     "bad_weight": "Each weight must be above 0 and the fixed portion cannot be negative.",
 }
 

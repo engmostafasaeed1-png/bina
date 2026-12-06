@@ -215,6 +215,14 @@ class WarningView(BaseModel):
     figures: dict[str, Any]
 
 
+class SuggestIn(BaseModel):
+    """The pasted clause text. Its length is checked in the endpoint (422 ``clause_too_long``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    clause_text: str = Field(min_length=1)
+
+
 class SuggestionView(BaseModel):
     status: Literal["pending", "ready", "skipped", "failed"]
     suggestion: dict[str, Any] | None = None

@@ -5,10 +5,10 @@ nothing derived is stored."""
 import uuid
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_EVEN, Decimal
-from typing import Final, cast
+from typing import Final, Literal, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import CurrentUser
@@ -37,6 +37,7 @@ from app.escalation.schemas import (
     PeriodView,
     RatioSeries,
     ResultsView,
+    SuggestionView,
     WarningView,
 )
 from app.escalation.warnings import warnings_for
@@ -194,6 +195,39 @@ def claims_link_for(project: Project) -> str:
     return "contract?tab=claims" if project.contract_role == "employer" else "deadlines"
 
 
+_SUGGEST_STATUS: Final[dict[str, Literal["pending", "ready", "skipped", "failed"]]] = {
+    "queued": "pending",
+    "running": "pending",
+    "done": "ready",
+    "skipped": "skipped",
+    "failed": "failed",
+}
+
+
+async def suggestion_view(
+    session: AsyncSession, contract: EscalationContract
+) -> SuggestionView | None:
+    """The state of the latest "suggest from contract" job of the contract, with its proposal
+    once ready; ``None`` when none was ever asked for."""
+    status = (
+        await session.execute(
+            text(
+                "select status from jobs where kind = 'escalation_suggest' and ref_id = :c "
+                "order by created_at desc limit 1"
+            ),
+            {"c": contract.id},
+        )
+    ).scalar_one_or_none()
+    if status is None:
+        return None
+    shown = _SUGGEST_STATUS.get(status, "pending")
+    if shown != "ready":
+        return SuggestionView(status=shown)
+    return SuggestionView(
+        status="ready", suggestion=contract.suggestion, suggested_at=contract.suggested_at
+    )
+
+
 async def escalation_view(
     session: AsyncSession, user: CurrentUser, project_id: uuid.UUID, today: date
 ) -> EscalationView:
@@ -231,6 +265,7 @@ async def escalation_view(
         ).all()
     }
     found = warnings_for(calc, formula, names)
+    view.suggestion = await suggestion_view(session, contract)
     view.results = _results(formula, values, calc)
     view.warnings = [
         WarningView(code=w.kind, severity=w.severity, month=w.month, figures=dict(w.figures))

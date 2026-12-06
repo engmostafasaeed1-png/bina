@@ -19,6 +19,7 @@ def test_every_job_kind_has_a_module() -> None:
         "pmo",
         "tender_analysis",
         "offplan_escrow",
+        "price_escalation",
     }
 
 

@@ -42,6 +42,7 @@ JOB_MODULES: "dict[JobKind, ModuleKey]" = {
     "agent_turn": "tender_analysis",
     "agent_review": "tender_analysis",
     "escrow_report": "offplan_escrow",
+    "escalation_suggest": "price_escalation",
 }
 # Jobs that more than one module may run: the P6 import also serves the off-plan escrow module,
 # which is sold alone (without ``pmo``). A job listed here runs when any of its modules is licensed.

@@ -10,6 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import Field
+from sqlalchemy import text
 
 from app.audit import record_event
 from app.auth import CurrentUser, current_user
@@ -27,10 +28,12 @@ from app.escalation.schemas import (
     PmoProposal,
     SeriesIn,
     SeriesView,
+    SuggestIn,
     ValueIn,
     ValuesSaved,
     ValueView,
 )
+from app.escalation.suggest import MAX_CLAUSE_CHARS
 from app.licensing import state
 from app.licensing.enforce import LicenceDenied, licence_denied_handler, module_guard
 from app.roles import (
@@ -41,6 +44,7 @@ from app.roles import (
     forbidden_handler,
     require_roles,
 )
+from app.worker.queue import enqueue
 
 MODULE: Final = "price_escalation"
 MAX_CSV_BYTES: Final = 1024 * 1024
@@ -255,6 +259,46 @@ async def post_periods_csv(
         await setup.load_project(session, project_id)
         contract = await setup.require_contract(session, project_id, lock=True)
         return await periods.upsert_periods(session, user, contract, rows, source="csv")
+
+
+@router.post("/projects/{project_id}/escalation/suggest", status_code=202)
+async def post_suggest(
+    project_id: uuid.UUID, body: SuggestIn, user: Deciders
+) -> dict[str, uuid.UUID]:
+    """Ask the AI to propose the formula from the pasted clause text. Only a suggestion is
+    stored; the saved formula is never changed. 409 ``setup_required`` before the setup is
+    saved, 422 ``clause_too_long`` over 20,000 characters. The job ends ``skipped`` when the
+    company has no usable AI. While a suggestion job of the contract is queued or running, its id
+    is returned and no second job is queued."""
+    if len(body.clause_text) > MAX_CLAUSE_CHARS:
+        raise EscalationError(422, "clause_too_long")
+    async with tenant_session(user.tenant_id) as session:
+        await setup.load_project(session, project_id)
+        contract = await setup.require_contract(session, project_id, lock=True)
+        pending = (
+            await session.execute(
+                text(
+                    "select id from jobs where kind = 'escalation_suggest' and ref_id = :c "
+                    "and status in ('queued', 'running') limit 1"
+                ),
+                {"c": contract.id},
+            )
+        ).scalar_one_or_none()
+        if pending is not None:
+            return {"job_id": pending}
+        contract.clause_text = body.clause_text
+        contract.suggestion = None
+        contract.suggested_at = None
+        job_id = await enqueue(session, user.tenant_id, "escalation_suggest", contract.id)
+        await record_event(
+            session,
+            user,
+            "escalation.suggestion_requested",
+            "escalation_contract",
+            str(contract.id),
+            data={"contract_id": str(contract.id), "chars": len(body.clause_text)},
+        )
+    return {"job_id": job_id}
 
 
 router.include_router(upload_router)
