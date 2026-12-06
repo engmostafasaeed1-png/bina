@@ -11,6 +11,7 @@ import httpx
 import pytest
 from docx import Document
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db import tenant_session
@@ -603,6 +604,27 @@ async def test_create_draw_without_payments_keeps_step1_behaviour(
         json={"stage_id": stages[0]["id"]},
     )
     assert r.status_code == 422 and r.json()["code"] == "amount_needed"
+
+
+async def test_the_database_holds_one_line_per_draw(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    _, account, stages = await _setup(client, tenant, owner_engine, store)
+    approved = datetime(2026, 6, 10, 9, 0, tzinfo=UTC)
+    paid = await _paid_draw(owner_engine, tenant, account, stages[0]["id"], "1000", approved)
+    out_a = await _line(owner_engine, tenant, account, date(2026, 6, 11), "-1000")
+    out_b = await _line(owner_engine, tenant, account, date(2026, 6, 12), "-1000")
+    set_draw = text("update escrow_statement_lines set draw_id = :d where id = :l")
+    async with owner_engine.begin() as conn:
+        await conn.execute(set_draw, {"d": paid, "l": out_a})
+
+    with pytest.raises(IntegrityError, match="uq_escrow_statement_lines_draw"):
+        async with owner_engine.begin() as conn:
+            await conn.execute(set_draw, {"d": paid, "l": out_b})
 
 
 async def test_match_refusals_and_no_audit_without_change(

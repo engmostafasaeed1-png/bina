@@ -153,7 +153,8 @@ async def save_values(
     """Upsert by month. A provisional value replaced by a different final one keeps the old
     figure in ``provisional_value``; a final value never goes back to provisional (409
     ``already_final``, and then nothing at all is saved). Only rows that change count as
-    updated. A CSV carries no note, so it leaves existing notes alone."""
+    updated. A CSV carries no note, so it leaves existing notes alone; a manual
+    empty note clears one."""
     await get_series(session, series_id, lock=True)
     months = [v.month for v in values]
     if len(set(months)) != len(months):
@@ -184,13 +185,16 @@ async def save_values(
                     month=item.month,
                     value=item.value,
                     status=item.status,
-                    note=item.note if source == "manual" else None,
+                    note=((item.note or "").strip() or None) if source == "manual" else None,
                     updated_by=user.user_id,
                 )
             )
             created += 1
             continue
-        note = item.note if source == "manual" and item.note is not None else row.note
+        # A manual note of None keeps the old one; an empty or blank note clears it.
+        note = row.note
+        if source == "manual" and item.note is not None:
+            note = item.note.strip() or None
         if row.value == item.value and row.status == item.status and row.note == note:
             continue
         if row.status == "provisional" and item.status == "final" and row.value != item.value:
