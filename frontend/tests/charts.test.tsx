@@ -358,6 +358,24 @@ describe("the new charts", () => {
     expect(within(chart).getByRole("table", { hidden: true })).toHaveTextContent("—");
   });
 
+  it("a trend chart can scale its axis to the figures, and keeps the last label inside", () => {
+    inEnglish(
+      <TrendChart
+        title="Ratios"
+        labels={["Jan", "Feb", "Mar"]}
+        series={[{ key: "s", label: "Steel", tone: "lapis", values: [1, 1.05, 1.1] }]}
+        format={(v) => v.toFixed(2)}
+        fitToData
+      />,
+    );
+    const chart = screen.getByRole("figure", { name: "Ratios" });
+    const axis = [...chart.querySelectorAll("svg text")].map((e) => e.textContent);
+    expect(axis).toContain("0.99"); // 1.00 less a tenth of the spread, not 0
+    expect(axis).not.toContain("0.00");
+    const last = [...chart.querySelectorAll("svg text")].find((e) => e.textContent === "Mar");
+    expect(last?.getAttribute("text-anchor")).toBe("end");
+  });
+
   it("draws grouped bars per row, and stacked bars as counts, shares or a table", () => {
     inEnglish(
       <>

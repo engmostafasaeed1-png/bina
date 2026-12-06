@@ -13,6 +13,7 @@ import { getAccessToken } from "@/lib/auth";
 import type { Entitlements } from "@/lib/entitlements";
 import {
   escalationApi,
+  moneyText,
   type ContractView,
   type EscalationView,
   type PeriodResult,
@@ -424,6 +425,17 @@ describe("escalation setup", () => {
     expect(
       screen.getByText(new RegExp(formatDual("2024-12-01", "en").replace(/[()]/g, "\\$&"))),
     ).toBeInTheDocument();
+  });
+
+  it("setup shows the contract value with thousands separators beside the field", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(escalationApi, "getEscalation").mockResolvedValue(view());
+    wrap(page(), { query: "tab=setup" });
+    const field = await screen.findByLabelText(T.setup.contract.value);
+    const shown = moneyText((field as HTMLInputElement).value, "SAR", "en");
+    expect(shown).toMatch(/\d,\d{3}/);
+    const hintId = field.getAttribute("aria-describedby")?.split(" ")[0] ?? "";
+    expect(document.getElementById(hintId)?.textContent).toBe(shown);
   });
 
   it("the base month follows the tender date until it is changed by hand", async () => {

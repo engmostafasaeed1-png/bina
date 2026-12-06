@@ -317,6 +317,7 @@ export function EscalationResults({
               labels={ratioPoints.map(([m]) => monthName(m.slice(0, 7)))}
               series={ratioSeries}
               format={(v) => v.toFixed(4)}
+              fitToData
             />
           )}
         </ChartPanel>
