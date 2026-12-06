@@ -297,6 +297,34 @@ async def test_csv_without_rows_is_empty_file_nothing_saved(
     assert await _audit(owner_engine, tenant, "escalation.periods_uploaded") == 0
 
 
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (b"2025-01,1,ok\n2025-02,1," + b"n" * 501 + b"\n", {"row": 2, "error": "bad_note"}),
+        (b"2025-01,1,a\x00b\n", {"row": 1, "error": "bad_note"}),
+        (b"2025-01,1,x" + b"y" * 140_000 + b"\n", {"row": 1, "error": "bad_row"}),
+    ],
+)
+async def test_csv_bad_note_or_oversized_cell_is_422_nothing_saved(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    data: bytes,
+    expected: dict[str, Any],
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await make_project(owner_engine, store, tenant)
+    await _setup(client, tenant, project)
+
+    r = await _csv(client, tenant, project, data)
+
+    assert r.status_code == 422, r.text
+    assert r.json()["code"] == "csv_invalid"
+    assert r.json()["rows"] == [expected]
+    assert await _stored(owner_engine, project) == []
+
+
 async def test_index_csv_without_rows_is_empty_file(
     client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
 ) -> None:

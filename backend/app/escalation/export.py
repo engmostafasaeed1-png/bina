@@ -1,6 +1,7 @@
-"""The CSV export of the results: a few ``#`` header lines (base month, fixed portion, one line
-per index with its weight and base value), then one row per payment period. UTF-8 with a BOM
-so Excel opens Arabic text correctly; a figure that is not available is an empty cell."""
+"""The CSV export of the results: a few ``#`` header lines (currency, contract value, base
+month, lag, fixed portion, threshold with its mode, cap, then one line per index with its weight
+and base value), then one row per payment period. UTF-8 with a BOM so Excel opens Arabic text
+correctly; a figure that is not available is an empty cell."""
 
 import csv
 import io
@@ -17,8 +18,16 @@ _CENT: Final = Decimal("0.01")
 
 _LABELS: Final[dict[Lang, dict[str, str]]] = {
     "en": {
+        "currency": "currency",
+        "contract_value": "contract_value",
         "base_month": "base_month",
+        "lag_months": "lag_months",
         "fixed_portion": "fixed_portion",
+        "threshold": "threshold",
+        "cap": "cap",
+        "none": "none",
+        "mode_excess": "excess only",
+        "mode_full": "full amount",
         "month": "month",
         "amount": "amount",
         "pn": "pn",
@@ -32,8 +41,16 @@ _LABELS: Final[dict[Lang, dict[str, str]]] = {
         "no": "no",
     },
     "ar": {
+        "currency": "العملة",
+        "contract_value": "قيمة العقد",
         "base_month": "الشهر الأساسي",
+        "lag_months": "أشهر التأخير",
         "fixed_portion": "الجزء الثابت",
+        "threshold": "العتبة",
+        "cap": "الحد الأقصى",
+        "none": "لا يوجد",
+        "mode_excess": "الزيادة فقط",
+        "mode_full": "المبلغ كاملاً",
         "month": "الشهر",
         "amount": "المبلغ",
         "pn": "معامل السعر Pn",
@@ -51,7 +68,7 @@ _LABELS: Final[dict[Lang, dict[str, str]]] = {
 
 def _safe(name: str) -> str:
     """A user-entered name that a spreadsheet would read as a formula gets a leading quote."""
-    return "'" + name if name[:1] in ("=", "+", "-", "@") else name
+    return "'" + name if name[:1] in ("=", "+", "-", "@", "\t", "\r") else name
 
 
 def _month(m: date) -> str:
@@ -75,8 +92,22 @@ def export_csv(view: EscalationView, lang: Lang) -> bytes:
     assert results is not None
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\r\n")
-    writer.writerow([f"# {label['base_month']}: {contract.base_month.isoformat()}"])
-    writer.writerow([f"# {label['fixed_portion']}: {contract.fixed_portion}"])
+    if contract.threshold_pct is None:
+        threshold = label["none"]
+    else:
+        mode = label["mode_full" if contract.threshold_mode == "full" else "mode_excess"]
+        threshold = f"{contract.threshold_pct}% ({mode})"
+    cap = label["none"] if contract.cap_pct is None else f"{contract.cap_pct}%"
+    for key, value in (
+        ("currency", contract.currency),
+        ("contract_value", contract.contract_value),
+        ("base_month", contract.base_month.isoformat()),
+        ("lag_months", contract.lag_months),
+        ("fixed_portion", contract.fixed_portion),
+        ("threshold", threshold),
+        ("cap", cap),
+    ):
+        writer.writerow([f"# {label[key]}: {value}"])
     for item in view.items:
         name = _safe(item.name_ar if lang == "ar" else item.name_en)
         writer.writerow([f"# {name}: {item.weight}, {_text(item.base_value)}"])

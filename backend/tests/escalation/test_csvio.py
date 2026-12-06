@@ -1,5 +1,7 @@
 """CSV parsing of index values and payment periods: strict, all or nothing."""
 
+import csv
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 
@@ -134,3 +136,37 @@ def test_period_csv_amount_with_five_decimals_refused() -> None:
         parse_period_csv(b"2025-01,1.00001\n")
 
     assert caught.value.rows == [RowError(1, "bad_value")]
+
+
+def test_period_csv_note_over_500_characters_is_bad_note() -> None:
+    data = ("2025-01,100,fine\n2025-02,100," + "x" * 501 + "\n").encode()
+    with pytest.raises(CsvInvalid) as caught:
+        parse_period_csv(data)
+
+    assert caught.value.rows == [RowError(2, "bad_note")]
+    assert parse_period_csv(("2025-01,1," + "x" * 500 + "\n").encode())[0][2] == "x" * 500
+
+
+def test_period_csv_note_with_nul_is_bad_note() -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse_period_csv(b"2025-01,100,a\x00b\n")
+
+    assert caught.value.rows == [RowError(1, "bad_note")]
+
+
+@pytest.mark.parametrize("parse", [parse_index_csv, parse_period_csv])
+def test_cell_over_field_size_limit_is_bad_row(parse: Callable[[bytes], object]) -> None:
+    data = b"2025-01,1\n2025-02,1," + b"y" * (csv.field_size_limit() + 1) + b"\n"
+    with pytest.raises(CsvInvalid) as caught:
+        parse(data)
+
+    assert caught.value.rows == [RowError(2, "bad_row")]
+
+
+@pytest.mark.parametrize("parse", [parse_index_csv, parse_period_csv])
+def test_nul_in_value_cell_is_a_row_error(parse: Callable[[bytes], object]) -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse(b"2025-01,1\x002\n")
+
+    assert [r.row for r in caught.value.rows] == [1]
+    assert caught.value.rows[0].error in {"bad_value", "bad_row"}

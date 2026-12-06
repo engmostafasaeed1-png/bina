@@ -43,6 +43,7 @@ from app.escalation.schemas import (
 from app.escalation.warnings import warnings_for
 from app.licensing import state
 from app.licensing.catalogue import READABLE_WHEN_DROPPED
+from app.notices.claims import DEVELOPER_ROLES
 from app.projects.models import Project
 
 RIYADH: Final = ZoneInfo("Asia/Riyadh")
@@ -192,7 +193,7 @@ def _results(formula: Formula, values: Values, calc: Calculation) -> ResultsView
 def claims_link_for(project: Project) -> str:
     """Where the claims work of this project's contract role is (the frontend prefixes the
     project path)."""
-    return "contract?tab=claims" if project.contract_role == "employer" else "deadlines"
+    return "contract?tab=claims" if project.contract_role in DEVELOPER_ROLES else "deadlines"
 
 
 _SUGGEST_STATUS: Final[dict[str, Literal["pending", "ready", "skipped", "failed"]]] = {

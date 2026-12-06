@@ -169,7 +169,7 @@ async def test_claims_link_only_with_notices_licence(
     assert links == {
         "employer": "contract?tab=claims",
         "contractor": "deadlines",
-        "employer_agent": "deadlines",
+        "employer_agent": "contract?tab=claims",
     }
     assert (await _view(client, alone, plain))["claims_link"] is None
     crossed_none = await _view(client, both, quiet)

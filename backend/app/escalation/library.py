@@ -190,7 +190,7 @@ async def save_values(
             )
             created += 1
             continue
-        note = item.note if source == "manual" else row.note
+        note = item.note if source == "manual" and item.note is not None else row.note
         if row.value == item.value and row.status == item.status and row.note == note:
             continue
         if row.status == "provisional" and item.status == "final" and row.value != item.value:

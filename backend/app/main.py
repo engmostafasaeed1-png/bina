@@ -77,9 +77,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 async def validation_handler(request: Request, exc: Exception) -> Response:
     """PMO routes answer an unreadable request as ``{"detail", "code"}``, like their other 4xx."""
     assert isinstance(exc, RequestValidationError)
-    if request.url.path.startswith("/platform/") or "/escrow" in request.url.path:
+    path = request.url.path
+    if path.startswith("/platform/") or "/escrow" in path or "/escalation" in path:
         # Never echo the input: a platform request body can carry the AI key, an escrow one an
-        # account number.
+        # account number, an escalation one a pasted contract clause.
         errors = [{"type": e["type"], "loc": e["loc"], "msg": e["msg"]} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": errors, "code": "invalid_request"})
     if "/pmo/" in request.url.path or request.url.path.endswith("/pmo"):

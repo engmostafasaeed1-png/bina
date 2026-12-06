@@ -503,3 +503,25 @@ async def test_audit_has_no_personal_data(
         assert set(data or {}) <= {"series_id", "created", "updated"}
     assert rows[1][1] == {"series_id": series["id"], "created": 1, "updated": 0}
     assert rows[2][1] == {"series_id": series["id"], "created": 1, "updated": 0}
+
+
+async def test_editing_a_value_without_a_note_keeps_its_note(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    series = await _series(client, tenant)
+    await _put_values(
+        client,
+        tenant,
+        series["id"],
+        [{"month": "2025-01-01", "value": "100", "status": "final", "note": "demo"}],
+    )
+
+    r = await _put_values(
+        client, tenant, series["id"], [{"month": "2025-01-01", "value": "101", "status": "final"}]
+    )
+
+    assert r.status_code == 200, r.text
+    [row] = await _values(client, tenant, series["id"])
+    assert Decimal(row["value"]) == Decimal("101")
+    assert row["note"] == "demo"

@@ -65,10 +65,17 @@ async def test_export_rows_and_bom(
     rows = _rows(r)
     rows[0][0] = rows[0][0].removeprefix(BOM)
     header_lines = [row for row in rows if row and row[0].startswith("#")]
-    assert header_lines[0] == ["# base_month: 2025-01-01"]
-    assert header_lines[1] == ["# fixed_portion: 0.2000"]
-    assert header_lines[2] == ["# Steel: 0.4000, 120.000000"]
-    assert len(header_lines) == 5
+    assert header_lines[:7] == [
+        ["# currency: SAR"],
+        ["# contract_value: 20000000.0000"],
+        ["# base_month: 2025-01-01"],
+        ["# lag_months: 0"],
+        ["# fixed_portion: 0.2000"],
+        ["# threshold: 5.00% (excess only)"],
+        ["# cap: none"],
+    ]
+    assert header_lines[7] == ["# Steel: 0.4000, 120.000000"]
+    assert len(header_lines) == 10
     table = [row for row in rows if row and not row[0].startswith("#")]
     heading, data = table[0], table[1:]
     assert heading == [
@@ -183,3 +190,55 @@ async def test_export_audited(
     assert rows[0][0] == "escalation_contract"
     assert rows[0][1]["lang"] == "en"
     assert rows[0][1]["periods"] == 2
+
+
+async def test_export_header_with_lag_full_threshold_and_cap_in_arabic(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await make_project(owner_engine, store, tenant)
+    await worked_example(
+        client,
+        tenant,
+        project,
+        setup={"lag_months": 1, "threshold_mode": "full", "cap_pct": "10"},
+    )
+
+    en = [
+        r[0] for r in _rows(await _export(client, tenant, project)) if r[0].lstrip(BOM)[:1] == "#"
+    ]
+    ar = [
+        r[0]
+        for r in _rows(await _export(client, tenant, project, lang="ar"))
+        if r[0].lstrip(BOM)[:1] == "#"
+    ]
+
+    assert "# lag_months: 1" in [x.lstrip(BOM) for x in en]
+    assert "# threshold: 5.00% (full amount)" in en
+    assert "# cap: 10.00%" in en
+    assert "# العتبة: 5.00% (المبلغ كاملاً)" in ar
+    assert "# الحد الأقصى: 10.00%" in ar
+    assert "# أشهر التأخير: 1" in ar
+
+
+async def test_export_header_without_threshold_or_cap_says_none(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await make_project(owner_engine, store, tenant)
+    await worked_example(
+        client, tenant, project, setup={"threshold_pct": None, "threshold_mode": None}
+    )
+
+    lines = [
+        r[0] for r in _rows(await _export(client, tenant, project)) if r[0].lstrip(BOM)[:1] == "#"
+    ]
+
+    assert "# threshold: none" in lines
+    assert "# cap: none" in lines

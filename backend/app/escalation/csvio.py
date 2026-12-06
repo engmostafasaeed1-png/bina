@@ -14,6 +14,7 @@ from typing import Final, cast, get_args
 from app.escalation.calc import Status
 
 MAX_ROWS: Final = 2000
+MAX_NOTE: Final = 500  # PeriodIn.note
 _MONTH_SHAPE: Final = re.compile(r"^\d{4}-\d{2}(-\d{2})?$")
 _STATUSES: Final = frozenset(get_args(Status))
 _INDEX_DIGITS: Final = (12, 6)  # Numeric(18, 6): integer digits, decimal places
@@ -24,8 +25,8 @@ _MONEY_DIGITS: Final = (16, 4)  # Numeric(20, 4)
 class RowError:
     row: int
     error: (
-        # bad_month | bad_value | bad_status | duplicate_month | too_many_rows | bad_encoding |
-        # empty_file (row 0: nothing but blank lines or a header)
+        # bad_month | bad_value | bad_status | bad_note | bad_row | duplicate_month |
+        # too_many_rows | bad_encoding | empty_file (row 0: nothing but blank lines or a header)
         str
     )
 
@@ -69,11 +70,13 @@ def _rows(data: bytes) -> list[list[str]]:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise CsvInvalid([RowError(1, "bad_encoding")]) from None
-    rows = [
-        [cell.strip() for cell in row]
-        for row in csv.reader(io.StringIO(text))
-        if any(cell.strip() for cell in row)
-    ]
+    rows: list[list[str]] = []
+    try:
+        for row in csv.reader(io.StringIO(text)):
+            if any(cell.strip() for cell in row):
+                rows.append([cell.strip() for cell in row])
+    except csv.Error:  # a cell over the field-size limit, or a NUL on older Pythons
+        raise CsvInvalid([RowError(len(rows) + 1, "bad_row")]) from None
     if rows and not _MONTH_SHAPE.match(rows[0][0]):
         rows = rows[1:]  # header
     if not rows:
@@ -129,8 +132,11 @@ def parse_period_csv(data: bytes) -> list[tuple[date, Decimal, str | None]]:
         amount = _decimal(_cell(row, 1), _MONEY_DIGITS, allow_zero=True)
         if amount is None:
             errors.append(RowError(number, "bad_value"))
+        note = _cell(row, 2)
+        if len(note) > MAX_NOTE or "\x00" in note:
+            errors.append(RowError(number, "bad_note"))
         if len(errors) == before and amount is not None:
-            parsed.append((month, amount, _cell(row, 2) or None))
+            parsed.append((month, amount, note or None))
     if errors:
         raise CsvInvalid(errors)
     return parsed

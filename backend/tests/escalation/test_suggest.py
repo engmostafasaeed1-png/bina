@@ -335,3 +335,23 @@ async def test_suggest_reuses_a_queued_or_running_job(
     fourth = await _suggest(client, tenant, project)
     assert fourth.status_code == 202
     assert fourth.json()["job_id"] != first.json()["job_id"]
+
+
+async def test_validation_error_does_not_echo_the_clause(
+    client: httpx.AsyncClient,
+    pmo_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await _worked(client, owner_engine, store, tenant)
+
+    r = await client.post(
+        f"/projects/{project}/escalation/suggest",
+        headers=bearer(tenant, MANAGER),
+        json={"clause": "SECRET CLAUSE TEXT"},
+    )
+
+    assert r.status_code == 422
+    assert r.json()["code"] == "invalid_request"
+    assert "SECRET CLAUSE TEXT" not in r.text
