@@ -28,7 +28,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent_core.figures import check_figures
 from app.ai.cut_turn import cut_turn_tokens
 from app.ai.pricing import claude_default_prices, estimate_usd
+from app.ai.router import PROVIDER_CHANGED
 from app.ai.types import (
     ConverseError,
     ConverseEvent,
@@ -324,6 +325,10 @@ class _Loaded:
     rows: list[StoredMessage]
 
 
+def _provider_changed(end: TurnEnd | ConverseError) -> bool:
+    return isinstance(end, ConverseError) and end.code == PROVIDER_CHANGED
+
+
 @dataclass
 class _Called:
     text: str
@@ -437,6 +442,7 @@ class _Turn:
     provider: str | None = None
     calls_run: int = 0
     tier: Tier = "quick"
+    stay_quick: bool = False  # the deep route is another provider than the turn's: no escalation
     streamed: bool = False  # some answer text was sent as events
     refs: dict[str, dict[str, str]] = field(default_factory=dict)
     visuals: list[dict[str, Any]] = field(default_factory=list)
@@ -523,9 +529,10 @@ class _Turn:
             end = ConverseError("ai_unavailable")
         return _Called("".join(self._partial), calls, end)
 
-    async def converse(self, request: ConverseRequest) -> _Called:
+    async def converse(self, request: ConverseRequest, *, escalating: bool = False) -> _Called:
         """One model call, its text streamed as events; a timeout or a backend that raised is a
-        ``ConverseError``. The lease is renewed while it runs."""
+        ``ConverseError``. The lease is renewed while it runs. An escalating call that the router
+        refuses as ``provider_changed`` is not counted: it never reached a provider."""
         self._partial = []
 
         async def call() -> _Called:
@@ -551,12 +558,13 @@ class _Turn:
 
         called = await _while_held(self.job, call())
         await self._flush()
-        self._count(called.end)
+        if not (escalating and _provider_changed(called.end)):
+            self._count(called.end)
         return called
 
     def task(self) -> str:
         """The quick task, until ``ESCALATE_AFTER`` tool calls ran (or the question was deep)."""
-        if self.tier == "quick" and self.calls_run >= ESCALATE_AFTER:
+        if self.tier == "quick" and not self.stay_quick and self.calls_run >= ESCALATE_AFTER:
             self.tier = "deep"
         return DEEP_TASK if self.tier == "deep" else QUICK_TASK
 
@@ -734,16 +742,23 @@ class _Turn:
                     ctx, BUDGET_REACHED, status="incomplete", error_code=BUDGET_REACHED
                 )
                 return
-            called = await self.converse(
-                ConverseRequest(
-                    task=self.task(),
-                    system=system,
-                    messages=list(messages),
-                    tools=tools,
-                    max_tokens=MAX_TOKENS,
-                    pin_provider=pinned,
-                )
+            escalating = (
+                self.tier == "quick" and not self.stay_quick and self.calls_run >= ESCALATE_AFTER
             )
+            request = ConverseRequest(
+                task=self.task(),
+                system=system,
+                messages=list(messages),
+                tools=tools,
+                max_tokens=MAX_TOKENS,
+                pin_provider=pinned,
+            )
+            called = await self.converse(request, escalating=escalating)
+            if escalating and _provider_changed(called.end):
+                # the deep route is another provider than this turn's, and a turn never mixes
+                # them: stay on the quick task, as if it had not been tried
+                self.tier, self.stay_quick = "quick", True
+                called = await self.converse(replace(request, task=QUICK_TASK))
             if isinstance(called.end, ConverseError):
                 if called.text.strip():
                     self.steps.append({"text": called.text, "tool_calls": []})

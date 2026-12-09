@@ -4,6 +4,7 @@ is called."""
 
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -457,3 +458,40 @@ async def test_history_never_has_two_user_messages_in_a_row(
     backend = await run(owner_engine, store, second, [answering("Two.")])
     sent = backend.converse_requests[0].messages
     assert [(m.role, m.text) for m in sent] == [("user", "question two")]
+
+
+class _DeepIsAnotherProvider(FakeBackend):
+    """The deep route is another provider than the quick one the turn pinned: the router refuses
+    a deep step that carries the pin, as it does when the pinned provider is not on the route."""
+
+    refused: list[str] = []
+
+    async def converse(self, req: Any) -> AsyncIterator[ConverseEvent]:
+        if req.task == "pmo_agent_deep" and req.pin_provider is not None:
+            self.refused.append(req.task)  # not a scripted call
+            yield ConverseError("provider_changed", provider=req.pin_provider)
+            return
+        async for event in super().converse(req):  # the router stamps the provider's name
+            yield replace(event, provider="quickco") if isinstance(event, TurnEnd) else event
+
+
+async def test_no_escalation_when_the_deep_route_is_another_provider(
+    turn_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = turn_tenants[0]
+    project = await project_of(owner_engine, tenant)
+    queued = await ask(tenant, await conversation(tenant, project))
+    backend = _DeepIsAnotherProvider(
+        converse_script=[calling(f"c{n}") for n in range(5)] + [answering("Done.")]
+    )
+    backend.refused = []
+    await run_job(
+        await queued_job(owner_engine, str(queued.message_id)), worker_ctx(store, backend)
+    )
+
+    row = await message(tenant, queued.message_id)
+    assert row.status == "done" and row.error_code is None
+    assert row.tier == "quick" and row.content["text"] == "Done."
+    assert backend.refused == ["pmo_agent_deep"]  # tried once, never again
+    assert [r.task for r in backend.converse_requests] == ["pmo_agent_quick"] * 6
+    assert row.usd_estimate == Decimal(0)

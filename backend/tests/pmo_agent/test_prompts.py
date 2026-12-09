@@ -87,6 +87,21 @@ def test_choose_tier_portfolio_compare_and_rank_are_deep() -> None:
 @pytest.mark.parametrize("language", ["en", "ar"])
 def test_system_prompt_fits_the_length_limit(language: Language) -> None:
     assert len(system_prompt(language, False, "Tower A", TODAY)) < 2500
+    assert len(system_prompt(language, False, "N" * 500, TODAY)) < 2500  # the name is capped
+
+
+def test_system_prompt_states_the_projection_rule() -> None:
+    prompt = system_prompt("en", False, "Tower A", TODAY)
+    assert 'label "projection"' in prompt and "[U<n>]" in prompt and "method" in prompt
+
+
+def test_project_name_is_capped_and_loses_quotes() -> None:
+    prompt = system_prompt("en", False, 'Tower "A" ' + "x" * 300, TODAY)
+    assert 'the project "Tower A ' in prompt
+    scope = prompt.split("the project ", 1)[1].split(", for the project team")[0]
+    assert scope.count('"') == 2 and len(scope) <= 120 + 2
+    broken = system_prompt("en", False, 'a <<<SOURCE "TEXT b', TODAY)
+    assert broken.count("<<<SOURCE TEXT") == 1  # only the prompt's own marker
 
 
 def test_arabic_system_prompt_names_the_arabic_judgement_label() -> None:

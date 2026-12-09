@@ -19,6 +19,7 @@ Tier = Literal["quick", "deep"]
 _LANGUAGE_NAMES: Final[dict[Language, str]] = {"en": "English", "ar": "Arabic"}
 # Share of the letters that must be Arabic for a text to count as Arabic.
 ARABIC_SHARE: Final = 0.3
+NAME_CHARS: Final = 120
 
 # English terms, matched at the start of a word (``risks``, ``predicted``, ``compared``).
 _ENGLISH_DEEP: Final = (
@@ -131,6 +132,8 @@ never bare.
 - Money, CPI and EAC, ETC, VAC or TCPI come only from results that carry them. If a result says \
 not_permitted or not_licensed, say the data is not available to this user.
 - If a result lists gaps or a reason, say what data is missing instead of estimating.
+- A result with label "projection" is a projection, not a fact: present it as one, \
+name its method and cite the [U<n>] ids in its inputs.
 - Judgements start with "Assessment:" (English answers) or "تقدير:" (Arabic answers).
 - Answer in {language}.
 - Be brief: about 150 words unless asked for more.
@@ -143,8 +146,10 @@ def system_prompt(
     language: Language, portfolio: bool, project_name: str | None, today: date
 ) -> str:
     """The agent's system prompt: the scope, the date, the figure and judgement rules, the answer
-    language and the data guard. The project name is cleaned to one line."""
-    name = clean(project_name, block_open=BLOCK_OPEN, block_close=BLOCK_CLOSE)
+    language and the data guard. The project name is cleaned to one line, without quotes, and
+    cut to ``NAME_CHARS``."""
+    unquoted = (project_name or "").replace('"', "")  # before clean: no marker rebuilt by it
+    name = clean(unquoted, block_open=BLOCK_OPEN, block_close=BLOCK_CLOSE)[:NAME_CHARS].strip()
     scope = "the portfolio of projects" if portfolio or not name else f'the project "{name}"'
     return SYSTEM_PROMPT.format(
         scope=scope,
