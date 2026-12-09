@@ -61,7 +61,7 @@ def _entry(method: str, numbers: Iterable[int], **figures: Any) -> dict[str, Any
 
 
 def _unavailable(method: str, reason: str | None = None) -> dict[str, Any]:
-    return {"method": method, "reason": reason or UNAVAILABLE}
+    return {"method": method, "label": PROJECTION, "reason": reason or UNAVAILABLE}
 
 
 def _trend_points(updates: list[UpdateView]) -> list[dict[str, Any]]:
@@ -139,17 +139,14 @@ async def get_project_snapshot(ctx: PmoToolContext, args: dict[str, Any]) -> Too
     if not isinstance(overview.data_health, Unavailable):
         gaps.extend(f"skipped_rows:{h.source}" for h in overview.data_health if h.skipped)
 
+    if not ctx.cost_visible:
+        gaps.append("cost_not_permitted")
     low, high = _eac_range(ev, ctx)
     finish = forecast.finish_range(updates)
-    summary: dict[str, Any] = {"label": PROJECTION}
-    if finish is None:
-        summary["reason"] = UNAVAILABLE
-    else:
-        summary.update(
-            method="finish_range",
-            inputs=[_uid(n) for n in _with_finish(updates)],
-            p50=_day(finish.p50),
-            p80=_day(finish.p80),
+    summary: dict[str, Any] = _unavailable("finish_range")
+    if finish is not None:
+        summary = _entry(
+            "finish_range", _with_finish(updates), p50=_day(finish.p50), p80=_day(finish.p80)
         )
     if low is not None:
         summary.update(eac_low=low, eac_high=high)
@@ -170,10 +167,15 @@ async def get_project_snapshot(ctx: PmoToolContext, args: dict[str, Any]) -> Too
     for name in ("deadlines", "watching", "correspondence", "links"):
         data[name] = _block(getattr(overview, name))
     records = overview.change_records
+    texts: list[tuple[str, str | None]] = [("project", overview.name)]
     if isinstance(records, BaseModel):
         block = _block(records)
         if not ctx.cost_visible:
             block.pop("value", None)
+        statuses = block.get("by_status", [])
+        for n, row in enumerate(statuses, 1):  # the export's free text goes in the block
+            texts.append((f"S{n}", row.get("status")))
+            row["status"] = f"S{n}"
         data["change_records"] = block
     else:
         data["change_records"] = _block(records)
@@ -192,14 +194,9 @@ async def get_project_snapshot(ctx: PmoToolContext, args: dict[str, Any]) -> Too
         "points": _trend_points(updates),
         "baseline_finish": data["baseline_finish"],
     }
-    ctx.visuals.append(Visual("kpis", json_safe(kpis)))
-    return result(
-        ctx,
-        data,
-        texts=[("project", overview.name)],
-        refs=_refs(pid, (u.number for u in updates)),
-        visual=Visual("trend", json_safe(trend)),
-    )
+    out = result(ctx, data, texts=texts, refs=_refs(pid, (u.number for u in updates)))
+    ctx.visuals.extend((Visual("kpis", json_safe(kpis)), Visual("trend", json_safe(trend))))
+    return out
 
 
 # --- get_forecast --------------------------------------------------------------------------
@@ -247,10 +244,10 @@ async def get_forecast(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
         used.update(_with_finish(updates))
 
     data: dict[str, Any] = {"finish": finish}
-    gaps: dict[str, str] = {}
+    gaps: list[str] = []
     eac_low = eac_high = None
     if not ctx.cost_visible:
-        gaps["cost"] = "not_permitted"
+        gaps.append("cost_not_permitted")
     else:
         latest = history[-1] if history else None
         latest_ev = latest[1] if latest else None
@@ -267,12 +264,9 @@ async def get_forecast(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
         chart.update(p50=ranged["p50"], p80=ranged["p80"])
     if eac_low is not None:
         chart.update(eac_low=eac_low, eac_high=eac_high)
-    return result(
-        ctx,
-        data,
-        refs=_refs(pid, used),
-        visual=Visual("forecast", json_safe(chart)),
-    )
+    out = result(ctx, data, refs=_refs(pid, used))
+    ctx.visuals.append(Visual("forecast", json_safe(chart)))
+    return out
 
 
 async def _cost(
@@ -289,6 +283,8 @@ async def _cost(
         newest = [u.number for u in updates if not u.is_baseline][-1:]
     else:
         newest = [history[-1][0].number]
+    if not newest:  # never a projection without the updates it used
+        return {"eac": _unavailable("eac"), "cpi_trend": _unavailable("cpi_trend")}, None, None
     found = forecast.cost_forecasts(latest_ev)
     used.update(newest)
     eac: dict[str, Any] = {
