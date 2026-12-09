@@ -14,12 +14,12 @@ A new card on a project's Overview page that writes a short status summary of th
 
 ### Who can use it
 
-- **Write:** contracts managers and admins ("Write status summary"). One summary at a time per project; a second request while one is being written is refused.
-- **Read:** every reader role. A viewer without the cost role sees the label and dates only; the text is withheld because it may quote cost figures.
+- **Write:** contracts managers and admins ("Write status summary"). One summary at a time per project; a second request while one is being written is refused. Writing needs `pmo` or `notices_claims` to be licensed; a dropped module that is still readable can open earlier summaries but cannot write a new one (403 `module_not_licensed`).
+- **Read:** every reader role. A viewer without the cost role sees the label and dates only (and not the cost sources in the list of where the figures come from); the text is withheld because it may quote cost figures.
 
 ### How it checks itself
 
-- **Numbers check.** Every number in the written text is compared with the figures it was built from (Arabic digits and separators included). A number that matches no figure marks the summary "Needs review" and the numbers are listed on the card.
+- **Numbers check.** Every number in the written text is compared with the figures it was built from (Arabic digits and separators included). The check covers values and whole dates: a date must be written as `YYYY-MM-DD` and equal a date in the figures, and a loose year, month or day does not match a date. A count written as a whole number must equal its figure; only a value written with 1 or 2 decimals may be a rounded figure. A number or figure key that matches nothing marks the summary "Needs review" and is listed on the card as "Unmatched figures". The project name is not sent to the model.
 - **Print via the browser.** "Print" opens the browser's print dialog; the open summary prints alone, without the rest of the page or the portal frame.
 
 ## Price escalation

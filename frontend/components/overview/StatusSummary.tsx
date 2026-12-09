@@ -1,10 +1,11 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { DualDate } from "@/components/pmo/DualDate";
+import { PmoProjectContext } from "@/components/pmo/usePmoProject";
 import { Notice } from "@/components/pmo/ui";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -48,12 +49,20 @@ export function StatusSummary({ projectId }: { projectId: string }) {
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [starting, setStarting] = useState(false);
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   const refresh = useCallback(
     () =>
       statusSummaryApi
         .list(projectId)
-        .then((list) => setItems(list))
-        .catch((err) => setError(toNotice(err))),
+        .then((list) => mounted.current && setItems(list))
+        .catch((err) => mounted.current && setError(toNotice(err))),
     [projectId, toNotice],
   );
 
@@ -80,6 +89,7 @@ export function StatusSummary({ projectId }: { projectId: string }) {
   }, [running, refresh]);
 
   useEffect(() => {
+    setError(null); // an error belongs to the summary that was open when it happened
     if (!openId) {
       setDetail(null);
       return;
@@ -137,7 +147,11 @@ export function StatusSummary({ projectId }: { projectId: string }) {
         {items?.[0]?.status === "queued" && <p>{t("queued")}</p>}
         {items?.[0]?.status === "running" && <p>{t("running")}</p>}
       </div>
-      {error && <Notice notice={error} />}
+      {error && (
+        <div className="print:hidden">
+          <Notice notice={error} />
+        </div>
+      )}
       {items && items.length === 0 && !error && (
         <p className="text-sm text-muted print:hidden">{t("none")}</p>
       )}
@@ -214,8 +228,17 @@ function HistoryRow({
 function Detail({ detail }: { detail: SummaryDetail }) {
   const t = useTranslations("statusSummary");
   const reviewId = useId();
+  const project = useContext(PmoProjectContext)?.project;
+  const source = (code: string) => (t.has(`sources.${code}`) ? t(`sources.${code}`) : code);
   return (
     <article className="space-y-4 border-t border-line pt-4" data-testid="status-summary-detail">
+      <header className="hidden space-y-1 print:block" data-testid="status-summary-print-heading">
+        {project?.name && <p className="text-sm">{project.name}</p>}
+        <h2 className="font-display text-xl font-semibold">{t("printTitle")}</h2>
+        <p className="text-sm">
+          <DualDate value={detail.finished_at ?? detail.created_at} timestamp />
+        </p>
+      </header>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <DualDate value={detail.finished_at ?? detail.created_at} timestamp />
@@ -225,7 +248,7 @@ function Detail({ detail }: { detail: SummaryDetail }) {
           {t("print")}
         </Button>
       </div>
-      {detail.needs_review && (
+      {detail.needs_review && !detail.withheld && (
         <div
           role="note"
           aria-labelledby={reviewId}
@@ -235,13 +258,18 @@ function Detail({ detail }: { detail: SummaryDetail }) {
             {t("reviewTitle")}
           </p>
           <p>{t("reviewBody")}</p>
-          <ul className="flex flex-wrap gap-2">
-            {detail.unmatched.map((n) => (
-              <li key={n} dir="ltr" className="rounded-full border border-current px-2">
-                {n}
-              </li>
-            ))}
-          </ul>
+          {detail.unmatched.length > 0 && (
+            <>
+              <p className="font-semibold">{t("unmatched")}</p>
+              <ul className="flex flex-wrap gap-2">
+                {detail.unmatched.map((n) => (
+                  <li key={n} dir="ltr" className="rounded-full border border-current px-2">
+                    {n}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
       )}
       {detail.withheld && (
@@ -252,6 +280,18 @@ function Detail({ detail }: { detail: SummaryDetail }) {
           {t("withheld")}
         </p>
       )}
+      {detail.sections && (
+        <div
+          dir="ltr"
+          aria-hidden="true"
+          className="hidden grid-cols-2 gap-3 text-xs text-muted md:grid print:hidden"
+        >
+          <span>{t("english")}</span>
+          <span dir="rtl" className="text-start">
+            {t("arabic")}
+          </span>
+        </div>
+      )}
       {detail.sections &&
         SECTIONS.map((key) => {
           const section = detail.sections?.[key];
@@ -259,7 +299,7 @@ function Detail({ detail }: { detail: SummaryDetail }) {
           return (
             <section key={key} className="space-y-2">
               <h3 className="font-display text-base font-semibold">{t(`sections.${key}`)}</h3>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div dir="ltr" className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <p dir="ltr" lang="en" className="whitespace-pre-line text-start">
                   {section.en}
                 </p>
@@ -274,12 +314,12 @@ function Detail({ detail }: { detail: SummaryDetail }) {
         <section className="space-y-2">
           <h3 className="font-display text-base font-semibold">{t("decisions")}</h3>
           <ul className="space-y-2">
-            {detail.decisions.map((d) => (
-              <li key={d.figure} className="space-y-1">
+            {detail.decisions.map((d, i) => (
+              <li key={`${i}-${d.figure}`} className="space-y-1">
                 <p className="text-xs text-muted">
                   {t("figure")}: <code dir="ltr">{d.figure}</code>
                 </p>
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div dir="ltr" className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   <p dir="ltr" lang="en">
                     {d.en}
                   </p>
@@ -296,9 +336,9 @@ function Detail({ detail }: { detail: SummaryDetail }) {
         <section className="space-y-1">
           <h3 className="font-display text-base font-semibold">{t("freshness")}</h3>
           <ul className="text-sm text-muted">
-            {detail.freshness.map((f) => (
-              <li key={f.source}>
-                <span dir="ltr">{f.source}</span>
+            {detail.freshness.map((f, i) => (
+              <li key={`${i}-${f.source}`}>
+                <span>{source(f.source)}</span>
                 {f.as_of && (
                   <>
                     {" · "}

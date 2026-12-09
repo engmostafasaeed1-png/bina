@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { PmoProjectContext, type PmoProjectState } from "@/components/pmo/usePmoProject";
 import { StatusSummary } from "@/components/overview/StatusSummary";
 import { statusSummaryApi, type SummaryDetail, type SummaryItem } from "@/lib/status-summary-api";
 import ar from "@/messages/ar.json";
@@ -36,7 +37,7 @@ const DETAIL: SummaryDetail = {
     changes: { en: "Three changes pending.", ar: "ثلاثة تغييرات معلقة.", available: true },
   },
   decisions: [{ figure: "deadlines.d7", en: "Answer the notice.", ar: "الرد على الإشعار." }],
-  freshness: [{ source: "schedule", as_of: "2026-11-27" }],
+  freshness: [{ source: "earned_value", as_of: "2026-11-27" }],
   unmatched: [],
   withheld: false,
 };
@@ -48,6 +49,8 @@ function renderCard(locale: "en" | "ar" = "en") {
     </NextIntlClientProvider>,
   );
 }
+
+const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -80,7 +83,67 @@ describe("StatusSummary", () => {
     expect(get).toHaveBeenCalledWith("p1", "s1");
     expect(screen.getByText("Answer the notice.")).toBeInTheDocument();
     expect(screen.getByText("deadlines.d7")).toBeInTheDocument();
-    expect(screen.getByText("schedule")).toBeInTheDocument();
+    expect(screen.getByText("Earned value")).toBeInTheDocument();
+    for (const grid of screen.getAllByText("Answer the notice.").map((p) => p.parentElement)) {
+      expect(grid).toHaveAttribute("dir", "ltr");
+    }
+    expect(screen.getByText("SPI is 0.91.").parentElement).toHaveAttribute("dir", "ltr");
+  });
+
+  it("shows an unknown freshness source as its code and keeps duplicates apart", async () => {
+    vi.spyOn(statusSummaryApi, "list").mockResolvedValue([ITEM]);
+    vi.spyOn(statusSummaryApi, "get").mockResolvedValue({
+      ...DETAIL,
+      freshness: [
+        { source: "cost_budget", as_of: "2026-11-27" },
+        { source: "mystery", as_of: null },
+        { source: "mystery", as_of: null },
+      ],
+      decisions: [
+        { figure: "a.b", en: "One.", ar: "واحد." },
+        { figure: "a.b", en: "Two.", ar: "اثنان." },
+      ],
+    });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: /At risk/ }));
+    expect(await screen.findByText("Cost budget")).toBeInTheDocument();
+    expect(screen.getAllByText("mystery")).toHaveLength(2);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("prints the project name, title and date as a print-only heading", async () => {
+    vi.spyOn(statusSummaryApi, "list").mockResolvedValue([ITEM]);
+    vi.spyOn(statusSummaryApi, "get").mockResolvedValue(DETAIL);
+    render(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <PmoProjectContext.Provider
+          value={{ project: { name: "Tower A" } } as unknown as PmoProjectState}
+        >
+          <StatusSummary projectId="p1" />
+        </PmoProjectContext.Provider>
+      </NextIntlClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /At risk/ }));
+    const heading = await screen.findByTestId("status-summary-print-heading");
+    expect(within(heading).getByText("Tower A")).toBeInTheDocument();
+    expect(heading).toHaveClass("hidden", "print:block");
+    expect(within(heading).getByRole("heading", { name: "Status summary" })).toBeInTheDocument();
+  });
+
+  it("clears an error when another summary is opened", async () => {
+    const other = { ...ITEM, id: "s2" };
+    vi.spyOn(statusSummaryApi, "list").mockResolvedValue([ITEM, other]);
+    vi.spyOn(statusSummaryApi, "get")
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValue({ ...DETAIL, id: "s2" });
+    renderCard();
+    const rows = await screen.findAllByRole("button", { name: /At risk/ });
+    fireEvent.click(rows[0]);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    fireEvent.click(rows[1]);
+    await screen.findByText("SPI is 0.91.");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("marks needs review and lists unmatched numbers", async () => {
@@ -95,6 +158,7 @@ describe("StatusSummary", () => {
     expect((await screen.findAllByText("Needs review")).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: /At risk/ }));
     const notice = await screen.findByRole("note", { name: "Needs review" });
+    expect(within(notice).getByText("Unmatched figures")).toBeInTheDocument();
     expect(within(notice).getByText("0.93")).toBeInTheDocument();
     expect(within(notice).getByText("92%")).toBeInTheDocument();
   });
@@ -115,6 +179,26 @@ describe("StatusSummary", () => {
     expect(screen.queryByRole("button", { name: "Print" })).not.toBeNull();
   });
 
+  it("does not list unmatched figures to a withheld viewer", async () => {
+    roles.value = ["viewer"];
+    const item = { ...ITEM, needs_review: true };
+    vi.spyOn(statusSummaryApi, "list").mockResolvedValue([item]);
+    vi.spyOn(statusSummaryApi, "get").mockResolvedValue({
+      ...DETAIL,
+      needs_review: true,
+      sections: null,
+      decisions: [],
+      unmatched: [],
+      withheld: true,
+    });
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: /At risk/ }));
+    await screen.findByText(en.statusSummary.withheld);
+    expect(screen.queryByText("Unmatched figures")).toBeNull();
+    expect(screen.queryByRole("note", { name: "Needs review" })).toBeNull();
+    expect(screen.getAllByText("Needs review").length).toBeGreaterThan(0); // the pill stays
+  });
+
   it("print button calls window.print", async () => {
     const print = vi.spyOn(window, "print").mockImplementation(() => {});
     vi.spyOn(statusSummaryApi, "list").mockResolvedValue([ITEM]);
@@ -125,18 +209,37 @@ describe("StatusSummary", () => {
     expect(print).toHaveBeenCalledTimes(1);
   });
 
-  it("polls while running, disables the button, and stops when finished", async () => {
+  it("polls while running, disables the button, and stops after it finished and on unmount", async () => {
+    vi.useFakeTimers();
     const running: SummaryItem = { ...ITEM, status: "running", headline: null, finished_at: null };
     const list = vi
       .spyOn(statusSummaryApi, "list")
       .mockResolvedValueOnce([running])
+      .mockResolvedValueOnce([running])
       .mockResolvedValue([ITEM]);
-    renderCard();
-    expect(await screen.findByRole("button", { name: "Write status summary" })).toBeDisabled();
-    await waitFor(() => expect(list).toHaveBeenCalledTimes(2), { timeout: 5000 });
-    await screen.findByText("At risk");
+    const { unmount } = renderCard();
+    await tick(0);
+    expect(screen.getByRole("button", { name: "Write status summary" })).toBeDisabled();
+    expect(list).toHaveBeenCalledTimes(1);
+    await tick(3000);
+    expect(list).toHaveBeenCalledTimes(2);
+    await tick(3000);
+    expect(list).toHaveBeenCalledTimes(3);
     expect(screen.getByRole("button", { name: "Write status summary" })).toBeEnabled();
-  }, 10000);
+    await tick(9000);
+    expect(list).toHaveBeenCalledTimes(3); // finished: no more polling
+
+    unmount();
+    list.mockClear();
+    list.mockResolvedValue([{ ...ITEM, status: "running", headline: null }]);
+    const second = renderCard();
+    await tick(0);
+    await tick(3000);
+    expect(list).toHaveBeenCalledTimes(2); // polling while running
+    second.unmount();
+    await tick(9000);
+    expect(list).toHaveBeenCalledTimes(2); // unmounted: no more polling
+  });
 
   it("says a failed summary could not be written, with its code", async () => {
     vi.spyOn(statusSummaryApi, "list").mockResolvedValue([
