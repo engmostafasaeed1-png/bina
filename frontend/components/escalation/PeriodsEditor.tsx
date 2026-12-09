@@ -146,6 +146,17 @@ export function PeriodsEditor({
     // The proposed months replace the same months in the list; the other months stay.
     const proposed = new Map(proposal.rows.map((p) => [p.month.slice(0, 7), toRow(p)]));
     const kept = rows.filter((r) => !proposed.has(r.month));
+    const keptValid = kept.every(
+      (r) =>
+        MONTH.test(r.month) &&
+        AMOUNT.test(r.amount) &&
+        kept.filter((k) => k.month === r.month).length === 1,
+    );
+    if (!keptValid) {
+      // Mark the rows to fix and keep the proposal open, rather than send a list the API refuses.
+      setTried(true);
+      return;
+    }
     const merged = [...kept, ...proposed.values()].sort((a, b) => a.month.localeCompare(b.month));
     setProposal(null);
     await save(merged);
@@ -302,10 +313,13 @@ export function PeriodsEditor({
           hint={t("csvHint")}
           upload={(file) => escalationApi.uploadPeriodsCsv(projectId, file)}
           onDone={() => {
-            void escalationApi.getEscalation(projectId).then((view) => {
-              onSaved(view);
-              setRows((view.contract?.periods ?? []).map(toRow));
-            });
+            escalationApi
+              .getEscalation(projectId)
+              .then((view) => {
+                onSaved(view);
+                setRows((view.contract?.periods ?? []).map(toRow));
+              })
+              .catch((err) => setError(toNotice(err)));
           }}
         />
       )}

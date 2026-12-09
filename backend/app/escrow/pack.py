@@ -14,7 +14,7 @@ import zipfile
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Final, Literal
+from typing import IO, Final, Literal
 
 from docx import Document
 from sqlalchemy import case, func, not_, select
@@ -455,10 +455,21 @@ async def _assemble(session: AsyncSession, draw_id: uuid.UUID) -> _Assembled:
 async def build_pack(
     session: AsyncSession, store: ObjectStore, draw_id: uuid.UUID
 ) -> tuple[str, bytes]:
-    """The pack's file name (``escrow-draw-{project code}-{stage position}.zip``) and its bytes.
+    """The pack's file name and its bytes, in memory (for tests and small packs)."""
+    buffer = io.BytesIO()
+    filename = await write_pack(session, store, draw_id, buffer)
+    return filename, buffer.getvalue()
+
+
+async def write_pack(
+    session: AsyncSession, store: ObjectStore, draw_id: uuid.UUID, out: IO[bytes]
+) -> str:
+    """Write the pack's ZIP to ``out`` and return its file name
+    (``escrow-draw-{project code}-{stage position}.zip``). The files are fetched one at a time and
+    written straight into the ZIP, so at most one of them is held in memory.
 
     404 ``draw_not_found`` / ``escrow_not_available`` as for the draw itself; 422
-    ``pack_too_large`` when its files total more than ``PACK_MAX_BYTES``.
+    ``pack_too_large`` when its files total more than ``PACK_MAX_BYTES``; nothing is written then.
     """
     assembled = await _assemble(session, draw_id)
     cert_rows = assembled.certificates
@@ -494,23 +505,20 @@ async def build_pack(
     # refused before any file is read into memory
     if sum(size for *_, size in sources) > PACK_MAX_BYTES:
         raise EscrowError(422, "pack_too_large")
-    entries = [(folder, name, await store.get(key)) for folder, name, key, _ in sources]
 
     taken: dict[str, set[str]] = {"certificates": set(), "evidence": set()}
     named = [
-        (folder, _numbered(safe_name(name), taken[folder]), content)
-        for folder, name, content in entries
+        (folder, _numbered(safe_name(name), taken[folder]), key) for folder, name, key, _ in sources
     ]
 
     data = replace(
         assembled.data,
         evidence_names=[name for folder, name, _ in named if folder == "evidence"],
     )
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("report-en.docx", render_report_docx(data, lang="en"))
         zf.writestr("report-ar.docx", render_report_docx(data, lang="ar"))
-        for folder, name, content in named:
-            zf.writestr(f"{folder}/{name}", content)
+        for folder, name, key in named:
+            zf.writestr(f"{folder}/{name}", await store.get(key))
     code = safe_name(assembled.project_code, "project")
-    return f"escrow-draw-{code}-{assembled.stage_position}.zip", buffer.getvalue()
+    return f"escrow-draw-{code}-{assembled.stage_position}.zip"

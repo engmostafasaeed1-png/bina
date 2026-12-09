@@ -340,6 +340,13 @@ class EscrowStatementLine(Base):
             deferrable=True,
             initially="DEFERRED",
         ),
+        # a draw is matched to one bank line at most (0042)
+        Index(
+            "uq_escrow_statement_lines_draw",
+            "draw_id",
+            unique=True,
+            postgresql_where=text("draw_id is not null"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _id()

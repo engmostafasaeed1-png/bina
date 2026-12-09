@@ -376,6 +376,27 @@ describe("escalation results", () => {
       { month: "2027-02-01", amount: "80000", source: "pmo", note: null },
     ]);
   });
+
+  it("confirming the PMO months with an unfinished row marks the row and saves nothing", async () => {
+    signedInAs("contracts_manager");
+    vi.spyOn(escalationApi, "getEscalation").mockResolvedValue(view({ pmo_available: true }));
+    vi.spyOn(escalationApi, "getPmoPeriods").mockResolvedValue({
+      rows: [{ month: "2030-01-01", amount: "120000.0000", source: "pmo", note: null }],
+      skipped_other_currency: 0,
+      skipped_negative_months: [],
+    });
+    const save = vi.spyOn(escalationApi, "savePeriods").mockResolvedValue(view());
+    wrap(page());
+    await userEvent.click(await screen.findByRole("button", { name: T.periods.add }));
+    await userEvent.click(screen.getByRole("button", { name: T.periods.fillPmo }));
+    const box = await screen.findByTestId("pmo-proposal");
+
+    await userEvent.click(within(box).getByRole("button", { name: T.periods.proposal.confirm }));
+
+    expect(await screen.findByText(T.periods.amountInvalid)).toBeInTheDocument();
+    expect(screen.getByTestId("pmo-proposal")).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
+  });
 });
 
 describe("escalation setup", () => {
