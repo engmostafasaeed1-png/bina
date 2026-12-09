@@ -60,6 +60,7 @@ from typing import TYPE_CHECKING, Any, Final
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent_core.figures import check_figures as _check_figures
 from app.ai.cut_turn import cut_turn_tokens
 from app.ai.pricing import claude_default_prices, estimate_usd
 from app.ai.types import (
@@ -86,7 +87,7 @@ from app.tenders.agent_models import (
 from app.tenders.agent_review import wants_review
 from app.tenders.agent_tools import TOOLS, AgentToolContext, ToolOutput, run_tool, tool_specs
 from app.tenders.ai_jobs import _HELD, LeaseLost, _unless_reclaimed, _while_held
-from app.tenders.figures import DIGITS, Backing, figure_list, numbers
+from app.tenders.figures import Backing, numbers
 from app.tenders.models import Tender, TenderAiRun
 from app.tenders.prompts import (
     AGENT_PROMPT_VERSION,
@@ -486,42 +487,12 @@ def _held_from(pending: str) -> int:
 _AGENT_ID: Final = re.compile(
     r"(?<![A-Za-z0-9])(?:T\d+-I\d+(?:\.\d+)*|[BFIRDWSTL]\d+(?:\.\d+)*)(?!\d|\.\d)"
 )
-_LIST_MARKER: Final = re.compile(r"^(\s*(?:[-*•]\s*)?\d+[.)])\s+")
-_SENTENCE_END: Final = re.compile(r"(?<=[.!?؟])\s+")
-
-
-def _figures(sentence: str) -> list[str]:
-    return figure_list(_AGENT_ID.sub(" ", sentence.translate(DIGITS)))
 
 
 def check_figures(text: str, backing: Backing) -> list[dict[str, Any]]:
-    """The sentences of ``text`` with a figure that ``backing`` does not back: each with its
-    span in ``text`` (``start``, ``end``), the sentence and the unbacked figures. List markers
-    and ids are not figures."""
-    flags: list[dict[str, Any]] = []
-    offset = 0
-    for line in text.split("\n"):
-        marker = _LIST_MARKER.match(line)
-        marked = 0 if marker is None else len(marker.group(1))  # a marker ends no sentence
-        ends = [m.end() for m in _SENTENCE_END.finditer(line) if m.start() > marked]
-        cuts = [0, *ends, len(line)]
-        for n, (a, b) in enumerate(zip(cuts, cuts[1:], strict=False)):
-            sentence = line[a:b]
-            body = sentence if n > 0 else " " * marked + sentence[marked:]
-            unbacked = [f for f in _figures(body) if not backing.backs(f)]
-            if unbacked:
-                stripped = sentence.strip()
-                start = offset + a + (len(sentence) - len(sentence.lstrip()))
-                flags.append(
-                    {
-                        "start": start,
-                        "end": start + len(stripped),
-                        "sentence": stripped,
-                        "figures": list(dict.fromkeys(unbacked)),
-                    }
-                )
-        offset += len(line) + 1
-    return flags
+    """The sentences of ``text`` with a figure that ``backing`` does not back (see
+    ``app.agent_core.figures.check_figures``); the tender's ids are not figures."""
+    return _check_figures(text, backing, _AGENT_ID)
 
 
 # --- the turn -------------------------------------------------------------------------------
