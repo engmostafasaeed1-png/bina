@@ -29,6 +29,8 @@ from app.pmo import schedule as _schedule  # noqa: F401  (registers the P6 impor
 from app.pmo import unifier as _unifier  # noqa: F401  (registers the Unifier importer)
 from app.pmo.links import propose_links_job, skip_proposals
 from app.pmo.runner import mark_import_failed, run_import
+from app.pmo_agent.turn import mark_turn_failed as mark_pmo_turn_failed
+from app.pmo_agent.turn import pmo_agent_turn
 from app.tenders.agent import after_tender_run, agent_turn, mark_turn_failed
 from app.tenders.agent_review import agent_review, mark_review_failed
 from app.tenders.ai_jobs import (
@@ -79,6 +81,7 @@ HANDLERS: dict[JobKind, Handler] = {
     "bid_clarifications": bid_clarifications,
     "market_signals": market_signals,
     "agent_turn": agent_turn,
+    "pmo_agent_turn": pmo_agent_turn,
     "agent_review": agent_review,
     "escrow_report": escrow_report,
     "escalation_suggest": escalation_suggest,
@@ -104,6 +107,7 @@ ON_SKIP: dict[JobKind, Callable[[ClaimedJob, str], Awaitable[None]]] = {
     "outlier_explain": mark_tender_run_failed,
     "market_signals": mark_market_run_failed,
     "agent_turn": mark_turn_failed,
+    "pmo_agent_turn": mark_pmo_turn_failed,
     "agent_review": mark_review_failed,
     "escrow_report": skip_report,  # no subject row: the job itself ends skipped
     "escalation_suggest": skip_suggest,  # likewise
