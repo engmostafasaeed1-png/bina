@@ -562,12 +562,19 @@ async def get_portfolio_table(
         return sorted(rows, key=_row_order)
 
 
+def days_late(finish: datetime | None, baseline: datetime | None) -> int | None:
+    """``finish`` minus ``baseline`` in whole days (negative when early); none without both."""
+    if finish is None or baseline is None:
+        return None
+    return (finish - baseline).days
+
+
 def _days_late(updates: list[UpdateView]) -> int | None:
     """Latest finish minus baseline finish in whole days; none without a baseline, a finish or
     a second update."""
-    baseline, latest = _baseline_finish(updates), updates[-1] if updates else None
-    if baseline and latest and latest.finish_date and len(updates) > 1:
-        return (latest.finish_date - baseline).days
+    latest = updates[-1] if updates else None
+    if latest and len(updates) > 1:
+        return days_late(latest.finish_date, _baseline_finish(updates))
     return None
 
 
@@ -586,53 +593,64 @@ async def get_late_projects(
     )
 
 
+async def project_overview(
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    project_id: uuid.UUID,
+    readable: frozenset[ModuleKey],
+    cost_visible: bool,
+) -> ProjectOverview:
+    """The project's dashboard for the modules in ``readable``. The caller has run
+    ``ensure_project``; money is left out unless ``cost_visible``."""
+    pmo, notices = "pmo" in readable, "notices_claims" in readable
+    project = (await session.execute(select(Project).where(Project.id == project_id))).scalar_one()
+    on = await _today(session, tenant_id)
+    overview = ProjectOverview(
+        project_id=project.id,
+        name=project.name,
+        contract_role=project.contract_role,
+        as_of=on,
+        finish_trend=NOT_LICENSED,
+        baseline_finish=NOT_LICENSED,
+        earned_value=NOT_LICENSED,
+        cost=NOT_LICENSED,
+        deadlines=NOT_LICENSED,
+        watching=NOT_LICENSED,
+        correspondence=NOT_LICENSED,
+        change_records=NOT_LICENSED,
+        data_health=NOT_LICENSED,
+        links=NOT_LICENSED,
+    )
+    if notices:
+        counts = (await _clock_counts(session, on)).get(project_id, _ClockCounts())
+        overview.deadlines, overview.watching = counts.deadlines, counts.watching
+    if pmo:
+        updates = await list_updates(session, project_id)
+        overview.finish_trend = [
+            TrendPoint(data_date=u.data_date, finish=u.finish_date) for u in updates
+        ]
+        overview.baseline_finish = _baseline_finish(updates)
+        ev = await earned_value(session, project_id)
+        overview.earned_value = ev if cost_visible else without_cost(ev)
+        overview.cost = await _cost(session, project_id) if cost_visible else NOT_PERMITTED
+        overview.correspondence = await _correspondence(session, project_id, on)
+        overview.change_records = await _change_records(session, project_id)
+        overview.data_health = await _data_health(session, project_id)
+        overview.links = await _link_counts(session, project_id)
+    return overview
+
+
 @router.get("/projects/{project_id}/overview")
 async def get_project_overview(
     project_id: uuid.UUID, request: Request, user: Annotated[CurrentUser, Depends(READERS)]
 ) -> ProjectOverview:
     """The project's dashboard: each block as the screen behind it shows it."""
     readable = await _readable_modules(user, request)
-    pmo, notices = "pmo" in readable, "notices_claims" in readable
-    cost_visible = sees_cost(user)
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)  # another company's project is a plain 404
-        project = (
-            await session.execute(select(Project).where(Project.id == project_id))
-        ).scalar_one()
-        on = await _today(session, user.tenant_id)
-        overview = ProjectOverview(
-            project_id=project.id,
-            name=project.name,
-            contract_role=project.contract_role,
-            as_of=on,
-            finish_trend=NOT_LICENSED,
-            baseline_finish=NOT_LICENSED,
-            earned_value=NOT_LICENSED,
-            cost=NOT_LICENSED,
-            deadlines=NOT_LICENSED,
-            watching=NOT_LICENSED,
-            correspondence=NOT_LICENSED,
-            change_records=NOT_LICENSED,
-            data_health=NOT_LICENSED,
-            links=NOT_LICENSED,
+        return await project_overview(
+            session, user.tenant_id, project_id, readable, sees_cost(user)
         )
-        if notices:
-            counts = (await _clock_counts(session, on)).get(project_id, _ClockCounts())
-            overview.deadlines, overview.watching = counts.deadlines, counts.watching
-        if pmo:
-            updates = await list_updates(session, project_id)
-            overview.finish_trend = [
-                TrendPoint(data_date=u.data_date, finish=u.finish_date) for u in updates
-            ]
-            overview.baseline_finish = _baseline_finish(updates)
-            ev = await earned_value(session, project_id)
-            overview.earned_value = ev if cost_visible else without_cost(ev)
-            overview.cost = await _cost(session, project_id) if cost_visible else NOT_PERMITTED
-            overview.correspondence = await _correspondence(session, project_id, on)
-            overview.change_records = await _change_records(session, project_id)
-            overview.data_health = await _data_health(session, project_id)
-            overview.links = await _link_counts(session, project_id)
-        return overview
 
 
 __all__ = ["router"]
