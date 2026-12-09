@@ -83,7 +83,7 @@ export function ModuleExplorer({ groups, newLabel }: { groups: Group[]; newLabel
           >
             <span
               className={`inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] ${
-                i === active ? "bg-white/10 text-[#ffc400]" : "bg-tint-lapis text-on-lapis"
+                i === active ? "bg-white/10 text-[#ffb500]" : "bg-tint-lapis text-on-lapis"
               }`}
             >
               <GroupIcon k={g.key} className="size-5" />

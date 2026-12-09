@@ -41,7 +41,7 @@ describe("licence banner", () => {
       ],
       [
         { status: "read_only", read_only: true },
-        "Licence expired: Project 3D AI is read-only. New deadlines are no longer tracked.",
+        "Licence expired: QIYADAH AI is read-only. New deadlines are no longer tracked.",
         ar.licence.banner.readOnly,
       ],
       [

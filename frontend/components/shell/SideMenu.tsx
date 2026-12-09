@@ -112,7 +112,7 @@ export function SideMenu() {
           className="flex size-10 shrink-0 items-center justify-center rounded-ctl bg-white p-1"
         >
           {/* eslint-disable-next-line @next/next/no-img-element -- a small static SVG */}
-          <img src="/brand/project3d-mark.svg" alt="" width={32} height={27} />
+          <img src="/brand/qiyadah-emblem.webp" alt="" width={32} height={32} />
         </span>
         <span
           className={`font-display text-base font-semibold text-white ${collapsed ? "sr-only" : ""}`}

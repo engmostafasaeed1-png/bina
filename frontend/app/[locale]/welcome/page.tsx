@@ -71,7 +71,7 @@ function SectionHead({
     <div data-reveal className={`max-w-2xl ${center ? "mx-auto text-center" : ""}`}>
       {kicker ? (
         <p
-          className={`flex items-center gap-2 text-sm font-semibold tracking-wide ${center ? "justify-center" : ""} ${dark ? "text-[#ffc400]" : "text-lapis"}`}
+          className={`flex items-center gap-2 text-sm font-semibold tracking-wide ${center ? "justify-center" : ""} ${dark ? "text-[#ffb500]" : "text-lapis"}`}
         >
           <span aria-hidden="true" className="h-0.5 w-6 rounded-full bg-current" />
           {kicker}
@@ -157,7 +157,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
           <svg
             aria-hidden="true"
             viewBox="0 0 24 24"
-            className="size-4 text-[#ffc400]"
+            className="size-4 text-[#ffb500]"
             fill="none"
             stroke="currentColor"
             strokeWidth="2"
@@ -186,16 +186,27 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
         <div className="relative mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-6">
           <a
             href="#top"
-            aria-label="Project 3D AI"
+            aria-label="QIYADAH AI"
             className="flex shrink-0 items-center gap-2 rounded-[var(--radius-ctl)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
           >
-            <Image src="/brand/project3d-mark.svg" alt="" width={40} height={33} />
-            <span
-              className="hidden font-display text-lg font-medium whitespace-nowrap min-[440px]:inline"
-              dir="ltr"
-            >
-              Project 3D AI
-            </span>
+            {/* The brand guide asks for the logo on white or a light neutral: the dark theme
+                gets the same artwork with light letters. */}
+            <Image
+              src="/brand/qiyadah-logo-compact.svg"
+              alt=""
+              width={136}
+              height={40}
+              priority
+              className="w-logo-light h-10 w-auto"
+            />
+            <Image
+              src="/brand/qiyadah-logo-compact-on-dark.svg"
+              alt=""
+              width={136}
+              height={40}
+              priority
+              className="w-logo-dark h-10 w-auto"
+            />
           </a>
           <nav aria-label={t("nav.label")} className="ms-4 hidden lg:block">
             <ul className="flex gap-1">
@@ -248,7 +259,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
         <section
           id="top"
           aria-labelledby="hero-title"
-          className="relative isolate overflow-hidden bg-[#0e0e10] text-white"
+          className="relative isolate overflow-hidden bg-[#101010] text-white"
         >
           {/* Background: construction footage (poster first, then the loop), a dark scrim that
               keeps the text readable, the gold glow and the grid. */}
@@ -259,13 +270,13 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
           <div aria-hidden="true" className="w-hero-scrim absolute inset-0 -z-10" />
           <div
             aria-hidden="true"
-            className="absolute inset-0 -z-10 bg-[radial-gradient(60%_60%_at_80%_10%,rgb(255_196_0/0.2),transparent),radial-gradient(40%_50%_at_5%_95%,rgb(255_196_0/0.08),transparent)]"
+            className="absolute inset-0 -z-10 bg-[radial-gradient(60%_60%_at_80%_10%,rgb(255_181_0/0.2),transparent),radial-gradient(40%_50%_at_5%_95%,rgb(255_181_0/0.08),transparent)]"
           />
           <div aria-hidden="true" className="w-grid-bg absolute inset-0 -z-10" />
           <div className="relative mx-auto grid max-w-6xl gap-12 px-4 pt-16 pb-14 sm:px-6 lg:grid-cols-[1.02fr_1fr] lg:items-center lg:pt-24 lg:pb-20">
             <div>
               <p className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-[#ffd54a] backdrop-blur">
-                <span aria-hidden="true" className="size-2 rounded-full bg-[#ffc400]" />
+                <span aria-hidden="true" className="size-2 rounded-full bg-[#ffb500]" />
                 {t("hero.eyebrow")}
               </p>
               <h1
@@ -302,7 +313,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
                 {chips.map((c) => (
                   <li
                     key={c}
-                    className="rounded-full border border-[#ffc400]/30 bg-[#ffc400]/10 px-3 py-1.5 text-sm text-[#ffe6a0]"
+                    className="rounded-full border border-[#ffb500]/30 bg-[#ffb500]/10 px-3 py-1.5 text-sm text-[#ffe6a0]"
                   >
                     {c}
                   </li>
@@ -316,7 +327,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
         {/* Question ticker */}
         <section
           aria-label={t("ticker.label")}
-          className="w-ticker overflow-hidden border-y border-white/10 bg-[#0b1d25] py-4"
+          className="w-ticker overflow-hidden border-y border-white/10 bg-[#202833] py-4"
         >
           <div className="w-ticker-track">
             {tickerList(false)}
@@ -403,7 +414,13 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
                   />
                 </svg>
                 <div className="w-pulse mx-auto flex flex-col items-center gap-3 rounded-[var(--radius-card)] bg-nav px-5 py-6 text-center text-white">
-                  <Image src="/brand/project3d-mark.svg" alt="" width={56} height={46} />
+                  <Image
+                    src="/brand/qiyadah-emblem.webp"
+                    alt=""
+                    width={56}
+                    height={56}
+                    className="rounded-full bg-white"
+                  />
                   <span className="font-display font-medium whitespace-nowrap" dir="ltr">
                     {t("problem.core")}
                   </span>
@@ -624,7 +641,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
         {/* Tour */}
         <section
           aria-labelledby="tour"
-          className="bg-[radial-gradient(50rem_26rem_at_50%_0%,rgb(255_196_0/0.12),transparent_70%)] py-20 lg:py-24"
+          className="bg-[radial-gradient(50rem_26rem_at_50%_0%,rgb(255_181_0/0.12),transparent_70%)] py-20 lg:py-24"
         >
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <SectionHead
@@ -704,7 +721,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
         {/* Trust */}
         <section
           aria-labelledby="trust"
-          className="relative overflow-hidden bg-[#0e0e10] py-20 text-white lg:py-24"
+          className="relative overflow-hidden bg-[#101010] py-20 text-white lg:py-24"
         >
           <div aria-hidden="true" className="w-hazard absolute inset-x-0 top-0 h-2.5" />
           <div aria-hidden="true" className="w-grid-bg absolute inset-0" />
@@ -885,11 +902,11 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
         <section aria-labelledby="final" className="px-4 py-20 sm:px-6">
           <div
             data-reveal
-            className="relative mx-auto max-w-6xl overflow-hidden rounded-[var(--radius-hero)] bg-[#0e0e10] px-6 py-16 text-center text-white sm:px-12"
+            className="relative mx-auto max-w-6xl overflow-hidden rounded-[var(--radius-hero)] bg-[#101010] px-6 py-16 text-center text-white sm:px-12"
           >
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-[radial-gradient(50%_80%_at_50%_0%,rgb(255_196_0/0.18),transparent)]"
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(50%_80%_at_50%_0%,rgb(255_181_0/0.18),transparent)]"
             />
             <div aria-hidden="true" className="w-hazard w-rail absolute inset-x-0 top-0 h-4" />
             <div aria-hidden="true" className="w-hazard w-rail absolute inset-x-0 bottom-0 h-4" />

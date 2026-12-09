@@ -235,7 +235,7 @@ describe("PMO schedule", () => {
     page();
     const statement = await screen.findByTestId("critical-statement");
     expect(statement).toHaveTextContent(
-      `Critical path as scheduled by P6 in update 4 (data date ${formatDual("2027-04-05", "en")}). Project 3D AI does not recalculate the schedule.`,
+      `Critical path as scheduled by P6 in update 4 (data date ${formatDual("2027-04-05", "en")}). QIYADAH AI does not recalculate the schedule.`,
     );
     const rows = screen.getAllByTestId("critical-row");
     expect(rows).toHaveLength(2);
@@ -369,7 +369,7 @@ describe("PMO schedule", () => {
     const xs = screen.getAllByTestId("trend-point").map((p) => Number(p.dataset.x));
     expect(xs[0]).toBeGreaterThan(xs[3]);
     expect(screen.getByTestId("critical-statement")).toHaveTextContent(
-      `المسار الحرج كما جدولته P6 في التحديث 4 (تاريخ البيانات ${formatDual("2027-04-05", "ar")}). لا يعيد Project 3D AI حساب الجدول.`,
+      `المسار الحرج كما جدولته P6 في التحديث 4 (تاريخ البيانات ${formatDual("2027-04-05", "ar")}). لا يعيد QIYADAH AI حساب الجدول.`,
     );
     expect(screen.getAllByTestId("update-row")[0]).toHaveTextContent(
       formatDual("2027-01-04", "ar"),
