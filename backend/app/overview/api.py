@@ -506,6 +506,64 @@ def _row_order(row: PortfolioRow) -> tuple[bool, date, bool, Decimal, str]:
     )
 
 
+async def portfolio_rows(
+    session: AsyncSession, user: CurrentUser, readable: frozenset[ModuleKey]
+) -> list[PortfolioRow]:
+    """One row per project of the company, the one needing attention first. Each figure is the
+    project overview's own."""
+    pmo, notices = "pmo" in readable, "notices_claims" in readable
+    escrow = "offplan_escrow" in readable
+    cost_visible = sees_cost(user)
+    projects = (await session.execute(select(Project))).scalars().all()
+    on = await _today(session, user.tenant_id)
+    clock_counts = await _clock_counts(session, on) if notices else {}
+    escrow_of = await _escrow_rows(session) if escrow else {}
+    reply_by = await _next_reply_by(session) if pmo else {}
+    if pmo:  # what each project needs is read once for all of them, not once per project
+        ids = [p.id for p in projects]
+        updates_of = await list_updates_many(session, ids)
+        evs = await earned_values(session, ids)
+        mail_of = await _correspondence_all(session, on)
+        records_of = await _change_records_all(session)
+    rows = []
+    for project in projects:
+        counts = clock_counts.get(project.id, _ClockCounts())
+        dues = [d for d in (counts.earliest_due, reply_by.get(project.id)) if d is not None]
+        row = PortfolioRow(
+            project_id=project.id,
+            name=project.name,
+            code=project.code,
+            contract_role=project.contract_role,
+            spi=NOT_LICENSED,
+            cpi=NOT_LICENSED,
+            days_late=NOT_LICENSED,
+            has_schedule=NOT_LICENSED,
+            theirs_received=counts.watching.received if notices else NOT_LICENSED,
+            waiting=Waiting(
+                deadlines=counts.deadlines.overdue + counts.deadlines.d30,
+                deadlines_week=counts.deadlines.d7,
+                mail=0,
+                change_records=0,
+                next_due=min(dues) if dues else None,
+            ),
+            escrow=escrow_of.get(project.id),
+        )
+        if pmo:
+            updates, ev = updates_of[project.id], evs[project.id]
+            row.spi = ev.spi
+            row.cpi = ev.cpi if cost_visible else NOT_PERMITTED
+            row.has_schedule = bool(updates)
+            row.days_late = _days_late(updates)
+            mail = mail_of.get(project.id)
+            row.waiting.mail = mail.awaiting_reply if mail else 0
+            records = records_of.get(project.id)
+            row.waiting.change_records = (
+                sum(s.count for s in records.by_status) - records.approved if records else 0
+            )
+        rows.append(row)
+    return sorted(rows, key=_row_order)
+
+
 @router.get("/overview/portfolio/table")
 async def get_portfolio_table(
     request: Request, user: Annotated[CurrentUser, Depends(READERS)]
@@ -513,58 +571,8 @@ async def get_portfolio_table(
     """One row per project of the company, the one needing attention first. Each figure is the
     project overview's own."""
     readable = await _readable_modules(user, request)
-    pmo, notices = "pmo" in readable, "notices_claims" in readable
-    escrow = "offplan_escrow" in readable
-    cost_visible = sees_cost(user)
     async with tenant_session(user.tenant_id) as session:
-        projects = (await session.execute(select(Project))).scalars().all()
-        on = await _today(session, user.tenant_id)
-        clock_counts = await _clock_counts(session, on) if notices else {}
-        escrow_of = await _escrow_rows(session) if escrow else {}
-        reply_by = await _next_reply_by(session) if pmo else {}
-        if pmo:  # what each project needs is read once for all of them, not once per project
-            ids = [p.id for p in projects]
-            updates_of = await list_updates_many(session, ids)
-            evs = await earned_values(session, ids)
-            mail_of = await _correspondence_all(session, on)
-            records_of = await _change_records_all(session)
-        rows = []
-        for project in projects:
-            counts = clock_counts.get(project.id, _ClockCounts())
-            dues = [d for d in (counts.earliest_due, reply_by.get(project.id)) if d is not None]
-            row = PortfolioRow(
-                project_id=project.id,
-                name=project.name,
-                code=project.code,
-                contract_role=project.contract_role,
-                spi=NOT_LICENSED,
-                cpi=NOT_LICENSED,
-                days_late=NOT_LICENSED,
-                has_schedule=NOT_LICENSED,
-                theirs_received=counts.watching.received if notices else NOT_LICENSED,
-                waiting=Waiting(
-                    deadlines=counts.deadlines.overdue + counts.deadlines.d30,
-                    deadlines_week=counts.deadlines.d7,
-                    mail=0,
-                    change_records=0,
-                    next_due=min(dues) if dues else None,
-                ),
-                escrow=escrow_of.get(project.id),
-            )
-            if pmo:
-                updates, ev = updates_of[project.id], evs[project.id]
-                row.spi = ev.spi
-                row.cpi = ev.cpi if cost_visible else NOT_PERMITTED
-                row.has_schedule = bool(updates)
-                row.days_late = _days_late(updates)
-                mail = mail_of.get(project.id)
-                row.waiting.mail = mail.awaiting_reply if mail else 0
-                records = records_of.get(project.id)
-                row.waiting.change_records = (
-                    sum(s.count for s in records.by_status) - records.approved if records else 0
-                )
-            rows.append(row)
-        return sorted(rows, key=_row_order)
+        return await portfolio_rows(session, user, readable)
 
 
 def days_late(finish: datetime | None, baseline: datetime | None) -> int | None:
@@ -581,6 +589,7 @@ def _days_late(updates: list[UpdateView]) -> int | None:
     if latest and len(updates) > 1:
         return days_late(latest.finish_date, _baseline_finish(updates))
     return None
+
 
 
 @router.get("/overview/projects/late")
