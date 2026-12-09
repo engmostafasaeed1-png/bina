@@ -3,7 +3,7 @@ backend drives the loop through the worker; the guardrails, routing, history and
 is called."""
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
@@ -466,7 +466,7 @@ class _DeepIsAnotherProvider(FakeBackend):
 
     refused: list[str] = []
 
-    async def converse(self, req: Any) -> AsyncIterator[ConverseEvent]:
+    async def converse(self, req: Any) -> AsyncGenerator[ConverseEvent, None]:
         if req.task == "pmo_agent_deep" and req.pin_provider is not None:
             self.refused.append(req.task)  # not a scripted call
             yield ConverseError("provider_changed", provider=req.pin_provider)
@@ -504,7 +504,10 @@ async def test_final_answer_call_does_not_die_on_a_split_route(
     project = await project_of(owner_engine, tenant)
     queued = await ask(tenant, await conversation(tenant, project))
     # one step makes all MAX_STEPS calls, so the first escalation is the final no-tools call
-    first = [tool(f"c{n}", "get_schedule_updates") for n in range(MAX_STEPS)] + [end("tool_use")]
+    first: list[ConverseEvent] = [
+        *(tool(f"c{n}", "get_schedule_updates") for n in range(MAX_STEPS)),
+        end("tool_use"),
+    ]
     backend = _DeepIsAnotherProvider(converse_script=[first, answering("Final.")])
     backend.refused = []
     await run_job(

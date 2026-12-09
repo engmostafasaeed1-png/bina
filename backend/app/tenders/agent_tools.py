@@ -47,11 +47,12 @@ from typing import Any, Final, Literal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent_core.calc import MAX_EXPRESSION, evaluate, plain
+from app.agent_core.calc import MAX_EXPRESSION, plain
+from app.agent_core.calc import evaluate as evaluate
 from app.agent_core.pages import parse_pages
 from app.agent_core.results import ToolError
 from app.agent_core.results import fit as _fit
-from app.agent_core.schema import validate
+from app.agent_core.schema import validate as validate
 from app.ai.pricing import claude_default_prices, estimate_usd
 from app.ai.types import ModelBackend, ResearchRequest, ToolSpec
 from app.db import tenant_session
