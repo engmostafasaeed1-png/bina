@@ -35,10 +35,7 @@ an action needs ``CAN_DECIDE``.
 Locks are always taken tender, then conversation, then action, as the agent's worker does.
 """
 
-import asyncio
-import json
 import logging
-import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
 from datetime import UTC, datetime
@@ -50,6 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent_core.sse import Ev, event_stream, frame
 from app.audit import record_event
 from app.auth import CurrentUser
 from app.db import tenant_session
@@ -521,8 +519,7 @@ async def send_message(conversation_id: uuid.UUID, body: MessageIn, user: Reader
 
 
 def _frame(seq: int | None, kind: str, data: dict[str, Any]) -> str:
-    head = "" if seq is None else f"id: {seq}\n"
-    return f"{head}event: {kind}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+    return frame(seq, kind, data)
 
 
 async def _poll(
@@ -560,27 +557,21 @@ async def _poll(
 async def _events(
     request: Request, tenant_id: uuid.UUID, message_id: uuid.UUID, after: int
 ) -> AsyncIterator[str]:
-    started = beat = time.monotonic()
-    while True:
-        if await request.is_disconnected():
-            return
-        events, over, died = await _poll(tenant_id, message_id, after)
-        for event in events:
-            yield _frame(event.seq, event.type, event.data)
-            after = event.seq
-            if event.type in CLOSING_EVENTS:
-                return
-        if over and len(events) < EVENTS_PER_POLL:
-            if died:  # the reaper ended the job: nothing else will close the stream
-                yield _frame(None, "error", {"code": agent.INTERRUPTED, "incomplete": after > 0})
-            return
-        now = time.monotonic()
-        if now - started >= stream_seconds:
-            return
-        if now - beat >= heartbeat_seconds:
-            beat = now
-            yield ": keep-alive\n\n"
-        await asyncio.sleep(poll_seconds)
+    async def poll(last: int) -> tuple[list[Ev], bool, bool]:
+        events, over, died = await _poll(tenant_id, message_id, last)
+        return list(events), over, died
+
+    # the module's timings are read here, at call time, so tests can shorten them
+    async for chunk in event_stream(
+        request,
+        poll,
+        after,
+        interrupted_code=agent.INTERRUPTED,
+        poll_seconds=poll_seconds,
+        heartbeat_seconds=heartbeat_seconds,
+        stream_seconds=stream_seconds,
+    ):
+        yield chunk
 
 
 @router.get("/agent/messages/{message_id}/events")

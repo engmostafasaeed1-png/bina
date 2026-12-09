@@ -73,7 +73,7 @@ def _like(value: str) -> str:
     return f"%{escaped}%"
 
 
-def _record_where(
+def record_filters(
     project_id: uuid.UUID,
     *,
     bp_type: str | None = None,
@@ -115,6 +115,8 @@ def _record_where(
     return where
 
 
+_record_where = record_filters  # the old private name
+
 _ORDER = (
     UnifierRecord.created_on.desc().nulls_last(),
     UnifierRecord.bp_type,
@@ -144,7 +146,7 @@ async def list_change_records(
     inclusive."""
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
-        where = _record_where(
+        where = record_filters(
             project_id,
             bp_type=bp_type,
             category=category,
@@ -186,7 +188,7 @@ async def change_record_summary(
         on = await clocks.company_today(session, user.tenant_id)
 
         def where(*, open: bool = False, overdue: bool = False) -> list[ColumnElement[bool]]:
-            return _record_where(
+            return record_filters(
                 project_id,
                 bp_type=bp_type,
                 category=category,

@@ -29,6 +29,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent_core.results import clean
 from app.tenders.levelling import LevellingItem, LevellingView, levelling_view
 from app.tenders.models import MarketSignal, MarketSignalRun, TenderFinding
 
@@ -62,12 +63,7 @@ class FactSignal:
 
 def _clean(text: str | None) -> str:
     """One line, without the block delimiters."""
-    if not text:
-        return ""
-    text = " ".join(text.split())
-    while BLOCK_OPEN in text or BLOCK_CLOSE in text:
-        text = " ".join(text.replace(BLOCK_OPEN, "").replace(BLOCK_CLOSE, "").split())
-    return text
+    return clean(text, block_open=BLOCK_OPEN, block_close=BLOCK_CLOSE)
 
 
 def _num(value: Decimal | None) -> str:

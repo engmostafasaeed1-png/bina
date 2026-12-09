@@ -354,6 +354,14 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
             "primary_ok": True,
             "fallback_ok": None,
         },
+        "agent_quick": {
+            "primary_id": str(claude.id),
+            "fallback_id": None,
+            "cited": True,
+            "tools": True,
+            "primary_ok": True,
+            "fallback_ok": None,
+        },
         "agent_review": {
             "primary_id": str(claude.id),
             "fallback_id": None,
@@ -371,6 +379,7 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
         "analysis": (other.id, None),
         "agent": (claude.id, None),
         "agent_fast": (claude.id, None),
+        "agent_quick": (claude.id, None),
         "agent_review": (claude.id, None),
     }
     # Ids only: never a key, an address, a price or a model.
