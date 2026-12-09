@@ -22,16 +22,18 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
         <NavigationWatcher />
       </Suspense>
       <div className="flex min-h-dvh flex-col bg-page md:flex-row">
-        <div className="order-2 md:order-none md:shrink-0">
+        <div className="order-2 md:order-none md:shrink-0 print:hidden">
           <SideMenu />
         </div>
         <div className="contents md:flex md:min-w-0 md:flex-1 md:flex-col">
-          <div className="order-1">
+          <div className="order-1 print:hidden">
             <TopBar />
           </div>
           <div className="order-3 flex min-w-0 flex-1 flex-col">
-            <Trail />
-            <LicenceBanner />
+            <div className="print:hidden">
+              <Trail />
+              <LicenceBanner />
+            </div>
             <main className="flex-1" style={{ viewTransitionName: "content" }}>
               <div className="mx-auto w-full max-w-[1400px] p-4 md:p-8">{children}</div>
             </main>
