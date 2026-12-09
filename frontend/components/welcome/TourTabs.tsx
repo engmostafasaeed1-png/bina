@@ -132,7 +132,7 @@ export function TourTabs({
               <i className="size-2.5 rounded-full bg-[#ffbd2e]" />
               <i className="size-2.5 rounded-full bg-[#28c940]" />
               <span className="ms-3 text-xs font-medium text-muted" dir="ltr">
-                Project 3D AI · {tab.label}
+                QIYADAH AI · {tab.label}
               </span>
             </div>
             <a

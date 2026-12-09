@@ -3,7 +3,7 @@
 
 /* Site barrier theme: safety yellow and black, with hazard stripes as accents. */
 .welcome {
-  --color-brass: #ffc400;
+  --color-brass: #ffb500;
   --color-lapis: #17171a;
   --color-tint-lapis: #fff3c4;
   --color-on-lapis: #5c4500;
@@ -13,7 +13,7 @@
   color: var(--w-on-lapis);
 }
 .w-hazard {
-  background: repeating-linear-gradient(-45deg, #ffc400 0 14px, #141414 14px 28px);
+  background: repeating-linear-gradient(-45deg, #ffb500 0 14px, #141414 14px 28px);
 }
 .w-rail {
   box-shadow:
@@ -21,14 +21,14 @@
     inset 0 -2px 0 rgb(0 0 0 / 0.35);
 }
 .welcome .w-cta {
-  background: #ffc400;
+  background: #ffb500;
   color: #111111;
   box-shadow:
-    0 6px 18px rgb(255 196 0 / 0.28),
+    0 6px 18px rgb(255 181 0 / 0.28),
     inset 0 -2px 0 rgb(0 0 0 / 0.18);
 }
 .welcome .w-cta:hover {
-  background: #ffd23a;
+  background: #ffc533;
 }
 
 [data-theme="dark"] .welcome {
@@ -36,7 +36,7 @@
   --color-surface: #17171a;
   --color-surface-2: #1f1f23;
   --color-line: #2c2c31;
-  --color-lapis: #ffc400;
+  --color-lapis: #ffb500;
   --w-on-lapis: #111111;
   --color-tint-lapis: #3a2f08;
   --color-on-lapis: #ffd54a;
@@ -56,7 +56,7 @@
   inset: 0 0 auto 0;
   height: 3px;
   z-index: 60;
-  background: #ffc400;
+  background: #ffb500;
   transform-origin: left;
   transform: scaleX(var(--p, 0));
   pointer-events: none;
@@ -72,7 +72,7 @@
 
 /* hero */
 .w-hero-title {
-  background: linear-gradient(100deg, #ffffff 35%, #ffd54a 70%, #ffc400);
+  background: linear-gradient(100deg, #ffffff 35%, #ffd54a 70%, #ffb500);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -90,7 +90,7 @@
   -webkit-backdrop-filter: blur(14px) saturate(1.3);
   box-shadow:
     0 30px 80px rgb(0 0 0 / 0.45),
-    0 0 0 1px rgb(255 196 0 / 0.18);
+    0 0 0 1px rgb(255 181 0 / 0.18);
 }
 /* Background footage: a slow push-in (the loop itself is cut to be seamless), and a scrim that
    is darkest behind the text (the start side) and at the bottom edge. White text and the gold

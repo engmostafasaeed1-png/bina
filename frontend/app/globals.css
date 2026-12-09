@@ -44,3 +44,14 @@
     animation: none !important;
   }
 }
+
+/* QIYADAH AI logo: the dark artwork (white lettering) replaces the light one in dark mode. */
+.brand-on-dark {
+  display: none;
+}
+[data-theme="dark"] .brand-on-light {
+  display: none;
+}
+[data-theme="dark"] .brand-on-dark {
+  display: inline-block;
+}
