@@ -7,6 +7,7 @@ block. Every list takes ``limit`` (at most 50, default 20) and says how many row
 (``total``). Project tools refuse a portfolio chat with ``project_only``.
 """
 
+import re
 import uuid
 from datetime import date, datetime
 from typing import Any, Final
@@ -19,6 +20,7 @@ from app.agent_core.results import ToolError
 from app.notices import clocks
 from app.notices.sides import OwedBy
 from app.pmo import cost, schedule
+from app.pmo.change_status import is_approved
 from app.pmo.links import confirmed_links
 from app.pmo.links_api import link_items
 from app.pmo.mail_api import AWAITING_REPLY
@@ -31,6 +33,7 @@ from app.pmo_agent.tools.base import (
     Ref,
     ToolOutput,
     limit_of,
+    next_ref,
     object_schema,
     require_cost,
     require_notices,
@@ -51,6 +54,7 @@ QUERY: Final[dict[str, Any]] = {
 }
 CODE: Final[dict[str, Any]] = {"type": "string", "minLength": 1, "maxLength": 200}
 STATUS_CHARS: Final = 40
+CURRENCY: Final = re.compile(r"[A-Z]{3}")
 LINK_KINDS: Final[tuple[LinkKind, ...]] = (
     "activity_cost_element",
     "mail_unifier",
@@ -246,17 +250,21 @@ async def list_change_records(ctx: PmoToolContext, args: dict[str, Any]) -> Tool
     refs: dict[str, Ref] = {}
     for r in records:
         key = _id("CR:", r.record_number)
-        rows.append(
-            {
-                "id": key,
-                "status": text_of(r.status_raw)[:STATUS_CHARS] or None,
-                "amount": r.amount,
-                "approved_amount": r.approved_amount,
-                "currency": text_of(r.currency)[:8] or None,
-                "due": _day(r.due_on),
-            }
-        )
-        texts.append((key, r.title))
+        approved = is_approved(r.status_raw)
+        row: dict[str, Any] = {
+            "id": key,
+            "approved": approved,
+            "open": not approved,
+            "due": _day(r.due_on),
+        }
+        if ctx.cost_visible:
+            row["amount"] = r.amount
+            row["approved_amount"] = r.approved_amount
+            if r.currency and CURRENCY.fullmatch(r.currency):
+                row["currency"] = r.currency
+        rows.append(row)
+        status = text_of(r.status_raw)[:STATUS_CHARS]
+        texts.append((key, f"[{status}] {text_of(r.title)}" if status else r.title))
         refs[key] = Ref(
             "change_record",
             text_of(f"{r.record_number} — {r.title}" if r.title else r.record_number),
@@ -288,7 +296,7 @@ async def list_mail(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
         order = (
             (MailItem.response_required_by.asc().nulls_last(),)
             if awaiting or overdue
-            else (MailItem.sent_on.desc(),)
+            else (MailItem.sent_on.desc().nulls_last(),)
         )
         mails = list(
             (
@@ -349,8 +357,8 @@ async def list_notice_clocks(ctx: PmoToolContext, args: dict[str, Any]) -> ToolO
     rows = []
     texts = []
     refs: dict[str, Ref] = {}
-    for n, (clock, duty, facts) in enumerate(chosen[: limit_of(args)], start=1):
-        key = f"N{n}"
+    for clock, duty, facts in chosen[: limit_of(args)]:
+        key = next_ref(ctx, "N", str(clock.id))
         rows.append(
             {
                 "id": key,

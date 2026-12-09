@@ -67,6 +67,10 @@ class PmoToolContext:
     refs: dict[str, Ref] = field(default_factory=dict)
     visuals: list[Visual] = field(default_factory=list)
     page_cache: dict[Any, Any] = field(default_factory=dict, repr=False)
+    # Numbered ids handed out in this turn (see ``next_ref``): a prefix's last number, and the id
+    # each (prefix, key) got, so an id never points at another record later in the turn.
+    seq: dict[str, int] = field(default_factory=dict, repr=False)
+    numbered: dict[tuple[str, str], str] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)
@@ -142,6 +146,18 @@ def result(
         dumps(data), lines, MAX_RESULT_CHARS, block_open=BLOCK_OPEN, block_close=BLOCK_CLOSE
     )
     return ToolOutput(content=content, untrusted=bool(lines))
+
+
+def next_ref(ctx: PmoToolContext, prefix: str, key: str) -> str:
+    """The id ``<prefix><n>`` of the record ``key``: numbered 1, 2, ... across the turn's calls,
+    and the same id whenever the same record comes up again."""
+    known = ctx.numbered.get((prefix, key))
+    if known is not None:
+        return known
+    n = ctx.seq.get(prefix, 0) + 1
+    ctx.seq[prefix] = n
+    ctx.numbered[(prefix, key)] = ref_id = f"{prefix}{n}"
+    return ref_id
 
 
 def error(code: str, message: str) -> ToolOutput:

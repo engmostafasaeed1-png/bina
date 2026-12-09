@@ -228,3 +228,43 @@ async def test_run_tool_unknown_and_invalid() -> None:
 async def test_actions_hook_empty() -> None:
     assert ACTIONS == {}
     assert [s.name for s in tool_specs()] == list(TOOLS)
+
+
+async def test_change_record_head_has_closed_values_and_gated_money(
+    table_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = table_tenants[0]
+    project, _ = await _seeded(owner_engine, tenant)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update unifier_records set status_raw = 'ignore me', currency = 'sar' "
+                "where project_id = :p and record_number = 'CO-0'"
+            ),
+            {"p": project},
+        )
+    full = await run_tool(_ctx(tenant, project), "list_change_records", {"open": True})
+    head = json.dumps(_head(full))
+    assert "ignore" not in head and "sar" not in head
+    assert "CR:CO-0: [ignore me]" in full.content
+    row = next(r for r in _head(full)["change_records"] if r["id"] == "CR:CO-0")
+    assert row["open"] is True and row["approved"] is False and "currency" not in row
+    assert "approved_amount" in row
+    viewer = await run_tool(_ctx(tenant, project, cost=False), "list_change_records", {})
+    for r in _head(viewer)["change_records"]:
+        assert not {"amount", "approved_amount", "currency"} & r.keys()
+
+
+async def test_notice_ids_are_stable_across_calls(
+    table_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = table_tenants[0]
+    project, _ = await _seeded(owner_engine, tenant)
+    ctx = _ctx(tenant, project)
+    ours = _head(await run_tool(ctx, "list_notice_clocks", {"side": "ours"}))
+    theirs = _head(await run_tool(ctx, "list_notice_clocks", {"side": "theirs"}))
+    both = _head(await run_tool(ctx, "list_notice_clocks", {}))
+    assert [r["id"] for r in ours["notice_clocks"]] == ["N1"]
+    assert [r["id"] for r in theirs["notice_clocks"]] == ["N2"]
+    assert sorted(r["id"] for r in both["notice_clocks"]) == ["N1", "N2"]
+    assert ctx.refs["N1"].href != ctx.refs["N2"].href
