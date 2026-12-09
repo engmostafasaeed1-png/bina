@@ -80,7 +80,8 @@ def ref_id(ctx: PmoToolContext, prefix: str, code: str) -> str:
     """The id ``<prefix><code>`` of a record, for a code the id grammar can carry (letters and
     digits joined by - _ / or ., at most 32 characters). Any other code (a space, ``#``, Arabic
     text, a long run, or ``X<n>``, the form of a numbered id) gets a numbered ``<prefix>X<n>`` id
-    and goes in the text block instead (see ``result``), so an import's free text never reaches the head."""
+    and goes in the text block instead (see ``result``), so an import's free text never
+    reaches the head."""
     cleaned = text_of(code)
     if (
         len(cleaned) <= MAX_CODE_CHARS
