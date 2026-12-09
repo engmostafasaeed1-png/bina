@@ -92,26 +92,39 @@
     0 30px 80px rgb(0 0 0 / 0.45),
     0 0 0 1px rgb(255 196 0 / 0.18);
 }
-.w-crane-hook {
-  animation: w-sway 6s ease-in-out infinite;
-  transform-origin: 50% 0;
-  transform-box: fill-box;
+/* Background footage: a slow push-in (the loop itself is cut to be seamless), and a scrim that
+   is darkest behind the text (the start side) and at the bottom edge. White text and the gold
+   title keep well above 4.5:1 even over the brightest frames. */
+.w-hero-media {
+  animation: w-push 28s ease-in-out infinite alternate;
+  transform-origin: 70% 40%;
 }
-@keyframes w-sway {
-  50% {
-    transform: translateY(14px);
+@keyframes w-push {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.08);
   }
 }
-.w-window {
-  animation: w-blink 7s ease-in-out infinite;
+.w-hero-scrim {
+  background:
+    linear-gradient(to top, #0e0e10 0%, rgb(14 14 16 / 0) 30%),
+    linear-gradient(rgb(14 14 16 / 0.35), rgb(14 14 16 / 0)) top / 100% 30% no-repeat,
+    linear-gradient(
+      var(--w-scrim-dir, 90deg),
+      rgb(14 14 16 / 0.92) 0%,
+      rgb(14 14 16 / 0.82) 42%,
+      rgb(20 16 6 / 0.62) 100%
+    );
 }
-@keyframes w-blink {
-  0%,
-  100% {
-    opacity: 0.25;
-  }
-  50% {
-    opacity: 0.85;
+[dir="rtl"] .w-hero-scrim {
+  --w-scrim-dir: 270deg;
+}
+/* one column: the text runs across the whole width */
+@media (max-width: 1023px) {
+  .w-hero-scrim {
+    background: linear-gradient(to top, #0e0e10 0%, rgb(14 14 16 / 0) 30%), rgb(14 14 16 / 0.84);
   }
 }
 
@@ -354,8 +367,7 @@
     flex-wrap: wrap;
     justify-content: center;
   }
-  .w-crane-hook,
-  .w-window,
+  .w-hero-media,
   .w-flow-line,
   .w-pulse,
   .w-shine::after,
