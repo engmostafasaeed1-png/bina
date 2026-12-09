@@ -102,6 +102,7 @@ STEP_LIMIT: Final = "step_limit"
 BUDGET_REACHED: Final = "budget_reached"
 INTERRUPTED: Final = "interrupted"
 INTERNAL_ERROR: Final = "internal_error"
+NO_ANSWER: Final = "no_answer"
 
 FINAL_ANSWER_NOTE: Final = (
     "\n\nYou have used all your tool calls for this turn. Answer now, from the results you "
@@ -196,7 +197,9 @@ async def queue_turn(
     roles: list[str],
 ) -> QueuedTurn:
     """Add the person's message and queue the turn that answers it. Raises ``TurnInProgress``
-    while a turn of the conversation runs, or when ``MAX_RUNNING`` run for its project."""
+    while a turn of the conversation runs, or when ``MAX_RUNNING`` run for its project. The
+    ``MAX_RUNNING`` limit is advisory: it is counted under the conversation's row lock only, so
+    two conversations queued at once may both pass it."""
     conversation = (
         await session.execute(
             select(PmoAgentConversation)
@@ -264,16 +267,23 @@ def neutral_history(rows: Sequence[StoredMessage]) -> list[ConverseMessage]:
     replayed. An unfinished turn and an answer with no text are left out."""
     starts = [i for i, r in enumerate(rows) if r.role == "user"]
     first = starts[-HISTORY_TURNS] if len(starts) > HISTORY_TURNS else 0
+    asked = starts[-1] if starts else -1  # the new question stays whatever came before it
     messages: list[ConverseMessage] = []
-    for row in rows[first:]:
+    pending: ConverseMessage | None = None  # a question held until its answer is known
+    for index, row in enumerate(rows[first:], start=first):
+        text = str(row.content.get("text") or "").strip()
         if row.role == "user":
-            text = str(row.content.get("text") or "").strip()
-        elif row.status not in TURN_RUNNING:
-            text = str(row.content.get("text") or "").strip()
-        else:
-            continue
-        if text:
-            messages.append(ConverseMessage("user" if row.role == "user" else "assistant", text))
+            if pending is not None:  # its turn has no answer text: the question is dropped
+                pending = None
+            if text:
+                message = ConverseMessage("user", text)
+                if index == asked:
+                    messages.append(message)
+                else:
+                    pending = message
+        elif row.status not in TURN_RUNNING and text and pending is not None:
+            messages.extend([pending, ConverseMessage("assistant", text)])
+            pending = None
     return messages
 
 
@@ -699,6 +709,11 @@ class _Turn:
             await self.fail(ctx, called.end.code)
             return
         self.steps.append({"text": called.text, "tool_calls": []})
+        if not called.text.strip():  # the model gave no answer from what it had
+            await self.finish(
+                ctx, STEP_LIMIT, status="incomplete", error_code=NO_ANSWER, event="error"
+            )
+            return
         await self.finish(ctx, STEP_LIMIT)
 
     async def run(self, ctx: PmoToolContext) -> None:
@@ -745,8 +760,9 @@ class _Turn:
             if not called.calls:
                 self.steps.append(step)
                 if called.end.stop_reason == "max_tokens":
+                    status = "incomplete" if called.text.strip() else "error"
                     await self.finish(
-                        ctx, None, status="incomplete", error_code="max_tokens", event="error"
+                        ctx, None, status=status, error_code="max_tokens", event="error"
                     )
                 else:
                     await self.finish(ctx, "end_turn")

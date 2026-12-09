@@ -24,10 +24,12 @@ from app.pmo_agent.turn import (
     QueuedTurn,
     TurnInProgress,
     conversation_running,
+    mark_turn_failed,
     queue_turn,
 )
 from app.worker.handlers import HANDLERS, ON_SKIP
 from app.worker.main import run_job
+from app.worker.queue import ClaimedJob
 from tests.documents.conftest import oidc_patched, store, tenants
 from tests.overview.seeding import seed_project
 from tests.overview.test_overview_api import client, own_tenants
@@ -213,10 +215,36 @@ async def test_step_limit(
     script = [calling(f"c{n}") for n in range(MAX_STEPS + 1)]
     queued, backend = await turn(owner_engine, store, tenant, script)
     row = await message(tenant, queued.message_id)
-    assert row.content["stop"] == "step_limit" and row.status == "done"
+    # the script's last call answers with no text: nothing was said, so the turn is incomplete
+    assert row.content["stop"] == "step_limit" and row.status == "incomplete"
+    assert row.error_code == "no_answer"
     assert len(results_of(row)) == MAX_STEPS == 8
     final = backend.converse_requests[MAX_STEPS]
     assert final.tools == [] and len(backend.converse_requests) == MAX_STEPS + 1
+    last = (await events(tenant, queued.message_id))[-1]
+    assert last.type == "error" and last.data == {"code": "no_answer", "incomplete": True}
+
+
+async def test_step_limit_with_an_answer_is_done(
+    turn_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = turn_tenants[0]
+    script = [calling(f"c{n}") for n in range(MAX_STEPS)] + [answering("What I have.")]
+    queued, _ = await turn(owner_engine, store, tenant, script)
+    row = await message(tenant, queued.message_id)
+    assert row.status == "done" and row.content["stop"] == "step_limit"
+    assert row.content["text"] == "What I have."
+
+
+async def test_max_tokens_without_text_is_an_error(
+    turn_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = turn_tenants[0]
+    queued, _ = await turn(owner_engine, store, tenant, [[end("max_tokens")]])
+    row = await message(tenant, queued.message_id)
+    assert row.status == "error" and row.error_code == "max_tokens"
+    other, _ = await turn(owner_engine, store, tenant, [[TextDelta("Cut o"), end("max_tokens")]])
+    assert (await message(tenant, other.message_id)).status == "incomplete"
 
 
 async def test_budget_cap(
@@ -290,8 +318,8 @@ async def test_running_limit(
     await ask(tenant, await conversation(tenant, other))  # another project is free
     await ask(tenant, await conversation(tenant, None))  # so is the portfolio
     busy = await conversation(tenant, None)
+    await ask(tenant, busy)
     with pytest.raises(TurnInProgress):  # the conversation's own turn is running
-        await ask(tenant, busy)
         await ask(tenant, busy)
     async with tenant_session(tenant) as session:
         assert await conversation_running(session, busy)
@@ -342,3 +370,90 @@ async def test_model_error_after_text_is_incomplete(
 
 async def test_the_handler_is_registered() -> None:
     assert "pmo_agent_turn" in HANDLERS and "pmo_agent_turn" in ON_SKIP
+
+
+async def test_a_message_with_events_is_interrupted_not_run_again(
+    turn_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = turn_tenants[0]
+    project = await project_of(owner_engine, tenant)
+    queued = await ask(tenant, await conversation(tenant, project))
+    async with tenant_session(tenant) as session:  # a dead attempt got as far as an event
+        session.add(
+            PmoAgentEvent(
+                id=uuid.uuid4(),
+                tenant_id=tenant,
+                message_id=queued.message_id,
+                seq=1,
+                type="step",
+                data={},
+            )
+        )
+    backend = await run(owner_engine, store, queued, [answering("never asked")])
+    assert backend.converse_requests == []
+    row = await message(tenant, queued.message_id)
+    assert row.status == "error" and row.error_code == "interrupted"
+    rows = await events(tenant, queued.message_id)
+    assert [e.type for e in rows] == ["step", "error"]
+    assert rows[1].data == {"code": "interrupted", "incomplete": False}
+
+
+async def test_mark_turn_failed_ends_a_streaming_turn_only(
+    turn_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = turn_tenants[0]
+    assert ON_SKIP["pmo_agent_turn"] is mark_turn_failed
+    project = await project_of(owner_engine, tenant)
+    cid = await conversation(tenant, project)
+    streaming = await ask(tenant, cid)
+    await mark_turn_failed(
+        ClaimedJob(uuid.uuid4(), tenant, "pmo_agent_turn", streaming.message_id, 1), "not_licensed"
+    )
+    row = await message(tenant, streaming.message_id)
+    assert row.status == "error" and row.error_code == "not_licensed"
+    rows = await events(tenant, streaming.message_id)
+    assert [(e.type, e.data) for e in rows] == [
+        ("error", {"code": "not_licensed", "incomplete": False})
+    ]
+    finished = await ask(tenant, cid)
+    await run(owner_engine, store, finished, [answering("All good.")])
+    await ON_SKIP["pmo_agent_turn"](
+        ClaimedJob(uuid.uuid4(), tenant, "pmo_agent_turn", finished.message_id, 1), "late"
+    )
+    row = await message(tenant, finished.message_id)
+    assert row.status == "done" and row.error_code is None
+    assert (await events(tenant, finished.message_id))[-1].type == "done"
+
+
+async def test_a_dead_job_does_not_count_as_running(
+    turn_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = turn_tenants[0]
+    project = await project_of(owner_engine, tenant)
+    dead = [await ask(tenant, await conversation(tenant, project)) for _ in range(MAX_RUNNING)]
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update jobs set status = 'failed' where ref_id = any(:ids)"),
+            {"ids": [d.message_id for d in dead]},
+        )
+    async with tenant_session(tenant) as session:
+        mine = await session.get(PmoAgentMessage, dead[0].message_id)
+        assert mine is not None and mine.status == "streaming"
+        assert not await conversation_running(session, mine.conversation_id)
+    await ask(tenant, await conversation(tenant, project))  # not blocked by the dead turns
+    await ask(tenant, mine.conversation_id)  # nor is a new question in a dead turn's chat
+
+
+async def test_history_never_has_two_user_messages_in_a_row(
+    turn_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = turn_tenants[0]
+    project = await project_of(owner_engine, tenant)
+    cid = await conversation(tenant, project)
+    first = await ask(tenant, cid, "question one")
+    await run(owner_engine, store, first, [[ConverseError("ai_unavailable")]])
+    assert (await message(tenant, first.message_id)).status == "error"
+    second = await ask(tenant, cid, "question two")
+    backend = await run(owner_engine, store, second, [answering("Two.")])
+    sent = backend.converse_requests[0].messages
+    assert [(m.role, m.text) for m in sent] == [("user", "question two")]
