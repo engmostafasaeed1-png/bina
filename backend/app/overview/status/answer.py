@@ -1,7 +1,8 @@
 """Reads the model's answer to the status summary prompt.
 
 The answer is one JSON object: four sections (each ``{"en", "ar"}`` or null) and up to five
-decisions. Anything that does not fit is rejected as a whole (``None``)."""
+decisions (the first five are kept, a missing list is empty). Anything else that does not fit
+is rejected as a whole (``None``)."""
 
 import json
 import re
@@ -59,11 +60,11 @@ def parse_answer(text: str) -> Answer | None:
         if section is False:
             return None
         sections[key] = section  # type: ignore[assignment]
-    raw = data.get("decisions")
-    if not isinstance(raw, list) or len(raw) > MAX_DECISIONS:
+    raw = data.get("decisions", [])
+    if not isinstance(raw, list):
         return None
     decisions: list[Decision] = []
-    for item in raw:
+    for item in raw[:MAX_DECISIONS]:
         if not isinstance(item, dict):
             return None
         figure, en, ar = item.get("figure"), item.get("en"), item.get("ar")

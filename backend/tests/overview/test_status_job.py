@@ -217,11 +217,87 @@ async def test_no_ai_skips(
     assert row["sections"] is None
 
 
+REALISTIC_FIGURES: dict[str, Any] = {
+    "as_of": "2026-12-09",
+    "rules": {"index_floor": "0.95", "due_within_days": [7, 30]},
+    "status": {"headline": "late", "because": ["days_late", "spi_below_floor"]},
+    "schedule": {
+        "data_date": "2026-12-01",
+        "spi": "0.9234",
+        "cpi": "1.0100",
+        "baseline_finish": "2027-01-01",
+        "forecast_finish": "2027-01-11T00:00:00+00:00",
+        "days_late": 10,
+    },
+    "contract": {
+        "deadlines_overdue": 3,
+        "deadlines_due_7": 3,
+        "deadlines_due_30": 8,
+        "their_notices_received": None,
+        "their_notices_late": None,
+        "letters_awaiting_reply": 1,
+        "letters_overdue": 0,
+    },
+    "changes": {
+        "records": 4,
+        "approved": 2,
+        "by_status": [{"status": "Open", "count": 2}],
+        "approved_value": [{"currency": "SAR", "amount": "1250000.0000"}],
+    },
+    "freshness": [],
+}
+
+
+@needs_db
+async def test_realistic_answer_is_not_flagged(
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    pmo_tenants: list[uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.overview.status.job.status_figures", lambda _: REALISTIC_FIGURES)
+    answer = _answer(
+        headline={"en": "Late by 10 days.", "ar": "متأخر ١٠ أيام."},
+        schedule_cost={
+            "en": "SPI 0.92, forecast finish 2027-01-11.",
+            "ar": "مؤشر الجدول ٠٫٩٢ والانتهاء المتوقع ٢٠٢٧-٠١-١١.",
+        },
+        contract={
+            "en": "3 deadlines due within 7 days.",
+            "ar": "٣ مواعيد تستحق خلال ٧ أيام.",
+        },
+        changes={"en": "Approved value SAR 1,250,000.", "ar": "القيمة المعتمدة ١٬٢٥٠٬٠٠٠ ريال."},
+        decisions=[{"figure": "contract.deadlines_due_7", "en": "Act.", "ar": "تصرف."}],
+    )
+    row, _, _ = await _run(
+        owner_engine, store, pmo_tenants[0], _result(answer), with_schedule=False
+    )
+    assert row["status"] == "done"
+    assert row["unmatched"] == []
+    assert row["needs_review"] is False
+
+
+@needs_db
+async def test_wrong_count_is_flagged(
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    pmo_tenants: list[uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """5 overdue where the figure is 3: no date part rescues it."""
+    monkeypatch.setattr("app.overview.status.job.status_figures", lambda _: REALISTIC_FIGURES)
+    answer = _answer(contract={"en": "5 overdue.", "ar": "٥ متأخرة."})
+    row, _, _ = await _run(
+        owner_engine, store, pmo_tenants[0], _result(answer), with_schedule=False
+    )
+    assert row["needs_review"] is True
+    assert row["unmatched"] == ["5"]
+
+
 def test_demo_answer_parses() -> None:
     figures: dict[str, Any] = {
-        "project": "Tower A",
         "as_of": "2026-12-09",
-        "rules": {"index_floor": "0.95"},
+        "rules": {"index_floor": "0.95", "due_within_days": [7, 30]},
         "status": {"headline": "at_risk", "because": ["spi_below_floor", "letters_overdue"]},
         "schedule": {
             "data_date": "2026-12-01",

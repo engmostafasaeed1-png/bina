@@ -25,6 +25,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import record_event
 from app.auth import CurrentUser
 from app.db import tenant_session
+from app.licensing import state
+from app.licensing.enforce import LicenceDenied
 from app.overview.api import _readable_modules
 from app.overview.status.models import ProjectStatusSummary
 from app.pmo.settings import ensure_project
@@ -38,6 +40,7 @@ READERS: Final = require_roles(*CAN_READ)
 DECIDERS: Final = require_roles(*CAN_DECIDE)
 RUNNING: Final = ("queued", "running")
 LIST_LIMIT: Final = 50
+WRITE_MODULES: Final = frozenset({"pmo", "notices_claims"})  # the job's licence (JOB_ANY_MODULES)
 IN_PROGRESS_MESSAGE: Final = "A status summary of this project is still being written."
 
 
@@ -86,11 +89,32 @@ async def _item(session: AsyncSession, row: ProjectStatusSummary) -> SummaryItem
     )
 
 
+async def _licensed_to_write(user: CurrentUser, request: Request) -> None:
+    """Writing needs ``pmo`` or ``notices_claims`` *licensed*; a dropped module that is still
+    readable does not count. 403 ``module_not_licensed``, audited as the overview's gate is."""
+    async with tenant_session(user.tenant_id) as session:
+        ent = await state.load_entitlements(session, user.tenant_id)
+    if ent.licensed & WRITE_MODULES:
+        return
+    async with tenant_session(user.tenant_id) as session:  # stays although the request fails
+        await record_event(
+            session,
+            user,
+            action="licence.denied",
+            target_type="route",
+            target_id=request.url.path,
+            outcome="refused",
+            data={"code": "module_not_licensed", "scope": sorted(WRITE_MODULES)},
+        )
+    raise LicenceDenied("module_not_licensed")
+
+
 @router.post("/projects/{project_id}/status-summaries", status_code=202, response_model=SummaryItem)
 async def request_summary(
     project_id: uuid.UUID, request: Request, user: Annotated[CurrentUser, Depends(DECIDERS)]
 ) -> SummaryItem | JSONResponse:
     await _readable_modules(user, request)
+    await _licensed_to_write(user, request)
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)  # another company's project is a plain 404
         await session.execute(  # two requests at once must not both pass the check below
@@ -178,6 +202,7 @@ async def get_summary(
     stored = dict(row.sections or {})
     decisions = stored.pop("decisions", [])
     if not sees_cost(user):
+        freshness = [f for f in freshness if not str(f.get("source", "")).startswith("cost_")]
         return SummaryDetail(
             **item.model_dump(),
             sections=None,

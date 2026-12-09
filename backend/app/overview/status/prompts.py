@@ -28,14 +28,16 @@ days_late is greater than 0. If the label is not_available, say the status is no
 2. The reason codes mean: days_late, the forecast finish is after the baseline finish; \
 spi_below_floor, the schedule index is below rules.index_floor; cpi_below_floor, the cost \
 index is below rules.index_floor; notices_overdue, contract deadlines are overdue; \
-letters_overdue, letters are overdue.
+letters_overdue, letters are overdue. rules.due_within_days are the day windows of \
+contract.deadlines_due_7 and contract.deadlines_due_30.
 3. schedule_cost is written from the schedule block, contract from the contract block and \
 changes from the changes block. When a block is null, write null for that section. A null \
 value inside a block means unknown: leave it out or say it is not available, and never treat \
 it as zero.
 4. Copy every number exactly as it is given. Do not write percentages, do not compute \
 anything new (no sums, differences or ratios) and do not round to more than 2 decimals. \
-Write dates as given.
+Write dates exactly as given, as YYYY-MM-DD, and do not write a date in any other \
+form. Do not name the project.
 5. changes: state that the change records carry no time effect on the schedule, in both \
 languages; omit this when the changes block is null. Report the counts and the approved \
 values as given.

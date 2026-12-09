@@ -39,17 +39,23 @@ The rule's reasons travel in the figures (`status.because`) so the model explain
 ## Numbers check
 
 Every number in the English and Arabic text (Western or Arabic-Indic digits, `,` `٬` thousands,
-`.` `٫` decimals) must equal a number in the stored figures, or that number rounded to the same
-count of decimals (0 to 2) as written. Dates in the figures count as their year, month and day.
-Each decision must name a figure key that exists. Any miss sets `needs_review` and lists the
+`.` `٫` decimals) must equal a numeric figure, or that figure rounded to the 1 or 2 decimals it
+is written with. A number written without decimals must equal a figure exactly (no rounding to a
+whole number). Thousands groups are a first group of 1 to 3 digits then groups of exactly 3
+(`1,234` is one number, `1,2` is two). A date written as `YYYY-MM-DD` is one unit and must equal
+the date of a date figure; dates in the figures give no loose year, month or day, so a stray `11`
+or `2027` is not covered by a date. The project name is not sent to the model, and the figures
+carry the day windows of the deadline counts (`rules.due_within_days`).
+Each decision must name a figure key that exists and holds a value (not null); more than 5
+decisions keep the first 5. Any miss sets `needs_review` and lists the
 unmatched numbers; the summary is still stored and shown with a "Needs review" mark.
 
 ## Permissions and audit
 
 - View (list and open): `CAN_READ`. A reader who does not see cost (`sees_cost` false) gets the
   label, dates and freshness, with the narrative withheld (`withheld: true`), because the text
-  carries CPI and change values.
-- Write: `CAN_DECIDE`. Licence: the overview's gate (pmo or notices). One summary at a time per
+  carries CPI and change values; its freshness leaves out the `cost_*` sources.
+- Write: `CAN_DECIDE`. Licence: the overview's gate to read; to request, `pmo` or `notices_claims` must be licensed (a dropped module that is still readable does not count): 403 `module_not_licensed`. One summary at a time per
   project: 409 `summary_in_progress`.
 - Audit: `overview.status_summary_requested` (user) and `overview.status_summary_written`
   (worker; ids, label, `needs_review`, no text).

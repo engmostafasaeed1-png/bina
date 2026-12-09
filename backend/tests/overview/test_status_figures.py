@@ -105,9 +105,9 @@ def test_on_track() -> None:
     )
     figures = status_figures(overview)
     assert figures["status"] == {"headline": "on_track", "because": []}
-    assert figures["rules"] == {"index_floor": str(INDEX_FLOOR)}
+    assert figures["rules"] == {"index_floor": str(INDEX_FLOOR), "due_within_days": [7, 30]}
     assert figures["as_of"] == "2026-12-09"
-    assert figures["project"] == "Tower A"
+    assert "project" not in figures
 
 
 def test_index_at_floor_is_not_at_risk() -> None:
@@ -211,7 +211,7 @@ def test_freshness() -> None:
         ),
     )
     freshness = status_figures(overview)["freshness"]
-    assert {"source": "schedule", "as_of": "2026-12-01"} in freshness
+    assert {"source": "earned_value", "as_of": "2026-12-01"} in freshness
     assert {"source": "cost_budget", "as_of": "2026-11-30"} in freshness
     assert {"source": "cost_commitment", "as_of": None} in freshness
     assert {"source": "cost", "as_of": None} in freshness
@@ -232,6 +232,11 @@ def test_figure_keys() -> None:
     assert "schedule.spi" in keys
     assert "contract.letters_overdue" in keys
     assert "changes.by_status.0.count" in keys
+
+
+def test_figure_keys_skip_null_leaves() -> None:
+    figures = {"contract": {"letters_overdue": 0, "their_notices_late": None}, "changes": None}
+    assert figure_keys(figures) == {"contract.letters_overdue"}
 
 
 def test_days_late_helper() -> None:

@@ -14,6 +14,7 @@ from app.tenders.levelling import json_safe
 Headline = Literal["on_track", "at_risk", "late", "not_available"]
 
 INDEX_FLOOR: Final = Decimal("0.95")  # an SPI or CPI below this puts the project at risk
+DUE_WINDOWS: Final = (7, 30)  # the day windows of deadlines_due_7 and deadlines_due_30
 
 
 def _iso(value: datetime | date | None) -> str | None:
@@ -73,7 +74,7 @@ def _changes(overview: ProjectOverview) -> dict[str, Any] | None:
 def _freshness(overview: ProjectOverview) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     if isinstance(overview.earned_value, EvResult):
-        rows.append({"source": "schedule", "as_of": _iso(overview.earned_value.data_date)})
+        rows.append({"source": "earned_value", "as_of": _iso(overview.earned_value.data_date)})
     if not isinstance(overview.data_health, Unavailable):
         rows.extend(
             {"source": h.source, "as_of": _iso(h.last_import_at)} for h in overview.data_health
@@ -109,9 +110,8 @@ def status_figures(overview: ProjectOverview) -> dict[str, Any]:
     overview block is unavailable or holds no data."""
     schedule, contract = _schedule(overview), _contract(overview)
     figures = {
-        "project": overview.name,
         "as_of": overview.as_of,
-        "rules": {"index_floor": INDEX_FLOOR},
+        "rules": {"index_floor": INDEX_FLOOR, "due_within_days": list(DUE_WINDOWS)},
         "status": _status(schedule, contract),
         "schedule": schedule,
         "contract": contract,
@@ -123,9 +123,11 @@ def status_figures(overview: ProjectOverview) -> dict[str, Any]:
 
 
 def figure_keys(figures: dict[str, Any]) -> set[str]:
-    """The dotted path of every leaf, list items by index (``changes.by_status.0.count``)."""
+    """The dotted path of every non-null leaf, list items by index (``changes.by_status.0.n``)."""
 
     def walk(value: Any, path: str) -> set[str]:
+        if value is None:  # a decision must point at a value, not at a gap
+            return set()
         if isinstance(value, dict):
             return {
                 k for key, v in value.items() for k in walk(v, f"{path}.{key}" if path else key)

@@ -36,11 +36,16 @@ SECTIONS = {
     "changes": {"en": "Not available.", "ar": "غير متاح.", "available": False},
     "decisions": [{"figure": "schedule.spi", "en": "Decide.", "ar": "قرر."}],
 }
-FRESHNESS = [{"source": "schedule", "as_of": "2026-12-01"}]
+FRESHNESS = [{"source": "earned_value", "as_of": "2026-12-01"}]
+COST_FRESHNESS = [{"source": "cost_budget", "as_of": "2026-11-30"}]
 
 
 async def _done_row(
-    owner_engine: AsyncEngine, tenant: uuid.UUID, project: uuid.UUID, status: str = "done"
+    owner_engine: AsyncEngine,
+    tenant: uuid.UUID,
+    project: uuid.UUID,
+    status: str = "done",
+    freshness: list[dict[str, Any]] = FRESHNESS,
 ) -> uuid.UUID:
     async with owner_engine.begin() as conn:
         made: uuid.UUID = (
@@ -56,7 +61,7 @@ async def _done_row(
                     "p": project,
                     "s": status,
                     "sec": json.dumps(SECTIONS),
-                    "fig": json.dumps({"freshness": FRESHNESS}),
+                    "fig": json.dumps({"freshness": freshness}),
                     "un": json.dumps(["7.77"]),
                 },
             )
@@ -262,3 +267,63 @@ async def test_unlicensed_company_403(
     ):
         assert response.status_code == 403
         assert response.json()["code"] == "module_not_licensed"
+
+
+async def test_viewer_gets_no_cost_freshness(
+    client: httpx.AsyncClient,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    pmo_tenants: list[uuid.UUID],
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await make_project(owner_engine, store, tenant)
+    summary = await _done_row(owner_engine, tenant, project, freshness=FRESHNESS + COST_FRESHNESS)
+    viewer = (await client.get(_url(project, summary), headers=bearer(tenant, "viewer"))).json()
+    assert viewer["freshness"] == FRESHNESS
+    manager = (await client.get(_url(project, summary), headers=bearer(tenant, MANAGER))).json()
+    assert manager["freshness"] == FRESHNESS + COST_FRESHNESS
+
+
+async def test_request_needs_a_licensed_module(
+    client: httpx.AsyncClient,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    pmo_tenants: list[uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only escrow licensed (pmo and notices_claims dropped but readable): reads work, the
+    request is refused and queues nothing."""
+    tenant = pmo_tenants[0]
+    project = await make_project(owner_engine, store, tenant)
+
+    async def load(session: Any, tenant_id: uuid.UUID) -> state.Entitlements:
+        every = await _licensed_entitlements(session, tenant_id)
+        return replace(
+            every,
+            licensed=frozenset({"offplan_escrow"}),
+            ever_licensed=frozenset({"pmo", "notices_claims", "offplan_escrow"}),
+        )
+
+    monkeypatch.setattr(state, "load_entitlements", load)
+    headers = bearer(tenant, MANAGER)
+    assert (await client.get(_url(project), headers=headers)).status_code == 200
+    refused = await client.post(_url(project), headers=headers)
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "module_not_licensed"
+    async with owner_engine.connect() as conn:
+        queued = (
+            await conn.execute(
+                text("select count(*) from jobs where kind = 'status_summary' and tenant_id = :t"),
+                {"t": tenant},
+            )
+        ).scalar_one()
+        denied = (
+            await conn.execute(
+                text(
+                    "select count(*) from audit_events where action = 'licence.denied' "
+                    "and tenant_id = :t and target_id = :p"
+                ),
+                {"t": tenant, "p": _url(project)},
+            )
+        ).scalar_one()
+    assert queued == 0 and denied == 1
