@@ -1,0 +1,248 @@
+"""The status summary worker job with a fake backend: stored result, the numbers check, the
+sections without data, an unreadable answer and a company without AI. No real provider."""
+
+import json
+import uuid
+from collections.abc import AsyncIterator
+from datetime import date
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.ai.fake_backend import FakeBackend
+from app.ai.gateway import FixedBackends
+from app.ai.types import AnswerPart, AskResult
+from app.ai.unavailable import AI_NOT_AVAILABLE_CODES
+from app.demo.scripted import status_summary_answer
+from app.directory import FakeDirectory
+from app.documents.storage import ObjectStore
+from app.mail import MemoryMailer
+from app.overview.status.answer import parse_answer
+from app.overview.status.numbers import unmatched
+from app.worker.handlers import WorkerContext
+from app.worker.main import run_job
+from app.worker.queue import ClaimedJob
+from tests.escalation.conftest import make_project
+from tests.overview.seeding import seed_project
+
+needs_db = pytest.mark.usefixtures("oidc_patched", "own_rows")
+
+
+@pytest_asyncio.fixture
+async def own_rows(pmo_tenants: list[uuid.UUID], owner_engine: AsyncEngine) -> AsyncIterator[None]:
+    """The notices rows ``seed_project`` makes go before their projects do."""
+    yield
+    async with owner_engine.begin() as conn:
+        for table in ("clocks", "possible_events", "notice_duties", "registers", "contracts"):
+            await conn.execute(
+                text(f"delete from {table} where tenant_id = any(:ids)"), {"ids": pmo_tenants}
+            )
+
+
+NOT_AVAILABLE = {"en": "Not available.", "ar": "غير متاح.", "available": False}
+
+
+def _answer(**overrides: Any) -> str:
+    body: dict[str, Any] = {
+        "headline": {"en": "The project is on track.", "ar": "المشروع على المسار."},
+        "schedule_cost": None,
+        "contract": None,
+        "changes": None,
+        "decisions": [],
+    }
+    body.update(overrides)
+    return json.dumps(body, ensure_ascii=False)
+
+
+def _result(text_: str) -> AskResult:
+    return AskResult("answered", [AnswerPart(text_, [])], "fake-model", 1, 1)
+
+
+async def _run(
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    tenant: uuid.UUID,
+    result: AskResult,
+    *,
+    with_schedule: bool = True,
+) -> tuple[dict[str, Any], FakeBackend, uuid.UUID]:
+    if with_schedule:
+        project = await seed_project(owner_engine, tenant, "Tower", date.today())
+    else:
+        project = await make_project(owner_engine, store, tenant)
+    async with owner_engine.begin() as conn:
+        summary = (
+            await conn.execute(
+                text(
+                    "insert into project_status_summaries (tenant_id, project_id, status, "
+                    "requested_by) values (:t, :p, 'queued', 'u') returning id"
+                ),
+                {"t": tenant, "p": project},
+            )
+        ).scalar_one()
+        job_id = (
+            await conn.execute(
+                text(
+                    "insert into jobs (tenant_id, kind, ref_id, status, attempts) "
+                    "values (:t, 'status_summary', :r, 'running', 1) returning id"
+                ),
+                {"t": tenant, "r": summary},
+            )
+        ).scalar_one()
+    backend = FakeBackend(script={"status_summary": result})
+    ctx = WorkerContext(
+        store=store,
+        backends=FixedBackends(backend),
+        directory=FakeDirectory({}),
+        mailer=MemoryMailer(),
+    )
+    try:
+        await run_job(ClaimedJob(job_id, tenant, "status_summary", summary, 1), ctx)
+    except Exception:  # noqa: BLE001  a failing job is recorded by run_job; the test reads the row
+        pass
+    async with owner_engine.connect() as conn:
+        row = (
+            (
+                await conn.execute(
+                    text("select * from project_status_summaries where id = :i"), {"i": summary}
+                )
+            )
+            .mappings()
+            .one()
+        )
+    return dict(row), backend, summary
+
+
+@needs_db
+async def test_job_stores_done_summary(
+    owner_engine: AsyncEngine, store: ObjectStore, pmo_tenants: list[uuid.UUID]
+) -> None:
+    row, backend, summary = await _run(owner_engine, store, pmo_tenants[0], _result(_answer()))
+    assert row["status"] == "done"
+    assert row["needs_review"] is False
+    assert row["sections"]["headline"]["en"] == "The project is on track."
+    assert row["sections"]["headline"]["available"] is True
+    assert row["headline"] in {"on_track", "at_risk", "late"}
+    assert row["finished_at"] is not None
+    assert row["model"] == "fake-model"
+    assert backend.requests[0].documents == []
+    assert backend.requests[0].task == "status_summary"
+    async with owner_engine.connect() as conn:
+        audit = (
+            (
+                await conn.execute(
+                    text(
+                        "select data from audit_events "
+                        "where action = 'overview.status_summary_written' and tenant_id = :t"
+                    ),
+                    {"t": pmo_tenants[0]},
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert audit == [
+        {"summary_id": str(summary), "headline": row["headline"], "needs_review": False}
+    ]
+
+
+@needs_db
+async def test_unknown_number_needs_review(
+    owner_engine: AsyncEngine, store: ObjectStore, pmo_tenants: list[uuid.UUID]
+) -> None:
+    answer = _answer(headline={"en": "SPI 7.77 overall.", "ar": "المؤشر 7.77."})
+    row, _, _ = await _run(owner_engine, store, pmo_tenants[0], _result(answer))
+    assert row["status"] == "done"
+    assert row["needs_review"] is True
+    assert "7.77" in row["unmatched"]
+
+
+@needs_db
+async def test_unknown_decision_figure_needs_review(
+    owner_engine: AsyncEngine, store: ObjectStore, pmo_tenants: list[uuid.UUID]
+) -> None:
+    answer = _answer(decisions=[{"figure": "schedule.nope", "en": "Decide.", "ar": "قرر."}])
+    row, _, _ = await _run(owner_engine, store, pmo_tenants[0], _result(answer))
+    assert row["needs_review"] is True
+    assert "figure:schedule.nope" in row["unmatched"]
+    assert row["sections"]["decisions"] == [
+        {"figure": "schedule.nope", "en": "Decide.", "ar": "قرر."}
+    ]
+
+
+@needs_db
+async def test_section_without_data_forced_not_available(
+    owner_engine: AsyncEngine, store: ObjectStore, pmo_tenants: list[uuid.UUID]
+) -> None:
+    answer = _answer(schedule_cost={"en": "SPI 9.99 is fine.", "ar": "المؤشر 9.99."})
+    row, _, _ = await _run(
+        owner_engine, store, pmo_tenants[0], _result(answer), with_schedule=False
+    )
+    assert row["figures"]["schedule"] is None
+    assert row["sections"]["schedule_cost"] == NOT_AVAILABLE
+    assert "9.99" not in row["unmatched"]
+    assert row["needs_review"] is False
+
+
+@needs_db
+async def test_prose_answer_fails_bad_answer(
+    owner_engine: AsyncEngine, store: ObjectStore, pmo_tenants: list[uuid.UUID]
+) -> None:
+    row, _, _ = await _run(
+        owner_engine, store, pmo_tenants[0], _result("The project is going well.")
+    )
+    assert row["status"] == "failed"
+    assert row["error_code"] == "bad_answer"
+    assert row["sections"] is None
+    assert row["finished_at"] is not None
+
+
+@needs_db
+async def test_no_ai_skips(
+    owner_engine: AsyncEngine, store: ObjectStore, pmo_tenants: list[uuid.UUID]
+) -> None:
+    code = sorted(AI_NOT_AVAILABLE_CODES)[0]
+    result = AskResult("error", [], "", 0, 0, error_code=code)
+    row, _, _ = await _run(owner_engine, store, pmo_tenants[0], result)
+    assert row["status"] == "skipped"
+    assert row["error_code"] == code
+    assert row["sections"] is None
+
+
+def test_demo_answer_parses() -> None:
+    figures: dict[str, Any] = {
+        "project": "Tower A",
+        "as_of": "2026-12-09",
+        "rules": {"index_floor": "0.95"},
+        "status": {"headline": "at_risk", "because": ["spi_below_floor", "letters_overdue"]},
+        "schedule": {
+            "data_date": "2026-12-01",
+            "spi": "0.90",
+            "cpi": "1.00",
+            "baseline_finish": "2027-01-01",
+            "forecast_finish": "2027-01-01",
+            "days_late": 0,
+        },
+        "contract": {
+            "deadlines_overdue": 0,
+            "deadlines_due_7": 1,
+            "deadlines_due_30": 3,
+            "their_notices_received": None,
+            "their_notices_late": None,
+            "letters_awaiting_reply": 2,
+            "letters_overdue": 1,
+        },
+        "changes": None,
+        "freshness": [],
+    }
+    answer = parse_answer(status_summary_answer(json.dumps(figures)))
+    assert answer is not None
+    assert answer.sections["changes"] is None
+    assert len(answer.decisions) == 1
+    assert answer.decisions[0].figure == "status.because.0"
+    texts = [s[lang] for s in answer.sections.values() if s for lang in ("en", "ar")]
+    texts += [t for d in answer.decisions for t in (d.en, d.ar)]
+    assert unmatched(texts, figures) == []

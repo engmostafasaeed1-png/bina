@@ -39,6 +39,9 @@ which do not exist when the pack is built (ruling F7):
   the first document.
 - the escrow draw report (``escrow_report``) is a fixed demo paragraph in the language asked for;
 - the escalation formula suggestion (``escalation_suggest``) is a fixed demo answer;
+- the project status summary (``status_summary``) is written from the figures JSON it is given
+  (``status_summary_answer``): each number as given, null for a block with no data, and one
+  decision on the first reason of the headline;
 - web research for market prices (``market_signals``) gets fixed demo signals (``DEMO_SIGNALS``),
   each citing one demo web page; any other research finds nothing. No search is run.
 """
@@ -93,6 +96,7 @@ from app.notices.drafting import TASK as DRAFT_TASK
 from app.notices.letters import TASK as LETTER_TASK
 from app.notices.register import TASK as REGISTER_TASK
 from app.notices.sides import ROLE_PHRASE
+from app.overview.status.prompts import STATUS_SUMMARY_TASK
 from app.pmo.prompts import LINK_MATCH_TASK
 from app.tenders.prompts import (
     AGENT_REVIEW_TASK,
@@ -388,6 +392,88 @@ threshold_mode: excess
 cap_pct: 10"""
 
 
+_HEADLINE_WORDS = {
+    "on_track": ("on track", "على المسار"),
+    "at_risk": ("at risk", "معرّض للخطر"),
+    "late": ("late", "متأخر"),
+    "not_available": ("not available", "غير متاح"),
+}
+_REASON_WORDS = {
+    "days_late": ("the forecast finish is after the baseline", "الانتهاء المتوقع بعد خط الأساس"),
+    "spi_below_floor": ("the schedule index is below the floor", "مؤشر الجدول دون الحد"),
+    "cpi_below_floor": ("the cost index is below the floor", "مؤشر التكلفة دون الحد"),
+    "notices_overdue": ("notice deadlines are overdue", "مواعيد الإشعارات متأخرة"),
+    "letters_overdue": ("letters are overdue for a reply", "رسائل تجاوزت موعد الرد"),
+}
+
+
+def _facts(block: dict[str, Any], labels: tuple[tuple[str, str, str], ...]) -> tuple[str, str]:
+    """``"label value, ..."`` in English and Arabic for the labelled keys of ``block`` that have
+    a value, each value as the figures give it."""
+    found = [(en, ar, block[key]) for key, en, ar in labels if block.get(key) is not None]
+    return (
+        ", ".join(f"{en} {value}" for en, _, value in found) + ".",
+        "، ".join(f"{ar} {value}" for _, ar, value in found) + ".",
+    )
+
+
+def status_summary_answer(question: str) -> str:
+    """A valid status summary answer (JSON) written from the figures JSON in ``question``."""
+    figures = json.loads(question)
+    status = figures["status"]
+    label_en, label_ar = _HEADLINE_WORDS[status["headline"]]
+    because: list[str] = status["because"]
+    headline_en, headline_ar = f"The project is {label_en}.", f"المشروع {label_ar}."
+    if because:
+        reason_en, reason_ar = _REASON_WORDS[because[0]]
+        headline_en = f"The project is {label_en}: {reason_en}."
+        headline_ar = f"المشروع {label_ar}: {reason_ar}."
+
+    def section(key: str, labels: tuple[tuple[str, str, str], ...]) -> dict[str, str] | None:
+        block = figures.get(key)
+        if block is None:
+            return None
+        en, ar = _facts(block, labels)
+        return {"en": en, "ar": ar}
+
+    answer: dict[str, Any] = {
+        "headline": {"en": headline_en, "ar": headline_ar},
+        "schedule_cost": section(
+            "schedule",
+            (
+                ("spi", "Schedule index", "مؤشر الجدول"),
+                ("cpi", "Cost index", "مؤشر التكلفة"),
+                ("days_late", "Days late", "أيام التأخير"),
+            ),
+        ),
+        "contract": section(
+            "contract",
+            (
+                ("deadlines_overdue", "Overdue deadlines", "مواعيد متأخرة"),
+                ("letters_awaiting_reply", "Letters awaiting reply", "رسائل بانتظار الرد"),
+                ("letters_overdue", "Letters overdue", "رسائل متأخرة"),
+            ),
+        ),
+        "changes": section(
+            "changes",
+            (
+                ("records", "Change records", "سجلات التغيير"),
+                ("approved", "Approved", "المعتمد"),
+            ),
+        ),
+        "decisions": [],
+    }
+    if because:
+        answer["decisions"].append(
+            {
+                "figure": "status.because.0",
+                "en": "Decide how to address the first reason for this status.",
+                "ar": "قرّر كيفية معالجة السبب الأول لهذه الحالة.",
+            }
+        )
+    return json.dumps(answer, ensure_ascii=False)
+
+
 def recommendation_draft(question: str, arabic: bool) -> str | None:
     """The award recommendation from the figures the message gives (``recommendation_figures``
     as JSON), or None when it names no ranked bidder. Every figure is one of the message's."""
@@ -568,6 +654,10 @@ class ScriptedDemoBackend:
     async def ask(self, req: AskRequest) -> AskResult:
         if req.task == ESCALATION_SUGGEST_TASK:
             return AskResult("answered", [AnswerPart(ESCALATION_SUGGEST_ANSWER, [])], MODEL, 0, 0)
+        if req.task == STATUS_SUMMARY_TASK:
+            return AskResult(
+                "answered", [AnswerPart(status_summary_answer(req.question), [])], MODEL, 0, 0
+            )
         if req.task == ESCROW_REPORT_TASK:
             arabic = "Write Arabic only" in req.instructions
             text = ESCROW_REPORT_AR if arabic else ESCROW_REPORT_EN

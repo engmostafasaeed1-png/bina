@@ -21,6 +21,8 @@ from app.notices.letters import mark_failed as mark_letter_failed
 from app.notices.letters import read_letter
 from app.notices.register import extract_register
 from app.notices.register import mark_failed as mark_register_failed
+from app.overview.status.job import mark_failed as mark_summary_failed
+from app.overview.status.job import status_summary
 from app.pmo import cost as _cost  # noqa: F401  (registers the ERP importer)
 from app.pmo import mail as _mail  # noqa: F401  (registers the Aconex importer)
 from app.pmo import schedule as _schedule  # noqa: F401  (registers the P6 importers)
@@ -80,6 +82,7 @@ HANDLERS: dict[JobKind, Handler] = {
     "agent_review": agent_review,
     "escrow_report": escrow_report,
     "escalation_suggest": escalation_suggest,
+    "status_summary": status_summary,
 }
 
 # Marks a job's subject row failed (``error_code`` = the licence reason) when the worker skips the
@@ -104,6 +107,7 @@ ON_SKIP: dict[JobKind, Callable[[ClaimedJob, str], Awaitable[None]]] = {
     "agent_review": mark_review_failed,
     "escrow_report": skip_report,  # no subject row: the job itself ends skipped
     "escalation_suggest": skip_suggest,  # likewise
+    "status_summary": mark_summary_failed,
 }
 
 # Run after a job of these kinds, once its handler returned or raised, or its skip was marked

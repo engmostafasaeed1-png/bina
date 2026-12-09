@@ -211,16 +211,21 @@ class ProjectOverview(BaseModel):
 # --- the licence gate ----------------------------------------------------------------------
 
 
-async def _readable_modules(user: CurrentUser, request: Request) -> frozenset[ModuleKey]:
-    """The Overview's modules the company may read; 403 ``module_not_licensed`` (audited, as
-    ``module_guard`` audits) when it may read neither."""
-    async with tenant_session(user.tenant_id) as session:
-        ent = await state.load_entitlements(session, user.tenant_id)
-    readable = frozenset(
+async def readable_modules_of(session: AsyncSession, tenant_id: uuid.UUID) -> frozenset[ModuleKey]:
+    """The Overview's modules the company may read (none when it may read none)."""
+    ent = await state.load_entitlements(session, tenant_id)
+    return frozenset(
         m
         for m in OVERVIEW_MODULES
         if m in ent.licensed or (m in READABLE_WHEN_DROPPED and m in ent.ever_licensed)
     )
+
+
+async def _readable_modules(user: CurrentUser, request: Request) -> frozenset[ModuleKey]:
+    """The Overview's modules the company may read; 403 ``module_not_licensed`` (audited, as
+    ``module_guard`` audits) when it may read neither."""
+    async with tenant_session(user.tenant_id) as session:
+        readable = await readable_modules_of(session, user.tenant_id)
     if readable:
         return readable
     code = "module_not_licensed"
