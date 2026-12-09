@@ -27,6 +27,7 @@ from app.logs import RequestIdMiddleware, configure_logging, log_format
 from app.notices.claims_api import router as claims_router
 from app.notices.router import router as notices_router
 from app.overview.api import router as overview_router
+from app.overview.status.api import router as status_summary_router
 from app.platform.ai_providers_api import router as platform_ai_providers_router
 from app.platform.ai_routing_api import router as platform_ai_routing_router
 from app.platform.ai_settings_api import router as platform_ai_router
@@ -41,6 +42,8 @@ from app.pmo.api import pmo_error_handler
 from app.pmo.api import router as pmo_router
 from app.pmo.api import upload_guarded_router as pmo_upload_router
 from app.pmo.reasons import MESSAGES, PmoError
+from app.pmo_agent.api import PmoAgentError, pmo_agent_error_handler
+from app.pmo_agent.api import router as pmo_agent_router
 from app.projects.router import router as projects_router
 from app.qa.router import router as qa_router
 from app.roles import ForbiddenError, forbidden_handler
@@ -137,6 +140,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(ForbiddenError, forbidden_handler)
     app.add_exception_handler(LicenceDenied, licence_denied_handler)
     app.add_exception_handler(PmoError, pmo_error_handler)
+    app.add_exception_handler(PmoAgentError, pmo_agent_error_handler)
     app.add_exception_handler(RequestValidationError, validation_handler)
     app.add_exception_handler(SecretsKeyMissing, secrets_error_handler)
     app.add_exception_handler(SecretUnreadable, secrets_error_handler)
@@ -150,6 +154,7 @@ def create_app() -> FastAPI:
     app.include_router(escrow_router)
     app.include_router(escalation_router)
     app.include_router(overview_router)
+    app.include_router(status_summary_router)
     app.include_router(platform_ai_router)
     app.include_router(platform_ai_providers_router)
     app.include_router(platform_ai_tools_check_router)
@@ -166,6 +171,7 @@ def create_app() -> FastAPI:
     app.include_router(tenders_router)
     app.include_router(tender_agent_router)  # under module_guard("tender_analysis")
     app.include_router(market_signals_router)  # under module_guard("tender_analysis")
+    app.include_router(pmo_agent_router)  # under module_guard("pmo")
     # The one public route (no sign-in, no licence guard): a bidder's sealed submission link.
     app.include_router(submission_public_router)
     # Liveness and readiness for the load balancer: no sign-in, no licence guard.

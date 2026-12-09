@@ -1,7 +1,8 @@
 """CSV parsing for index values (``month,value[,status]``) and payment periods
 (``month,amount[,note]``). UTF-8 with or without a BOM, header optional, at most 2,000 rows.
-All or nothing: any bad row raises ``CsvInvalid`` with the list of row errors (rows are counted
-from 1, without the header)."""
+All or nothing: any bad row raises ``CsvInvalid`` with the list of row errors. A row number is
+the file's own line, as a spreadsheet shows it: the header, if any, is row 1. A first row is a
+header only when its first cell has no digit, so a bad first data row is reported, not dropped."""
 
 import csv
 import io
@@ -65,24 +66,28 @@ def _decimal(cell: str, digits: tuple[int, int], *, allow_zero: bool) -> Decimal
     return value
 
 
-def _rows(data: bytes) -> list[list[str]]:
+def _rows(data: bytes) -> list[tuple[int, list[str]]]:
+    """The non-blank rows, each with its line number in the file."""
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise CsvInvalid([RowError(1, "bad_encoding")]) from None
-    rows: list[list[str]] = []
+    rows: list[tuple[int, list[str]]] = []
+    reader = csv.reader(io.StringIO(text))
+    line = 0  # the last line read; a record starts on the line after
     try:
-        for row in csv.reader(io.StringIO(text)):
+        for row in reader:
+            start, line = line + 1, reader.line_num
             if any(cell.strip() for cell in row):
-                rows.append([cell.strip() for cell in row])
+                rows.append((start, [cell.strip() for cell in row]))
     except csv.Error:  # a cell over the field-size limit, or a NUL on older Pythons
-        raise CsvInvalid([RowError(len(rows) + 1, "bad_row")]) from None
-    if rows and not _MONTH_SHAPE.match(rows[0][0]):
+        raise CsvInvalid([RowError(line + 1, "bad_row")]) from None
+    if rows and not any(ch.isdigit() for ch in rows[0][1][0]):
         rows = rows[1:]  # header
     if not rows:
         raise CsvInvalid([RowError(0, "empty_file")])
     if len(rows) > MAX_ROWS:
-        raise CsvInvalid([RowError(MAX_ROWS + 1, "too_many_rows")])
+        raise CsvInvalid([RowError(rows[MAX_ROWS][0], "too_many_rows")])
     return rows
 
 
@@ -94,7 +99,7 @@ def parse_index_csv(data: bytes) -> list[tuple[date, Decimal, Status]]:
     parsed: list[tuple[date, Decimal, Status]] = []
     errors: list[RowError] = []
     seen: set[date] = set()
-    for number, row in enumerate(_rows(data), start=1):
+    for number, row in _rows(data):
         month = _month(row[0])
         if month is None:
             errors.append(RowError(number, "bad_month"))
@@ -120,7 +125,7 @@ def parse_period_csv(data: bytes) -> list[tuple[date, Decimal, str | None]]:
     parsed: list[tuple[date, Decimal, str | None]] = []
     errors: list[RowError] = []
     seen: set[date] = set()
-    for number, row in enumerate(_rows(data), start=1):
+    for number, row in _rows(data):
         month = _month(row[0])
         if month is None:
             errors.append(RowError(number, "bad_month"))

@@ -167,6 +167,7 @@ async def test_pack_contains_reports_and_files(
     assert served.headers["x-content-type-options"] == "nosniff"
     assert "escrow-draw-TWR-1.zip" in served.headers["content-disposition"]
     assert sorted(_zip(served.content).namelist()) == sorted(zf.namelist())
+    assert served.headers["content-length"] == str(len(served.content))
 
 
 async def test_pack_is_not_served_to_a_non_employer(

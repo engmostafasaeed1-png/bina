@@ -19,6 +19,7 @@ import json
 import uuid
 from collections.abc import Collection, Iterable, Iterator
 from datetime import date, datetime, time
+from decimal import Decimal
 from itertools import chain
 from typing import Any, Final, Literal
 
@@ -198,6 +199,132 @@ async def latest_update(session: AsyncSession, project_id: uuid.UUID) -> uuid.UU
 async def current_baseline(session: AsyncSession, project_id: uuid.UUID) -> uuid.UUID | None:
     """The update flagged as the baseline, if any."""
     return (await current_baselines_many(session, [project_id])).get(project_id)
+
+
+# --- activities ------------------------------------------------------------------------
+
+
+class ActivityView(BaseModel):
+    id: uuid.UUID
+    source_id: str
+    code: str
+    name: str
+    wbs_source_id: str | None
+    wbs_code: str | None
+    wbs_path_code: str | None
+    activity_type: str | None
+    status: str
+    total_float_hours: float | None
+    total_float_days: float | None
+    free_float_hours: float | None
+    is_critical: bool
+    driving_path: bool | None
+    original_duration_hours: float | None
+    remaining_duration_hours: float | None
+    percent_complete: float | None
+    percent_type: str | None
+    early_start: datetime | None
+    early_finish: datetime | None
+    late_start: datetime | None
+    late_finish: datetime | None
+    actual_start: datetime | None
+    actual_finish: datetime | None
+    target_start: datetime | None
+    target_finish: datetime | None
+
+
+_COLUMNS = (
+    "a.id, a.source_id, a.code, a.name, a.wbs_source_id, w.code as wbs_code, "
+    "w.path_code as wbs_path_code, a.activity_type, "
+    "a.status, a.total_float_hours, a.free_float_hours, a.is_critical, a.driving_path, "
+    "a.original_duration_hours, a.remaining_duration_hours, a.percent_complete, a.percent_type, "
+    "a.early_start, a.early_finish, a.late_start, a.late_finish, a.actual_start, "
+    "a.actual_finish, a.target_start, a.target_finish, "
+    f"{TOTAL_FLOAT_DAYS_SQL} as total_float_days"
+)
+_FROM = (
+    "from schedule_activities a "
+    "left join schedule_wbs w on w.update_id = a.update_id and w.source_id = a.wbs_source_id "
+    f"{ACTIVITY_CALENDAR_JOIN}"
+)
+_ORDER = "order by a.early_start nulls last, a.code"
+# The WBS element with this path code and every element below it. A short code is only unique
+# among siblings, so the path (codes from the root, joined by ".") is the identity.
+_WBS_BELOW = (
+    "a.wbs_source_id in (select e.source_id from schedule_wbs e join schedule_wbs t "
+    "on t.update_id = e.update_id and t.path_code = :wbs where e.update_id = a.update_id "
+    "and (e.path_code = t.path_code or starts_with(e.path_code, t.path_code || '.')))"
+)
+
+
+def _escaped(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _view(row: Any) -> ActivityView:
+    data = {k: (float(v) if isinstance(v, Decimal) else v) for k, v in row._mapping.items()}
+    return ActivityView.model_validate(data)
+
+
+async def activities(
+    session: AsyncSession,
+    update_id: uuid.UUID,
+    *,
+    critical_only: bool = False,
+    is_critical: bool | None = None,
+    q: str | None = None,
+    wbs: str | None = None,
+    codes: Collection[str] | None = None,
+    limit: int | None = 100,
+    offset: int = 0,
+) -> tuple[list[ActivityView], int]:
+    """One update's activities in early-start order and the total before paging. ``critical_only``
+    keeps ``is_critical`` or the driving path (the critical-path rule); ``is_critical`` filters on
+    ``is_critical`` alone, either way (the activity list's rule). ``wbs`` is a WBS path code and
+    selects the element and everything below it. ``limit=None`` returns every row."""
+    where = ["a.update_id = :u"]
+    params: dict[str, Any] = {"u": update_id, "hpd": DEFAULT_HOURS_PER_DAY}
+    if critical_only:
+        where.append("(a.is_critical or coalesce(a.driving_path, false))")
+    if is_critical is not None:
+        where.append("a.is_critical" if is_critical else "not a.is_critical")
+    if q:
+        where.append("(a.code ilike :q escape '\\' or a.name ilike :q escape '\\')")
+        params["q"] = f"%{_escaped(q)}%"
+    if wbs:
+        where.append(_WBS_BELOW)
+        params["wbs"] = wbs
+    if codes is not None:
+        where.append("a.code = any(:codes)")
+        params["codes"] = list(codes)
+    clause = " and ".join(where)
+    total = (
+        await session.execute(text(f"select count(*) {_FROM} where {clause}"), params)
+    ).scalar_one()
+    paging = ""
+    if limit is not None:
+        paging = " limit :limit offset :offset"
+        params = {**params, "limit": limit, "offset": offset}
+    found = await session.execute(
+        text(f"select {_COLUMNS} {_FROM} where {clause} {_ORDER}{paging}"), params
+    )
+    return [_view(r) for r in found], int(total)
+
+
+async def baseline_dates(
+    session: AsyncSession, baseline_id: uuid.UUID, codes: Collection[str]
+) -> dict[str, tuple[datetime | None, datetime | None]]:
+    """The baseline update's planned (start, finish) per activity code: the target dates, else the
+    early dates."""
+    found = await session.execute(
+        text(
+            "select code, coalesce(target_start, early_start) as bl_start, "
+            "coalesce(target_finish, early_finish) as bl_finish "
+            "from schedule_activities where update_id = :u and code = any(:c)"
+        ),
+        {"u": baseline_id, "c": list(codes)},
+    )
+    return {r.code: (r.bl_start, r.bl_finish) for r in found}
 
 
 # --- the baseline ----------------------------------------------------------------------

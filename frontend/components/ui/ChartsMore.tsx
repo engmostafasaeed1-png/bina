@@ -174,7 +174,9 @@ export function TrendChart({
   };
   const y = (v: number) => PAD + (1 - (v - low) / (high - low)) * (H - PAD - BOTTOM);
   const step = Math.max(1, Math.ceil(n / 8));
-  const axisX = rtl ? W - LEFT + 4 : 4;
+  // The text inherits the page direction, so its start is the right edge in Arabic: anchor it at
+  // the outer edge in both, and it runs inwards over the margin rather than over the plot.
+  const axisX = rtl ? W - 4 : 4;
   return (
     <ChartCard title={title} testId={testId} wide>
       {values.length === 0 || n < 2 ? (

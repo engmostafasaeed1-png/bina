@@ -2082,6 +2082,7 @@
         "analysis": "Tender analysis",
         "agent": "Agent — reasoning",
         "agent_fast": "Agent — quick steps",
+        "agent_quick": "PMO agent — quick answers",
         "agent_review": "Agent — second opinion"
       },
       "providers": {
@@ -2265,6 +2266,7 @@
           "analysis": "Tender checks, bid analysis and award drafts. Held to the Reading documents test.",
           "agent": "The tender agent: it reads the tender, calls tools and answers. Held to the Reading documents test and the tools check.",
           "agent_fast": "Quick steps for the agent, such as summarising a long conversation. No test is needed.",
+          "agent_quick": "The PMO agent's quick answers: it reads project figures, calls tools and answers. Held to the Reading documents test and the tools check.",
           "agent_review": "The agent's second opinion on an answer. Held to the Reading documents test. It calls no tools, so no tools check is needed."
         },
         "primary": "Primary",
@@ -3132,6 +3134,136 @@
       "value": "Value",
       "share": "Share",
       "total": "Total"
+    }
+  },
+  "pmoAgent": {
+    "ask": "Ask the PMO Agent",
+    "heading": "PMO assistant",
+    "scopeProject": "Ask about this project",
+    "scopePortfolio": "Ask about the whole portfolio",
+    "close": "Close",
+    "history": "Conversations",
+    "newConversation": "New conversation",
+    "noConversations": "No conversations yet.",
+    "runningConversation": "Answering…",
+    "untitled": "New conversation",
+    "label": "Your message",
+    "placeholder": "Ask about the schedule, cost, notices or mail…",
+    "send": "Send",
+    "waitForAnswer": "Wait for the answer before sending another message.",
+    "messagesLabel": "Messages",
+    "announceDone": "The answer is ready.",
+    "announceFailed": "The turn ended without a full answer.",
+    "intro": "Answers come from this tool's records and cite them. Judgements are marked as assessments.",
+    "suggested": "Try asking",
+    "starters": {
+      "project": {
+        "whyLate": "Why is the project late?",
+        "cpiTrend": "How is the CPI trending?",
+        "noticesDue": "Which notices are due this week?",
+        "decisions": "What decisions do I need to take?"
+      },
+      "portfolio": {
+        "slipping": "Which projects are slipping the most?",
+        "cpiLow": "Which projects have a CPI below 0.9?",
+        "dueWeek": "What is due this week across projects?"
+      }
+    },
+    "you": "You",
+    "agentName": "PMO assistant",
+    "working": "Working on it…",
+    "aiAnswer": "AI-generated from this tool's records. Check the cited sources.",
+    "stepsCount": "{count, plural, one {# step} other {# steps}}",
+    "steps": {
+      "calculate": "Doing the arithmetic",
+      "explain_delay": "Tracing what delayed the finish",
+      "get_cost_elements": "Checking the cost elements",
+      "get_decision_inbox": "Gathering what is waiting on you",
+      "get_forecast": "Projecting the finish and cost",
+      "get_links": "Following links between records",
+      "get_portfolio": "Comparing the projects",
+      "get_project_snapshot": "Checking the project's status",
+      "get_schedule_updates": "Checking the schedule updates",
+      "list_activities": "Checking the schedule",
+      "list_change_records": "Reading the change records",
+      "list_mail": "Reading the correspondence",
+      "list_notice_clocks": "Checking notice deadlines",
+      "read_document": "Reading a document",
+      "search_documents": "Searching the documents",
+      "default": "Checking the records"
+    },
+    "assessment": "Assessment",
+    "unbacked": "No result of this turn backs this figure. Check it before relying on it.",
+    "unbackedNote": "{count, plural, one {# sentence has a figure not backed by the records.} other {# sentences have figures not backed by the records.}}",
+    "unknownRef": "This source was not found in the records of this answer.",
+    "budgetReached": "The answer stopped because it reached its cost limit. Ask a narrower question to continue.",
+    "stepLimit": "The assistant used all its checks for this answer.",
+    "noAnswer": "The assistant used all its checks without reaching an answer. Try a narrower question.",
+    "interrupted": "The answer was interrupted before it finished. Send the question again.",
+    "maxTokens": "The answer was too long to finish. Ask for a shorter one.",
+    "runInProgress": "The assistant is still answering. Wait for it to finish.",
+    "messageTooLong": "A message is at most 2,000 characters.",
+    "generic": "The assistant could not answer just now. Try again in a moment.",
+    "retry": "Try again",
+    "lost": "The live answer was interrupted. Reload to see where it got to.",
+    "reload": "Reload",
+    "stalled": "The answer cannot be read right now.",
+    "checkAgain": "Check again",
+    "visuals": {
+      "projection": "Projection",
+      "kpisLabel": "Key figures",
+      "spi": "Schedule (SPI)",
+      "cpi": "Cost (CPI)",
+      "daysLate": "Days late",
+      "eacRange": "Cost at completion",
+      "eacRangeValue": "{low} to {high}",
+      "daysValue": "{count, plural, one {# day} other {# days}}",
+      "onTime": "On time",
+      "trendTitle": "Finish date by update",
+      "forecastTitle": "Finish and cost forecast",
+      "finish": "Finish",
+      "baselineFinish": "Baseline finish",
+      "p50": "Likely finish (P50)",
+      "p80": "Cautious finish (P80)",
+      "chartAlt": "{title}: {summary}",
+      "trendSummary": "{count, plural, one {# update} other {# updates}}, from {first} to {last}. Baseline finish {baseline}.",
+      "noBaseline": "no baseline",
+      "update": "Update",
+      "chainTitle": "What delayed the finish",
+      "chainFinish": "Finish {latest} against baseline {baseline}",
+      "slipDays": "{count, plural, one {# day late} other {# days late}}",
+      "slipUnknown": "Slip not known",
+      "elements": "Cost elements",
+      "records": "Change records",
+      "showAll": "Show all {count}",
+      "showFewer": "Show fewer",
+      "tables": {
+        "decision_inbox": "Waiting on you",
+        "portfolio": "Portfolio"
+      },
+      "columns": {
+        "kind": "Item",
+        "id": "Record",
+        "days_left": "Days left",
+        "count": "Count",
+        "amount": "Amount",
+        "currency": "Currency",
+        "project": "Project",
+        "days_late": "Days late",
+        "spi": "SPI",
+        "cpi": "CPI",
+        "deadlines": "Notices",
+        "mail": "Mail",
+        "change_records": "Changes",
+        "next_due": "Next due"
+      },
+      "kinds": {
+        "confirm_duty": "Notice duty to confirm",
+        "our_clock": "Our notice clock",
+        "change_record": "Change record",
+        "review_links": "Links to review",
+        "reply_mail": "Mail to answer"
+      }
     }
   },
   "tenders": {
@@ -4825,6 +4957,56 @@
       }
     }
   },
+  "statusSummary": {
+    "title": "Status summaries",
+    "intro": "A short written summary of where the project stands, in English and Arabic, built from the figures on this page. Check it before you share it.",
+    "write": "Write status summary",
+    "queued": "The summary is queued.",
+    "running": "The summary is being written.",
+    "history": "Earlier summaries",
+    "none": "No status summary has been written yet.",
+    "failed": "This summary could not be written.",
+    "failedCode": "Code: {code}",
+    "needsReview": "Needs review",
+    "headline": {
+      "on_track": "On track",
+      "at_risk": "At risk",
+      "late": "Late",
+      "not_available": "Not available"
+    },
+    "sections": {
+      "headline": "Overall",
+      "schedule_cost": "Schedule and cost",
+      "contract": "Contract",
+      "changes": "Changes"
+    },
+    "english": "English",
+    "arabic": "العربية",
+    "decisions": "Decisions to take",
+    "figure": "Figure",
+    "unmatched": "Unmatched figures",
+    "printTitle": "Status summary",
+    "sources": {
+      "earned_value": "Earned value",
+      "schedule": "Schedule",
+      "p6_xer": "P6 schedule (XER)",
+      "p6_xml": "P6 schedule (XML)",
+      "aconex": "Aconex mail register",
+      "unifier": "Unifier records",
+      "erp": "ERP cost",
+      "escrow": "Escrow",
+      "cost": "Cost",
+      "cost_budget": "Cost budget",
+      "cost_commitment": "Cost commitments"
+    },
+    "freshness": "Where the figures come from",
+    "asOf": "as of",
+    "reviewTitle": "Needs review",
+    "reviewBody": "Some numbers, dates or figure keys in the text do not match the figures on the overview. Check them before you share this summary:",
+    "withheld": "This summary's text is not shown to your role because it may quote cost figures. The label and dates are shown.",
+    "print": "Print",
+    "inProgress": "A status summary of this project is still being written."
+  },
   "welcome": {
     "meta": {
       "title": "Project 3D AI: ask your project",
@@ -4853,11 +5035,7 @@
       "subtitle": "One place for schedule, cost, contracts, tenders, off-plan escrow and price escalation. Ask in Arabic or English and get answers from your own figures, with the source behind every number.",
       "cta": "Request a pilot",
       "secondary": "See all modules",
-      "chips": [
-        "Arabic and English",
-        "A source for every figure",
-        "A person approves every action"
-      ]
+      "chips": ["Arabic and English", "A source for every figure", "A person approves every action"]
     },
     "chat": {
       "label": "PMO Agent",
@@ -4886,11 +5064,7 @@
           "pct": 30
         }
       ],
-      "sources": [
-        "Schedule update 12",
-        "Earned value · Nov",
-        "Letter WN-CT-0412"
-      ],
+      "sources": ["Schedule update 12", "Earned value · Nov", "Letter WN-CT-0412"],
       "proposalTitle": "Draft notice to the contractor under Clause 8.5",
       "proposalNote": "Waiting for your approval",
       "approved": "Approved · saved to Letters",

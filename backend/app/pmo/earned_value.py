@@ -32,7 +32,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.pmo.cost import ElementAmounts, element_amounts_many
 from app.pmo.links import LinkView, confirmed_links_many
 from app.pmo.reasons import CpiReason, EvReason
-from app.pmo.schedule import current_baselines_many, latest_updates_many
+from app.pmo.schedule import (
+    UpdateView,
+    current_baselines_many,
+    latest_updates_many,
+    list_updates,
+)
 
 BacSource = Literal["erp_budget", "p6_cost_loading"]
 ResultBacSource = Literal["erp_budget", "p6_cost_loading", "mixed"]
@@ -296,17 +301,42 @@ async def earned_values(
     for p in linked_projects:
         if p not in baseline:
             results[p] = _not_shown("no_baseline", latest[p].data_date)
-    todo = [p for p in linked_projects if p in baseline]
-    if not todo:
-        return results
-    every_code = sorted({c for p in todo for cs in codes[p].values() for c in cs})
+    targets = {
+        p: _Target(latest[p].id, latest[p].data_date, codes[p], baseline[p])
+        for p in linked_projects
+        if p in baseline
+    }
+    results.update(await _results_of_targets(session, targets))
+    return results
+
+
+@dataclass
+class _Target:
+    """What to work out earned value for: an update (its progress and data date), the linked
+    activity codes of each element and the update that is the project's baseline."""
+
+    update_id: uuid.UUID
+    data_date: datetime
+    codes: dict[uuid.UUID, list[str]]
+    baseline_id: uuid.UUID
+
+
+async def _results_of_targets(
+    session: AsyncSession, targets: Mapping[uuid.UUID, _Target]
+) -> dict[uuid.UUID, EvResult]:
+    """The earned value of each project (key) on its target's update and data date, read with a
+    fixed number of queries: the one loader behind the latest figure (``earned_values``) and the
+    history (``earned_value_history``)."""
+    if not targets:
+        return {}
+    every_code = sorted({c for t in targets.values() for cs in t.codes.values() for c in cs})
     progress: dict[uuid.UUID, dict[str, Any]] = defaultdict(dict)
     for row in await session.execute(
         text(
             "select update_id, code, status, percent_complete from schedule_activities"
             " where update_id = any(:u) and code = any(:c)"
         ),
-        {"u": [latest[p].id for p in todo], "c": every_code},
+        {"u": [t.update_id for t in targets.values()], "c": every_code},
     ):
         progress[row.update_id][row.code] = row
     planned: dict[uuid.UUID, dict[str, Any]] = defaultdict(dict)
@@ -316,7 +346,7 @@ async def earned_values(
             "coalesce(target_finish, early_finish) as bl_finish, original_duration_hours "
             "from schedule_activities where update_id = any(:u) and code = any(:c)"
         ),
-        {"u": [baseline[p] for p in todo], "c": every_code},
+        {"u": [t.baseline_id for t in targets.values()], "c": every_code},
     ):
         planned[row.update_id][row.code] = row
     loaded: dict[uuid.UUID, dict[str, Decimal]] = defaultdict(dict)
@@ -327,20 +357,44 @@ async def earned_values(
             "on a.update_id = s.update_id and a.source_id = s.activity_source_id "
             "where s.update_id = any(:u) and a.code = any(:c) group by s.update_id, a.code"
         ),
-        {"u": [latest[p].id for p in todo], "c": every_code},
+        {"u": [t.update_id for t in targets.values()], "c": every_code},
     ):
         loaded[row.update_id][row.code] = row.cost
     amounts = await element_amounts_many(
-        session, {p: (latest[p].data_date.date(), list(codes[p])) for p in todo}
+        session, {p: (t.data_date.date(), list(t.codes)) for p, t in targets.items()}
     )
-    for p in todo:
-        results[p] = _result_of(
-            latest[p].data_date,
-            codes[p],
-            progress[latest[p].id],
-            planned[baseline[p]],
-            loaded[latest[p].id],
+    return {
+        p: _result_of(
+            t.data_date,
+            t.codes,
+            progress[t.update_id],
+            planned[t.baseline_id],
+            loaded[t.update_id],
             amounts[p][0],
             amounts[p][1],
         )
-    return results
+        for p, t in targets.items()
+    }
+
+
+async def earned_value_history(
+    session: AsyncSession, project_id: uuid.UUID
+) -> list[tuple[UpdateView, EvResult]]:
+    """The earned value on each non-baseline update's data date, oldest first, by the same rules
+    as ``earned_value`` (that update's progress, the current baseline, the links as they stand
+    now, actual cost posted up to its data date). Empty without links or a baseline; an update
+    whose result is not shown (no budget) is kept with its reason."""
+    updates = [u for u in await list_updates(session, project_id) if not u.is_baseline]
+    if not updates:
+        return []
+    links = (await confirmed_links_many(session, [project_id], "activity_cost_element"))[project_id]
+    codes = _codes_by_element(links)
+    baseline = (await current_baselines_many(session, [project_id])).get(project_id)
+    if not codes or baseline is None:
+        return []
+    history: list[tuple[UpdateView, EvResult]] = []
+    for update in updates:
+        target = _Target(update.id, update.data_date, codes, baseline)
+        found = await _results_of_targets(session, {project_id: target})
+        history.append((update, found[project_id]))
+    return history

@@ -2,8 +2,9 @@
 of an employer project. Reads need CAN_READ, changes CAN_DECIDE (admin passes). Any project that
 is not the company's own as employer answers 404 ``escrow_not_available``."""
 
+import tempfile
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterator
 from typing import Annotated, ClassVar, Final
 from urllib.parse import quote
 
@@ -18,7 +19,7 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import Field
 from sqlalchemy import select, text
 
@@ -31,7 +32,7 @@ from app.escrow import draws, ledger, setup
 from app.escrow.errors import EscrowError
 from app.escrow.files import MAX_BYTES, store_file
 from app.escrow.models import EscrowFile
-from app.escrow.pack import build_pack
+from app.escrow.pack import write_pack
 from app.escrow.schemas import (
     AccountIn,
     CertificateIn,
@@ -363,14 +364,35 @@ async def download_file(
     )
 
 
+_PACK_IN_MEMORY: Final = 16 * 1024 * 1024  # a bigger pack is built on disk
+_PACK_CHUNK: Final = 1024 * 1024
+
+
 @router.get("/escrow/draws/{draw_id}/pack")
 async def download_pack(
     draw_id: uuid.UUID, user: Readers, store: Annotated[ObjectStore, Depends(get_object_store)]
 ) -> Response:
-    """The draw pack: a ZIP with the report in English and Arabic and the files."""
-    async with tenant_session(user.tenant_id) as session:
-        filename, data = await build_pack(session, store, draw_id)
-    return Response(content=data, media_type="application/zip", headers=_download_headers(filename))
+    """The draw pack: a ZIP with the report in English and Arabic and the files. It is built in
+    a temporary file (on disk past ``_PACK_IN_MEMORY`` bytes) and streamed from there."""
+    spool = tempfile.SpooledTemporaryFile(max_size=_PACK_IN_MEMORY)  # noqa: SIM115 (closed below)
+    try:
+        async with tenant_session(user.tenant_id) as session:
+            filename = await write_pack(session, store, draw_id, spool)
+        size = spool.tell()
+        spool.seek(0)
+    except BaseException:
+        spool.close()
+        raise
+
+    def chunks() -> Iterator[bytes]:
+        try:
+            while chunk := spool.read(_PACK_CHUNK):
+                yield chunk
+        finally:
+            spool.close()
+
+    headers = {**_download_headers(filename), "Content-Length": str(size)}
+    return StreamingResponse(chunks(), media_type="application/zip", headers=headers)
 
 
 router.include_router(upload_router)

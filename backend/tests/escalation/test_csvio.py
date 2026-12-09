@@ -40,11 +40,28 @@ def test_bad_rows_listed() -> None:
     assert caught.value.rows == [RowError(1, "bad_month"), RowError(2, "bad_value")]
 
 
-def test_bad_rows_counted_without_the_header() -> None:
+def test_bad_rows_carry_the_file_line_with_the_header_as_row_1() -> None:
     with pytest.raises(CsvInvalid) as caught:
-        parse_index_csv(b"month,value\n2025-01,1\n2025-02,x,sometimes\n")
+        parse_index_csv(b"month,value\n2025-01,1\n\n2025-02,x,sometimes\n")
 
-    assert caught.value.rows == [RowError(2, "bad_value"), RowError(2, "bad_status")]
+    assert caught.value.rows == [RowError(4, "bad_value"), RowError(4, "bad_status")]
+
+
+@pytest.mark.parametrize("parse", [parse_index_csv, parse_period_csv])
+def test_a_bad_first_row_is_reported_not_dropped_as_a_header(
+    parse: Callable[[bytes], object],
+) -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse(b"2025/01,1\n")
+
+    assert caught.value.rows == [RowError(1, "bad_month")]
+
+
+def test_a_quoted_multiline_note_keeps_later_rows_on_their_file_line() -> None:
+    with pytest.raises(CsvInvalid) as caught:
+        parse_period_csv(b'2025-01,1,"two\nlines"\n2025-02,x\n')
+
+    assert caught.value.rows == [RowError(3, "bad_value")]
 
 
 def test_month_must_be_the_first_day() -> None:

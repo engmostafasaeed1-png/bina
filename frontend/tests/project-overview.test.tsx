@@ -8,6 +8,7 @@ import { PmoProjectContext, type PmoProjectState } from "@/components/pmo/usePmo
 import { ApiError } from "@/lib/api";
 import { overviewApi, type ProjectOverview, type Unavailable } from "@/lib/overview-api";
 import { pmoApi, type EarnedValue, type PmoProjectView } from "@/lib/pmo-api";
+import { statusSummaryApi } from "@/lib/status-summary-api";
 import { pushRecent } from "@/lib/recent-projects";
 import ar from "@/messages/ar.json";
 import en from "@/messages/en.json";
@@ -107,13 +108,18 @@ const PROJECT: PmoProjectView = {
 
 function renderPage(
   view: ProjectOverview,
-  { locale = "en", ent = entitlements(), project = PROJECT }: {
+  {
+    locale = "en",
+    ent = entitlements(),
+    project = PROJECT,
+  }: {
     locale?: "en" | "ar";
     ent?: ReturnType<typeof entitlements>;
     project?: PmoProjectView | null;
   } = {},
 ) {
   vi.spyOn(overviewApi, "getProjectOverview").mockResolvedValue(view);
+  vi.spyOn(statusSummaryApi, "list").mockResolvedValue([]);
   const state: PmoProjectState = { project, setProject: () => {}, error: null };
   return render(
     <NextIntlClientProvider locale={locale} messages={locale === "ar" ? ar : en}>
@@ -172,39 +178,42 @@ describe("project overview: the hero", () => {
     expect(screen.queryByText(/days? late/)).toBeNull();
   });
 
-  it.each(SCHEDULE_CASES)("words and tints the schedule as the portfolio does: $name", async (c) => {
-    const baseline = "2027-01-10T17:00:00";
-    const plus = (days: number) =>
-      new Date(Date.parse(`${baseline}Z`) + days * 86_400_000).toISOString().slice(0, 19);
-    const finish_trend = !c.hasSchedule
-      ? []
-      : c.daysLate === null
-        ? [{ data_date: "2026-09-01T08:00:00", finish: baseline }]
-        : [
-            { data_date: "2026-09-01T08:00:00", finish: baseline },
-            { data_date: "2026-10-01T08:00:00", finish: plus(c.daysLate) },
-          ];
-    renderPage(
-      overview({
-        finish_trend,
-        baseline_finish: c.hasSchedule ? baseline : null,
-        earned_value: { ...EV, spi: c.spi },
-      }),
-    );
-    const h = await hero();
-    const pill = within(h).queryByTestId("schedule-status");
-    if (c.tint) {
-      expect(pill).toHaveTextContent(c.words);
-      expect(pill!.className).toContain(c.tint);
-    } else {
-      expect(pill).toBeNull();
-    }
-    const tile = c.spi === null ? c.words : `SPI ${c.spi} · ${c.words}`;
-    expect(tileFigure("Schedule")).toBe(tile);
-    if (c.spi !== null && Number(c.spi) < 0.95) {
-      expect(document.body).not.toHaveTextContent(/on time|On schedule/);
-    }
-  });
+  it.each(SCHEDULE_CASES)(
+    "words and tints the schedule as the portfolio does: $name",
+    async (c) => {
+      const baseline = "2027-01-10T17:00:00";
+      const plus = (days: number) =>
+        new Date(Date.parse(`${baseline}Z`) + days * 86_400_000).toISOString().slice(0, 19);
+      const finish_trend = !c.hasSchedule
+        ? []
+        : c.daysLate === null
+          ? [{ data_date: "2026-09-01T08:00:00", finish: baseline }]
+          : [
+              { data_date: "2026-09-01T08:00:00", finish: baseline },
+              { data_date: "2026-10-01T08:00:00", finish: plus(c.daysLate) },
+            ];
+      renderPage(
+        overview({
+          finish_trend,
+          baseline_finish: c.hasSchedule ? baseline : null,
+          earned_value: { ...EV, spi: c.spi },
+        }),
+      );
+      const h = await hero();
+      const pill = within(h).queryByTestId("schedule-status");
+      if (c.tint) {
+        expect(pill).toHaveTextContent(c.words);
+        expect(pill!.className).toContain(c.tint);
+      } else {
+        expect(pill).toBeNull();
+      }
+      const tile = c.spi === null ? c.words : `SPI ${c.spi} · ${c.words}`;
+      expect(tileFigure("Schedule")).toBe(tile);
+      if (c.spi !== null && Number(c.spi) < 0.95) {
+        expect(document.body).not.toHaveTextContent(/on time|On schedule/);
+      }
+    },
+  );
 
   it("names the role in the tag: developer, PMC, contractor", async () => {
     for (const [role, tag] of [
@@ -251,14 +260,21 @@ describe("project overview: the hero", () => {
       }),
     );
     const bare = await hero();
-    for (const label of ["Schedule (SPI)", "Cost (CPI)", "Other side’s notices", "Waiting on you"]) {
+    for (const label of [
+      "Schedule (SPI)",
+      "Cost (CPI)",
+      "Other side’s notices",
+      "Waiting on you",
+    ]) {
       expect(within(bare).queryByText(label)).toBeNull();
     }
     expect(bare.textContent).not.toMatch(/NaN|undefined/);
   });
 
   it("keeps a 120-character Arabic name in two lines at most, with the full name as its title", async () => {
-    const name = Array.from({ length: 24 }, (_, i) => `مشروع${i}`).join(" ").slice(0, 120);
+    const name = Array.from({ length: 24 }, (_, i) => `مشروع${i}`)
+      .join(" ")
+      .slice(0, 120);
     expect(name.length).toBe(120);
     const { container } = renderPage(overview({ name }), { locale: "ar" });
     container.ownerDocument.documentElement.dir = "rtl";
@@ -274,9 +290,13 @@ describe("project overview: the tiles", () => {
   it("shows three groups in order, each tile linking to its tool", async () => {
     renderPage(overview());
     await hero();
-    expect(
-      screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
-    ).toEqual(["Project controls", "Contract and letters", "Data and settings", "Details"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Project controls",
+      "Contract and letters",
+      "Data and settings",
+      "Status summaries",
+      "Details",
+    ]);
     const group = (title: string) =>
       screen.getByRole("heading", { name: title }).closest("section")!;
     const links = (title: string) =>
@@ -383,13 +403,18 @@ describe("project overview: the tiles", () => {
     await hero();
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Contract and letters",
+      "Status summaries",
       "Details",
     ]);
     // the tool tiles, not the Details tiles' "View …" links
     const tiles = screen
       .getAllByRole("link")
       .filter((a) => a.dataset.testid !== "tile-link")
-      .filter((a) => a.querySelector("[data-testid=tile-figure]") || a.getAttribute("href")?.startsWith("/projects/p1/"))
+      .filter(
+        (a) =>
+          a.querySelector("[data-testid=tile-figure]") ||
+          a.getAttribute("href")?.startsWith("/projects/p1/"),
+      )
       .map((a) => a.getAttribute("href"));
     expect(tiles).toEqual(["/projects/p1/contract", "/projects/p1/deadlines"]);
     // the details hold no pmo block and say nothing of the licence
@@ -491,7 +516,9 @@ describe("project overview: the details", () => {
     for (const id of ["ev-pv", "ev-ev", "ev-ac", "ev-cpi", "ev-bac", "cost-budget"]) {
       expect(within(details).queryByTestId(id)).toBeNull();
     }
-    expect(screen.queryAllByRole("link").filter((a) => a.getAttribute("href")?.includes("/cost"))).toEqual([]);
+    expect(
+      screen.queryAllByRole("link").filter((a) => a.getAttribute("href")?.includes("/cost")),
+    ).toEqual([]);
   });
 
   it("has exactly one <h1>", async () => {

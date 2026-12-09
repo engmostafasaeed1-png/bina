@@ -3,9 +3,11 @@
 import { useTranslations } from "next-intl";
 import { use, useContext } from "react";
 
+import { AskPmoAgent } from "@/components/overview/AskPmoAgent";
 import { ProjectDashboard } from "@/components/overview/ProjectDashboard";
 import { ProjectHero } from "@/components/overview/ProjectHero";
 import { ProjectTools } from "@/components/overview/ProjectTools";
+import { StatusSummary } from "@/components/overview/StatusSummary";
 import { usePmoErrorNotice } from "@/components/pmo/reasonText";
 import { Notice } from "@/components/pmo/ui";
 import { PmoProjectContext } from "@/components/pmo/usePmoProject";
@@ -67,13 +69,17 @@ export default function ProjectOverviewPage({ params }: { params: Promise<{ id: 
       {!shown && !error && <OverviewSkeleton label={tp("loading")} />}
       {shown && (
         <div>
-          <ProjectHero view={shown} code={project?.code} />
-          <div className="-mt-3 mb-3 flex justify-end empty:hidden">
-            <GuideToggle screen="overview" />
+          <div className="print:hidden">
+            <ProjectHero view={shown} code={project?.code} />
+            <div className="-mt-3 mb-3 flex flex-wrap items-center justify-end gap-2 empty:hidden">
+              <AskPmoAgent projectId={id} />
+              <GuideToggle screen="overview" />
+            </div>
+            <ScreenGuide screen="overview" projectId={id} />
+            <ProjectTools view={shown} />
           </div>
-          <ScreenGuide screen="overview" projectId={id} />
-          <ProjectTools view={shown} />
-          <section aria-labelledby="project-details" className="mt-10 space-y-3">
+          <StatusSummary projectId={id} />
+          <section aria-labelledby="project-details" className="mt-10 space-y-3 print:hidden">
             <h2 id="project-details" className="font-display text-xl font-semibold">
               {tp("details")}
             </h2>

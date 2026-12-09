@@ -729,6 +729,14 @@ describe("AI console: providers", () => {
           primary_ok: true,
           fallback_ok: null,
         },
+        agent_quick: {
+          primary_id: "p-spare",
+          fallback_id: null,
+          cited: true,
+          tools: true,
+          primary_ok: true,
+          fallback_ok: null,
+        },
         agent_review: {
           primary_id: "p-spare",
           fallback_id: null,

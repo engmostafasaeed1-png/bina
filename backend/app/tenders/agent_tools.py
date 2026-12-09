@@ -33,9 +33,7 @@ result but an error.
 evaluated with ``Decimal``; anything else (names, calls, attributes, powers) is refused.
 """
 
-import ast
 import asyncio
-import io
 import json
 import logging
 import re
@@ -43,13 +41,18 @@ import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
-from decimal import Decimal, DivisionByZero, InvalidOperation, localcontext
+from decimal import Decimal
 from typing import Any, Final, Literal
 
-from pypdf import PdfReader
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent_core.calc import MAX_EXPRESSION, plain
+from app.agent_core.calc import evaluate as evaluate
+from app.agent_core.pages import parse_pages
+from app.agent_core.results import ToolError
+from app.agent_core.results import fit as _fit
+from app.agent_core.schema import validate as validate
 from app.ai.pricing import claude_default_prices, estimate_usd
 from app.ai.types import ModelBackend, ResearchRequest, ToolSpec
 from app.db import tenant_session
@@ -104,15 +107,8 @@ WEB_SEARCH_TASK: Final = "agent_web_search"
 MAX_DOCUMENT_BYTES: Final = 25 * 1024 * 1024
 MAX_SEARCH_PAGES: Final = 300
 SEARCH_BUDGET_SECONDS: Final = 20.0
-_MIN_TEXT_CHARS: Final = 20  # as in app.ai.pagetext: fewer non-space characters is no text
 
-# The calculator's limits: the expression's length, its numbers, and the size of any number
-# (every number, given or computed, must be below 10^15).
-MAX_EXPRESSION: Final = 2_000
-MAX_LITERALS: Final = 200
-MAX_MAGNITUDE: Final = Decimal(10) ** 15
 NOT_BLANK: Final = r"[\s\S]*\S[\s\S]*"
-_LITERAL: Final = re.compile(r"(\d[\d_]*(\.\d*)?|\.\d+)")
 
 ToolKind = Literal["read", "action"]
 SessionFactory = Callable[[uuid.UUID], AbstractAsyncContextManager[AsyncSession]]
@@ -174,56 +170,13 @@ class AgentTool:
     run: ToolRun
 
 
-class ToolError(Exception):
-    """A tool call that cannot be answered: ``code`` for the program, ``message`` for the model."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(code)
-        self.code = code
-        self.message = message
-
-
 # --- results --------------------------------------------------------------------------------
 
 
-def _join(head: str, lines: Sequence[str]) -> str:
-    if not lines:
-        return head
-    return "\n".join([head, BLOCK_OPEN, *lines, BLOCK_CLOSE])
-
-
 def fit(head: str, lines: Sequence[str], limit: int = MAX_RESULT_CHARS) -> str:
-    """``head`` (the JSON) and the text block of ``lines``, at most ``limit`` characters. The
-    block keeps its closing line; when something is cut, ``TRIMMED`` says so. The block gets at
-    least half the room when the JSON is long."""
-    full = _join(head, lines)
-    if len(full) <= limit:
-        return full
-    block = ""
-    if lines:
-        fixed = len(BLOCK_OPEN) + len(BLOCK_CLOSE) + 1
-        share = max(limit // 2, limit - len(head) - len(TRIMMED) - 2)
-        room = share - fixed - (len(TRIMMED) + 1)  # the sum of (line + newline) kept
-        kept: list[str] = []
-        used = 0
-        cut = False
-        for line in lines:
-            if used + len(line) + 1 <= room:
-                kept.append(line)
-                used += len(line) + 1
-                continue
-            left = room - used - 1
-            if left > 0:
-                kept.append(line[:left])
-            cut = True
-            break
-        if cut:
-            kept.append(TRIMMED)
-        block = "\n".join([BLOCK_OPEN, *kept, BLOCK_CLOSE])
-    head_room = limit - (len(block) + 1 if block else 0)
-    if len(head) > head_room:
-        head = head[: max(head_room - len(TRIMMED) - 1, 0)] + "\n" + TRIMMED
-    return f"{head}\n{block}" if block else head
+    """``head`` (the JSON) and the text block of ``lines``, at most ``limit`` characters (see
+    ``app.agent_core.results.fit``), with the bidder-text markers."""
+    return _fit(head, lines, limit, block_open=BLOCK_OPEN, block_close=BLOCK_CLOSE)
 
 
 def _dumps(data: Any) -> str:
@@ -265,52 +218,6 @@ def _num(value: Decimal | None) -> str | None:
 
 
 # --- input validation (the subset of JSON Schema the tools use) ----------------------------
-
-
-def validate(schema: dict[str, Any], value: Any, path: str = "input") -> str | None:
-    """The first way ``value`` breaks ``schema``, or None. Supports ``type`` (object, string,
-    integer, boolean), ``properties``, ``required``, ``additionalProperties: false``,
-    ``minLength``, ``maxLength``, ``pattern``, ``enum``, ``minimum`` and ``maximum``."""
-    kind = schema.get("type")
-    if kind == "object":
-        if not isinstance(value, dict):
-            return f"{path} must be an object"
-        properties: dict[str, Any] = schema.get("properties", {})
-        for key in schema.get("required", []):
-            if key not in value:
-                return f"{path}.{key} is required"
-        if schema.get("additionalProperties") is False:
-            extra = sorted(str(k) for k in value if k not in properties)
-            if extra:
-                return f"{path} has unknown keys: {', '.join(k[:40] for k in extra[:5])}"
-        for key, sub in properties.items():
-            if key in value:
-                problem = validate(sub, value[key], f"{path}.{key}")
-                if problem:
-                    return problem
-        return None
-    if kind == "string":
-        if not isinstance(value, str):
-            return f"{path} must be a string"
-        if len(value) < schema.get("minLength", 0):
-            return f"{path} must have at least {schema['minLength']} characters"
-        if "maxLength" in schema and len(value) > schema["maxLength"]:
-            return f"{path} must have at most {schema['maxLength']} characters"
-        if "pattern" in schema and not re.fullmatch(schema["pattern"], value):
-            return f"{path} has the wrong form ({schema.get('description', schema['pattern'])})"
-    elif kind == "integer":
-        if isinstance(value, bool) or not isinstance(value, int):
-            return f"{path} must be an integer"
-        if "minimum" in schema and value < schema["minimum"]:
-            return f"{path} must be at least {schema['minimum']}"
-        if "maximum" in schema and value > schema["maximum"]:
-            return f"{path} must be at most {schema['maximum']}"
-    elif kind == "boolean":
-        if not isinstance(value, bool):
-            return f"{path} must be true or false"
-    if "enum" in schema and value not in schema["enum"]:
-        return f"{path} must be one of: {', '.join(map(str, schema['enum']))}"
-    return None
 
 
 def _object(
@@ -739,27 +646,6 @@ def _page_range(pages: str) -> tuple[int, int]:
     if end - start + 1 > MAX_DOCUMENT_PAGES:
         raise ToolError("too_many_pages", f"Read at most {MAX_DOCUMENT_PAGES} pages in one call.")
     return start, end
-
-
-def parse_pages(data: bytes, upto: int) -> tuple[list[str], int]:
-    """The text of the PDF's first ``upto`` pages (as ``app.ai.pagetext.page_texts``: ``""``
-    for a page without text) and its page count; ``([], 0)`` when it cannot be read."""
-    try:
-        reader = PdfReader(io.BytesIO(data))
-        if reader.is_encrypted and not reader.decrypt(""):
-            return [], 0
-        total = len(reader.pages)
-    except Exception:  # untrusted input: any parser failure means unreadable
-        return [], 0
-    texts: list[str] = []
-    for index in range(min(upto, total)):
-        try:
-            text = reader.pages[index].extract_text() or ""
-        except Exception as exc:  # one bad page must not lose the rest
-            logger.warning("page text extraction failed: %s", type(exc).__name__)
-            text = ""
-        texts.append(text if len("".join(text.split())) >= _MIN_TEXT_CHARS else "")
-    return texts, total
 
 
 async def _document_pages(ctx: AgentToolContext, doc: _DocRef, upto: int) -> _Pages:
@@ -1269,84 +1155,10 @@ async def get_market_signals(ctx: AgentToolContext, args: dict[str, Any]) -> Too
 
 # --- the calculator -------------------------------------------------------------------------
 
-_BINARY: Final[dict[type[ast.operator], Callable[[Decimal, Decimal], Decimal]]] = {
-    ast.Add: lambda a, b: a + b,
-    ast.Sub: lambda a, b: a - b,
-    ast.Mult: lambda a, b: a * b,
-    ast.Div: lambda a, b: a / b,
-    ast.Mod: lambda a, b: a % b,
-}
-
-
-def _bounded(value: Decimal) -> Decimal:
-    if not value.is_finite() or abs(value) >= MAX_MAGNITUDE:
-        raise ToolError("number_too_large", "Every number must be below 10^15.")
-    return value
-
-
-def evaluate(expression: str) -> Decimal:
-    """``expression`` evaluated with ``Decimal`` (28 digits): numbers, ``+ - * / %``, unary
-    ``+``/``-`` and parentheses only. Raises ``ToolError`` for anything else."""
-    if len(expression) > MAX_EXPRESSION:
-        raise ToolError("invalid_expression", f"At most {MAX_EXPRESSION} characters.")
-    try:
-        tree = ast.parse(expression.strip(), mode="eval")
-    except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
-        raise ToolError("invalid_expression", "The expression cannot be read.") from exc
-    if sum(isinstance(n, ast.Constant) for n in ast.walk(tree)) > MAX_LITERALS:
-        raise ToolError("invalid_expression", f"At most {MAX_LITERALS} numbers.")
-    source = expression.strip()
-
-    def walk(node: ast.AST) -> Decimal:
-        if isinstance(node, ast.Expression):
-            return walk(node.body)
-        if isinstance(node, ast.Constant):
-            literal = ast.get_source_segment(source, node) or ""
-            if (
-                isinstance(node.value, bool)
-                or not isinstance(node.value, int | float)
-                or not _LITERAL.fullmatch(literal)
-            ):
-                raise ToolError("invalid_expression", "Only plain numbers are allowed.")
-            return _bounded(Decimal(literal.replace("_", "")))
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.UAdd | ast.USub):
-            value = walk(node.operand)
-            return value if isinstance(node.op, ast.UAdd) else -value
-        if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
-            left, right = walk(node.left), walk(node.right)
-            if isinstance(node.op, ast.Div | ast.Mod) and right == 0:
-                raise ToolError("division_by_zero", "Division by zero.")
-            return _bounded(_BINARY[type(node.op)](left, right))
-        raise ToolError(
-            "invalid_expression",
-            "Only numbers, + - * / %, signs and parentheses are allowed (no names, calls or "
-            "powers).",
-        )
-
-    with localcontext() as context:
-        context.prec = 28
-        context.traps[InvalidOperation] = True
-        context.traps[DivisionByZero] = True
-        try:
-            return walk(tree)
-        except (InvalidOperation, DivisionByZero) as exc:
-            raise ToolError("invalid_expression", "The expression cannot be computed.") from exc
-        except RecursionError as exc:
-            raise ToolError("invalid_expression", "The expression is nested too deeply.") from exc
-
-
-def _plain(value: Decimal) -> str:
-    """At most 10 decimal places, no trailing zeros, never scientific notation."""
-    rounded = value.quantize(Decimal("1e-10")) if value != value.to_integral_value() else value
-    text = format(rounded, "f")
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return "0" if text in ("-0", "") else text
-
 
 async def calculate(ctx: AgentToolContext, args: dict[str, Any]) -> ToolOutput:
     expression = args["expression"]
-    return _result({"expression": expression, "result": _plain(evaluate(expression))})
+    return _result({"expression": expression, "result": plain(evaluate(expression))})
 
 
 # --- action tools ---------------------------------------------------------------------------
