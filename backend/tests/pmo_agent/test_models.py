@@ -1,4 +1,4 @@
-"""The PMO agent tables (migration 0043): tenant isolation, the job kind, and the agent_quick
+"""The PMO agent tables (migration 0044): tenant isolation, the job kind, and the agent_quick
 routing."""
 
 import subprocess
@@ -227,7 +227,7 @@ async def test_the_migration_downgrades_and_upgrades_cleanly(
         await enqueue(session, tenant, "pmo_agent_turn", uuid.uuid4())
     assert await _tables(owner_engine) == set(NEW_TABLES)
 
-    _alembic("downgrade", "0042_escrow_line_draw_unique")
+    _alembic("downgrade", "0043_status_summaries")
     try:
         assert await _tables(owner_engine) == set()
         async with owner_engine.connect() as conn:

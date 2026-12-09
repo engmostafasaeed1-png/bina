@@ -1,8 +1,8 @@
 """PMO agent: conversations, messages and stream events, the ``pmo_agent_turn`` job kind and the
 ``agent_quick`` AI job
 
-Revision ID: 0043_pmo_agent
-Revises: 0042_escrow_line_draw_unique
+Revision ID: 0044_pmo_agent
+Revises: 0043_status_summaries
 
 ``pmo_agent_conversations`` is one chat about a project, or about the whole portfolio when
 ``project_id`` is null. It is private to its creator (``created_by``). ``pmo_agent_messages``
@@ -31,8 +31,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "0043_pmo_agent"
-down_revision: str | None = "0042_escrow_line_draw_unique"
+revision: str = "0044_pmo_agent"
+down_revision: str | None = "0043_status_summaries"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -55,6 +55,7 @@ OLD_JOB_KINDS = (
     "agent_review",
     "escrow_report",
     "escalation_suggest",
+    "status_summary",
 )
 ADDED_JOB_KIND = "pmo_agent_turn"
 NEW_JOB_KINDS = (*OLD_JOB_KINDS, ADDED_JOB_KIND)

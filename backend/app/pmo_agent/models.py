@@ -1,4 +1,4 @@
-"""The PMO agent tables (migration 0043). Every table is tenant-scoped by row-level security.
+"""The PMO agent tables (migration 0044). Every table is tenant-scoped by row-level security.
 
 A conversation belongs to a project, or to the whole portfolio (``project_id`` null), and is
 private to the person who started it. Its messages are numbered (``seq``) and kept in the
@@ -7,7 +7,7 @@ says whether its turn finished; ``refs`` maps the short ids in the answer to the
 stand for, ``visuals`` holds its charts and ``tier`` says which speed answered. Stream events
 hang off a message through a composite key on ``(tenant_id, message_id)``.
 
-The value sets below are the database check constraints of migration 0043.
+The value sets below are the database check constraints of migration 0044.
 """
 
 import uuid
