@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.auth import CurrentUser
 from app.documents.storage import ObjectStore
+from app.licensing.catalogue import ModuleKey
 from app.pmo_agent.tools import run_tool
 from app.pmo_agent.tools.base import PmoToolContext, ToolOutput
 from tests.documents.conftest import oidc_patched, store, tenants
@@ -39,9 +40,14 @@ def _pdf(pages: list[str | None]) -> bytes:
     return bytes(pdf.output())
 
 
-def _ctx(tenant: uuid.UUID, project: uuid.UUID | None, store: ObjectStore | None) -> PmoToolContext:
+def _ctx(
+    tenant: uuid.UUID,
+    project: uuid.UUID | None,
+    store: ObjectStore | None,
+    modules: frozenset[ModuleKey] = frozenset({"pmo", "notices_claims"}),
+) -> PmoToolContext:
     user = CurrentUser(user_id="user-1", tenant_id=tenant, email="", roles=frozenset({"admin"}))
-    return PmoToolContext(tenant, user, project, frozenset({"pmo"}), True, store=store)
+    return PmoToolContext(tenant, user, project, modules, True, store=store)
 
 
 def _head(out: ToolOutput) -> dict[str, Any]:
@@ -163,6 +169,33 @@ async def test_attachments_and_contract_documents_found_once(
     out = await run_tool(_ctx(tenant, project, store), "search_documents", {"query": "claim"})
 
     assert [h["doc"] for h in _head(out)["hits"]] == ["D1", "D2"]  # Both is listed once
+
+
+async def test_letters_need_the_notices_module(
+    own_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = own_tenants[0]
+    project = await add_project(owner_engine, tenant, "Tower")
+    contract = await _contract(owner_engine, tenant, project)
+    letter = await _document(owner_engine, store, tenant, "A letter", [CLAUSE])
+    conditions = await _document(owner_engine, store, tenant, "B conditions", [CLAUSE])
+    await _letter(owner_engine, tenant, project, contract, letter)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("insert into contract_documents values (:t, :c, :d, 'general_conditions')"),
+            {"t": tenant, "c": contract, "d": conditions},
+        )
+    ctx = _ctx(tenant, project, store, frozenset({"pmo"}))
+
+    out = await run_tool(ctx, "search_documents", {"query": "claim"})
+
+    head = _head(out)
+    assert head["gaps"] == ["notices_not_licensed"]
+    assert head["documents"] == [{"id": "D1", "pages": 1}]  # the contract document, not the letter
+    assert ctx.refs["D1"].href == f"/documents/{conditions}?page=1"
+    ctx.numbered[("D", str(letter))] = "D9"  # the letter cannot be read by a hand-made id either
+    refused = await run_tool(ctx, "read_document", {"doc": "D9", "pages": "1"})
+    assert _head(refused)["error"] == "not_found"
 
 
 async def test_other_project_documents_excluded(

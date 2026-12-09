@@ -12,10 +12,12 @@ from datetime import date, datetime
 from typing import Any, Final
 
 from pydantic import BaseModel
+from sqlalchemy import select
 
 from app.overview.api import Unavailable, days_late, project_overview
 from app.pmo import forecast, schedule
 from app.pmo.earned_value import EvResult, earned_value, earned_value_history, without_cost
+from app.pmo.models import PmoProject
 from app.pmo.schedule import UpdateView
 from app.pmo_agent.tools.base import (
     PmoTool,
@@ -28,6 +30,7 @@ from app.pmo_agent.tools.base import (
     result,
     tool,
 )
+from app.pmo_agent.tools.lists import CURRENCY
 from app.tenders.levelling import json_safe
 
 UNAVAILABLE: Final = "projection_unavailable"
@@ -75,6 +78,15 @@ def _baseline_finish(updates: list[UpdateView], baseline_id: Any) -> datetime | 
     return next((u.finish_date for u in updates if u.id == baseline_id), None)
 
 
+def _plan_start(updates: list[UpdateView], baseline_id: Any) -> datetime | None:
+    """Where the plan's clock starts: the baseline update's data date."""
+    return next((u.data_date for u in updates if u.id == baseline_id), None)
+
+
+def _iso_currency(value: str | None) -> str | None:
+    return value if value and CURRENCY.fullmatch(value) else None
+
+
 def _with_finish(updates: list[UpdateView]) -> list[int]:
     return [u.number for u in sorted(updates, key=lambda u: u.data_date) if u.finish_date]
 
@@ -88,7 +100,8 @@ def _finish_range(updates: list[UpdateView]) -> dict[str, Any]:
         _with_finish(updates),
         p50=_day(found.p50),
         p80=_day(found.p80),
-        slips_used=found.slips_used,
+        slips_used=found.slips_used,  # "based on the last n slips"
+        **({"steps_capped": True} if found.steps_capped else {}),
     )
 
 
@@ -142,14 +155,16 @@ async def get_project_snapshot(ctx: PmoToolContext, args: dict[str, Any]) -> Too
     if not ctx.cost_visible:
         gaps.append("cost_not_permitted")
     low, high = _eac_range(ev, ctx)
-    finish = forecast.finish_range(updates)
-    summary: dict[str, Any] = _unavailable("finish_range")
-    if finish is not None:
-        summary = _entry(
-            "finish_range", _with_finish(updates), p50=_day(finish.p50), p80=_day(finish.p80)
+    summary: dict[str, Any] = {"finish_range": _finish_range(updates)}
+    if summary["finish_range"].get("steps_capped"):
+        gaps.append("finish_range_steps_capped")
+    if low is not None:  # the EAC range is its own projection, citing the newest update
+        newest = [u.number for u in updates if not u.is_baseline][-1:]
+        summary["eac_range"] = (
+            _entry("eac_range", newest, eac_low=low, eac_high=high)
+            if newest
+            else _unavailable("eac_range")
         )
-    if low is not None:
-        summary.update(eac_low=low, eac_high=high)
 
     data: dict[str, Any] = {
         "project": {"id": str(pid), "contract_role": overview.contract_role},
@@ -180,7 +195,8 @@ async def get_project_snapshot(ctx: PmoToolContext, args: dict[str, Any]) -> Too
     else:
         data["change_records"] = _block(records)
     if ctx.cost_visible and not isinstance(overview.cost, Unavailable):
-        data["currency"] = overview.cost.currency
+        if iso := _iso_currency(overview.cost.currency):
+            data["currency"] = iso
 
     kpis: dict[str, Any] = {"spi": ev.spi if ev is not None else None, "days_late": late}
     if ctx.cost_visible:
@@ -208,13 +224,18 @@ async def get_forecast(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
         updates = await schedule.list_updates(session, pid)
         baseline_id = await schedule.current_baseline(session, pid)
         history = await earned_value_history(session, pid)
+        currency = (
+            await session.execute(select(PmoProject.currency).where(PmoProject.project_id == pid))
+        ).scalar_one_or_none()
     results = [r for _, r in history]
     used: set[int] = set()
 
     finish: dict[str, Any] = {}
-    es = forecast.earned_schedule(results, _baseline_finish(updates, baseline_id))
+    es, es_reason = forecast.earned_schedule_checked(
+        results, _baseline_finish(updates, baseline_id), _plan_start(updates, baseline_id)
+    )
     if es is None:
-        finish["earned_schedule"] = _unavailable("earned_schedule")
+        finish["earned_schedule"] = _unavailable("earned_schedule", es_reason)
     else:
         numbers = [u.number for u, _ in history]
         used.update(numbers)
@@ -226,9 +247,9 @@ async def get_forecast(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
             spi_t=es.spi_t,
             finish=_day(es.ieac_finish),
         )
-    slip = forecast.slip_trend(updates)
+    slip, slip_reason = forecast.slip_trend_checked(updates)
     if slip is None:
-        finish["slip_trend"] = _unavailable("slip_trend")
+        finish["slip_trend"] = _unavailable("slip_trend", slip_reason)
     else:
         numbers = _with_finish(updates)
         used.update(numbers)
@@ -245,6 +266,8 @@ async def get_forecast(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
 
     data: dict[str, Any] = {"finish": finish}
     gaps: list[str] = []
+    if finish["finish_range"].get("steps_capped"):
+        gaps.append("finish_range_steps_capped")
     eac_low = eac_high = None
     if not ctx.cost_visible:
         gaps.append("cost_not_permitted")
@@ -252,6 +275,8 @@ async def get_forecast(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
         latest = history[-1] if history else None
         latest_ev = latest[1] if latest else None
         data["cost"], eac_low, eac_high = await _cost(ctx, pid, history, latest_ev, updates, used)
+        if iso := _iso_currency(currency):
+            data["currency"] = iso
     data["gaps"] = gaps
 
     points = _trend_points(updates)
@@ -264,6 +289,8 @@ async def get_forecast(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
         chart.update(p50=ranged["p50"], p80=ranged["p80"])
     if eac_low is not None:
         chart.update(eac_low=eac_low, eac_high=eac_high)
+    if "currency" in data:
+        chart["currency"] = data["currency"]
     out = result(ctx, data, refs=_refs(pid, used))
     ctx.visuals.append(Visual("forecast", json_safe(chart)))
     return out

@@ -150,7 +150,7 @@ async def _records(
 
         def make(r: Any = r) -> tuple[str, Ref]:
             ref = record_ref(r.project_id, r.record_number, r.title)
-            return ref_id("CR:", r.record_number), ref
+            return ref_id(ctx, "CR:", r.record_number), ref
 
         items.append(
             _Item(
@@ -181,7 +181,7 @@ async def _mail(
 
         def make(m: Any = m) -> tuple[str, Ref]:
             ref = mail_ref(m.project_id, m.id, m.mail_number, m.subject)
-            return ref_id("M:", m.mail_number), ref
+            return ref_id(ctx, "M:", m.mail_number), ref
 
         items.append(
             _Item("reply_mail", m.project_id, (m.response_required_by - on).days, m.subject, make)

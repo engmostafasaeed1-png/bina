@@ -46,3 +46,54 @@ def test_huge_non_list_value_gives_a_valid_error() -> None:
     head = json.loads(out.content)
     assert head["error"] == "result_too_large" and head["gaps"] == ["x"]
     assert len(out.content) <= MAX_RESULT_CHARS
+
+
+def test_head_at_the_edge_of_the_text_budget_is_never_cut_raw() -> None:
+    long_text = [("R1", "t" * 6000)]  # a block that takes all the room it is given
+    for target in (1997, 1998, 1999, 2000, 2001, 2002):
+        base: dict[str, Any] = {"gaps": [], "rows": [{"id": "R1", "pad": ""}, {"id": "R2"}]}
+        pad = target - len(json.dumps(base, separators=(",", ":")))
+        base["rows"][0]["pad"] = "x" * pad
+        assert len(json.dumps(base, separators=(",", ":"))) == target
+        out = result(_ctx(), base, long_text)
+        assert len(out.content) <= MAX_RESULT_CHARS
+        head = json.loads(out.content.split(chr(10))[0])  # a raw cut would not parse
+        assert (len(head["rows"]) == 2) == (target <= 1999)  # up to the budget it is untouched
+
+
+async def test_filter_cpi_below_must_be_a_number() -> None:
+    from app.pmo_agent.tools import run_tool
+
+    for bad in ("0.9", True, None):
+        out = await run_tool(_ctx(), "get_portfolio", {"filter_cpi_below": bad})
+        assert out.is_error and json.loads(out.content)["error"] == "invalid_input"
+
+
+def test_codes_the_id_grammar_cannot_carry_get_numbered_ids() -> None:
+    from app.pmo_agent.prompts import AGENT_ID_PATTERN
+    from app.pmo_agent.tools.lists import ref_id
+
+    ctx = _ctx()
+    odd = ["CO 0012", "CR#12", "ص/123", "X" * 60]
+    ids = [ref_id(ctx, "CR:", code) for code in odd]
+
+    assert ids == ["CR:X1", "CR:X2", "CR:X3", "CR:X4"]
+    assert all(AGENT_ID_PATTERN.fullmatch(i) for i in ids)
+    assert ref_id(ctx, "CR:", "CO 0012") == "CR:X1"  # the same record, the same id, any call
+    assert ref_id(ctx, "CR:", "CR-12") == "CR:CR-12"  # a plain code stays as it is
+    assert ref_id(ctx, "A:", "A1200.5/b_2") == "A:A1200.5/b_2"
+
+    out = result(ctx, {"records": [{"id": i} for i in ids], "gaps": []}, [(ids[0], "Delay claim")])
+    head, _, block = out.content.partition(chr(10))
+    assert not any(code in head for code in odd)  # the raw codes never reach the head
+    assert "CR:X1: CO 0012 \u2014 Delay claim" in block
+    assert f"CR:X4: {'X' * 60}" in block  # an id the head names without a line gets one
+    assert "ص/123" in block
+
+
+def test_a_code_of_exactly_the_limit_keeps_its_own_id() -> None:
+    from app.pmo_agent.tools.lists import MAX_CODE_CHARS, ref_id
+
+    ctx = _ctx()
+    assert ref_id(ctx, "M:", "M" * MAX_CODE_CHARS) == "M:" + "M" * MAX_CODE_CHARS
+    assert ref_id(ctx, "M:", "M" * (MAX_CODE_CHARS + 1)) == "M:X1"

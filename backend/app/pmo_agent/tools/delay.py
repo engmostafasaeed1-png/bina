@@ -183,12 +183,12 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
     driver_rows: list[dict[str, Any]] = []
     chain_drivers: list[dict[str, Any]] = []
     for a in ranked:
-        key = ref_id("A:", a.code)
+        key = ref_id(ctx, "A:", a.code)
         element_keys = []
         for eid in dict.fromkeys(element_ids_of.get(a.code, [])):
             e = elements.get(eid)
             if e is not None:
-                element_keys.append(ref_id("CE:", e.code))
+                element_keys.append(ref_id(ctx, "CE:", e.code))
         driver_rows.append(
             {
                 "id": key,
@@ -202,7 +202,7 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
         refs[key] = activity_ref(pid, a.code, a.name)
         driver_records = list(
             dict.fromkeys(
-                ref_id("CR:", records[rid].record_number)
+                ref_id(ctx, "CR:", records[rid].record_number)
                 for eid in element_ids_of.get(a.code, [])
                 for rid in record_ids_of.get(eid, [])
                 if rid in shown_ids
@@ -210,7 +210,7 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
         )
         driver_mail = list(
             dict.fromkeys(
-                ref_id("M:", mails[mid].mail_number)
+                ref_id(ctx, "M:", mails[mid].mail_number)
                 for eid in element_ids_of.get(a.code, [])
                 for rid in record_ids_of.get(eid, [])
                 for mid in mail_ids_of.get(rid, [])
@@ -227,14 +227,14 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
             }
         )
     for e in elements.values():
-        key = ref_id("CE:", e.code)
+        key = ref_id(ctx, "CE:", e.code)
         refs[key] = element_ref(pid, e.code, e.name)
         texts.append((key, e.name))
 
     element_code = {eid: e.code for eid, e in elements.items()}
     record_rows: list[dict[str, Any]] = []
     for r in shown_records:
-        key = ref_id("CR:", r.record_number)
+        key = ref_id(ctx, "CR:", r.record_number)
         approved = is_approved(r.status_raw)
         row: dict[str, Any] = {
             "id": key,
@@ -242,7 +242,7 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
             "open": not approved,
             "due": iso_day(r.due_on),
             "elements": [
-                ref_id("CE:", element_code[eid])
+                ref_id(ctx, "CE:", element_code[eid])
                 for eid, rids in record_ids_of.items()
                 if r.id in rids
             ],
@@ -259,7 +259,7 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
     mail_rows: list[dict[str, Any]] = []
     number_of = {r.id: r.record_number for r in shown_records}
     for m in shown_mail:
-        key = ref_id("M:", m.mail_number)
+        key = ref_id(ctx, "M:", m.mail_number)
         mail_rows.append(
             {
                 "id": key,
@@ -268,7 +268,7 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
                 "due": iso_day(m.response_required_by),
                 "awaiting_reply": m.id in awaiting,
                 "records": [
-                    ref_id("CR:", number_of[rid])
+                    ref_id(ctx, "CR:", number_of[rid])
                     for rid, mids in mail_ids_of.items()
                     if m.id in mids and rid in number_of
                 ],

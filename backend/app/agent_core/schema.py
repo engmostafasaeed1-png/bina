@@ -1,12 +1,13 @@
 """A small subset of JSON Schema, for validating tool input."""
 
+import math
 import re
 from typing import Any
 
 
 def validate(schema: dict[str, Any], value: Any, path: str = "input") -> str | None:
     """The first way ``value`` breaks ``schema``, or None. Supports ``type`` (object, string,
-    integer, boolean), ``properties``, ``required``, ``additionalProperties: false``,
+    integer, number, boolean), ``properties``, ``required``, ``additionalProperties: false``,
     ``minLength``, ``maxLength``, ``pattern``, ``enum``, ``minimum`` and ``maximum``."""
     kind = schema.get("type")
     if kind == "object":
@@ -38,6 +39,17 @@ def validate(schema: dict[str, Any], value: Any, path: str = "input") -> str | N
     elif kind == "integer":
         if isinstance(value, bool) or not isinstance(value, int):
             return f"{path} must be an integer"
+        if "minimum" in schema and value < schema["minimum"]:
+            return f"{path} must be at least {schema['minimum']}"
+        if "maximum" in schema and value > schema["maximum"]:
+            return f"{path} must be at most {schema['maximum']}"
+    elif kind == "number":
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            return f"{path} must be a number"
         if "minimum" in schema and value < schema["minimum"]:
             return f"{path} must be at least {schema['minimum']}"
         if "maximum" in schema and value > schema["maximum"]:

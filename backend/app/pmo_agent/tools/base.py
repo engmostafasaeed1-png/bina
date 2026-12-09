@@ -71,6 +71,9 @@ class PmoToolContext:
     # each (prefix, key) got, so an id never points at another record later in the turn.
     seq: dict[str, int] = field(default_factory=dict, repr=False)
     numbered: dict[tuple[str, str], str] = field(default_factory=dict, repr=False)
+    # The raw import code behind each numbered code id (``A:X1`` -> "CO 0012"): it goes in the
+    # text block, never the head.
+    codes: dict[str, str] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)
@@ -133,10 +136,11 @@ def _shrink(
     data: dict[str, Any], lines: list[tuple[str, str | None]]
 ) -> tuple[dict[str, Any], list[tuple[str, str | None]]] | None:
     """``data`` cut to a head that fits: the last row of the longest list goes until the JSON
-    fits (half the room when there is text, else all of it). ``truncated`` says what went and
+    fits (one short of half the room when there is text, which is the most ``fit`` leaves the head
+    beside a full block, else all of it). ``truncated`` says what went and
     ``gaps``, if there, gets ``truncated``. Never cuts the JSON text itself; None when no list is
     left to cut and the head is still too long."""
-    budget = MAX_RESULT_CHARS // 2 if lines else MAX_RESULT_CHARS - HEAD_MARGIN
+    budget = MAX_RESULT_CHARS // 2 - 1 if lines else MAX_RESULT_CHARS - HEAD_MARGIN
     if len(dumps(data)) <= budget:
         return data, lines
     data = {k: list(v) if isinstance(v, list) else v for k, v in data.items()}
@@ -159,6 +163,27 @@ def _shrink(
     return data, kept
 
 
+def _with_codes(
+    ctx: PmoToolContext, head: str, texts: list[tuple[str, str | None]]
+) -> list[tuple[str, str | None]]:
+    """``texts`` with the raw code of each numbered code id in front of its line; an id the head
+    names without a line of its own gets one."""
+    if not ctx.codes:
+        return texts
+    out: list[tuple[str, str | None]] = []
+    seen: set[str] = set()
+    for ident, text in texts:
+        code = ctx.codes.get(ident)
+        seen.add(ident)
+        out.append((ident, text if code is None else f"{code} — {text}" if text else code))
+    out.extend(
+        (ident, code)
+        for ident, code in ctx.codes.items()
+        if ident not in seen and f'"{ident}"' in head
+    )
+    return out
+
+
 def result(
     ctx: PmoToolContext,
     data: dict[str, Any],
@@ -178,6 +203,7 @@ def result(
             too_large["gaps"] = gaps
         return ToolOutput(content=dumps(too_large)[:MAX_RESULT_CHARS], is_error=True)
     data, texts = shrunk
+    texts = _with_codes(ctx, dumps(data), texts)
     lines = []
     for ref_id, text in texts:
         cleaned = text_of(text)

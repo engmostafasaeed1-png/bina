@@ -1,7 +1,8 @@
 """The PMO agent's document tools: ``search_documents`` and ``read_document``.
 
 They reach only the chat's project's documents: those of its contracts (``ContractDocument``),
-its letters and the attachments of its mail. A document is a ``D<n>`` id, numbered in title order
+its letters (only when the company has the Notices module, as letters belong to it) and the
+attachments of its mail. A document is a ``D<n>`` id, numbered in title order
 within a search; ``read_document`` maps the id back through this turn's numbering (a search comes
 first) and looks it up again in the project. Page text is read from the stored PDF
 (``parse_pages``) within the tender agent's limits and kept in ``ctx.page_cache`` for the turn.
@@ -89,9 +90,10 @@ def _columns(select_from: Select[Any]) -> Select[Any]:
     )
 
 
-def _project_queries(pid: uuid.UUID) -> list[Select[Any]]:
-    """The three ways a document belongs to the project, each through the project itself."""
-    return [
+def _project_queries(pid: uuid.UUID, letters: bool) -> list[Select[Any]]:
+    """The ways a document belongs to the project, each through the project itself; letters
+    only with ``letters`` (the Notices module is readable)."""
+    queries = [
         _columns(select())
         .select_from(ContractDocument)
         .join(
@@ -106,13 +108,6 @@ def _project_queries(pid: uuid.UUID) -> list[Select[Any]]:
         )
         .where(Contract.project_id == pid),
         _columns(select())
-        .select_from(Letter)
-        .join(
-            Document,
-            (Document.tenant_id == Letter.tenant_id) & (Document.id == Letter.document_id),
-        )
-        .where(Letter.project_id == pid),
-        _columns(select())
         .select_from(MailAttachment)
         .join(
             MailItem,
@@ -126,14 +121,26 @@ def _project_queries(pid: uuid.UUID) -> list[Select[Any]]:
         )
         .where(MailItem.project_id == pid),
     ]
+    if letters:
+        queries.insert(
+            1,
+            _columns(select())
+            .select_from(Letter)
+            .join(
+                Document,
+                (Document.tenant_id == Letter.tenant_id) & (Document.id == Letter.document_id),
+            )
+            .where(Letter.project_id == pid),
+        )
+    return queries
 
 
 async def _project_documents(
-    session: AsyncSession, pid: uuid.UUID, only: uuid.UUID | None = None
+    ctx: PmoToolContext, session: AsyncSession, pid: uuid.UUID, only: uuid.UUID | None = None
 ) -> list[_Doc]:
     """The project's documents, once each, in title order."""
     found: dict[uuid.UUID, _Doc] = {}
-    for query in _project_queries(pid):
+    for query in _project_queries(pid, "notices_claims" in ctx.readable):
         if only is not None:
             query = query.where(Document.id == only)
         for row in await session.execute(query):
@@ -176,9 +183,11 @@ async def search_documents(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOut
         return error("invalid_input", "The query has no words.")
     wanted = min(limit_of({"limit": args.get("limit", DEFAULT_SEARCH_LIMIT)}), MAX_HITS)
     async with ctx.session_factory(ctx.tenant_id) as session:
-        found = await _project_documents(session, pid)
+        found = await _project_documents(ctx, session, pid)
+    unlicensed = ["notices_not_licensed"] if "notices_claims" not in ctx.readable else []
     if not found:
-        return result(ctx, {"documents": [], "hits": [], "count": 0, "gaps": ["no_documents"]})
+        empty = {"documents": [], "hits": [], "count": 0, "gaps": ["no_documents", *unlicensed]}
+        return result(ctx, empty)
     docs = found[:MAX_SEARCH_DOCUMENTS]
     ids = {d.id: next_ref(ctx, PREFIX, str(d.id)) for d in docs}
     loop = asyncio.get_running_loop()
@@ -220,7 +229,7 @@ async def search_documents(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOut
                 at = min(places)
                 lo = max(at - SNIPPET_CHARS // 2, 0)
                 hits.append((doc, page, flat[lo : lo + SNIPPET_CHARS]))
-    gaps: list[str] = []
+    gaps: list[str] = [*unlicensed]
     if skipped:
         gaps.append(f"pages_skipped:{skipped}")
     if len(found) > len(docs):
@@ -295,7 +304,7 @@ async def read_document(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
             "not_found", "That document id is not known in this turn; run search_documents first."
         )
     async with ctx.session_factory(ctx.tenant_id) as session:
-        found = await _project_documents(session, pid, document_id)
+        found = await _project_documents(ctx, session, pid, document_id)
     if not found:
         return error("not_found", "That document is not in this project; run search_documents.")
     doc = found[0]
@@ -348,9 +357,10 @@ DOCUMENT_TOOLS: Final[dict[str, PmoTool]] = {
     for t in (
         tool(
             "search_documents",
-            "Searches the text of the project's contract documents, letters and mail "
-            "attachments for pages that contain all the query words (any case) and returns the "
-            "D<n> ids and pages. Read the pages with read_document to cite a clause.",
+            "Searches the text of the project's contract documents, letters (with the Notices "
+            "module) and mail attachments for pages that contain all the query words (any "
+            "case) and returns the D<n> ids and pages. Read the pages with read_document to cite "
+            "a clause.",
             search_documents,
             object_schema(
                 {

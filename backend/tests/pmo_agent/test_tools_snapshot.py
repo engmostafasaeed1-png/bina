@@ -83,12 +83,35 @@ async def test_snapshot_viewer_has_no_money(
     kpis = next(v for v in ctx.visuals if v.kind == "kpis")
     assert not banned & set(kpis.data) and "spi" in kpis.data
     assert any(v.kind == "trend" for v in ctx.visuals)
+    assert "cost_not_permitted" in head["gaps"]
+    assert "eac_range" not in head["forecast"]
+    assert not banned & _keys([v.data for v in ctx.visuals])
+    assert not any(banned & {w.lower() for w in r.label.split()} for r in ctx.refs.values())
+    assert "SAR" not in json.dumps(head) and "SAR" not in json.dumps([v.data for v in ctx.visuals])
     full = _ctx(tenant, project)
     money = _head(await run_tool(full, "get_project_snapshot", {}))
     assert (
         "cpi" in money["earned_value"]
         and "cpi" in next(v for v in full.visuals if v.kind == "kpis").data
     )
+
+
+async def test_snapshot_eac_range_is_its_own_cited_projection(
+    table_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = table_tenants[0]
+    project = await seed_project(owner_engine, tenant, "Snap", datetime.now().date())
+    ctx = _ctx(tenant, project)
+    head = _head(await run_tool(ctx, "get_project_snapshot", {}))
+    kpis = next(v for v in ctx.visuals if v.kind == "kpis")
+    summary = head["forecast"]
+    assert not {"eac_low", "eac_high"} & set(summary["finish_range"])  # never merged into it
+    assert head["currency"] == "SAR"
+    assert "eac_low" in kpis.data  # the seeded project has a CPI
+    eac = summary["eac_range"]
+    assert eac["label"] == "projection" and eac["method"] == "eac_range"
+    assert eac["inputs"] == ["U3"] and "eac_low" in eac  # the newest update, never uncited
+    assert "U3" in ctx.refs
 
 
 async def test_snapshot_no_baseline_gap(
@@ -109,6 +132,7 @@ async def test_forecast_needs_history(
     head = _head(await run_tool(_ctx(tenant, project), "get_forecast", {}))
     assert head["finish"]["finish_range"]["reason"] == "projection_unavailable"
     assert head["finish"]["slip_trend"]["reason"] == "projection_unavailable"
+    assert head["finish"]["earned_schedule"]["reason"] == "no_progress"  # no EV history yet
 
 
 async def test_forecast_cites_updates(
@@ -121,6 +145,7 @@ async def test_forecast_cites_updates(
     entry = head["finish"]["finish_range"]
     assert entry["inputs"] == ["U1", "U2", "U3", "U4"]
     assert entry["label"] == "projection" and entry["method"] == "finish_range"
+    assert entry["slips_used"] == 3 and "steps_capped" not in entry  # the last 3 slips
     assert ctx.refs["U4"].type == "update"
     assert ctx.refs["U4"].href == f"/projects/{project}/schedule"
     chart = next(v for v in ctx.visuals if v.kind == "forecast")
@@ -136,8 +161,11 @@ async def test_forecast_hides_cost_from_a_viewer(
     head = _head(await run_tool(ctx, "get_forecast", {}))
     assert "cost" not in head and head["gaps"] == ["cost_not_permitted"]
     assert not {"eac_low", "eac_high"} & set(ctx.visuals[-1].data)
-    full = _head(await run_tool(_ctx(tenant, project), "get_forecast", {}))
+    assert "currency" not in ctx.visuals[-1].data and "currency" not in head
+    full_ctx = _ctx(tenant, project)
+    full = _head(await run_tool(full_ctx, "get_forecast", {}))
     assert "eac" in full["cost"] and "gaps" in full
+    assert full["currency"] == "SAR" and full_ctx.visuals[-1].data["currency"] == "SAR"
 
 
 async def test_snapshot_status_text_stays_in_the_block(

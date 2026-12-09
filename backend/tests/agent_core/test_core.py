@@ -37,3 +37,12 @@ def test_check_figures_ignores_ids_and_reads_arabic_digits() -> None:
     flags = check_figures("Late by 30 days.", backing, ids)
     assert len(flags) == 1
     assert flags[0]["figures"] == ["30"]
+
+
+def test_validate_number() -> None:
+    from app.agent_core.schema import validate
+
+    schema = {"type": "number", "minimum": 0}
+    assert validate(schema, 0.5) is None and validate(schema, 3) is None
+    for bad in ("0.9", True, None, float("nan"), float("inf"), -1):
+        assert validate(schema, bad) is not None

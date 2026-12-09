@@ -55,6 +55,8 @@ QUERY: Final[dict[str, Any]] = {
 CODE: Final[dict[str, Any]] = {"type": "string", "minLength": 1, "maxLength": 200}
 STATUS_CHARS: Final = 40
 CURRENCY: Final = re.compile(r"[A-Z]{3}")
+ID_CODE: Final = re.compile(r"[A-Za-z0-9]+(?:[-_/.][A-Za-z0-9]+)*")
+MAX_CODE_CHARS: Final = 32
 LINK_KINDS: Final[tuple[LinkKind, ...]] = (
     "activity_cost_element",
     "mail_unifier",
@@ -73,8 +75,17 @@ def _like(term: str) -> str:
     return f"%{escaped}%"
 
 
-def ref_id(prefix: str, code: str) -> str:
-    return f"{prefix}{text_of(code)}"
+def ref_id(ctx: PmoToolContext, prefix: str, code: str) -> str:
+    """The id ``<prefix><code>`` of a record, for a code the id grammar can carry (letters and
+    digits joined by - _ / or ., at most 32 characters). Any other code (a space, ``#``, Arabic
+    text, a long run) gets a numbered ``<prefix>X<n>`` id and goes in the text block instead
+    (see ``result``), so an import's free text never reaches the head."""
+    cleaned = text_of(code)
+    if len(cleaned) <= MAX_CODE_CHARS and ID_CODE.fullmatch(cleaned):
+        return f"{prefix}{cleaned}"
+    key = next_ref(ctx, f"{prefix}X", cleaned)
+    ctx.codes[key] = cleaned
+    return key
 
 
 def activity_ref(pid: uuid.UUID, code: str, name: str) -> Ref:
@@ -194,7 +205,7 @@ async def list_activities(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutp
     texts = []
     refs: dict[str, Ref] = {}
     for slip, a in rows:
-        key = ref_id("A:", a.code)
+        key = ref_id(ctx, "A:", a.code)
         shown.append(
             {
                 "id": key,
@@ -234,7 +245,7 @@ async def get_cost_elements(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOu
     texts = []
     refs: dict[str, Ref] = {}
     for overrun, e in ranked[: limit_of(args)]:
-        key = ref_id("CE:", e.code)
+        key = ref_id(ctx, "CE:", e.code)
         rows.append(
             {
                 "id": key,
@@ -280,7 +291,7 @@ async def list_change_records(ctx: PmoToolContext, args: dict[str, Any]) -> Tool
     texts = []
     refs: dict[str, Ref] = {}
     for r in records:
-        key = ref_id("CR:", r.record_number)
+        key = ref_id(ctx, "CR:", r.record_number)
         approved = is_approved(r.status_raw)
         row: dict[str, Any] = {
             "id": key,
@@ -339,7 +350,7 @@ async def list_mail(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
     texts = []
     refs: dict[str, Ref] = {}
     for m in mails:
-        key = ref_id("M:", m.mail_number)
+        key = ref_id(ctx, "M:", m.mail_number)
         due = m.response_required_by
         rows.append(
             {
@@ -457,7 +468,7 @@ async def get_links(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
         code = label.split(" — ")[0]
         if kind == "activity":
             key, ref = (
-                ref_id("A:", ident),
+                ref_id(ctx, "A:", ident),
                 Ref(
                     "activity",
                     text_of(label),
@@ -466,7 +477,7 @@ async def get_links(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
             )
         elif kind == "cost_element":
             key, ref = (
-                ref_id("CE:", code),
+                ref_id(ctx, "CE:", code),
                 Ref(
                     "cost_element",
                     text_of(label),
@@ -475,12 +486,12 @@ async def get_links(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
             )
         elif kind == "mail":
             key, ref = (
-                ref_id("M:", code),
+                ref_id(ctx, "M:", code),
                 Ref("mail", text_of(label), f"/projects/{pid}/correspondence/{ident}"),
             )
         else:
             key, ref = (
-                ref_id("CR:", code),
+                ref_id(ctx, "CR:", code),
                 Ref(
                     "change_record",
                     text_of(label),
