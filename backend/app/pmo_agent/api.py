@@ -50,6 +50,7 @@ POLL_SECONDS: Final = 0.3
 HEARTBEAT_SECONDS: Final = 15.0
 STREAM_SECONDS: Final = 360.0  # six minutes: a turn's own cap is five
 SHOWN_CONTENT: Final = ("text", "stop", "language")  # the rest of a message's content is internal
+MAX_EVENT_SEQ: Final = 2**31 - 1  # the events' seq is an int4
 
 # Module-level so the tests can shorten them.
 poll_seconds = POLL_SECONDS
@@ -141,7 +142,7 @@ class MessageView(BaseModel):
     role: str
     status: str  # streaming, done, incomplete, error (a dead turn: error code interrupted)
     error_code: str | None
-    content: dict[str, Any]  # text, stop, language
+    content: dict[str, Any]  # text, stop, language, steps (``[{"tool"}]``)
     figure_flags: list[Any]
     refs: dict[str, Any]
     visuals: list[Any]
@@ -197,24 +198,30 @@ async def _conversation_view(
 
 async def _message_view(session: AsyncSession, message: PmoAgentMessage) -> MessageView:
     """The message as a person sees it: a streaming turn whose job died is over."""
-    status, code = await shown_status(
-        session,
-        "pmo_agent_turn",
-        message.id,
-        message.status,
-        message.error_code,
-        turn.TURN_RUNNING,
-    )
     content = message.content or {}
-    if status not in turn.TURN_RUNNING and status != message.status:
-        status = "incomplete" if content.get("text") or content.get("steps") else "error"
+    status, code = message.status, message.error_code
+    if message.role == "assistant":  # only a turn has a job
+        status, code = await shown_status(
+            session, "pmo_agent_turn", message.id, status, code, turn.TURN_RUNNING
+        )
+        if status not in turn.TURN_RUNNING and status != message.status:
+            status = "incomplete" if content.get("text") or content.get("steps") else "error"
+    shown: dict[str, Any] = {k: content[k] for k in SHOWN_CONTENT if k in content}
+    # one chip per tool call, in order: the tool's name only (no inputs, results or ids)
+    chips = [
+        {"tool": str(call.get("name") or "")}
+        for step in content.get("steps") or []
+        for call in step.get("tool_calls") or []
+    ]
+    if chips:
+        shown["steps"] = chips
     return MessageView(
         id=message.id,
         seq=message.seq,
         role=message.role,
         status=status,
         error_code=code,
-        content={k: content[k] for k in SHOWN_CONTENT if k in content},
+        content=shown,
         figure_flags=message.figure_flags,
         refs=message.refs,
         visuals=message.visuals,
@@ -357,7 +364,7 @@ async def send_message(conversation_id: uuid.UUID, body: MessageIn, user: Reader
 
 async def _poll(
     tenant_id: uuid.UUID, message_id: uuid.UUID, after: int
-) -> tuple[list[PmoAgentEvent], bool, bool]:
+) -> tuple[list[Ev], bool, bool]:
     """The events after ``after``, whether the turn is over, and whether it died (its job
     ended with the message still streaming). The status is read first: a turn's closing events
     are written with its final status, so a finished turn's events are all in the same read."""
@@ -373,7 +380,7 @@ async def _poll(
             message.error_code,
             turn.TURN_RUNNING,
         )
-        events = list(
+        events: list[Ev] = list(
             (
                 await session.execute(
                     select(PmoAgentEvent)
@@ -391,8 +398,7 @@ async def _events(
     request: Request, tenant_id: uuid.UUID, message_id: uuid.UUID, after: int
 ) -> AsyncIterator[str]:
     async def poll(last: int) -> tuple[list[Ev], bool, bool]:
-        events, over, died = await _poll(tenant_id, message_id, last)
-        return list(events), over, died
+        return await _poll(tenant_id, message_id, last)
 
     # the module's timings are read here, at call time, so tests can shorten them
     async for chunk in event_stream(
@@ -412,7 +418,7 @@ async def stream_events(
     message_id: uuid.UUID,
     request: Request,
     user: Readers,
-    after: Annotated[int, Query(ge=0)] = 0,
+    after: Annotated[int, Query(ge=0, le=MAX_EVENT_SEQ)] = 0,
     last_event_id: Annotated[str | None, Header()] = None,
 ) -> StreamingResponse:
     """The turn's events as server-sent events, from after ``after`` (or ``Last-Event-ID``)."""
@@ -436,7 +442,7 @@ async def stream_events(
     if found is None:
         raise PmoAgentError("message_not_found")
     if last_event_id is not None and last_event_id.strip().isdigit():
-        after = int(last_event_id.strip())
+        after = min(int(last_event_id.strip()), MAX_EVENT_SEQ)
     return StreamingResponse(
         _events(request, user.tenant_id, message_id, after),
         media_type="text/event-stream",

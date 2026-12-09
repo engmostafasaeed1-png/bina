@@ -366,3 +366,53 @@ async def test_stream_refuses_other_users_message(
     own = await stream(client, user_message, bearer(tenant, LEAD, sub="user-a"))
     assert own.status_code == 404
     assert (await stream(client, str(uuid.uuid4()), bearer(tenant, LEAD))).status_code == 404
+
+
+async def test_steps_show_tool_names_only(
+    client: httpx.AsyncClient, api_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = api_tenants[0]
+    cid = (await start(client, tenant, await add_project(owner_engine, tenant, "Tower")))["id"]
+    mine = bearer(tenant, LEAD)
+    mid = uuid.UUID((await send(client, cid, mine)).json()["message_id"])
+    steps = [
+        {"text": "Checking", "tool_calls": [{"id": "c1", "name": "get_a", "input": {"x": 1}}]},
+        {"tool_results": [{"id": "c1", "output": {"secret": 1}}]},
+        {
+            "text": "",
+            "tool_calls": [
+                {"id": "c2", "name": "get_b", "input": {}},
+                {"id": "c3", "name": "get_c", "input": {}},
+            ],
+        },
+        {"tool_results": []},
+    ]
+    async with tenant_session(tenant) as session:
+        message = await session.get(PmoAgentMessage, mid)
+        assert message is not None
+        message.content = {**message.content, "steps": steps, "roles": ["admin"]}
+    detail = (await client.get(f"/pmo-agent/conversations/{cid}", headers=mine)).json()
+    user_message, head = detail["messages"]
+    assert head["status"] == "streaming"  # a running turn shows its progress on reload
+    assert head["content"]["steps"] == [{"tool": "get_a"}, {"tool": "get_b"}, {"tool": "get_c"}]
+    assert set(head["content"]) <= {"text", "stop", "language", "steps"}
+    assert "steps" not in user_message["content"]
+
+
+@pytest.mark.usefixtures("fast_stream")
+async def test_huge_resume_points_do_not_fail(
+    client: httpx.AsyncClient,
+    api_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(api, "stream_seconds", 0.2)  # nothing follows a huge point: the cap ends it
+    tenant = api_tenants[0]
+    cid = (await start(client, tenant, await add_project(owner_engine, tenant, "Tower")))["id"]
+    mine = bearer(tenant, LEAD)
+    mid = (await send(client, cid, mine)).json()["message_id"]
+    await add_events(tenant, uuid.UUID(mid), ("done", {"stop": "end_turn"}))
+    header = {**mine, "Last-Event-ID": str(10**30)}
+    assert frames((await stream(client, mid, header)).text) == []
+    assert (await stream(client, mid, mine, after=10**30)).status_code == 422
+    assert [f["id"] for f in frames((await stream(client, mid, mine, after=0)).text)] == ["1"]

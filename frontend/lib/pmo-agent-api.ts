@@ -33,8 +33,14 @@ export type PmoMessage = {
   status: PmoMessageStatus;
   /** A dead turn shows `interrupted`. */
   error_code: string | null;
-  /** Only the shown parts: `text`, `stop`, `language`. */
-  content: { text?: string; stop?: string | null; language?: string };
+  /** Only the shown parts: `text`, `stop`, `language`, `steps`. */
+  content: {
+    text?: string;
+    stop?: string | null;
+    language?: string;
+    /** One chip per tool call, in order (the tool's name only). */
+    steps?: { tool: string }[];
+  };
   figure_flags: unknown[];
   refs: Record<string, PmoRef>;
   visuals: PmoVisual[];
