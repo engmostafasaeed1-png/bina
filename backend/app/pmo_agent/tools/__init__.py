@@ -14,6 +14,7 @@ from app.agent_core.schema import validate
 from app.ai.types import ToolSpec
 from app.pmo_agent.tools.base import PmoTool, PmoToolContext, ToolOutput, error, text_of
 from app.pmo_agent.tools.delay import DELAY_TOOLS
+from app.pmo_agent.tools.documents import DOCUMENT_TOOLS
 from app.pmo_agent.tools.inbox import INBOX_TOOLS
 from app.pmo_agent.tools.lists import LIST_TOOLS
 from app.pmo_agent.tools.portfolio import PORTFOLIO_TOOLS
@@ -27,6 +28,7 @@ TOOLS: dict[str, PmoTool] = {
     **DELAY_TOOLS,
     **INBOX_TOOLS,
     **PORTFOLIO_TOOLS,
+    **DOCUMENT_TOOLS,
 }
 ACTIONS: dict[str, PmoTool] = {}
 
