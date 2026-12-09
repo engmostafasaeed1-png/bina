@@ -4824,5 +4824,301 @@
         "csvHint": "Columns month, value and an optional status (provisional or final, final by default). Up to 2,000 rows, 1 MB. A file with any bad row is refused whole."
       }
     }
+  },
+  "welcome": {
+    "meta": {
+      "title": "Project 3D AI: ask your project",
+      "description": "AI project controls for Saudi developers. Schedule, cost, contracts and tenders in one place, answered from your own figures, in Arabic or English."
+    },
+    "nav": {
+      "label": "Page sections",
+      "skip": "Skip to content",
+      "how": "How it works",
+      "modules": "Modules",
+      "trust": "Trust",
+      "pilot": "Pilot",
+      "faq": "FAQ",
+      "signIn": "Sign in",
+      "cta": "Request a pilot",
+      "language": "العربية",
+      "themeDark": "Switch to dark mode",
+      "themeLight": "Switch to light mode"
+    },
+    "hero": {
+      "eyebrow": "For Saudi real estate developers",
+      "title": "Ask your project.",
+      "subtitle": "Schedule, cost, contracts and tenders in one place. Ask in Arabic or English and get answers from your own figures, with the source behind every number.",
+      "cta": "Request a pilot",
+      "secondary": "See how it works",
+      "points": [
+        "Figures are calculated by rules, never guessed by the AI",
+        "Every answer cites its page, activity or record",
+        "Nothing is sent or changed without your approval"
+      ]
+    },
+    "chat": {
+      "label": "PMO Agent",
+      "demo": "Demo data",
+      "question": "Why is Al-Noor Residences late, and what do I need to decide?",
+      "answer1": "The forecast finish moved 21 days, to 14 September 2027. Most of the slip is on the Tower A façade, which is on the critical path: curtain-wall delivery slipped 18 days.",
+      "answer2": "SPI is 0.92 for November.",
+      "sourceSchedule": "Schedule update 12 · A-4120",
+      "sourceEv": "Earned value · Nov",
+      "decision": "Decision needed: accept the contractor's acceleration proposal, or prepare a notice under Clause 8.5.",
+      "pending": "Draft letter to the contractor",
+      "pendingState": "Waiting for your approval",
+      "assessment": "AI assessment, based on the figures above"
+    },
+    "chips": {
+      "title": "Questions people ask",
+      "items": [
+        "Which notices are due this week?",
+        "Is the project over budget, and where?",
+        "What changed since the last schedule update?",
+        "Which bidder is lowest after corrections?",
+        "Can we release the next escrow draw?"
+      ]
+    },
+    "how": {
+      "title": "How it works",
+      "subtitle": "The AI explains. It does not invent figures.",
+      "steps": [
+        {
+          "title": "Bring your files",
+          "body": "Primavera P6 schedules, ERP cost exports, Aconex letters, contracts and tender documents. No system connection is needed to start."
+        },
+        {
+          "title": "Rules calculate",
+          "body": "Earned value, forecast finish, notice deadlines in Hijri and Gregorian dates, bid levelling and escrow balances are computed by fixed rules."
+        },
+        {
+          "title": "AI explains, with sources",
+          "body": "Ask a question or request a status summary. Every figure in the answer links back to the record or page it came from."
+        },
+        {
+          "title": "You decide",
+          "body": "The AI drafts letters, notices and recommendations. A person with the right permission approves before anything is sent or saved."
+        }
+      ]
+    },
+    "modules": {
+      "title": "What it covers today",
+      "subtitle": "Built for the developer's side of the project, and usable by contractors too.",
+      "new": "New",
+      "items": [
+        {
+          "title": "Project controls",
+          "body": "P6 and ERP imports, SPI and CPI, the finish-date trend, the critical path and change records."
+        },
+        {
+          "title": "Contracts and notices",
+          "body": "FIDIC contracts with Saudi particular conditions read into a register of notice duties, each with its clause, page and clock."
+        },
+        {
+          "title": "Tender evaluation",
+          "body": "Package check before issue, bid levelling, arithmetic and outlier checks, risk review and a draft award recommendation."
+        },
+        {
+          "title": "Off-plan escrow and escalation",
+          "body": "Escrow draws tied to certified progress, evidence and bank lines, plus price escalation by agreed formula and indices."
+        },
+        {
+          "title": "Status summary",
+          "body": "A weekly or monthly project summary in Arabic and English, with the decisions management needs to take.",
+          "isNew": true
+        },
+        {
+          "title": "PMO Agent",
+          "body": "Ask your project or your portfolio a question and get a sourced answer, with forecasts and the root cause of delays.",
+          "isNew": true
+        }
+      ]
+    },
+    "tour": {
+      "title": "A look inside",
+      "subtitle": "Each screen works in Arabic and English.",
+      "note": "Illustration with demo data",
+      "tabs": [
+        {
+          "label": "Schedule",
+          "alt": "Schedule screen showing the finish-date trend against the baseline and late activities"
+        },
+        {
+          "label": "Contract",
+          "alt": "Contract screen showing the register of notice duties with clause, page and status, and a cited answer"
+        },
+        {
+          "label": "Deadlines",
+          "alt": "Deadlines screen listing notice clocks with Hijri and Gregorian dates"
+        },
+        {
+          "label": "Tender",
+          "alt": "Tender screen showing levelled bids with flagged items and scores"
+        },
+        {
+          "label": "Escrow",
+          "alt": "Escrow screen showing draws, certified progress and matched bank lines"
+        },
+        {
+          "label": "Escalation",
+          "alt": "Price escalation screen showing index movements and the adjustment per period"
+        }
+      ]
+    },
+    "roles": {
+      "title": "Who it is for",
+      "items": [
+        {
+          "title": "Projects director",
+          "body": "See which projects need a decision this week, and why."
+        },
+        {
+          "title": "PMO and project controls",
+          "body": "Forecasts, earned value and the critical path from your own P6 and ERP files."
+        },
+        {
+          "title": "Contracts",
+          "body": "Every notice duty with its clause, page and deadline, and drafts ready for review."
+        },
+        {
+          "title": "Tendering and procurement",
+          "body": "Level bids, check risks and draft the award recommendation in hours, not days."
+        }
+      ],
+      "contractors": "Contractors can use the same tools from their side of the contract."
+    },
+    "trust": {
+      "title": "Built to be trusted",
+      "subtitle": "Made for decisions that carry contractual and financial weight.",
+      "items": [
+        {
+          "title": "Rules, not guesses",
+          "body": "Numbers come from fixed calculations. If data is missing, the answer says so instead of guessing."
+        },
+        {
+          "title": "A source for every figure",
+          "body": "Answers cite the page, activity or record they rely on, and AI assessments are marked as such."
+        },
+        {
+          "title": "People approve",
+          "body": "The AI only drafts. Sending, changing records or approving needs an authorised person."
+        },
+        {
+          "title": "Everything is audited",
+          "body": "Every change and every AI request is recorded with who, what and when."
+        },
+        {
+          "title": "Your data stays yours",
+          "body": "Each company's data is kept separate in the database and is not used to train AI models."
+        },
+        {
+          "title": "Hosted where you need it",
+          "body": "On our cloud in Riyadh, or on your own cloud or servers."
+        }
+      ]
+    },
+    "integrations": {
+      "title": "Works with the systems you already use",
+      "subtitle": "Start with file exports. Live connections follow once access is agreed.",
+      "today": "Import today",
+      "planned": "Planned",
+      "items": [
+        {
+          "name": "Primavera P6",
+          "detail": "XER and XML",
+          "planned": false
+        },
+        {
+          "name": "Oracle Fusion ERP",
+          "detail": "Cost exports",
+          "planned": false
+        },
+        {
+          "name": "SAP S/4HANA and Business One",
+          "detail": "Cost exports",
+          "planned": false
+        },
+        {
+          "name": "Aconex",
+          "detail": "Mail register and attachments",
+          "planned": false
+        },
+        {
+          "name": "Oracle Unifier",
+          "detail": "Business process records",
+          "planned": false
+        },
+        {
+          "name": "Microsoft 365",
+          "detail": "Outlook mail and sign-in",
+          "planned": true
+        }
+      ],
+      "disclaimer": "Product names are trademarks of their owners. Project 3D AI is not affiliated with them."
+    },
+    "pilot": {
+      "title": "Start with a pilot",
+      "subtitle": "Prove it on one live project before you commit.",
+      "steps": [
+        {
+          "title": "Week 1",
+          "body": "Agree success criteria and load your project files."
+        },
+        {
+          "title": "Weeks 2 and 3",
+          "body": "Your team uses it on real work, with a short weekly review."
+        },
+        {
+          "title": "Week 4",
+          "body": "Measure the results against the criteria together."
+        },
+        {
+          "title": "Decision",
+          "body": "Go or no-go, based on what your team saw."
+        }
+      ]
+    },
+    "faq": {
+      "title": "Questions",
+      "items": [
+        {
+          "q": "Does the AI calculate our numbers?",
+          "a": "No. Earned value, forecasts, deadlines, bid levelling and escrow balances are calculated by fixed rules. The AI explains them and drafts text, and every figure it uses links to its source."
+        },
+        {
+          "q": "Where is our data hosted?",
+          "a": "On our cloud in Riyadh, or on your own cloud or servers. Each company's data is kept separate, and it is not used to train AI models."
+        },
+        {
+          "q": "Does it work in Arabic?",
+          "a": "Yes. Every screen works right to left, dates are shown in Hijri and Gregorian, and you can ask questions in either language."
+        },
+        {
+          "q": "Do we need to connect our systems first?",
+          "a": "No. The pilot works with file exports from P6, your ERP and Aconex. Live connections can follow once access is agreed."
+        },
+        {
+          "q": "What does a pilot need from us?",
+          "a": "The files of one live project, a named sponsor and a short weekly review with your team."
+        },
+        {
+          "q": "Which AI does it use?",
+          "a": "Claude by Anthropic by default. Each company can be set to an approved provider, with a monthly spending cap."
+        }
+      ]
+    },
+    "final": {
+      "title": "See it on your own project",
+      "subtitle": "Tell us about your projects and we will set up a pilot with your files.",
+      "cta": "Request a pilot",
+      "or": "or write to"
+    },
+    "footer": {
+      "rights": "© 2026 Project 3D AI by Qurtuba Talks",
+      "note": "Screens shown are illustrations with demo data."
+    },
+    "mail": {
+      "subject": "Project 3D AI pilot request"
+    }
   }
 }
