@@ -30,6 +30,8 @@ Goals (v1, approved):
 5. **Rich answers** — figure cards, a small trend chart, tables, and clickable citations that
    open the exact activity, change record, mail, notice clock or document page.
 8. **Two-speed routing** — lookups on a fast model, "why / what next" on the strong model.
+9. **Forecast models from history** — finish and cost-at-completion forecasts from the
+   project's own update history (5.12).
 
 Later (not this PR): 6. export an answer to a Word board pack (reuse `notices/docx_render`);
 7. second opinion on demand (reuse the tender agent's review). Phase 2: what-if schedule
@@ -250,6 +252,35 @@ My calls (correct me): portfolio chat via nullable `project_id`; conversations p
 creator; new `agent_quick` job for the fast tier; deterministic tier rule; visuals from tools,
 not from the model; "Assessment:" marker for inferences; notices shown as "on the project, not
 linked" in the delay chain.
+
+### 5.12 Forecast models from the project's history (added by the user, 2026-12-09)
+
+The user asked for forecasting models based on history. Pure, deterministic code in a new
+`app/pmo/forecast.py`, unit-tested, exposed through a `get_forecast` tool (and summarised in
+`get_project_snapshot`). Every output names its method, its inputs (cited update ids) and is
+labelled a projection; when the minimum data is missing it returns the reason, never a guess.
+
+- **History series.** `earned_value_history(session, project_id)`: SPI, CPI, PV, EV, AC per
+  schedule update, by running the existing pure `compute_ev` with each update's progress and
+  data date (AC = lines posted up to that data date). No new rule: same weights, same
+  left-out counts. Cost parts follow `sees_cost`.
+- **Finish date models:**
+  - *Earned Schedule* (ES, SPI(t), IEAC(t) = actual time / SPI(t)) — the standard best
+    predictor of finish from EV; needs EV and a PV curve.
+  - *Slip trend*: linear fit of forecast finish against data date over the updates
+    ("losing n days per month"), with the fit's R² shown; needs ≥ 3 updates.
+  - *Range from the project's own slips*: P50 / P80 finish by resampling the observed
+    update-to-update finish changes over the remaining updates (fixed seed, so the same data
+    gives the same answer); needs ≥ 4 updates; labelled "based on this project's last n slips".
+- **Cost at completion models** (side by side, as a range): EAC = BAC/CPI; EAC = AC + (BAC−EV)
+  (remaining work at plan); EAC = AC + (BAC−EV)/(CPI×SPI); plus the CPI trend (stable /
+  improving / worsening over the last updates, by the slope of CPI). VAC and TCPI from each.
+- **Visual**: a forecast chart (history of forecast finish per update, baseline line, P50/P80
+  band; EAC methods as a range bar) attached server-side like the other visuals.
+- **Not in this PR**: learning from the company's other projects (reference-class forecasts) —
+  pilot companies have too few finished projects for it to be honest; Phase 2.
+
+Tier rule: forecast questions run on the deep tier. Cost: +1 tool, no extra model calls.
 
 ### Settled after the builder check (my calls)
 
