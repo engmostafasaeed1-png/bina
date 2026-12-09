@@ -2,6 +2,26 @@
 
 Things to know when you upgrade. The newest release comes first.
 
+## AI project status summary
+
+A new card on a project's Overview page that writes a short status summary of the project in English and Arabic, side by side. It is built from the figures the Overview already shows (schedule, cost, contract deadlines, change records); no figure is recomputed. The summary has a headline label (on track, at risk, late, or not available), a section each for schedule and cost, contract and changes, the decisions to take, and where each figure comes from. The user can print it from the browser.
+
+### Upgrade and licence
+
+- **Run the database upgrade on deploy.** One migration is new: `0043_status_summaries`.
+- **No new licence key.** The card follows the Overview's licence gate: a section whose module the company does not have reads "Not available."
+- **New job kind `status_summary`.** It runs when `pmo` or `notices_claims` is licensed. It goes through the existing AI gateway, so each summary counts toward the company's AI spend cap.
+
+### Who can use it
+
+- **Write:** contracts managers and admins ("Write status summary"). One summary at a time per project; a second request while one is being written is refused. Writing needs `pmo` or `notices_claims` to be licensed; a dropped module that is still readable can open earlier summaries but cannot write a new one (403 `module_not_licensed`).
+- **Read:** every reader role. A viewer without the cost role sees the label and dates only (and not the cost sources in the list of where the figures come from); the text is withheld because it may quote cost figures.
+
+### How it checks itself
+
+- **Numbers check.** Every number in the written text is compared with the figures it was built from (Arabic digits and separators included). The check covers values and whole dates: a date must be written as `YYYY-MM-DD` and equal a date in the figures, and a loose year, month or day does not match a date. A count written as a whole number must equal its figure; only a value written with 1 or 2 decimals may be a rounded figure. A number or figure key that matches nothing marks the summary "Needs review" and is listed on the card as "Unmatched figures". The project name is not sent to the model.
+- **Print via the browser.** "Print" opens the browser's print dialog; the open summary prints alone, without the rest of the page or the portal frame.
+
 ## Price escalation
 
 A new module that works out price escalation on a project's contract with a FIDIC-style formula: a fixed portion plus weighted price indices, each compared with its value in the base month. For every payment period it shows the price factor, the adjustment, the running total and the effect of a threshold or a cap. On a developer project (contract role `employer`) the wording is "exposure"; on a contractor project it is "claimable".

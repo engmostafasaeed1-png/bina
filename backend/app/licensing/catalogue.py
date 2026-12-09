@@ -43,7 +43,11 @@ JOB_MODULES: "dict[JobKind, ModuleKey]" = {
     "agent_review": "tender_analysis",
     "escrow_report": "offplan_escrow",
     "escalation_suggest": "price_escalation",
+    "status_summary": "pmo",
 }
 # Jobs that more than one module may run: the P6 import also serves the off-plan escrow module,
 # which is sold alone (without ``pmo``). A job listed here runs when any of its modules is licensed.
-JOB_ANY_MODULES: "dict[JobKind, tuple[ModuleKey, ...]]" = {"pmo_import": ("pmo", "offplan_escrow")}
+JOB_ANY_MODULES: "dict[JobKind, tuple[ModuleKey, ...]]" = {
+    "pmo_import": ("pmo", "offplan_escrow"),
+    "status_summary": ("pmo", "notices_claims"),
+}

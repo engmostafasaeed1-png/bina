@@ -4824,5 +4824,55 @@
         "csvHint": "Columns month, value and an optional status (provisional or final, final by default). Up to 2,000 rows, 1 MB. A file with any bad row is refused whole."
       }
     }
+  },
+  "statusSummary": {
+    "title": "Status summaries",
+    "intro": "A short written summary of where the project stands, in English and Arabic, built from the figures on this page. Check it before you share it.",
+    "write": "Write status summary",
+    "queued": "The summary is queued.",
+    "running": "The summary is being written.",
+    "history": "Earlier summaries",
+    "none": "No status summary has been written yet.",
+    "failed": "This summary could not be written.",
+    "failedCode": "Code: {code}",
+    "needsReview": "Needs review",
+    "headline": {
+      "on_track": "On track",
+      "at_risk": "At risk",
+      "late": "Late",
+      "not_available": "Not available"
+    },
+    "sections": {
+      "headline": "Overall",
+      "schedule_cost": "Schedule and cost",
+      "contract": "Contract",
+      "changes": "Changes"
+    },
+    "english": "English",
+    "arabic": "العربية",
+    "decisions": "Decisions to take",
+    "figure": "Figure",
+    "unmatched": "Unmatched figures",
+    "printTitle": "Status summary",
+    "sources": {
+      "earned_value": "Earned value",
+      "schedule": "Schedule",
+      "p6_xer": "P6 schedule (XER)",
+      "p6_xml": "P6 schedule (XML)",
+      "aconex": "Aconex mail register",
+      "unifier": "Unifier records",
+      "erp": "ERP cost",
+      "escrow": "Escrow",
+      "cost": "Cost",
+      "cost_budget": "Cost budget",
+      "cost_commitment": "Cost commitments"
+    },
+    "freshness": "Where the figures come from",
+    "asOf": "as of",
+    "reviewTitle": "Needs review",
+    "reviewBody": "Some numbers, dates or figure keys in the text do not match the figures on the overview. Check them before you share this summary:",
+    "withheld": "This summary's text is not shown to your role because it may quote cost figures. The label and dates are shown.",
+    "print": "Print",
+    "inProgress": "A status summary of this project is still being written."
   }
 }
