@@ -27,6 +27,7 @@ from app.logs import RequestIdMiddleware, configure_logging, log_format
 from app.notices.claims_api import router as claims_router
 from app.notices.router import router as notices_router
 from app.overview.api import router as overview_router
+from app.overview.status.api import router as status_summary_router
 from app.platform.ai_providers_api import router as platform_ai_providers_router
 from app.platform.ai_routing_api import router as platform_ai_routing_router
 from app.platform.ai_settings_api import router as platform_ai_router
@@ -150,6 +151,7 @@ def create_app() -> FastAPI:
     app.include_router(escrow_router)
     app.include_router(escalation_router)
     app.include_router(overview_router)
+    app.include_router(status_summary_router)
     app.include_router(platform_ai_router)
     app.include_router(platform_ai_providers_router)
     app.include_router(platform_ai_tools_check_router)
