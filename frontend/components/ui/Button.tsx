@@ -3,7 +3,7 @@ import type { ButtonHTMLAttributes } from "react";
 type Kind = "brass" | "ghost" | "dark";
 
 const KIND: Record<Kind, string> = {
-  brass: "bg-[linear-gradient(135deg,#d8b055,#c79a3b)] text-ink font-semibold",
+  brass: "bg-[linear-gradient(135deg,#ffc533,#ffb500)] text-ink font-semibold",
   ghost: "border border-line bg-surface text-text hover:bg-surface-2",
   dark: "bg-nav text-white",
 };
@@ -19,11 +19,5 @@ export function Button({
   type = "button",
   ...rest
 }: { kind: Kind } & ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button
-      type={type}
-      className={buttonClass(kind, className)}
-      {...rest}
-    />
-  );
+  return <button type={type} className={buttonClass(kind, className)} {...rest} />;
 }

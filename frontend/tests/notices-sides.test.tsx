@@ -1032,9 +1032,9 @@ describe("wording", () => {
     }
   });
 
-  it("new user-facing text names the product Project 3D AI", () => {
-    expect(lookup(en, "clock.watching")).toContain("Project 3D AI");
-    expect(lookup(ar, "clock.watching")).toContain("Project 3D AI");
+  it("new user-facing text names the product QIYADAH AI", () => {
+    expect(lookup(en, "clock.watching")).toContain("QIYADAH AI");
+    expect(lookup(ar, "clock.watching")).toContain("QIYADAH AI");
   });
 
   it("every plural form keeps its number", () => {

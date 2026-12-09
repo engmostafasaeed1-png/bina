@@ -1,6 +1,6 @@
 {
   "brand": {
-    "name": "Project 3D AI"
+    "name": "QIYADAH AI"
   },
   "nav": {
     "label": "Main navigation",
@@ -252,7 +252,7 @@
         "forbidden": "You don't have permission to do this.",
         "module_not_licensed": "This module isn't included in your licence.",
         "no_seat": "You don't have a seat in this module. Ask your admin for a seat.",
-        "licence_expired_read_only": "Your licence has expired and Project 3D AI is read-only. New deadlines are no longer tracked."
+        "licence_expired_read_only": "Your licence has expired and QIYADAH AI is read-only. New deadlines are no longer tracked."
       }
     },
     "untitled": "Document"
@@ -536,18 +536,18 @@
       "main": "{title} (main contract)",
       "submit": "Upload letter",
       "uploading": "Uploading…",
-      "done": "Uploaded. Project 3D AI is reading the letter.",
+      "done": "Uploaded. QIYADAH AI is reading the letter.",
       "openLetter": "Open the letter",
       "openRegister": "Open the notice register"
     },
     "errors": {
       "register_not_confirmed": "Confirm this contract's notice register first: letters are read against its confirmed duties.",
-      "duplicate": "This PDF is already stored in Project 3D AI.",
+      "duplicate": "This PDF is already stored in QIYADAH AI.",
       "too_large": "This file is over 32 MB. Split it into smaller PDFs.",
       "blank_title": "Give the letter a title, or leave the title empty."
     },
     "queued": "The letter is waiting to be read.",
-    "reading": "Project 3D AI is reading the letter. This can take a few minutes.",
+    "reading": "QIYADAH AI is reading the letter. This can take a few minutes.",
     "stillReading": "The letter is still being read after 15 minutes. Check again later.",
     "checkAgain": "Check again",
     "failed": {
@@ -820,7 +820,7 @@
     "reminderFailed": "{count, plural, one {A reminder could not be sent — check History} other {# reminders could not be sent — check History}}",
     "ours": "Our deadlines",
     "theirs": "Watching the other side",
-    "theirsHint": "Periods the other side must keep under the contract. Project 3D AI sends no reminders for them.",
+    "theirsHint": "Periods the other side must keep under the contract. QIYADAH AI sends no reminders for them.",
     "theirsReceived": "Their notice received",
     "project": "Project: {name}",
     "clearProject": "Show every project",
@@ -1023,7 +1023,7 @@
       "no_start": "No start date known",
       "received_follow_on": "Their notice under {clause} received"
     },
-    "watching": "The other side owes this notice. Project 3D AI watches their period: it sends no reminders, and there is nothing of yours to draft, sign or mark sent.",
+    "watching": "The other side owes this notice. QIYADAH AI watches their period: it sends no reminders, and there is nothing of yours to draft, sign or mark sent.",
     "received": {
       "legend": "Record the other side's notice",
       "receivedOn": "Date received",
@@ -1046,7 +1046,7 @@
   "draft": {
     "notSent": "Draft — not sent",
     "markedSent": "Notice marked sent",
-    "neverSends": "Project 3D AI never sends the letter. Download it, sign it and send it yourself.",
+    "neverSends": "QIYADAH AI never sends the letter. Download it, sign it and send it yourself.",
     "readOnly": "Only contracts managers can draft letters.",
     "unavailable": "A letter can be drafted once the clock is running.",
     "withdrawn": "This clock is withdrawn, so no letter can be drafted.",
@@ -1082,7 +1082,7 @@
     "saving": "Saving…",
     "download": "Download Word file (.docx)",
     "failed": {
-      "no_source": "No source: Project 3D AI couldn't find the clause, or the event in the letter, to cite, so it wrote no letter. Check the register and the letter, then try again.",
+      "no_source": "No source: QIYADAH AI couldn't find the clause, or the event in the letter, to cite, so it wrote no letter. Check the register and the letter, then try again.",
       "invalid_output": "The draft came back unusable. Try again.",
       "ai_unavailable": "The AI service is unavailable. Try again in a few minutes.",
       "no_ai_key": "AI is not set up for this company.",
@@ -1118,14 +1118,14 @@
     "banner": {
       "endsSoon": "{n, plural, =0 {Your licence ends today.} one {Your licence ends in 1 day.} other {Your licence ends in {n} days.}}",
       "grace": "Your licence has ended. Grace period until {date}.",
-      "readOnly": "Licence expired: Project 3D AI is read-only. New deadlines are no longer tracked.",
+      "readOnly": "Licence expired: QIYADAH AI is read-only. New deadlines are no longer tracked.",
       "none": "No licence uploaded: only core features work.",
       "dev": "Development licence — not for production",
       "noticesDropped": "Notices and claims is no longer in your licence: existing deadlines stay readable. New deadlines are no longer tracked."
     },
     "seatNotice": "Ask your admin for a seat. Without one you can read this module but not change it.",
     "home": {
-      "title": "Welcome to Project 3D AI",
+      "title": "Welcome to QIYADAH AI",
       "intro": "Your deadlines appear here once the Notices and claims module is licensed. Until then the core features work: documents, projects and contracts.",
       "upload": "Upload your licence",
       "uploadBody": "No licence is installed. Upload the licence file you received to switch on your modules."
@@ -1213,11 +1213,11 @@
         "accepted": "Uploaded"
       },
       "refusals": {
-        "not_a_licence": "This isn't a Project 3D AI licence file. Upload the .bina-licence file you were sent.",
+        "not_a_licence": "This isn't a QIYADAH AI licence file. Upload the .bina-licence file you were sent.",
         "bad_signature": "This licence file was changed or damaged. Ask for a new copy.",
-        "untrusted_key": "This licence was not signed by a key Project 3D AI trusts.",
+        "untrusted_key": "This licence was not signed by a key QIYADAH AI trusts.",
         "wrong_tenant": "This licence was issued to a different company.",
-        "wrong_edition": "This licence is for a different edition of Project 3D AI.",
+        "wrong_edition": "This licence is for a different edition of QIYADAH AI.",
         "not_newer": "This licence is not newer than the one already stored.",
         "invalid_payload": "This licence file is incomplete or invalid. Ask for a new copy.",
         "duplicate_licence_id": "A licence with this ID is already stored.",
@@ -1683,7 +1683,7 @@
       "critical": {
         "tableCaption": "Critical and driving-path activities with early dates, total float and path",
         "title": "Critical path",
-        "statement": "Critical path as scheduled by P6 in update {n} (data date {date}). Project 3D AI does not recalculate the schedule.",
+        "statement": "Critical path as scheduled by P6 in update {n} (data date {date}). QIYADAH AI does not recalculate the schedule.",
         "empty": "No activity of this update is critical or on the driving path.",
         "columns": {
           "code": "Code",
@@ -1894,7 +1894,7 @@
     "links": {
       "tableCaption": "Links between the records of this project",
       "title": "Links",
-      "intro": "Links join records of different systems. Project 3D AI proposes them, and a person confirms or rejects each one.",
+      "intro": "Links join records of different systems. QIYADAH AI proposes them, and a person confirms or rejects each one.",
       "loading": "Loading the links…",
       "empty": "No links here.",
       "tabs": {
@@ -2035,13 +2035,13 @@
       },
       "openSettings": "Open the project settings",
       "notReady": "Finish step 2 to import.",
-      "next": "Project 3D AI reads the file in the background. The report shows what was imported, and Last sync updates when it finishes."
+      "next": "QIYADAH AI reads the file in the background. The report shows what was imported, and Last sync updates when it finishes."
     },
     "escrowHint": "Columns are matched by their header, and only the columns you map are read: buyer names and IDs in any other column are never kept. Map no column that holds names to any field; the buyer reference must be a code, not a name.",
     "escrowHintStatement": "For a bank statement, the description of money coming in is not kept: it names the payer."
   },
   "platform": {
-    "ownerOnly": "This page is for the Project 3D AI platform owner.",
+    "ownerOnly": "This page is for the QIYADAH AI platform owner.",
     "ai": {
       "title": "AI settings",
       "intro": "The AI that every customer company on this installation uses: its providers, which provider does each job, and the tokens used. Keys are saved encrypted and never shown again.",
@@ -2434,7 +2434,7 @@
       "wipeThis": "Wipe command",
       "commands": {
         "title": "Commands",
-        "intro": "Run these in PowerShell in the Project 3D AI laptop folder. Replace the values in angle brackets. Passwords are asked for at the prompt, never typed into the command.",
+        "intro": "Run these in PowerShell in the QIYADAH AI laptop folder. Replace the values in angle brackets. Passwords are asked for at the prompt, never typed into the command.",
         "create": "Create a company and its first administrator",
         "addUser": "Add a user to a company",
         "list": "List the companies",
@@ -2806,7 +2806,7 @@
         "licence": "Licence and seats"
       }
     },
-    "logoAlt": "Project 3D AI — See the impact. Make the call."
+    "logoAlt": "QIYADAH AI — AI Project Command Center"
   },
   "guide": {
     "heading": "How this screen helps you",
@@ -2841,12 +2841,12 @@
       "s1": "Upload the contract",
       "s1Body": "Add the Particular and General Conditions on Contracts.",
       "s2": "Confirm the notice duties",
-      "s2Body": "Check the clauses and periods Project 3D AI reads from the contract in its notice register.",
+      "s2Body": "Check the clauses and periods QIYADAH AI reads from the contract in its notice register.",
       "s3": "Start clocks from events",
       "s3Body": "When a letter or an event triggers a clause, confirm it and its deadline appears here."
     },
     "documents": {
-      "value": "Your contracts and their documents, read by Project 3D AI so you can ask questions and track duties.",
+      "value": "Your contracts and their documents, read by QIYADAH AI so you can ask questions and track duties.",
       "expect": "Each contract with its documents, and answers to your questions with the clause they come from.",
       "s1": "Upload the documents",
       "s1Body": "Add the conditions, specifications and appendices as PDF files.",
@@ -2858,7 +2858,7 @@
     "register": {
       "value": "Every notice the contract requires, in one register: what to notify, by whom and how soon.",
       "expect": "Each clause with its period, who owes it (us or the other side) and whether it is confirmed.",
-      "s1": "Let Project 3D AI read the contract",
+      "s1": "Let QIYADAH AI read the contract",
       "s1Body": "The register fills in once the contract's conditions are uploaded.",
       "s2": "Confirm each duty",
       "s2Body": "Check the period and calendar, then confirm it or reject it.",
@@ -2883,7 +2883,7 @@
       "s2": "Upload it on Imports",
       "s2Body": "Choose the P6 source and add the file.",
       "s3": "Compare updates",
-      "s3Body": "Upload each new update; Project 3D AI shows what changed since the last one."
+      "s3Body": "Upload each new update; QIYADAH AI shows what changed since the last one."
     },
     "cost": {
       "value": "See budget, actual cost and CPI from your ERP, in the project's currency.",
@@ -2916,14 +2916,14 @@
       "s3Body": "Filter for letters waiting on you and open each thread."
     },
     "imports": {
-      "value": "Bring the project's data from P6, Aconex, Unifier and your ERP into Project 3D AI in a few clicks.",
+      "value": "Bring the project's data from P6, Aconex, Unifier and your ERP into QIYADAH AI in a few clicks.",
       "expect": "Each upload with its result: rows imported, updated or skipped, and the reason for each skip.",
       "s1": "Check the project settings",
       "s1Body": "Cost files need the currency and ERP system; schedules match on the P6 code.",
       "s2": "Choose the source and add files",
       "s2Body": "Pick the system the file comes from, add the export and its options.",
       "s3": "Review the report",
-      "s3Body": "If a column is unclear, confirm the mapping once; Project 3D AI remembers it next time."
+      "s3Body": "If a column is unclear, confirm the mapping once; QIYADAH AI remembers it next time."
     },
     "contract": {
       "value": "The project's contract, its letters and its notice register, together.",
@@ -2931,7 +2931,7 @@
       "s1": "Attach the contract",
       "s1Body": "Upload the main contract's conditions, or link a contract you already added.",
       "s2": "Add letters as they come",
-      "s2Body": "Upload each letter sent or received; Project 3D AI reads what it notifies.",
+      "s2Body": "Upload each letter sent or received; QIYADAH AI reads what it notifies.",
       "s3": "Confirm the events",
       "s3Body": "Confirm the events a letter raises to start the right deadlines."
     },
@@ -2949,7 +2949,7 @@
       "value": "Know what your company can use, and who has a seat.",
       "expect": "Your licence, its end date, its modules and the seats in use.",
       "s1": "Upload the licence file",
-      "s1Body": "Add the licence file you received from Project 3D AI.",
+      "s1Body": "Add the licence file you received from QIYADAH AI.",
       "s2": "Give people seats",
       "s2Body": "Turn on a seat for each person who needs to change things in a module; viewers need none.",
       "s3": "Renew in time",
@@ -2969,7 +2969,7 @@
       "value": "See every company on this installation at a glance, and the exact commands to manage them.",
       "expect": "Each company with its users, projects and licence, and ready-to-copy commands.",
       "s1": "Create a company",
-      "s1Body": "Copy the create command and run it in PowerShell in the Project 3D AI folder.",
+      "s1Body": "Copy the create command and run it in PowerShell in the QIYADAH AI folder.",
       "s2": "Add its people",
       "s2Body": "Use the add-user command; each person sets their own password.",
       "s3": "Check its licence",
@@ -2977,7 +2977,7 @@
     },
     "importCheck": {
       "value": "Test a customer's cost file before they import it, without saving anything.",
-      "expect": "Whether Project 3D AI can read the file, the columns it found, and the rows it would skip and why.",
+      "expect": "Whether QIYADAH AI can read the file, the columns it found, and the rows it would skip and why.",
       "s1": "Pick the profile",
       "s1Body": "Choose the ERP export the file comes from.",
       "s2": "Add the file",
@@ -4162,7 +4162,7 @@
     }
   },
   "submission": {
-    "product": "Project 3D AI · Sealed bid submission",
+    "product": "QIYADAH AI · Sealed bid submission",
     "kicker": "Sealed bid submission",
     "loading": "Loading…",
     "deadline": "Deadline:",
@@ -5009,7 +5009,7 @@
   },
   "welcome": {
     "meta": {
-      "title": "Project 3D AI: ask your project",
+      "title": "QIYADAH AI: ask your project",
       "description": "AI project controls for Saudi real estate developers. Schedule, cost, contracts, tenders, off-plan escrow and price escalation in one place, answered from your own figures, in Arabic or English."
     },
     "nav": {
@@ -5110,14 +5110,14 @@
           "what": "Bids and BOQs"
         }
       ],
-      "core": "Project 3D AI",
+      "core": "QIYADAH AI",
       "questions": [
         "Will we finish on time, and if not, why?",
         "Which notice clocks are running against us?",
         "Is this bid really the lowest?",
         "Is the escrow draw backed by certified progress?"
       ],
-      "close": "Project 3D AI reads them together and answers in one place, with the source behind each figure."
+      "close": "QIYADAH AI reads them together and answers in one place, with the source behind each figure."
     },
     "how": {
       "kicker": "How it works",
@@ -5558,7 +5558,7 @@
           "planned": true
         }
       ],
-      "disclaimer": "Product names are trademarks of their owners. Project 3D AI is not affiliated with them."
+      "disclaimer": "Product names are trademarks of their owners. QIYADAH AI is not affiliated with them."
     },
     "status": {
       "kicker": "Honest status",
@@ -5675,11 +5675,11 @@
       "or": "or write to"
     },
     "footer": {
-      "rights": "© 2026 Project 3D AI by Qurtuba Talks",
+      "rights": "© 2026 QIYADAH AI by Qurtuba Talks",
       "note": "Screens shown are illustrations with demo data."
     },
     "mail": {
-      "subject": "Project 3D AI pilot request"
+      "subject": "QIYADAH AI pilot request"
     }
   }
 }

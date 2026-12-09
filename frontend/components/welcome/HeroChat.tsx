@@ -73,7 +73,7 @@ export function HeroChat({ t }: { t: HeroChatText }) {
     >
       <figcaption className="flex items-center justify-between gap-3">
         <span className="flex items-center gap-2 font-display font-medium">
-          <span className="inline-flex rounded-full bg-[#ffc400] px-2 py-0.5 text-xs font-semibold text-[#111]">
+          <span className="inline-flex rounded-full bg-[#ffb500] px-2 py-0.5 text-xs font-semibold text-[#111]">
             AI
           </span>
           {t.label}
@@ -85,7 +85,7 @@ export function HeroChat({ t }: { t: HeroChatText }) {
 
       <p
         aria-hidden="true"
-        className={`mt-5 ms-auto min-h-[3rem] max-w-[88%] rounded-[var(--radius-card)] bg-[#ffc400] px-4 py-3 text-sm font-medium text-[#111]${phase === "typing-q" ? " w-caret" : ""}`}
+        className={`mt-5 ms-auto min-h-[3rem] max-w-[88%] rounded-[var(--radius-card)] bg-[#ffb500] px-4 py-3 text-sm font-medium text-[#111]${phase === "typing-q" ? " w-caret" : ""}`}
       >
         {phase === "rest" ? t.question : typed}
       </p>
@@ -120,7 +120,7 @@ export function HeroChat({ t }: { t: HeroChatText }) {
             >
               <div className="flex items-baseline justify-between gap-3 text-xs">
                 <span>
-                  <span className="font-mono text-[#ffc400]" dir="ltr">
+                  <span className="font-mono text-[#ffb500]" dir="ltr">
                     {d.code}
                   </span>{" "}
                   · {d.why}
@@ -140,7 +140,7 @@ export function HeroChat({ t }: { t: HeroChatText }) {
           {t.sources.map((s) => (
             <li
               key={s}
-              className="rounded-md bg-[#ffc400]/15 px-1.5 py-0.5 text-[11px] text-[#ffe6a0]"
+              className="rounded-md bg-[#ffb500]/15 px-1.5 py-0.5 text-[11px] text-[#ffe6a0]"
             >
               {s}
             </li>
@@ -150,7 +150,7 @@ export function HeroChat({ t }: { t: HeroChatText }) {
 
       <div
         data-step
-        className={`w-proposal mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-dashed border-[#ffc400]/50 bg-[#ffc400]/10 px-4 py-3 text-sm${off("proposal")}${at("done") && phase !== "rest" ? " done" : ""}`}
+        className={`w-proposal mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-dashed border-[#ffb500]/50 bg-[#ffb500]/10 px-4 py-3 text-sm${off("proposal")}${at("done") && phase !== "rest" ? " done" : ""}`}
       >
         <div>
           <p className="font-medium">{t.proposalTitle}</p>

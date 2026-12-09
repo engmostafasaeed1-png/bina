@@ -274,7 +274,7 @@ describe("platform console", () => {
     ] as const) {
       for (const [key, text] of Object.entries(strings)) {
         expect(text, `${lang} ${key}`).not.toMatch(/time-barred|invalid|سقط|باطل/i);
-        // The product is Project 3D AI; identifiers such as BINA_SECRETS_KEY keep their name.
+        // The product is QIYADAH AI; identifiers such as BINA_SECRETS_KEY keep their name.
         expect(text, `${lang} ${key}`).not.toMatch(/Bina|بناء|Murshed|مرشد/);
       }
     }

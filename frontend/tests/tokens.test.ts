@@ -14,20 +14,20 @@ function files(dir: string): string[] {
 
 describe("design tokens", () => {
   it.each([
-    ["--color-ink", "#0f2430"],
+    ["--color-ink", "#101010"],
     ["--color-page", "#eef2f2"],
     ["--color-surface", "#ffffff"],
     ["--color-surface-2", "#f6f9f9"],
-    ["--color-text", "#0f2430"],
+    ["--color-text", "#1a1f27"],
     ["--color-muted", "#5e7480"],
     ["--color-line", "#dce5e5"],
-    ["--color-nav", "#0f2430"],
+    ["--color-nav", "#202833"],
     ["--color-navfg", "#c9d8dd"],
     ["--color-lapis", "#2b59e8"],
     ["--color-coral", "#e5553d"],
     ["--color-amber", "#e8a21b"],
     ["--color-green", "#1fa97a"],
-    ["--color-brass", "#c79a3b"],
+    ["--color-brass", "#ffb500"],
     ["--color-teal", "#12b5a6"],
     ["--color-tint-red", "#fce3de"],
     ["--color-on-red", "#a8301d"],
@@ -56,7 +56,7 @@ describe("design tokens", () => {
     expect(dark).toMatch(/--color-text:\s*#e8f0f2/i);
     expect(dark).toMatch(/--color-muted:\s*#8fa6b0/i);
     expect(dark).toMatch(/--color-line:\s*#1f3b47/i);
-    expect(dark).toMatch(/--color-nav:\s*#071419/i);
+    expect(dark).toMatch(/--color-nav:\s*#11161d/i);
   });
 
   it("leaves no removed token as a utility or variable in app/ or components/", () => {

@@ -1,22 +1,22 @@
-/* Design tokens: Dar-style CRM identity. Utilities such as bg-page, text-on-red and
+/* Design tokens: QIYADAH AI identity (Carbon #101010, Charcoal #202833, construction yellow #FFB500). Utilities such as bg-page, text-on-red and
    border-s-lapis are generated from this theme. Lapis is the single action colour;
    coral, amber and green carry status, always paired with words or an icon. Tints
    (tint-*) are badge backgrounds and on-* the matching text. */
 @theme static {
-  --color-ink: #0f2430;
+  --color-ink: #101010;
   --color-page: #eef2f2;
   --color-surface: #ffffff;
   --color-surface-2: #f6f9f9;
-  --color-text: #0f2430;
+  --color-text: #1a1f27;
   --color-muted: #5e7480;
   --color-line: #dce5e5;
-  --color-nav: #0f2430;
+  --color-nav: #202833;
   --color-navfg: #c9d8dd;
   --color-lapis: #2b59e8;
   --color-coral: #e5553d;
   --color-amber: #e8a21b;
   --color-green: #1fa97a;
-  --color-brass: #c79a3b;
+  --color-brass: #ffb500;
   --color-teal: #12b5a6;
   --color-tint-red: #fce3de;
   --color-on-red: #a8301d;
@@ -42,5 +42,5 @@
   --color-text: #e8f0f2;
   --color-muted: #8fa6b0;
   --color-line: #1f3b47;
-  --color-nav: #071419;
+  --color-nav: #11161d;
 }

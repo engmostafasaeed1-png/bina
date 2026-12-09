@@ -71,7 +71,7 @@ function SectionHead({
     <div data-reveal className={`max-w-2xl ${center ? "mx-auto text-center" : ""}`}>
       {kicker ? (
         <p
-          className={`flex items-center gap-2 text-sm font-semibold tracking-wide ${center ? "justify-center" : ""} ${dark ? "text-[#ffc400]" : "text-lapis"}`}
+          className={`flex items-center gap-2 text-sm font-semibold tracking-wide ${center ? "justify-center" : ""} ${dark ? "text-[#ffb500]" : "text-lapis"}`}
         >
           <span aria-hidden="true" className="h-0.5 w-6 rounded-full bg-current" />
           {kicker}
@@ -157,7 +157,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
           <svg
             aria-hidden="true"
             viewBox="0 0 24 24"
-            className="size-4 text-[#ffc400]"
+            className="size-4 text-[#ffb500]"
             fill="none"
             stroke="currentColor"
             strokeWidth="2"
@@ -186,15 +186,28 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
         <div className="relative mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-6">
           <a
             href="#top"
-            aria-label="Project 3D AI"
+            aria-label="QIYADAH AI"
             className="flex shrink-0 items-center gap-2 rounded-[var(--radius-ctl)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
           >
-            <Image src="/brand/project3d-mark.svg" alt="" width={40} height={33} />
+            <Image
+              src="/brand/qiyadah-mark.svg"
+              alt=""
+              width={40}
+              height={40}
+              className="brand-on-light"
+            />
+            <Image
+              src="/brand/qiyadah-mark-dark.svg"
+              alt=""
+              width={40}
+              height={40}
+              className="brand-on-dark"
+            />
             <span
-              className="hidden font-display text-lg font-medium whitespace-nowrap min-[440px]:inline"
+              className="hidden font-display text-lg font-bold tracking-wide whitespace-nowrap min-[440px]:inline"
               dir="ltr"
             >
-              Project 3D AI
+              QIYADAH <span className="text-[#FFB500]">AI</span>
             </span>
           </a>
           <nav aria-label={t("nav.label")} className="ms-4 hidden lg:block">
@@ -265,7 +278,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
           <div className="relative mx-auto grid max-w-6xl gap-12 px-4 pt-16 pb-14 sm:px-6 lg:grid-cols-[1.02fr_1fr] lg:items-center lg:pt-24 lg:pb-20">
             <div>
               <p className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-[#ffd54a] backdrop-blur">
-                <span aria-hidden="true" className="size-2 rounded-full bg-[#ffc400]" />
+                <span aria-hidden="true" className="size-2 rounded-full bg-[#ffb500]" />
                 {t("hero.eyebrow")}
               </p>
               <h1
@@ -302,7 +315,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
                 {chips.map((c) => (
                   <li
                     key={c}
-                    className="rounded-full border border-[#ffc400]/30 bg-[#ffc400]/10 px-3 py-1.5 text-sm text-[#ffe6a0]"
+                    className="rounded-full border border-[#ffb500]/30 bg-[#ffb500]/10 px-3 py-1.5 text-sm text-[#ffe6a0]"
                   >
                     {c}
                   </li>
@@ -403,7 +416,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
                   />
                 </svg>
                 <div className="w-pulse mx-auto flex flex-col items-center gap-3 rounded-[var(--radius-card)] bg-nav px-5 py-6 text-center text-white">
-                  <Image src="/brand/project3d-mark.svg" alt="" width={56} height={46} />
+                  <Image src="/brand/qiyadah-mark-dark.svg" alt="" width={56} height={56} />
                   <span className="font-display font-medium whitespace-nowrap" dir="ltr">
                     {t("problem.core")}
                   </span>
