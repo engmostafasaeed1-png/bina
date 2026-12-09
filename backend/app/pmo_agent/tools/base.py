@@ -1,0 +1,166 @@
+"""The PMO agent's tool framework: the context a call runs in, compact results and errors.
+
+A result is a JSON head of figures and short ids, then one ``<<<SOURCE TEXT`` ...
+``SOURCE TEXT>>>`` block with the text that came from imports (names, subjects, titles), one
+line per id, cleaned so it cannot close the block early. Every result is trimmed to
+``MAX_RESULT_CHARS``, the block kept closed. The records a result names are added to
+``ctx.refs`` (short id -> record, for the answer's links) and a chart to ``ctx.visuals``.
+"""
+
+import json
+import uuid
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, field
+from typing import Any, Final, Literal
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agent_core.results import ToolError, clean, fit
+from app.ai.types import ToolSpec
+from app.auth import CurrentUser
+from app.db import tenant_session
+from app.documents.storage import ObjectStore
+from app.licensing.catalogue import ModuleKey
+from app.tenders.levelling import json_safe
+
+MAX_RESULT_CHARS: Final = 4_000
+BLOCK_OPEN: Final = "<<<SOURCE TEXT"
+BLOCK_CLOSE: Final = "SOURCE TEXT>>>"
+MAX_LIMIT: Final = 50
+DEFAULT_LIMIT: Final = 20
+
+RefType = Literal[
+    "project", "activity", "cost_element", "change_record", "mail", "notice", "document", "update"
+]
+VisualKind = Literal["kpis", "trend", "chain", "table", "forecast"]
+SessionFactory = Callable[[uuid.UUID], AbstractAsyncContextManager[AsyncSession]]
+
+
+@dataclass(frozen=True)
+class Ref:
+    """What a short id stands for. ``href`` is relative to the locale."""
+
+    type: RefType
+    label: str
+    href: str
+
+
+@dataclass(frozen=True)
+class Visual:
+    kind: VisualKind
+    data: dict[str, Any]
+
+
+@dataclass
+class PmoToolContext:
+    """What a tool call may use. ``project_id`` None means the whole portfolio; ``readable`` is
+    the modules the company may read and ``cost_visible`` whether the user may see money."""
+
+    tenant_id: uuid.UUID
+    user: CurrentUser
+    project_id: uuid.UUID | None
+    readable: frozenset[ModuleKey]
+    cost_visible: bool
+    store: ObjectStore | None = None
+    session_factory: SessionFactory = field(default=tenant_session)
+    refs: dict[str, Ref] = field(default_factory=dict)
+    visuals: list[Visual] = field(default_factory=list)
+    page_cache: dict[Any, Any] = field(default_factory=dict, repr=False)
+
+
+@dataclass(frozen=True)
+class ToolOutput:
+    content: str
+    is_error: bool = False
+    untrusted: bool = False  # the result carries imported text (the block)
+
+
+ToolRun = Callable[[PmoToolContext, dict[str, Any]], Awaitable[ToolOutput]]
+
+
+@dataclass(frozen=True)
+class PmoTool:
+    spec: ToolSpec
+    run: ToolRun
+
+
+def tool(name: str, description: str, run: ToolRun, schema: dict[str, Any]) -> PmoTool:
+    return PmoTool(ToolSpec(name, description, schema), run)
+
+
+def object_schema(
+    properties: dict[str, Any] | None = None, required: Sequence[str] = ()
+) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": properties or {},
+        "required": list(required),
+        "additionalProperties": False,
+    }
+
+
+LIMIT_SCHEMA: Final[dict[str, Any]] = {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": MAX_LIMIT,
+    "description": f"rows to return, at most {MAX_LIMIT} (default {DEFAULT_LIMIT})",
+}
+
+
+def limit_of(args: Mapping[str, Any]) -> int:
+    return int(args.get("limit", DEFAULT_LIMIT))
+
+
+def text_of(value: str | None) -> str:
+    """``value`` as one line without the block delimiters."""
+    return clean(value, block_open=BLOCK_OPEN, block_close=BLOCK_CLOSE)
+
+
+def dumps(data: Any) -> str:
+    return json.dumps(json_safe(data), ensure_ascii=False, separators=(",", ":"))
+
+
+def result(
+    ctx: PmoToolContext,
+    data: dict[str, Any],
+    texts: Sequence[tuple[str, str | None]] = (),
+    refs: Mapping[str, Ref] | None = None,
+    visual: Visual | None = None,
+) -> ToolOutput:
+    """The tool's answer: ``data`` as the JSON head and ``texts`` (id, text) as the block."""
+    lines = []
+    for ref_id, text in texts:
+        cleaned = text_of(text)
+        if cleaned:
+            lines.append(f"{ref_id}: {cleaned}")
+    if refs:
+        ctx.refs.update(refs)
+    if visual is not None:
+        ctx.visuals.append(visual)
+    content = fit(
+        dumps(data), lines, MAX_RESULT_CHARS, block_open=BLOCK_OPEN, block_close=BLOCK_CLOSE
+    )
+    return ToolOutput(content=content, untrusted=bool(lines))
+
+
+def error(code: str, message: str) -> ToolOutput:
+    return ToolOutput(content=dumps({"error": code, "message": message}), is_error=True)
+
+
+def require_project(ctx: PmoToolContext) -> uuid.UUID:
+    if ctx.project_id is None:
+        raise ToolError(
+            "project_only", "This tool needs a project; this chat is about the portfolio."
+        )
+    return ctx.project_id
+
+
+def require_notices(ctx: PmoToolContext) -> None:
+    if "notices_claims" not in ctx.readable:
+        raise ToolError("not_licensed", "The company does not have the Notices module.")
+
+
+def require_cost(ctx: PmoToolContext) -> None:
+    if not ctx.cost_visible:
+        raise ToolError("not_permitted", "Cost figures are not available to this user.")
