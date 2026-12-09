@@ -78,6 +78,8 @@ export type StreamOptions = {
   backoffMs?: number;
   /** Test hook: how to wait between reconnects. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** The stream's path for a turn, from seq `after`. Defaults to the tender agent's events path. */
+  path?: (messageId: string, after: number) => string;
 };
 
 function wait(ms: number, signal?: AbortSignal): Promise<void> {
@@ -109,6 +111,7 @@ export async function streamAgentEvents(
   const retries = options.retries ?? STREAM_RETRIES;
   const backoff = options.backoffMs ?? STREAM_BACKOFF_MS;
   const sleep = options.sleep ?? wait;
+  const path = options.path ?? ((id: string, from: number) => tendersApi.agentEventsPath(id, from));
   let after = options.after ?? 0;
   let failures = 0;
 
@@ -117,7 +120,7 @@ export async function streamAgentEvents(
     try {
       const headers: Record<string, string> = { Accept: "text/event-stream" };
       if (after > 0) headers["Last-Event-ID"] = String(after);
-      const res = await requestResponse(tendersApi.agentEventsPath(messageId, after), {
+      const res = await requestResponse(path(messageId, after), {
         headers,
         signal,
         cache: "no-store",
