@@ -58,6 +58,7 @@ const ITEMS: readonly {
   { key: "projects", href: "/projects", icon: "building" },
   { key: "deadlines", href: "/notices", icon: "clock", module: "notices_claims" },
   { key: "documents", href: "/documents", icon: "file", also: ["/contracts", "/letters"] },
+  { key: "modules", href: "/modules", icon: "blocks" },
   { key: "preview", href: "/preview", icon: "sparkles", adminOnly: true },
   { key: "admin", href: "/admin/licence", icon: "shield", adminOnly: true },
   { key: "platformAi", href: "/platform/ai", icon: "settings", platform: true },

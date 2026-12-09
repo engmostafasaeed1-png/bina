@@ -189,7 +189,7 @@ describe("AI console: routing", () => {
     expect(primary(links).value).toBe("p-free");
     expect(within(links).queryByText(R.cited)).toBeNull();
     expect(within(links).getByText(R.descriptions.links)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: R.save }).className).toMatch(/linear-gradient/);
+    expect(screen.getByRole("button", { name: R.save }).className).toContain("bg-[#ffb500]");
   });
 
   it("a not-passed provider is disabled in the cited jobs' selects and enabled for Link suggestions", async () => {

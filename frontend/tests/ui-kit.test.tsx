@@ -198,9 +198,9 @@ describe("KpiCard as a filter button", () => {
 });
 
 describe("Button", () => {
-  it("has a 44px touch target", () => {
+  it("is compact and sharp: 36px tall with 8px corners", () => {
     render(<Button kind="brass">Save</Button>);
-    expect(screen.getByRole("button", { name: "Save" })).toHaveClass("min-h-11");
+    expect(screen.getByRole("button", { name: "Save" })).toHaveClass("min-h-9", "rounded-lg");
   });
 });
 
@@ -594,7 +594,7 @@ describe("DataTable extras", () => {
 
 describe("buttonClass", () => {
   it("gives a link the look of a button", () => {
-    expect(buttonClass("brass")).toContain("min-h-11");
+    expect(buttonClass("brass")).toContain("min-h-9");
     expect(buttonClass("ghost", "w-full")).toContain("w-full");
   });
 });

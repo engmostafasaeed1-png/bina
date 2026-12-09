@@ -40,12 +40,13 @@ const noticesOnly = entitlements(
 );
 
 describe("licence-aware navigation", () => {
-  it("gives an admin with pmo and notices the six company items", () => {
+  it("gives an admin with pmo and notices the seven company items", () => {
     expect(keys(entitlements({ is_admin: true }))).toEqual([
       "portfolio",
       "projects",
       "deadlines",
       "documents",
+      "modules",
       "preview",
       "admin",
     ]);
@@ -58,6 +59,7 @@ describe("licence-aware navigation", () => {
       ["/projects", "building"],
       ["/notices", "clock"],
       ["/documents", "file"],
+      ["/modules", "blocks"],
       ["/preview", "sparkles"],
       ["/admin/licence", "shield"],
     ]);
@@ -69,7 +71,7 @@ describe("licence-aware navigation", () => {
       { is_admin: false },
       { notices_claims: { licensed: false, readable: false } },
     );
-    expect(keys(ent)).toEqual(["portfolio", "projects", "documents"]);
+    expect(keys(ent)).toEqual(["portfolio", "projects", "documents", "modules"]);
   });
 
   it("keeps a dropped but readable notices module in the menu", () => {
@@ -78,7 +80,7 @@ describe("licence-aware navigation", () => {
   });
 
   it("shows only Core items until the entitlements load", () => {
-    expect(keys(null)).toEqual(["portfolio", "projects", "documents"]);
+    expect(keys(null)).toEqual(["portfolio", "projects", "documents", "modules"]);
   });
 
   it("no longer lists tenders or quotes, which still render the placeholder", () => {
