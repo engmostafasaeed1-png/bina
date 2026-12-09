@@ -48,6 +48,7 @@ export const AI_JOBS = [
   "analysis",
   "agent",
   "agent_fast",
+  "agent_quick",
   "agent_review",
 ] as const;
 export type AiJob = (typeof AI_JOBS)[number];
@@ -232,6 +233,7 @@ export const GATE_JOB: Record<AiJob, AiJob> = {
   analysis: "reading",
   agent: "reading",
   agent_fast: "reading",
+  agent_quick: "reading",
   agent_review: "reading",
 };
 

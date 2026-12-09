@@ -131,6 +131,7 @@ const routing = (over: Partial<Routing> = {}): Routing => ({
     analysis: job(),
     agent: job({ tools: true }),
     agent_fast: job({ cited: false }),
+    agent_quick: job({ cited: false, tools: true }),
     agent_review: job(),
   },
   pins: [
@@ -151,6 +152,7 @@ const FULL_JOBS = {
   analysis: { primary_id: "p-claude", fallback_id: null },
   agent: { primary_id: "p-claude", fallback_id: null },
   agent_fast: { primary_id: "p-claude", fallback_id: null },
+  agent_quick: { primary_id: "p-claude", fallback_id: null },
   agent_review: { primary_id: "p-claude", fallback_id: null },
 };
 

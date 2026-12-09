@@ -7,7 +7,15 @@ what the platform owner routes: each job has a primary provider and an optional 
 from typing import Final, Literal, get_args
 
 Job = Literal[
-    "questions", "reading", "drafting", "links", "analysis", "agent", "agent_fast", "agent_review"
+    "questions",
+    "reading",
+    "drafting",
+    "links",
+    "analysis",
+    "agent",
+    "agent_fast",
+    "agent_quick",
+    "agent_review",
 ]
 
 JOBS: Final[tuple[Job, ...]] = get_args(Job)
@@ -29,6 +37,7 @@ GATE_JOB: Final[dict[Job, Job]] = {
     "analysis": "reading",
     "agent": "reading",
     "agent_fast": "reading",
+    "agent_quick": "reading",
     "agent_review": "reading",
 }
 
@@ -56,6 +65,8 @@ _TASK_JOB: Final[dict[str, Job]] = {
     "agent_turn": "agent",
     "agent_summary": "agent_fast",
     "agent_review": "agent_review",
+    "pmo_agent_quick": "agent_quick",
+    "pmo_agent_deep": "agent",
 }
 
 
@@ -73,8 +84,9 @@ TOOLS_EVAL_VERSION: Final = "1"
 # on ``TOOLS_EVAL_JOB`` as well as on their ``GATE_JOB`` when cited (spec 5.8.1). Only ``agent``
 # calls tools: ``agent_fast`` (history summaries) and ``agent_review`` (the second opinion, sent
 # with ``tools=[]``) call none, so they are not held to it, and a second opinion may come from
-# any provider that passed the reading check.
-TOOL_JOBS: Final[frozenset[Job]] = frozenset({"agent"})
+# any provider that passed the reading check. The PMO agent's quick tier (``agent_quick``) calls
+# tools like ``agent`` does.
+TOOL_JOBS: Final[frozenset[Job]] = frozenset({"agent", "agent_quick"})
 
 
 def eval_version(eval_job: str) -> str:
