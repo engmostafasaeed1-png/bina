@@ -22,7 +22,7 @@ JOBS: Final[tuple[Job, ...]] = get_args(Job)
 
 # Jobs whose answers carry citations, so their provider must pass the citation check.
 CITED_JOBS: Final[frozenset[Job]] = frozenset(
-    {"questions", "reading", "drafting", "analysis", "agent", "agent_review"}
+    {"questions", "reading", "drafting", "analysis", "agent", "agent_quick", "agent_review"}
 )
 
 # The job whose evaluation gates a job. Drafting is held to the reading gate: a model that

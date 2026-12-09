@@ -732,7 +732,7 @@ describe("AI console: providers", () => {
         agent_quick: {
           primary_id: "p-spare",
           fallback_id: null,
-          cited: false,
+          cited: true,
           tools: true,
           primary_ok: true,
           fallback_ok: null,

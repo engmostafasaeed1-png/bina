@@ -357,7 +357,7 @@ async def test_set_and_read_routing(client: AsyncClient, owner_engine: AsyncEngi
         "agent_quick": {
             "primary_id": str(claude.id),
             "fallback_id": None,
-            "cited": False,
+            "cited": True,
             "tools": True,
             "primary_ok": True,
             "fallback_ok": None,

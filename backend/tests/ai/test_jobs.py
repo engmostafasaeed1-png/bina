@@ -45,7 +45,15 @@ def test_job_constants() -> None:
         "agent_quick",
         "agent_review",
     )
-    assert CITED_JOBS == {"questions", "reading", "drafting", "analysis", "agent", "agent_review"}
+    assert CITED_JOBS == {
+        "questions",
+        "reading",
+        "drafting",
+        "analysis",
+        "agent",
+        "agent_quick",
+        "agent_review",
+    }
     assert GATE_JOB == {
         "questions": "questions",
         "reading": "reading",

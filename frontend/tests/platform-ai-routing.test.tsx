@@ -131,7 +131,7 @@ const routing = (over: Partial<Routing> = {}): Routing => ({
     analysis: job(),
     agent: job({ tools: true }),
     agent_fast: job({ cited: false }),
-    agent_quick: job({ cited: false, tools: true }),
+    agent_quick: job({ tools: true }),
     agent_review: job(),
   },
   pins: [
