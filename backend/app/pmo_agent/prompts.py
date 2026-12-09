@@ -20,20 +20,19 @@ _LANGUAGE_NAMES: Final[dict[Language, str]] = {"en": "English", "ar": "Arabic"}
 # Share of the letters that must be Arabic for a text to count as Arabic.
 ARABIC_SHARE: Final = 0.3
 
+# English terms, matched at the start of a word (``risks``, ``predicted``, ``compared``).
 _ENGLISH_DEEP: Final = (
     "why",
-    "should",
     "what if",
     "risk",
     "forecast",
     "predict",
     "projection",
     "recommend",
-    "compare",
+    "compar",
     "explain",
     "cause",
     "trend",
-    "EAC",
     "finish date",
 )
 _ARABIC_DEEP: Final = (
@@ -55,9 +54,10 @@ _ARABIC_DEEP: Final = (
 )
 
 
-def _word(term: str) -> re.Pattern[str]:
-    """A term as whole words (case-folded text), so that ``peace`` is not ``EAC``."""
-    return re.compile(r"\b" + r"\s+".join(re.escape(part) for part in term.split()) + r"\b")
+def _prefix(term: str) -> re.Pattern[str]:
+    """An English term (case-folded text) as the start of a word, its words separated by any
+    spaces: ``risk`` matches ``risks``; ``what if`` matches ``what if``."""
+    return re.compile(r"\b" + r"\s+".join(re.escape(part) for part in term.split()))
 
 
 def _stem(term: str) -> re.Pattern[str]:
@@ -65,18 +65,25 @@ def _stem(term: str) -> re.Pattern[str]:
     return re.compile(re.escape(term))
 
 
+# ``should`` takes its contraction, and not ``shoulder``; ``EAC`` is the word or its plural,
+# and not ``peace``.
+_SHOULD: Final = re.compile(r"\bshould(?:n't|n|nt)?\b")
+_EAC: Final = re.compile(r"\beacs?\b")
+
 _DEEP_PATTERNS: Final = (
-    *(_word(term.casefold()) for term in _ENGLISH_DEEP),
+    _SHOULD,
+    _EAC,
+    *(_prefix(term) for term in _ENGLISH_DEEP),
     *(_stem(term) for term in _ARABIC_DEEP),
 )
 # On the portfolio: compare, rank or which; أي (which) only as a word of its own.
 _PORTFOLIO_PATTERNS: Final = (
-    _word("rank"),
-    _word("which"),
-    _word("compare"),
+    _prefix("rank"),
+    _prefix("which"),
+    _prefix("compar"),
     _stem("قارن"),
     _stem("ترتيب"),
-    _word("أي"),
+    re.compile(r"\bأي\b"),
 )
 
 
@@ -119,6 +126,8 @@ lateness, get_decision_inbox for decisions, get_forecast for forecasts, get_proj
 for status.
 - Figures come only from tool results. After each figure, write the id it came from in square \
 brackets, as in "CPI 0.92 [P1]". Never compute, estimate or round a figure yourself.
+- Ids are always written in square brackets, as [id] (for example [P1] or [CR:CR-7@P2]), \
+never bare.
 - Money, CPI and EAC, ETC, VAC or TCPI come only from results that carry them. If a result says \
 not_permitted or not_licensed, say the data is not available to this user.
 - If a result lists gaps or a reason, say what data is missing instead of estimating.
@@ -150,7 +159,9 @@ def system_prompt(
 # The ids the tools emit (Global Constraints, 5.6), with or without their square brackets:
 # P<n>, N<n>, D<n>, U<n>, S<n>, LP<n>; L only inside brackets ([L]); prefixed codes A:, CE:, CR:
 # and M: with any code; an optional cross-project @P<n>; a document page ref D<n> p.<k>.
-_CODE: Final = r"[A-Za-z0-9][A-Za-z0-9._/-]*"
+# A code is a run of letters and digits joined by - _ / or . ; an unbracketed code absorbs a joined
+# suffix (``A:A1200-5`` is one id), so write ids in brackets: ``[A:A1200]-5`` keeps the 5.
+_CODE: Final = r"[A-Za-z0-9]+(?:[-_/.][A-Za-z0-9]+)*"
 _PREFIXED: Final = rf"(?:A|CE|CR|M):{_CODE}"
 _NUMBERED: Final = r"(?:P|N|D|U|S|LP)\d+"
 _ID: Final = rf"(?:{_PREFIXED}|{_NUMBERED})(?:@P\d+)?(?: p\.\d+)?"

@@ -8,6 +8,7 @@ import pytest
 
 from app.pmo_agent.prompts import (
     AGENT_ID_PATTERN,
+    Language,
     choose_tier,
     detect_language,
     system_prompt,
@@ -42,6 +43,15 @@ def test_detect_language_mixed_text_follows_the_arabic_share() -> None:
         "What if the crane fails?",
         "Give me the EAC",
         "What's the finish date?",
+        "What are the risks?",
+        "Show forecasts",
+        "Any recommendations?",
+        "trends in CPI",
+        "predicted finish",
+        "compared to plan",
+        "the causes of delay",
+        "shouldn't we",
+        "What are the EACs?",
     ],
 )
 def test_choose_tier_deep_for_analytical_english(text: str) -> None:
@@ -52,9 +62,9 @@ def test_choose_tier_quick_for_a_plain_figure_question() -> None:
     assert choose_tier("What's our CPI?", False) == "quick"
 
 
-def test_choose_tier_english_words_match_whole_words_only() -> None:
-    assert choose_tier("Show the peace plan", False) == "quick"
-    assert choose_tier("Shoulder works status", False) == "quick"
+@pytest.mark.parametrize("text", ["Shoulder works status", "Show the peace plan", "peace"])
+def test_choose_tier_english_terms_do_not_match_inside_other_words(text: str) -> None:
+    assert choose_tier(text, False) == "quick"
 
 
 def test_choose_tier_deep_for_arabic_analytical_terms() -> None:
@@ -67,13 +77,16 @@ def test_choose_tier_portfolio_compare_and_rank_are_deep() -> None:
     assert choose_tier("rank the projects by CPI", True) == "deep"
     assert choose_tier("which projects are slipping most", False) == "quick"
     assert choose_tier("rank the projects by CPI", False) == "quick"
+    assert choose_tier("ranking of projects by CPI", True) == "deep"
+    assert choose_tier("comparing the two towers", True) == "deep"
+    assert choose_tier("comparing the two towers", False) == "deep"
     assert choose_tier("أي مشروع متأخر؟", True) == "deep"
     assert choose_tier("أي مشروع متأخر؟", False) == "quick"
 
 
 @pytest.mark.parametrize("language", ["en", "ar"])
-def test_system_prompt_fits_the_length_limit(language: str) -> None:
-    assert len(system_prompt(language, False, "Tower A", TODAY)) < 2500  # type: ignore[arg-type]
+def test_system_prompt_fits_the_length_limit(language: Language) -> None:
+    assert len(system_prompt(language, False, "Tower A", TODAY)) < 2500
 
 
 def test_arabic_system_prompt_names_the_arabic_judgement_label() -> None:
@@ -86,6 +99,7 @@ def test_english_system_prompt_states_the_figure_and_judgement_rules() -> None:
     prompt = system_prompt("en", False, None, TODAY)
     assert "Assessment:" in prompt
     assert "square brackets" in prompt
+    assert "always written in square brackets" in prompt
     assert "Answer in English." in prompt
     assert "<<<SOURCE TEXT" in prompt and "SOURCE TEXT>>>" in prompt
     for tool in ("explain_delay", "get_decision_inbox", "get_forecast", "get_project_snapshot"):
@@ -137,3 +151,20 @@ def test_agent_id_pattern_does_not_match_a_bare_l_outside_brackets() -> None:
 def test_agent_id_pattern_keeps_figures_next_to_ids() -> None:
     cleaned = AGENT_ID_PATTERN.sub(" ", "CPI 0.92 [P1] and 45 days [CR:CR-7@P2].")
     assert re.findall(r"\d+(?:\.\d+)?", cleaned) == ["0.92", "45"]
+
+
+@pytest.mark.parametrize(
+    ("text", "figures"),
+    [
+        ("CR:CR-7. 10 days", ["10"]),  # the sentence's dot is not part of the code
+        ("CE:C-10/5 costs", []),  # unbracketed: the joined suffix is part of the id
+        ("A:A1200-5 days", []),  # unbracketed: the joined suffix is part of the id
+        ("[A:A1200]-5 days", ["5"]),  # bracketed: the 5 is a figure of its own
+        ("[CE:C-10]/5 costs", ["5"]),
+    ],
+)
+def test_agent_id_pattern_joined_suffix_is_part_of_an_unbracketed_code(
+    text: str, figures: list[str]
+) -> None:
+    cleaned = AGENT_ID_PATTERN.sub(" ", text)
+    assert re.findall(r"\d+", cleaned) == figures
