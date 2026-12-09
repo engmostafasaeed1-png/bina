@@ -50,12 +50,18 @@ from app.pmo_agent.tools.lists import (
 from app.projects.models import Contract
 
 DEFAULT_DRIVERS: Final = 10
-MAX_LINKED: Final = 20  # change records, mail and clocks listed
+MAX_LINKED: Final = 8  # change records, mail and clocks listed
+MAX_DRIVERS: Final = 20
+DRIVERS_SCHEMA: Final = {
+    **LIMIT_SCHEMA,
+    "maximum": MAX_DRIVERS,
+    "description": "driving activities to follow, at most 20 (default 10)",
+}
 
 
 async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
     pid = require_project(ctx)
-    limit = int(args.get("limit", DEFAULT_DRIVERS))
+    limit = int(args.get("limit", DEFAULT_DRIVERS))  # the schema caps it at MAX_DRIVERS
     gaps: list[str] = []
     data: dict[str, Any] = {}
     texts: list[tuple[str, str | None]] = []
@@ -173,6 +179,7 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
                 if len(notice_rows) >= MAX_LINKED:
                     break
 
+    shown_mail_ids = {m.id for m in shown_mail}
     driver_rows: list[dict[str, Any]] = []
     chain_drivers: list[dict[str, Any]] = []
     for a in ranked:
@@ -207,7 +214,7 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
                 for eid in element_ids_of.get(a.code, [])
                 for rid in record_ids_of.get(eid, [])
                 for mid in mail_ids_of.get(rid, [])
-                if mid in mails
+                if mid in shown_mail_ids
             )
         )
         chain_drivers.append(
@@ -270,16 +277,18 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
         texts.append((key, m.subject))
         refs[key] = mail_ref(pid, m.id, m.mail_number, m.subject)
 
-    if latest is not None and not element_ids_of:
+    if ranked and not element_ids_of:
         gaps.append("no_links")
     if not ctx.cost_visible:
         gaps.append("cost_not_permitted")
-    data["drivers"] = driver_rows
-    data["records"] = record_rows
-    data["mail"] = mail_rows
+    # gaps and finish first: they are the part a long result must not lose
+    head: dict[str, Any] = {"gaps": gaps, "finish": data["finish"]}
+    head["drivers"] = driver_rows
+    head["records"] = record_rows
+    head["mail"] = mail_rows
     if "notices_claims" in ctx.readable:
-        data["notices_on_project"] = notice_rows
-    data["gaps"] = gaps
+        head["notices_on_project"] = notice_rows
+    data = head
     visual = Visual(
         "chain",
         {"finish": data["finish"], "drivers": chain_drivers},
@@ -298,7 +307,7 @@ DELAY_TOOLS: Final[dict[str, PmoTool]] = {
             "notice clocks on the project, marked as not linked. Says in gaps what could not "
             "be followed.",
             explain_delay,
-            object_schema({"limit": LIMIT_SCHEMA}),
+            object_schema({"limit": DRIVERS_SCHEMA}),
         ),
     )
 }

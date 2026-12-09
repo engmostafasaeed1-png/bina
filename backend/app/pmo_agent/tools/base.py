@@ -125,6 +125,39 @@ def dumps(data: Any) -> str:
     return json.dumps(json_safe(data), ensure_ascii=False, separators=(",", ":"))
 
 
+KEPT_WHOLE: Final = frozenset({"gaps", "finish"})
+HEAD_MARGIN: Final = 40
+
+
+def _shrink(
+    data: dict[str, Any], lines: list[tuple[str, str | None]]
+) -> tuple[dict[str, Any], list[tuple[str, str | None]]]:
+    """``data`` cut to a head that fits: the last row of the longest list goes until the JSON
+    fits (half the room when there is text, else all of it). ``truncated`` says what went and
+    ``gaps``, if there, gets ``truncated``. Never cuts the JSON text itself."""
+    budget = MAX_RESULT_CHARS // 2 if lines else MAX_RESULT_CHARS - HEAD_MARGIN
+    if len(dumps(data)) <= budget:
+        return data, lines
+    data = {k: list(v) if isinstance(v, list) else v for k, v in data.items()}
+    dropped: dict[str, int] = {}
+    gone: set[str] = set()
+    while len(dumps(data)) > budget:
+        lists = {k: v for k, v in data.items() if isinstance(v, list) and k not in KEPT_WHOLE}
+        lists = {k: v for k, v in lists.items() if v}
+        if not lists:
+            break
+        key = max(lists, key=lambda k: len(lists[k]))
+        row = data[key].pop()
+        dropped[key] = dropped.get(key, 0) + 1
+        if isinstance(row, dict) and isinstance(row.get("id"), str):
+            gone.add(row["id"])
+        data["truncated"] = dict(dropped)
+    if dropped and isinstance(data.get("gaps"), list) and "truncated" not in data["gaps"]:
+        data["gaps"] = [*data["gaps"], "truncated"]
+    kept = [(i, t) for i, t in lines if i not in gone]
+    return data, kept
+
+
 def result(
     ctx: PmoToolContext,
     data: dict[str, Any],
@@ -133,6 +166,7 @@ def result(
     visual: Visual | None = None,
 ) -> ToolOutput:
     """The tool's answer: ``data`` as the JSON head and ``texts`` (id, text) as the block."""
+    data, texts = _shrink(data, list(texts))
     lines = []
     for ref_id, text in texts:
         cleaned = text_of(text)

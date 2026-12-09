@@ -230,3 +230,69 @@ async def test_no_schedule(table_tenants: list[uuid.UUID], owner_engine: AsyncEn
     head = _head(await run_tool(_ctx(tenant, project), "explain_delay", {}))
     assert head["drivers"] == [] and "no_schedule" in head["gaps"]
     assert head["finish"] == {"latest": None, "baseline": None, "days_late": None}
+
+
+async def test_no_baseline_gap(table_tenants: list[uuid.UUID], owner_engine: AsyncEngine) -> None:
+    tenant = table_tenants[0]
+    project, start = await _seeded(owner_engine, tenant)
+    await _slip(owner_engine, project, start, "A2", 5)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text("update schedule_updates set is_baseline = false where project_id = :p"),
+            {"p": project},
+        )
+    head = _head(await run_tool(_ctx(tenant, project), "explain_delay", {}))
+    assert "no_baseline" in head["gaps"]
+    assert head["drivers"][0]["slip_days"] is None
+    assert head["finish"]["baseline"] is None
+
+
+async def test_many_linked_records_keep_gaps(
+    table_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = table_tenants[0]
+    project, start = await _seeded(owner_engine, tenant)
+    await _chain(owner_engine, tenant, project, start)
+    import_id = await add_import(owner_engine, tenant, project, "unifier")
+    async with owner_engine.begin() as conn:
+        element = (
+            await conn.execute(
+                text("select id from cost_elements where project_id = :p and code = 'C-10'"),
+                {"p": project},
+            )
+        ).scalar_one()
+        for n in range(60):
+            record = (
+                await conn.execute(
+                    text(
+                        "insert into unifier_records (tenant_id, project_id, bp_type, category, "
+                        "record_number, title, status_raw, first_import_id, last_import_id) "
+                        "values (:t, :p, 'Change Order', 'change_order', :n, :title, 'Pending', "
+                        ":i, :i) returning id"
+                    ),
+                    {
+                        "t": tenant,
+                        "p": project,
+                        "n": f"BULK-{n:03d}",
+                        "i": import_id,
+                        "title": "long title " * 30,
+                    },
+                )  # fmt: skip
+            ).scalar_one()
+            await conn.execute(
+                text(
+                    "insert into pmo_links (tenant_id, project_id, kind, unifier_record_id, "
+                    "cost_element_id, status, basis, confidence, decided_by, decided_at) values "
+                    "(:t, :p, 'unifier_cost_element', :r, :e, 'confirmed', 'code_match', 'high', "
+                    "'u', now())"
+                ),
+                {"t": tenant, "p": project, "r": record, "e": element},
+            )
+    ctx = _ctx(tenant, project)
+    out = await run_tool(ctx, "explain_delay", {})
+    assert len(out.content) <= 4000
+    head = _head(out)
+    assert head["gaps"] == [] and head["finish"]["days_late"] == 30
+    assert len(head["records"]) <= 8 and "notices_on_project" in head
+    chain = ctx.visuals[0].data["drivers"][0]
+    assert all(i in ctx.refs for i in chain["records"] + chain["mail"] + chain["elements"])
