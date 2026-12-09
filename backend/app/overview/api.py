@@ -591,7 +591,6 @@ def updates_days_late(updates: list[UpdateView]) -> int | None:
     return None
 
 
-
 @router.get("/overview/projects/late")
 async def get_late_projects(
     request: Request, user: Annotated[CurrentUser, Depends(READERS)]

@@ -50,10 +50,10 @@ async def test_project_overview_equals_the_route(
     headers = _bearer(tenant, "admin")
     routed = (await client.get(f"/projects/{project}/overview", headers=headers)).json()
     user = CurrentUser(user_id="user-1", tenant_id=tenant, email="", roles=frozenset({"admin"}))
-    readable = await readable_modules(tenant)
-    assert {"pmo", "notices_claims"} <= readable
     async with tenant_session(tenant) as session:
-        built = await project_overview(session, user, readable, project)
+        readable = await readable_modules_of(session, tenant)
+        assert {"pmo", "notices_claims"} <= readable
+        built = await project_overview(session, tenant, project, readable, sees_cost(user))
         rows = await portfolio_rows(session, user, readable)
     assert built.model_dump(mode="json") == routed
     table = (await client.get("/overview/portfolio/table", headers=headers)).json()
