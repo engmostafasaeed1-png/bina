@@ -68,6 +68,7 @@ async def _run(
     result: AskResult,
     *,
     with_schedule: bool = True,
+    db_attempts: int = 1,
 ) -> tuple[dict[str, Any], FakeBackend, uuid.UUID]:
     if with_schedule:
         project = await seed_project(owner_engine, tenant, "Tower", date.today())
@@ -87,9 +88,9 @@ async def _run(
             await conn.execute(
                 text(
                     "insert into jobs (tenant_id, kind, ref_id, status, attempts) "
-                    "values (:t, 'status_summary', :r, 'running', 1) returning id"
+                    "values (:t, 'status_summary', :r, 'running', :a) returning id"
                 ),
-                {"t": tenant, "r": summary},
+                {"t": tenant, "r": summary, "a": db_attempts},
             )
         ).scalar_one()
     backend = FakeBackend(script={"status_summary": result})
@@ -113,7 +114,10 @@ async def _run(
             .mappings()
             .one()
         )
-    return dict(row), backend, summary
+        job_status = (
+            await conn.execute(text("select status from jobs where id = :i"), {"i": job_id})
+        ).scalar_one()
+    return {**row, "job_status": job_status}, backend, summary
 
 
 @needs_db
@@ -125,7 +129,7 @@ async def test_job_stores_done_summary(
     assert row["needs_review"] is False
     assert row["sections"]["headline"]["en"] == "The project is on track."
     assert row["sections"]["headline"]["available"] is True
-    assert row["headline"] in {"on_track", "at_risk", "late"}
+    assert row["headline"] == "late"
     assert row["finished_at"] is not None
     assert row["model"] == "fake-model"
     assert backend.requests[0].documents == []
@@ -209,6 +213,7 @@ async def test_no_ai_skips(
     row, _, _ = await _run(owner_engine, store, pmo_tenants[0], result)
     assert row["status"] == "skipped"
     assert row["error_code"] == code
+    assert row["job_status"] == "skipped"
     assert row["sections"] is None
 
 
@@ -246,3 +251,24 @@ def test_demo_answer_parses() -> None:
     texts = [s[lang] for s in answer.sections.values() if s for lang in ("en", "ar")]
     texts += [t for d in answer.decisions for t in (d.en, d.ar)]
     assert unmatched(texts, figures) == []
+
+
+@needs_db
+async def test_stale_attempt_writes_nothing(
+    owner_engine: AsyncEngine, store: ObjectStore, pmo_tenants: list[uuid.UUID]
+) -> None:
+    """The job runs as attempt 2 in the queue; the worker holding attempt 1 lost its lease, so
+    neither its result nor its failure may touch the row."""
+    row, _, _ = await _run(owner_engine, store, pmo_tenants[0], _result(_answer()), db_attempts=2)
+    assert row["status"] == "running" and row["sections"] is None
+    row, _, _ = await _run(owner_engine, store, pmo_tenants[0], _result("prose"), db_attempts=2)
+    assert row["status"] == "running" and row["error_code"] is None
+    code = sorted(AI_NOT_AVAILABLE_CODES)[0]
+    row, _, _ = await _run(
+        owner_engine,
+        store,
+        pmo_tenants[0],
+        AskResult("error", [], "", 0, 0, error_code=code),
+        db_attempts=2,
+    )
+    assert row["status"] == "running" and row["error_code"] is None

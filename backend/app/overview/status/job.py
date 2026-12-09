@@ -18,7 +18,8 @@ import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.types import AskRequest, AskResult
 from app.ai.unavailable import AI_NOT_AVAILABLE_CODES, ROUTING_CODES
@@ -50,6 +51,26 @@ SECTION_BLOCK: Final = {
     "contract": "contract",
     "changes": "changes",
 }
+
+
+# This attempt still holds its job; the lock keeps it so until the row is written.
+_HELD: Final = text(
+    "select 1 from jobs where id = :id and status = 'running' and attempts = :attempts for update"
+)
+
+
+async def _holds(session: AsyncSession, job: ClaimedJob) -> bool:
+    """True while this attempt holds its job. An attempt whose lease was lost to another one
+    must write nothing: its result, failure or skip is stale."""
+    if (await session.execute(_HELD, {"id": job.id, "attempts": job.attempts})).first():
+        return True
+    logger.warning(
+        "Job %s attempt %d no longer holds its job; summary %s left as it is",
+        job.id,
+        job.attempts,
+        job.ref_id,
+    )
+    return False
 
 
 def summary_request(figures: dict[str, Any]) -> AskRequest:
@@ -100,8 +121,8 @@ async def _ask(ctx: "WorkerContext", job: ClaimedJob, figures: dict[str, Any]) -
     if answer.status == "error":
         if answer.error_code in NO_AI:
             code = answer.error_code or ""
+            await _finish(job, "skipped", code)  # before the skip: the job must still be ours
             await queue.skip(job, code)
-            await _finish(job, "skipped", code)
             logger.info("Status summary %s skipped: %s", job.ref_id, code)
             return None
         if answer.retryable:
@@ -137,6 +158,8 @@ async def _store(
 ) -> None:
     sections, bad = checked(answer, figures)
     async with tenant_session(job.tenant_id) as session:
+        if not await _holds(session, job):
+            return
         row = (
             await session.execute(
                 select(ProjectStatusSummary)
@@ -176,6 +199,8 @@ async def _store(
 async def _finish(job: ClaimedJob, status: str, code: str) -> None:
     """End a ``running`` row as ``failed`` or ``skipped`` with ``code``; any other row stays."""
     async with tenant_session(job.tenant_id) as session:
+        if not await _holds(session, job):
+            return
         row = (
             await session.execute(
                 select(ProjectStatusSummary)

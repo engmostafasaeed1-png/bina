@@ -407,10 +407,14 @@ _REASON_WORDS = {
 }
 
 
-def _facts(block: dict[str, Any], labels: tuple[tuple[str, str, str], ...]) -> tuple[str, str]:
+def _facts(
+    block: dict[str, Any], labels: tuple[tuple[str, str, str], ...]
+) -> tuple[str, str] | None:
     """``"label value, ..."`` in English and Arabic for the labelled keys of ``block`` that have
-    a value, each value as the figures give it."""
+    a value, each value as the figures give it; None when none has."""
     found = [(en, ar, block[key]) for key, en, ar in labels if block.get(key) is not None]
+    if not found:
+        return None
     return (
         ", ".join(f"{en} {value}" for en, _, value in found) + ".",
         "، ".join(f"{ar} {value}" for _, ar, value in found) + ".",
@@ -433,8 +437,8 @@ def status_summary_answer(question: str) -> str:
         block = figures.get(key)
         if block is None:
             return None
-        en, ar = _facts(block, labels)
-        return {"en": en, "ar": ar}
+        facts = _facts(block, labels)
+        return None if facts is None else {"en": facts[0], "ar": facts[1]}
 
     answer: dict[str, Any] = {
         "headline": {"en": headline_en, "ar": headline_ar},
