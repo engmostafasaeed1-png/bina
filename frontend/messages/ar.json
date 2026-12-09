@@ -3229,7 +3229,6 @@
       "trendSummary": "{count, plural, one {تحديث واحد} two {تحديثان} few {# تحديثات} many {# تحديثًا} other {# تحديث}}، من {first} إلى {last}. تاريخ الانتهاء في خط الأساس {baseline}.",
       "noBaseline": "لا يوجد خط أساس",
       "update": "التحديث",
-      "updateShort": "التحديث {n}",
       "chainTitle": "ما الذي أخّر الانتهاء",
       "chainFinish": "الانتهاء {latest} مقابل خط الأساس {baseline}",
       "slipDays": "{count, plural, one {تأخر يوم واحد} two {تأخر يومين} few {تأخر # أيام} many {تأخر # يومًا} other {تأخر # يوم}}",
@@ -3238,7 +3237,6 @@
       "records": "سجلات التغيير",
       "showAll": "عرض الكل ({count})",
       "showFewer": "عرض أقل",
-      "noRows": "لا شيء للعرض.",
       "tables": {
         "decision_inbox": "بانتظارك",
         "portfolio": "المحفظة"

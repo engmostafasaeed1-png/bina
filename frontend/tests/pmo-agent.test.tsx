@@ -95,6 +95,48 @@ describe("PmoAgentAnswer", () => {
     expect(screen.getByText("[Q7]")).toHaveAttribute("title", en.pmoAgent.unknownRef);
   });
 
+  it("never reads inherited keys of refs as records", () => {
+    wrap(
+      <PmoAgentAnswer
+        text="See [constructor] and [__proto__] and [toString]."
+        refs={REFS}
+        flags={[]}
+      />,
+    );
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getByText("[constructor]")).toHaveAttribute("title", en.pmoAgent.unknownRef);
+    expect(screen.getByText("[__proto__]")).toHaveAttribute("title", en.pmoAgent.unknownRef);
+    expect(screen.getByText("[toString]")).toBeInTheDocument();
+  });
+
+  it("links only to places inside the app", () => {
+    const refs = { P9: { type: "project", label: "x", href: "https://example.com/x" } };
+    wrap(<PmoAgentAnswer text="See [P9]." refs={refs} flags={[]} />);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("does not call a citation unknown while the answer is still being written", () => {
+    wrap(<PmoAgentAnswer text="Slip [A:A1]." refs={{}} flags={[]} pending />);
+    expect(screen.getByText("[A:A1]")).not.toHaveAttribute("title");
+  });
+
+  it("marks a flagged sentence inside a table row", () => {
+    const text = ["| Item | Note |", "| --- | --- |", "| A | Cost is 90 million. |"].join(
+      String.fromCharCode(10),
+    );
+    const start = Array.from(text).length - "Cost is 90 million. |".length;
+    wrap(
+      <PmoAgentAnswer
+        text={text}
+        refs={{}}
+        flags={[{ start, end: start + 19, sentence: "Cost is 90 million.", figures: ["90"] }]}
+      />,
+    );
+    const flag = screen.getByTestId("figure-flag");
+    expect(flag).toHaveTextContent("Cost is 90 million.");
+    expect(flag.closest("td")).not.toBeNull();
+  });
+
   it("styles an Assessment line with its label", () => {
     wrap(
       <PmoAgentAnswer
@@ -219,6 +261,28 @@ describe("PmoAgentVisuals", () => {
     const chart = screen.getByTestId("visual-trend");
     expect(within(chart).getByRole("img")).toHaveAccessibleName(/2 updates/);
     expect(within(chart).getByRole("table", { hidden: true })).toBeInTheDocument();
+  });
+
+  it("writes the forecast's cost range with its currency", () => {
+    wrap(
+      <PmoAgentVisuals
+        refs={{}}
+        visuals={[
+          {
+            kind: "forecast",
+            data: {
+              history: [{ update: "U1", data_date: "2027-01-01", finish: "2027-06-01" }],
+              eac_low: 95e6,
+              eac_high: 101e6,
+              currency: "SAR",
+            },
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByTestId("visual-forecast").parentElement).toHaveTextContent(
+      "95,000,000 SAR to 101,000,000 SAR",
+    );
   });
 
   it("labels the forecast as a projection", () => {
@@ -357,6 +421,22 @@ describe("PmoAgentPanel", () => {
     expect(await screen.findByRole("button", { name: "Write status summary" })).toBeInTheDocument();
   });
 
+  it("returns focus to the opener when it closes", async () => {
+    const ui = (open: boolean) => (
+      <NextIntlClientProvider locale="en" messages={en}>
+        <button type="button">opener</button>
+        <PmoAgentPanel projectId="p1" open={open} onClose={() => {}} />
+      </NextIntlClientProvider>
+    );
+    const { rerender } = render(ui(false));
+    screen.getByRole("button", { name: "opener" }).focus();
+    rerender(ui(true));
+    await screen.findByRole("dialog");
+    expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+    rerender(ui(false));
+    expect(screen.getByRole("button", { name: "opener" })).toHaveFocus();
+  });
+
   it("renders nothing while closed", () => {
     wrap(<PmoAgentPanel projectId="p1" open={false} onClose={() => {}} />);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -444,6 +524,10 @@ describe("PmoAgentPanel", () => {
     });
     wrap(<PmoAgentPanel projectId="p1" open onClose={() => {}} />);
     expect(await screen.findByText("Looking at the schedule.")).toBeInTheDocument();
+    expect(stream.streamAgentEvents).toHaveBeenCalledWith(
+      "m1",
+      expect.objectContaining({ path: pmoAgentApi.eventsPath }),
+    );
     expect(screen.getByText(`${en.pmoAgent.steps.list_activities}…`)).toBeInTheDocument();
     // The box stays closed to a second message while the turn runs.
     expect(screen.getByRole("button", { name: en.pmoAgent.send })).toBeDisabled();

@@ -3229,7 +3229,6 @@
       "trendSummary": "{count, plural, one {# update} other {# updates}}, from {first} to {last}. Baseline finish {baseline}.",
       "noBaseline": "no baseline",
       "update": "Update",
-      "updateShort": "Update {n}",
       "chainTitle": "What delayed the finish",
       "chainFinish": "Finish {latest} against baseline {baseline}",
       "slipDays": "{count, plural, one {# day late} other {# days late}}",
@@ -3238,7 +3237,6 @@
       "records": "Change records",
       "showAll": "Show all {count}",
       "showFewer": "Show fewer",
-      "noRows": "Nothing to show.",
       "tables": {
         "decision_inbox": "Waiting on you",
         "portfolio": "Portfolio"

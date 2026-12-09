@@ -6,6 +6,8 @@ import { useId, useState, type ReactNode } from "react";
 import { TONE_STROKE } from "@/components/ui/Charts";
 import { Link } from "@/i18n/navigation";
 import type { PmoRef, PmoVisual } from "@/lib/pmo-agent-api";
+
+import { refFor } from "./PmoAgentAnswer";
 import { indexTone, TONE_DOT } from "@/lib/status";
 
 type Refs = Record<string, PmoRef>;
@@ -40,7 +42,8 @@ function useFormat() {
   return {
     rtl: locale === "ar",
     number: (n: number) => number.format(n),
-    money: (n: number) => money.format(n),
+    money: (n: number, currency?: string | null) =>
+      `${money.format(n)}${currency ? ` ${currency}` : ""}`,
     index: (n: number) => n.toFixed(2),
     date: (iso: string | null) => {
       const d = dayOf(iso);
@@ -51,7 +54,7 @@ function useFormat() {
 
 /** A record id as a link to its screen when `refs` knows it, else as plain text. */
 function RefId({ id, refs }: { id: string; refs: Refs }) {
-  const ref = refs[id] ?? refs[id.replace(/\s+p\.\d+$/, "")];
+  const ref = refFor(refs, id);
   if (!ref) return <span>{id}</span>;
   return (
     <Link
@@ -141,7 +144,7 @@ function Kpis({ data }: { data: Data }) {
     const x = indexTone(String(n));
     return x === "neutral" ? "green" : x;
   };
-  const money = (n: number) => `${f.money(n)}${currency ? ` ${currency}` : ""}`;
+  const money = (n: number) => f.money(n, currency);
   return (
     <Frame title={t("kpisLabel")} testId="visual-kpis">
       <dl className="grid grid-cols-2 gap-2">
@@ -347,6 +350,7 @@ function Forecast({ data }: { data: Data }) {
   });
   const low = numeric(data.eac_low);
   const high = numeric(data.eac_high);
+  const currency = text(data.currency);
   if (points.length === 0 && marks.length === 0) return null;
   return (
     <div className="space-y-2">
@@ -361,7 +365,7 @@ function Forecast({ data }: { data: Data }) {
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-muted">{t("eacRange")}</span>
           <span className="font-medium tabular-nums">
-            {t("eacRangeValue", { low: f.money(low), high: f.money(high) })}
+            {t("eacRangeValue", { low: f.money(low, currency), high: f.money(high, currency) })}
           </span>
           <ProjectionTag />
         </p>
@@ -472,7 +476,7 @@ function DataTable({ data, refs }: { data: Data; refs: Refs }) {
     if (n !== null && INDEX_COLUMNS.includes(name)) return f.index(n);
     if (n !== null && name === "amount") {
       const currency = currencyAt >= 0 ? text(row[currencyAt]) : null;
-      return `${f.money(n)}${currency ? ` ${currency}` : ""}`;
+      return f.money(n, currency);
     }
     if (typeof value === "number") return f.number(value);
     return String(value);

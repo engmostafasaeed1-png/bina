@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { Fragment, type ReactNode } from "react";
+import { createContext, Fragment, useContext, type ReactNode } from "react";
 
 import { Link } from "@/i18n/navigation";
 import type { PmoRef } from "@/lib/pmo-agent-api";
@@ -74,10 +74,30 @@ function dropPrefix(segments: Segment[], count: number): Segment[] {
   return out;
 }
 
+/** True while the answer is still being written: its refs have not arrived, so a citation is not yet "unknown". */
+const RefsPending = createContext(false);
+
+/** The record a citation stands for: an own entry of `refs` whose link stays inside the app. */
+export function refFor(refs: Record<string, PmoRef>, id: string): PmoRef | null {
+  for (const key of [id, id.replace(/\s+p\.\d+$/, "")]) {
+    if (!Object.hasOwn(refs, key)) continue;
+    const ref = refs[key];
+    if (
+      ref &&
+      typeof ref.href === "string" &&
+      ref.href.startsWith("/") &&
+      !ref.href.startsWith("//")
+    )
+      return ref;
+  }
+  return null;
+}
+
 /** `[A:A1]` as a link to its record (the id of a page, `D3 p.4`, falls back to the document). */
 function Citation({ id, refs }: { id: string; refs: Record<string, PmoRef> }) {
   const t = useTranslations("pmoAgent");
-  const ref = refs[id] ?? refs[id.replace(/\s+p\.\d+$/, "")];
+  const pending = useContext(RefsPending);
+  const ref = refFor(refs, id);
   if (ref) {
     return (
       <Link
@@ -89,6 +109,7 @@ function Citation({ id, refs }: { id: string; refs: Record<string, PmoRef> }) {
       </Link>
     );
   }
+  if (pending) return <span className="text-muted">[{id}]</span>;
   return (
     <span title={t("unknownRef")} className="text-muted">
       [{id}]
@@ -142,16 +163,45 @@ function Runs({ segments, refs }: { segments: Segment[]; refs: Record<string, Pm
   );
 }
 
-const cells = (row: string) =>
-  row
-    .trim()
-    .replace(/^\||\|$/g, "")
-    .split("|")
-    .map((c) => c.trim());
+/** The cells of a table row, each with its first code point in the text (for the flags). */
+function cellsOf(row: string, from: number): { chars: string[]; from: number }[] {
+  const chars = Array.from(row);
+  const cuts: number[] = [];
+  chars.forEach((c, i) => c === "|" && cuts.push(i));
+  return cuts.slice(0, -1).map((cut, k) => {
+    let start = cut + 1;
+    let end = cuts[k + 1];
+    while (start < end && /\s/.test(chars[start])) start += 1;
+    while (end > start && /\s/.test(chars[end - 1])) end -= 1;
+    return { chars: chars.slice(start, end), from: from + start };
+  });
+}
 
-function MarkdownTable({ rows, refs }: { rows: string[]; refs: Record<string, PmoRef> }) {
-  const [head, ...rest] = rows.map(cells);
-  const body = rest.filter((r) => !r.every((c) => TABLE_RULE.test(c) && c.includes("-")));
+function Cell({
+  cell,
+  flags,
+  refs,
+}: {
+  cell: { chars: string[]; from: number };
+  flags: readonly PmoFigureFlag[];
+  refs: Record<string, PmoRef>;
+}) {
+  return <Runs segments={lineSegments(cell.chars, cell.from, flags)} refs={refs} />;
+}
+
+function MarkdownTable({
+  rows,
+  flags,
+  refs,
+}: {
+  rows: { text: string; from: number }[];
+  flags: readonly PmoFigureFlag[];
+  refs: Record<string, PmoRef>;
+}) {
+  const [head, ...rest] = rows.map((r) => cellsOf(r.text, r.from));
+  const body = rest.filter(
+    (r) => !r.every((c) => TABLE_RULE.test(c.chars.join("")) && c.chars.includes("-")),
+  );
   return (
     <div className="overflow-x-auto rounded-[var(--radius-ctl)] border border-line">
       <table className="w-full text-sm">
@@ -159,7 +209,7 @@ function MarkdownTable({ rows, refs }: { rows: string[]; refs: Record<string, Pm
           <tr>
             {head.map((c, i) => (
               <th key={i} scope="col" className="px-3 py-1.5 text-start font-medium">
-                <Inline text={c} refs={refs} />
+                <Cell cell={c} flags={flags} refs={refs} />
               </th>
             ))}
           </tr>
@@ -169,7 +219,7 @@ function MarkdownTable({ rows, refs }: { rows: string[]; refs: Record<string, Pm
             <tr key={i}>
               {r.map((c, j) => (
                 <td key={j} className="px-3 py-1.5 text-start align-top tabular-nums">
-                  <Inline text={c} refs={refs} />
+                  <Cell cell={c} flags={flags} refs={refs} />
                 </td>
               ))}
             </tr>
@@ -182,20 +232,22 @@ function MarkdownTable({ rows, refs }: { rows: string[]; refs: Record<string, Pm
 
 type Block =
   | { kind: "line"; text: string; from: number }
-  | { kind: "table"; rows: string[] }
+  | { kind: "table"; rows: { text: string; from: number }[] }
   | { kind: "gap" };
 
 function blocksOf(text: string): Block[] {
   const blocks: Block[] = [];
   let from = 0;
-  let table: string[] = [];
+  let table: { text: string; from: number }[] = [];
   const flush = () => {
     if (table.length > 0) blocks.push({ kind: "table", rows: table });
     table = [];
   };
   for (const line of text.split("\n")) {
-    if (TABLE_ROW.test(line)) table.push(line);
-    else {
+    if (TABLE_ROW.test(line)) {
+      const lead = Array.from(line).length - Array.from(line.trimStart()).length;
+      table.push({ text: line.trim(), from: from + lead });
+    } else {
       flush();
       blocks.push(line.trim() === "" ? { kind: "gap" } : { kind: "line", text: line, from });
     }
@@ -214,44 +266,50 @@ export function PmoAgentAnswer({
   text,
   refs,
   flags,
+  pending = false,
 }: {
   text: string;
   refs: Record<string, PmoRef>;
   flags: readonly unknown[];
+  /** The answer is still being written: its citations are not judged yet. */
+  pending?: boolean;
 }) {
   const t = useTranslations("pmoAgent");
   const good = cleanFlags(flags, Array.from(text).length);
   const blocks = blocksOf(text);
   return (
-    <div className="space-y-2 leading-relaxed" data-testid="answer-text">
-      {blocks.map((b, i) => {
-        if (b.kind === "gap") return null;
-        if (b.kind === "table") return <MarkdownTable key={i} rows={b.rows} refs={refs} />;
-        const chars = Array.from(b.text);
-        const segments = lineSegments(chars, b.from, good);
-        const prefix = ASSESSMENT.exec(b.text);
-        if (prefix) {
+    <RefsPending.Provider value={pending}>
+      <div className="space-y-2 leading-relaxed" data-testid="answer-text">
+        {blocks.map((b, i) => {
+          if (b.kind === "gap") return null;
+          if (b.kind === "table")
+            return <MarkdownTable key={i} rows={b.rows} flags={good} refs={refs} />;
+          const chars = Array.from(b.text);
+          const segments = lineSegments(chars, b.from, good);
+          const prefix = ASSESSMENT.exec(b.text);
+          if (prefix) {
+            return (
+              <div
+                key={i}
+                data-testid="assessment"
+                className="space-y-1 rounded-[var(--radius-ctl)] bg-surface-2 px-3 py-2 text-sm"
+              >
+                <span className="block text-xs font-semibold uppercase tracking-wide text-muted">
+                  {t("assessment")}
+                </span>
+                <p className="whitespace-pre-wrap">
+                  <Runs segments={dropPrefix(segments, Array.from(prefix[0]).length)} refs={refs} />
+                </p>
+              </div>
+            );
+          }
           return (
-            <div
-              key={i}
-              data-testid="assessment"
-              className="space-y-1 rounded-[var(--radius-ctl)] bg-surface-2 px-3 py-2 text-sm"
-            >
-              <span className="block text-xs font-semibold uppercase tracking-wide text-muted">
-                {t("assessment")}
-              </span>
-              <p className="whitespace-pre-wrap">
-                <Runs segments={dropPrefix(segments, Array.from(prefix[0]).length)} refs={refs} />
-              </p>
-            </div>
+            <p key={i} className="whitespace-pre-wrap">
+              <Runs segments={segments} refs={refs} />
+            </p>
           );
-        }
-        return (
-          <p key={i} className="whitespace-pre-wrap">
-            <Runs segments={segments} refs={refs} />
-          </p>
-        );
-      })}
-    </div>
+        })}
+      </div>
+    </RefsPending.Provider>
   );
 }

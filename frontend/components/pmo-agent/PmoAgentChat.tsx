@@ -159,7 +159,12 @@ function PmoAgentMessage({
           aria-busy={streaming}
           data-testid="answer"
         >
-          <PmoAgentAnswer text={body} refs={streaming ? {} : message.refs} flags={flags} />
+          <PmoAgentAnswer
+            text={body}
+            refs={streaming ? {} : message.refs}
+            flags={flags}
+            pending={streaming}
+          />
         </div>
       )}
       {streaming && !body && tools.length === 0 && (
