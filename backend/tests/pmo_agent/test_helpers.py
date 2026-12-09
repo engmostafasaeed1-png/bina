@@ -112,3 +112,35 @@ async def test_baseline_dates_of_a_seeded_code(
     async with tenant_session(tenant) as session:
         dates = await baseline_dates(session, baseline, ["A1", "nope"])
     assert dates == {"A1": (start, start + timedelta(days=150))}
+
+
+async def test_q_treats_percent_and_underscore_literally(
+    client: httpx.AsyncClient, table_tenants: list[uuid.UUID], owner_engine: AsyncEngine
+) -> None:
+    tenant = table_tenants[0]
+    project, _ = await _seeded(owner_engine, tenant)
+    update = await _latest_update(owner_engine, project)
+    async with owner_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "update schedule_activities set code = 'A_1' where update_id = :u and code = 'A1'"
+            ),
+            {"u": update},
+        )
+        await conn.execute(
+            text(
+                "update schedule_activities set code = 'AB1' where update_id = :u and code = 'A2'"
+            ),
+            {"u": update},
+        )
+    async with tenant_session(tenant) as session:
+        found, total = await activities(session, update, q="A_1")
+        percent, none = await activities(session, update, q="%")
+    assert [a.code for a in found] == ["A_1"] and total == 1
+    assert percent == [] and none == 0
+    routed = await client.get(
+        f"/pmo/schedule-updates/{update}/activities",
+        headers=_bearer(tenant, "admin"),
+        params={"q": "A_1"},
+    )
+    assert [a["code"] for a in routed.json()["items"]] == ["A_1"]

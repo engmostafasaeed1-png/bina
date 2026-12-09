@@ -289,7 +289,7 @@ async def activities(
     if is_critical is not None:
         where.append("a.is_critical" if is_critical else "not a.is_critical")
     if q:
-        where.append("(a.code ilike :q escape '' or a.name ilike :q escape '')")
+        where.append("(a.code ilike :q escape '\\' or a.name ilike :q escape '\\')")
         params["q"] = f"%{_escaped(q)}%"
     if wbs:
         where.append(_WBS_BELOW)
