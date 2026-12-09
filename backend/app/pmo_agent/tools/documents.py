@@ -307,8 +307,8 @@ DOCUMENT_TOOLS: Final[dict[str, PmoTool]] = {
         tool(
             "search_documents",
             "Searches the text of the project's contract documents, letters and mail "
-            "attachments for pages that contain all the query words (any case) and returns the D<n> ids "
-            "and pages. Read the pages with read_document to cite a clause.",
+            "attachments for pages that contain all the query words (any case) and returns the "
+            "D<n> ids and pages. Read the pages with read_document to cite a clause.",
             search_documents,
             object_schema(
                 {
