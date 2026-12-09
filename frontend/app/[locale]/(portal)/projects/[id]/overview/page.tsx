@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 import { use, useContext } from "react";
 
+import { AskPmoAgent } from "@/components/overview/AskPmoAgent";
 import { ProjectDashboard } from "@/components/overview/ProjectDashboard";
 import { ProjectHero } from "@/components/overview/ProjectHero";
 import { ProjectTools } from "@/components/overview/ProjectTools";
@@ -70,7 +71,8 @@ export default function ProjectOverviewPage({ params }: { params: Promise<{ id: 
         <div>
           <div className="print:hidden">
             <ProjectHero view={shown} code={project?.code} />
-            <div className="-mt-3 mb-3 flex justify-end empty:hidden">
+            <div className="-mt-3 mb-3 flex flex-wrap items-center justify-end gap-2 empty:hidden">
+              <AskPmoAgent projectId={id} />
               <GuideToggle screen="overview" />
             </div>
             <ScreenGuide screen="overview" projectId={id} />

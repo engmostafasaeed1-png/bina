@@ -4,6 +4,7 @@ import { PortfolioCharts } from "@/components/overview/PortfolioCharts";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
+import { AskPmoAgent } from "@/components/overview/AskPmoAgent";
 import { AttentionList } from "@/components/overview/AttentionList";
 import { PortfolioKpis } from "@/components/overview/PortfolioKpis";
 import { ProjectsTable } from "@/components/overview/ProjectsTable";
@@ -139,7 +140,9 @@ export default function PortfolioPage() {
         sub={sub}
         guide={{ screen: "portfolio" }}
         actions={
-          <Segmented<"portfolio" | "all">
+          <>
+            <AskPmoAgent projectId={null} />
+            <Segmented<"portfolio" | "all">
             label={t("view.label")}
             value="portfolio"
             options={[
@@ -148,6 +151,7 @@ export default function PortfolioPage() {
             ]}
             onChange={(v) => v === "all" && router.push("/projects")}
           />
+          </>
         }
       />
 

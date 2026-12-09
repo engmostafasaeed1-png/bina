@@ -3137,6 +3137,7 @@
     }
   },
   "pmoAgent": {
+    "ask": "Ask the PMO Agent",
     "heading": "PMO assistant",
     "scopeProject": "Ask about this project",
     "scopePortfolio": "Ask about the whole portfolio",
