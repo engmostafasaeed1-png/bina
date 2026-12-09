@@ -13,12 +13,13 @@ from app.agent_core.results import ToolError
 from app.agent_core.schema import validate
 from app.ai.types import ToolSpec
 from app.pmo_agent.tools.base import PmoTool, PmoToolContext, ToolOutput, error, text_of
+from app.pmo_agent.tools.delay import DELAY_TOOLS
 from app.pmo_agent.tools.lists import LIST_TOOLS
 from app.pmo_agent.tools.snapshot import SNAPSHOT_TOOLS
 
 logger = logging.getLogger(__name__)
 
-TOOLS: dict[str, PmoTool] = {**LIST_TOOLS, **SNAPSHOT_TOOLS}
+TOOLS: dict[str, PmoTool] = {**LIST_TOOLS, **SNAPSHOT_TOOLS, **DELAY_TOOLS}
 ACTIONS: dict[str, PmoTool] = {}
 
 

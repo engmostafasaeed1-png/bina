@@ -62,7 +62,7 @@ LINK_KINDS: Final[tuple[LinkKind, ...]] = (
 )
 
 
-def _day(value: date | datetime | None) -> str | None:
+def iso_day(value: date | datetime | None) -> str | None:
     if value is None:
         return None
     return (value.date() if isinstance(value, datetime) else value).isoformat()
@@ -73,11 +73,55 @@ def _like(term: str) -> str:
     return f"%{escaped}%"
 
 
-def _id(prefix: str, code: str) -> str:
+def ref_id(prefix: str, code: str) -> str:
     return f"{prefix}{text_of(code)}"
 
 
-def _round(value: float | None) -> float | None:
+def activity_ref(pid: uuid.UUID, code: str, name: str) -> Ref:
+    return Ref(
+        "activity",
+        text_of(f"{code} — {name}"),
+        f"/projects/{pid}/schedule?activity={quote(code, safe='')}",
+    )
+
+
+def element_ref(pid: uuid.UUID, code: str, name: str | None) -> Ref:
+    return Ref(
+        "cost_element",
+        text_of(f"{code} — {name}" if name else code),
+        f"/projects/{pid}/cost?element={quote(code, safe='')}",
+    )
+
+
+def record_ref(pid: uuid.UUID, number: str, title: str | None) -> Ref:
+    return Ref(
+        "change_record",
+        text_of(f"{number} — {title}" if title else number),
+        f"/projects/{pid}/change-records?record={quote(number, safe='')}",
+    )
+
+
+def mail_ref(pid: uuid.UUID, mail_id: uuid.UUID, number: str, subject: str | None) -> Ref:
+    return Ref(
+        "mail",
+        text_of(f"{number} — {subject}" if subject else number),
+        f"/projects/{pid}/correspondence/{mail_id}",
+    )
+
+
+def activity_slip(
+    a: schedule.ActivityView, dates: dict[str, tuple[datetime | None, datetime | None]]
+) -> int | None:
+    """Days the activity's finish (actual, else early) lies after its baseline finish matched by
+    code; none when either is missing."""
+    finish = a.actual_finish or a.early_finish
+    planned = dates.get(a.code, (None, None))[1]
+    if finish is None or planned is None:
+        return None
+    return (finish.date() - planned.date()).days
+
+
+def rounded(value: float | None) -> float | None:
     return None if value is None else round(value, 1)
 
 
@@ -100,8 +144,8 @@ async def get_schedule_updates(ctx: PmoToolContext, args: dict[str, Any]) -> Too
         rows.append(
             {
                 "id": key,
-                "data_date": _day(u.data_date),
-                "finish": _day(u.finish_date),
+                "data_date": iso_day(u.data_date),
+                "finish": iso_day(u.finish_date),
                 "change_vs_previous_days": u.finish_change_days,
                 "change_vs_baseline_days": change,
                 "baseline": u.is_baseline,
@@ -136,14 +180,9 @@ async def list_activities(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutp
     rows: list[tuple[int | None, Any]] = []
     unmatched = 0
     for a in found:
-        finish = a.actual_finish or a.early_finish
-        planned = dates.get(a.code, (None, None))[1]
-        slip = None
-        if finish is not None and planned is not None:
-            slip = (finish.date() - planned.date()).days
-        if planned is None:
+        if dates.get(a.code, (None, None))[1] is None:
             unmatched += 1
-        rows.append((slip, a))
+        rows.append((activity_slip(a, dates), a))
     if mode == "late":
         rows = sorted(
             (r for r in rows if r[0] is not None and r[0] > 0),
@@ -155,23 +194,19 @@ async def list_activities(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutp
     texts = []
     refs: dict[str, Ref] = {}
     for slip, a in rows:
-        key = _id("A:", a.code)
+        key = ref_id("A:", a.code)
         shown.append(
             {
                 "id": key,
-                "float_days": _round(a.total_float_days),
-                "pct": _round(a.percent_complete),
-                "finish": _day(a.actual_finish or a.early_finish),
+                "float_days": rounded(a.total_float_days),
+                "pct": rounded(a.percent_complete),
+                "finish": iso_day(a.actual_finish or a.early_finish),
                 "slip_days": slip,
                 "critical": a.is_critical,
             }
         )
         texts.append((key, a.name))
-        refs[key] = Ref(
-            "activity",
-            text_of(f"{a.code} — {a.name}"),
-            f"/projects/{pid}/schedule?activity={quote(a.code, safe='')}",
-        )
+        refs[key] = activity_ref(pid, a.code, a.name)
     data = {
         "activities": shown,
         "total": total,
@@ -199,7 +234,7 @@ async def get_cost_elements(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOu
     texts = []
     refs: dict[str, Ref] = {}
     for overrun, e in ranked[: limit_of(args)]:
-        key = _id("CE:", e.code)
+        key = ref_id("CE:", e.code)
         rows.append(
             {
                 "id": key,
@@ -210,11 +245,7 @@ async def get_cost_elements(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOu
             }
         )
         texts.append((key, e.name))
-        refs[key] = Ref(
-            "cost_element",
-            text_of(f"{e.code} — {e.name}" if e.name else e.code),
-            f"/projects/{pid}/cost?element={quote(e.code, safe='')}",
-        )
+        refs[key] = element_ref(pid, e.code, e.name)
     return result(ctx, {"cost_elements": rows, "total": len(elements)}, texts, refs)
 
 
@@ -249,13 +280,13 @@ async def list_change_records(ctx: PmoToolContext, args: dict[str, Any]) -> Tool
     texts = []
     refs: dict[str, Ref] = {}
     for r in records:
-        key = _id("CR:", r.record_number)
+        key = ref_id("CR:", r.record_number)
         approved = is_approved(r.status_raw)
         row: dict[str, Any] = {
             "id": key,
             "approved": approved,
             "open": not approved,
-            "due": _day(r.due_on),
+            "due": iso_day(r.due_on),
         }
         if ctx.cost_visible:
             row["amount"] = r.amount
@@ -265,11 +296,7 @@ async def list_change_records(ctx: PmoToolContext, args: dict[str, Any]) -> Tool
         rows.append(row)
         status = text_of(r.status_raw)[:STATUS_CHARS]
         texts.append((key, f"[{status}] {text_of(r.title)}" if status else r.title))
-        refs[key] = Ref(
-            "change_record",
-            text_of(f"{r.record_number} — {r.title}" if r.title else r.record_number),
-            f"/projects/{pid}/change-records?record={quote(r.record_number, safe='')}",
-        )
+        refs[key] = record_ref(pid, r.record_number, r.title)
     return result(ctx, {"change_records": rows, "total": int(total)}, texts, refs)
 
 
@@ -312,23 +339,19 @@ async def list_mail(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
     texts = []
     refs: dict[str, Ref] = {}
     for m in mails:
-        key = _id("M:", m.mail_number)
+        key = ref_id("M:", m.mail_number)
         due = m.response_required_by
         rows.append(
             {
                 "id": key,
                 "direction": m.direction,
-                "sent_on": _day(m.sent_on),
-                "due": _day(due),
+                "sent_on": iso_day(m.sent_on),
+                "due": iso_day(due),
                 "overdue": due is not None and due < on,
             }
         )
         texts.append((key, m.subject))
-        refs[key] = Ref(
-            "mail",
-            text_of(f"{m.mail_number} — {m.subject}" if m.subject else m.mail_number),
-            f"/projects/{pid}/correspondence/{m.id}",
-        )
+        refs[key] = mail_ref(pid, m.id, m.mail_number, m.subject)
     return result(ctx, {"mail": rows, "total": int(total)}, texts, refs)
 
 
@@ -364,7 +387,7 @@ async def list_notice_clocks(ctx: PmoToolContext, args: dict[str, Any]) -> ToolO
                 "id": key,
                 "side": "ours" if (duty.owed_by or "us") == "us" else "theirs",
                 "status": clock.status,
-                "due": _day(clock.due_date),
+                "due": iso_day(clock.due_date),
                 "days_left": facts.days_left,
                 "urgency": facts.urgency,
             }
@@ -434,7 +457,7 @@ async def get_links(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
         code = label.split(" — ")[0]
         if kind == "activity":
             key, ref = (
-                _id("A:", ident),
+                ref_id("A:", ident),
                 Ref(
                     "activity",
                     text_of(label),
@@ -443,7 +466,7 @@ async def get_links(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
             )
         elif kind == "cost_element":
             key, ref = (
-                _id("CE:", code),
+                ref_id("CE:", code),
                 Ref(
                     "cost_element",
                     text_of(label),
@@ -452,12 +475,12 @@ async def get_links(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
             )
         elif kind == "mail":
             key, ref = (
-                _id("M:", code),
+                ref_id("M:", code),
                 Ref("mail", text_of(label), f"/projects/{pid}/correspondence/{ident}"),
             )
         else:
             key, ref = (
-                _id("CR:", code),
+                ref_id("CR:", code),
                 Ref(
                     "change_record",
                     text_of(label),
