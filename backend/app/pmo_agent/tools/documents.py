@@ -23,7 +23,10 @@ from app.agent_core.results import ToolError
 from app.documents.models import Document
 from app.pmo.models import MailAttachment, MailItem
 from app.pmo_agent.tools.base import (
+    BLOCK_CLOSE,
+    BLOCK_OPEN,
     LIMIT_SCHEMA,
+    MAX_RESULT_CHARS,
     PmoTool,
     PmoToolContext,
     Ref,
@@ -34,6 +37,7 @@ from app.pmo_agent.tools.base import (
     object_schema,
     require_project,
     result,
+    text_of,
     tool,
 )
 from app.projects.models import Contract, ContractDocument, Letter
@@ -229,7 +233,7 @@ async def search_documents(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOut
         gaps.append(f"stopped:{stopped}")
     data = {
         "documents": [{"id": ids[d.id], "pages": d.page_count} for d in docs],
-        "hits": [{"doc": ids[d.id], "page": p} for d, p, _ in hits],
+        "hits": [{"id": f"{ids[d.id]} p.{p}", "doc": ids[d.id], "page": p} for d, p, _ in hits],
         "count": len(hits),
         "gaps": gaps,
     }
@@ -265,6 +269,23 @@ def _doc_id(ctx: PmoToolContext, ref: str) -> uuid.UUID | None:
     return None
 
 
+def _last_that_fits(ref_id: str, title: str, lines: dict[int, str], start: int) -> int:
+    """The last page whose text, with the earlier ones, fits the block's room; at least
+    ``start`` (the first page is returned, cut, even when it alone is too long)."""
+    trimmed = len(f"[trimmed to {MAX_RESULT_CHARS} characters]")
+    head = 160  # the head's size, with room for the page range and the gaps
+    fixed = len(BLOCK_OPEN) + len(BLOCK_CLOSE) + 1
+    room = max(MAX_RESULT_CHARS // 2, MAX_RESULT_CHARS - head - trimmed - 2) - fixed - trimmed - 1
+    used = len(f"{ref_id}: {text_of(title)}") + 1
+    last = start
+    for page, line in lines.items():
+        used += len(line) + 1
+        if used > room:
+            break
+        last = page
+    return last
+
+
 async def read_document(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
     pid = require_project(ctx)
     start, end = _page_range(args["pages"])
@@ -283,18 +304,39 @@ async def read_document(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
     if end - start + 1 > MAX_READ_PAGES:
         end = start + MAX_READ_PAGES - 1
         note = f"at most {MAX_READ_PAGES} pages per call; ask for the next pages separately"
-    pages = await _pages(ctx, doc, end)
+    if start > doc.page_count:  # the count recorded at upload: no need to parse
+        return error(
+            "page_out_of_range",
+            f"The document has {doc.page_count} pages; page {start} is past it.",
+        )
+    try:
+        pages = await asyncio.wait_for(_pages(ctx, doc, end), SEARCH_BUDGET_SECONDS)
+    except TimeoutError as exc:
+        raise ToolError("timeout", "Reading the document took too long; try fewer pages.") from exc
     if start > pages.total:
         return error(
             "page_out_of_range", f"The document has {pages.total} pages; page {start} is past it."
         )
     end = min(end, pages.total)
-    data: dict[str, Any] = {"doc": ref_id, "page_count": pages.total, "pages": f"{start}-{end}"}
+    lines = {
+        page: f"{ref_id} p.{page}: {text_of(pages.texts[page - 1] or NO_TEXT_LAYER)}"
+        for page in range(start, end + 1)
+    }
+    last = _last_that_fits(ref_id, doc.title, lines, start)
+    data: dict[str, Any] = {
+        "doc": ref_id,
+        "page_count": pages.total,
+        "pages_returned": f"{start}-{last}",
+        "gaps": [],
+    }
+    if last < end:
+        data["gaps"].append("text_trimmed")
+        data["next_page"] = last + 1
     if note is not None:
         data["note"] = note
     texts: list[tuple[str, str | None]] = [(ref_id, doc.title)]
     refs = {ref_id: _ref(doc, ref_id, start)}
-    for page in range(start, end + 1):
+    for page in range(start, last + 1):
         label = f"{ref_id} p.{page}"
         texts.append((label, pages.texts[page - 1] or NO_TEXT_LAYER))
         refs[label] = _ref(doc, label, page)

@@ -1,6 +1,7 @@
 """The PMO agent's document tools: search and read the project's own documents only."""
 
 import json
+import re
 import uuid
 from typing import Any
 
@@ -110,7 +111,9 @@ async def test_search_finds_letter_text(
     out = await run_tool(ctx, "search_documents", {"query": "NOTICE of a CLAIM"})
 
     head = _head(out)
-    assert head["hits"] == [{"doc": "D2", "page": 3}]  # D1 is "A cover": title order
+    assert head["hits"] == [
+        {"id": "D2 p.3", "doc": "D2", "page": 3}
+    ]  # D1 is "A cover": title order
     assert head["gaps"] == []
     assert "B notice" not in json.dumps(head)  # titles and snippets only in the block
     assert out.untrusted
@@ -119,7 +122,7 @@ async def test_search_finds_letter_text(
     assert ctx.refs["D2 p.3"].href == f"/documents/{letter}?page=3"
 
     read = await run_tool(ctx, "read_document", {"doc": "D2", "pages": "3"})
-    assert _head(read)["pages"] == "3-3"
+    assert _head(read)["pages_returned"] == "3-3"
     assert "28 days" in read.content
 
 
@@ -206,7 +209,7 @@ async def test_read_document_page_limit(
     out = await run_tool(ctx, "read_document", {"doc": "d1", "pages": "1-9"})
 
     head = _head(out)
-    assert head["pages"] == "1-5"
+    assert head["pages_returned"] == "1-5"
     assert head["page_count"] == 9
     assert "5 pages" in head["note"]
     assert "D1 p.5: " in out.content
@@ -245,3 +248,73 @@ async def test_no_documents_and_portfolio_chat(
 
     portfolio = await run_tool(_ctx(tenant, None, store), "search_documents", {"query": "claim"})
     assert _head(portfolio)["error"] == "project_only"
+
+
+async def test_out_of_range_start_does_not_parse(
+    own_tenants: list[uuid.UUID],
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant = own_tenants[0]
+    project = await add_project(owner_engine, tenant, "Tower")
+    contract = await _contract(owner_engine, tenant, project)
+    doc = await _document(owner_engine, store, tenant, "Short", [CLAUSE])
+    await _letter(owner_engine, tenant, project, contract, doc)
+    ctx = _ctx(tenant, project, store)
+    await run_tool(ctx, "search_documents", {"query": "claim"})
+    ctx.page_cache.clear()
+
+    def fail(*_: Any) -> Any:
+        raise AssertionError("parsed")
+
+    monkeypatch.setattr("app.pmo_agent.tools.documents.parse_pages", fail)
+    out = await run_tool(ctx, "read_document", {"doc": "D1", "pages": "100000-100004"})
+
+    assert _head(out)["error"] == "page_out_of_range"
+
+
+async def test_read_reports_only_pages_that_fit(
+    own_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = own_tenants[0]
+    project = await add_project(owner_engine, tenant, "Tower")
+    contract = await _contract(owner_engine, tenant, project)
+    big: list[str | None] = [("Clause text of the conditions. " * 40) for _ in range(5)]
+    doc = await _document(owner_engine, store, tenant, "Big", big)
+    await _letter(owner_engine, tenant, project, contract, doc)
+    ctx = _ctx(tenant, project, store)
+    await run_tool(ctx, "search_documents", {"query": "clause"})
+
+    out = await run_tool(ctx, "read_document", {"doc": "D1", "pages": "1-5"})
+
+    head = _head(out)
+    last = int(head["pages_returned"].split("-")[1])
+    assert 1 <= last < 5
+    assert "text_trimmed" in head["gaps"]
+    assert head["next_page"] == last + 1
+    assert f"D1 p.{last}: " in out.content
+    assert f"D1 p.{last + 1}: " not in out.content
+    assert "[trimmed" not in out.content
+
+
+async def test_many_hits_keep_head_and_text_together(
+    own_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = own_tenants[0]
+    project = await add_project(owner_engine, tenant, "Tower")
+    contract = await _contract(owner_engine, tenant, project)
+    for n in range(12):
+        doc = await _document(
+            owner_engine, store, tenant, f"Letter {n:02d} " + "x" * 120, [CLAUSE, CLAUSE]
+        )
+        await _letter(owner_engine, tenant, project, contract, doc)
+
+    out = await run_tool(_ctx(tenant, project, store), "search_documents", {"query": "claim"})
+
+    head = _head(out)
+    kept = {h["id"] for h in head["hits"]}
+    shown = {
+        line.split(":")[0] for line in out.content.splitlines() if re.match(r"D\d+ p\.\d+:", line)
+    }
+    assert shown <= kept
