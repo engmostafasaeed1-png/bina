@@ -97,3 +97,21 @@ def test_a_code_of_exactly_the_limit_keeps_its_own_id() -> None:
     ctx = _ctx()
     assert ref_id(ctx, "M:", "M" * MAX_CODE_CHARS) == "M:" + "M" * MAX_CODE_CHARS
     assert ref_id(ctx, "M:", "M" * (MAX_CODE_CHARS + 1)) == "M:X1"
+
+
+def test_a_real_code_shaped_like_a_numbered_id_cannot_collide() -> None:
+    from app.pmo_agent.tools.lists import record_ref, ref_id
+
+    ctx = _ctx()
+    pid = uuid.uuid4()
+    odd, real = "CO 0012", "X1"
+    odd_id = ref_id(ctx, "CR:", odd)
+    real_id = ref_id(ctx, "CR:", real)
+    assert odd_id != real_id and {odd_id, real_id} == {"CR:X1", "CR:X2"}
+    assert ref_id(ctx, "CR:", real) == real_id and ref_id(ctx, "CR:", odd) == odd_id
+
+    refs = {odd_id: record_ref(pid, odd, "a"), real_id: record_ref(pid, real, "b")}
+    out = result(ctx, {"records": [{"id": odd_id}, {"id": real_id}], "gaps": []}, refs=refs)
+    assert out.content and set(ctx.refs) == {odd_id, real_id}
+    assert ctx.refs[odd_id].href.endswith("record=CO%200012")
+    assert ctx.refs[real_id].href.endswith("record=X1")

@@ -50,6 +50,7 @@ from app.ai.types import (
     ToolCall,
     ToolCallEvent,
     ToolResult,
+    ToolSpec,
     TurnEnd,
 )
 from app.auth import CurrentUser
@@ -562,6 +563,33 @@ class _Turn:
             self._count(called.end)
         return called
 
+    async def converse_routed(
+        self,
+        system: str,
+        messages: list[ConverseMessage],
+        tools: list[ToolSpec],
+        pinned: str | None,
+    ) -> _Called:
+        """One model call on the turn's task. The call that first escalates to the deep task,
+        when the router refuses it as ``provider_changed`` (the deep route is another provider
+        than the turn's), is retried once on the quick task, which the turn then keeps."""
+        escalating = (
+            self.tier == "quick" and not self.stay_quick and self.calls_run >= ESCALATE_AFTER
+        )
+        request = ConverseRequest(
+            task=self.task(),
+            system=system,
+            messages=list(messages),
+            tools=tools,
+            max_tokens=MAX_TOKENS,
+            pin_provider=pinned,
+        )
+        called = await self.converse(request, escalating=escalating)
+        if escalating and _provider_changed(called.end):
+            self.tier, self.stay_quick = "quick", True
+            called = await self.converse(replace(request, task=QUICK_TASK))
+        return called
+
     def task(self) -> str:
         """The quick task, until ``ESCALATE_AFTER`` tool calls ran (or the question was deep)."""
         if self.tier == "quick" and not self.stay_quick and self.calls_run >= ESCALATE_AFTER:
@@ -701,16 +729,7 @@ class _Turn:
     ) -> None:
         """The last call of a turn that used all its tool calls: no tools, an answer from what
         the turn has. A tool call it still makes is ignored."""
-        called = await self.converse(
-            ConverseRequest(
-                task=self.task(),
-                system=system + FINAL_ANSWER_NOTE,
-                messages=list(messages),
-                tools=[],
-                max_tokens=MAX_TOKENS,
-                pin_provider=pinned,
-            )
-        )
+        called = await self.converse_routed(system + FINAL_ANSWER_NOTE, messages, [], pinned)
         if isinstance(called.end, ConverseError):
             if called.text.strip():
                 self.steps.append({"text": called.text, "tool_calls": []})
@@ -742,23 +761,7 @@ class _Turn:
                     ctx, BUDGET_REACHED, status="incomplete", error_code=BUDGET_REACHED
                 )
                 return
-            escalating = (
-                self.tier == "quick" and not self.stay_quick and self.calls_run >= ESCALATE_AFTER
-            )
-            request = ConverseRequest(
-                task=self.task(),
-                system=system,
-                messages=list(messages),
-                tools=tools,
-                max_tokens=MAX_TOKENS,
-                pin_provider=pinned,
-            )
-            called = await self.converse(request, escalating=escalating)
-            if escalating and _provider_changed(called.end):
-                # the deep route is another provider than this turn's, and a turn never mixes
-                # them: stay on the quick task, as if it had not been tried
-                self.tier, self.stay_quick = "quick", True
-                called = await self.converse(replace(request, task=QUICK_TASK))
+            called = await self.converse_routed(system, messages, tools, pinned)
             if isinstance(called.end, ConverseError):
                 if called.text.strip():
                     self.steps.append({"text": called.text, "tool_calls": []})

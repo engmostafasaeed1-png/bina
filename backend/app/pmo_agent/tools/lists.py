@@ -57,6 +57,7 @@ STATUS_CHARS: Final = 40
 CURRENCY: Final = re.compile(r"[A-Z]{3}")
 ID_CODE: Final = re.compile(r"[A-Za-z0-9]+(?:[-_/.][A-Za-z0-9]+)*")
 MAX_CODE_CHARS: Final = 32
+NUMBERED_CODE: Final = re.compile(r"X\d+")  # the form of a numbered id: always from next_ref
 LINK_KINDS: Final[tuple[LinkKind, ...]] = (
     "activity_cost_element",
     "mail_unifier",
@@ -78,10 +79,14 @@ def _like(term: str) -> str:
 def ref_id(ctx: PmoToolContext, prefix: str, code: str) -> str:
     """The id ``<prefix><code>`` of a record, for a code the id grammar can carry (letters and
     digits joined by - _ / or ., at most 32 characters). Any other code (a space, ``#``, Arabic
-    text, a long run) gets a numbered ``<prefix>X<n>`` id and goes in the text block instead
-    (see ``result``), so an import's free text never reaches the head."""
+    text, a long run, or ``X<n>``, the form of a numbered id) gets a numbered ``<prefix>X<n>`` id
+    and goes in the text block instead (see ``result``), so an import's free text never reaches the head."""
     cleaned = text_of(code)
-    if len(cleaned) <= MAX_CODE_CHARS and ID_CODE.fullmatch(cleaned):
+    if (
+        len(cleaned) <= MAX_CODE_CHARS
+        and ID_CODE.fullmatch(cleaned)
+        and not NUMBERED_CODE.fullmatch(cleaned)
+    ):
         return f"{prefix}{cleaned}"
     key = next_ref(ctx, f"{prefix}X", cleaned)
     ctx.codes[key] = cleaned

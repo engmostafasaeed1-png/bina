@@ -495,3 +495,24 @@ async def test_no_escalation_when_the_deep_route_is_another_provider(
     assert backend.refused == ["pmo_agent_deep"]  # tried once, never again
     assert [r.task for r in backend.converse_requests] == ["pmo_agent_quick"] * 6
     assert row.usd_estimate == Decimal(0)
+
+
+async def test_final_answer_call_does_not_die_on_a_split_route(
+    turn_tenants: list[uuid.UUID], owner_engine: AsyncEngine, store: ObjectStore
+) -> None:
+    tenant = turn_tenants[0]
+    project = await project_of(owner_engine, tenant)
+    queued = await ask(tenant, await conversation(tenant, project))
+    # one step makes all MAX_STEPS calls, so the first escalation is the final no-tools call
+    first = [tool(f"c{n}", "get_schedule_updates") for n in range(MAX_STEPS)] + [end("tool_use")]
+    backend = _DeepIsAnotherProvider(converse_script=[first, answering("Final.")])
+    backend.refused = []
+    await run_job(
+        await queued_job(owner_engine, str(queued.message_id)), worker_ctx(store, backend)
+    )
+
+    row = await message(tenant, queued.message_id)
+    assert row.status == "done" and row.error_code is None
+    assert row.tier == "quick" and row.content["text"] == "Final."
+    assert backend.refused == ["pmo_agent_deep"]
+    assert [r.task for r in backend.converse_requests] == ["pmo_agent_quick"] * 2
