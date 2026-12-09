@@ -57,8 +57,8 @@ change that breaks or destabilises the Tender Agent.
   readable; escrow data only when `offplan_escrow` is readable (as the overview does).
 - Permission: read = `require_roles(*CAN_READ)` + `ensure_project` (that is the platform's
   project-read rule); cost figures only when `sees_cost(user)` (`without_cost` otherwise).
-- Migration `0043`, down_revision `0042_escrow_line_draw_unique`. The parallel status-summary
-  branch may also take 0043: whichever merges second renumbers and re-chains (PR body says so).
+- Migration `0044_pmo_agent`, down_revision `0043_status_summaries`: the status-summary branch (PR #32)
+  took 0043 and merges first; this branch is rebased on it.
 - Branch is cut from `followups-escalation-escrow` (PR #31, unmerged); the PR depends on it.
 - Tests: backend pytest on the suite's test DB, frontend lint/typecheck/vitest. FakeBackend
   only; no paid AI calls. Tender agent tests must keep passing unchanged.
@@ -96,7 +96,7 @@ with actions, reviews and summaries; the PMO loop is written fresh on the same p
 
 ### 5.2 Conversations (stored)
 
-New tables (migration 0043), RLS by tenant like every table, composite `(tenant_id, id)` keys:
+New tables (migration 0044), RLS by tenant like every table, composite `(tenant_id, id)` keys:
 
 - `pmo_agent_conversations`: id, tenant_id, project_id (**nullable: null = portfolio**),
   created_by, title, language (`en|ar`), created_at, updated_at.
@@ -144,7 +144,7 @@ Two gateway tasks, so routing, usage and the cap apply per call:
 - `pmo_agent_quick` → a **new tool-capable job `agent_quick`** (my call: the existing
   `agent_fast` job is not in `TOOL_JOBS`, and adding it there would change tender summary
   routing). `agent_quick` is added to `JOBS`, `TOOL_JOBS`, `GATE_JOB` (→ reading), the
-  `ai_routing` job check (migration 0043), the platform console strings, and defaults to the
+  `ai_routing` job check (migration 0044), the platform console strings, and defaults to the
   fast Claude model (Haiku 5.5).
 - `pmo_agent_deep` → the existing `agent` job (strong model).
 
@@ -304,7 +304,7 @@ Tier rule: forecast questions run on the deep tier. Cost: +1 tool, no extra mode
 - **Concurrency** is an advisory check under the conversation row lock (as `queue_turn`): count
   `streaming` assistant messages for the same `project_id` (or `project_id IS NULL` for
   portfolio) in the company; 3 or more → 409. No DB constraint.
-- **`agent_quick` routing**: migration 0043 adds the job to the `ai_routing` check and seeds its
+- **`agent_quick` routing**: migration 0044 adds the job to the `ai_routing` check and seeds its
   row by copying the `agent_fast` row (as 0036 seeded the agent jobs "routed like reading"), so
   existing tenants route it at once; the platform console can change it.
 - **Branch**: build on `followups-escalation-escrow` as is (PR #31); no wait, no rebase now.
