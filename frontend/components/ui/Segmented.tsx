@@ -53,7 +53,7 @@ export function Segmented<T extends string>({
             aria-selected={on}
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(o.value)}
-            className={`min-h-11 cursor-pointer rounded-lg px-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
+            className={`min-h-9 cursor-pointer rounded-lg px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
               on ? "bg-nav text-white" : "text-muted hover:bg-surface-2"
             }`}
           >
