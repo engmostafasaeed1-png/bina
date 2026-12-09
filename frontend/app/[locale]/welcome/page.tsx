@@ -5,6 +5,8 @@ import { getTranslations, setRequestLocale } from "next-intl/server";
 
 import { buttonClass } from "@/components/ui/Button";
 import { HeroChat, type HeroChatText } from "@/components/welcome/HeroChat";
+import { HeroVideo } from "@/components/welcome/HeroVideo";
+import { HERO_POSTER } from "@/components/welcome/heroVideoSources";
 import { MobileMenu } from "@/components/welcome/MobileMenu";
 import { GroupIcon, ModuleExplorer } from "@/components/welcome/ModuleExplorer";
 import { ThemeToggle } from "@/components/welcome/ThemeToggle";
@@ -99,69 +101,6 @@ function Check({ className = "text-teal" }: { className?: string }) {
       strokeWidth="2.2"
     >
       <path d="M5 12.5l4.5 4.5L19 7.5" />
-    </svg>
-  );
-}
-
-/** Decorative skyline with a tower crane, drawn in thin lines behind the hero. */
-function Skyline() {
-  const windows: [number, number][] = [];
-  for (let x = 488; x < 600; x += 22) for (let y = 150; y < 330; y += 26) windows.push([x, y]);
-  for (let x = 640; x < 740; x += 22) for (let y = 210; y < 330; y += 26) windows.push([x, y]);
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 800 360"
-      className="pointer-events-none absolute inset-x-0 bottom-0 h-[70%] w-full rtl:-scale-x-100"
-      preserveAspectRatio="xMaxYMax meet"
-      fill="none"
-      stroke="rgb(255 255 255 / 0.13)"
-      strokeWidth="1.2"
-    >
-      <path d="M0 340H800" />
-      <rect x="300" y="210" width="120" height="130" />
-      <rect x="470" y="130" width="140" height="210" />
-      <rect x="630" y="190" width="120" height="150" />
-      <rect x="760" y="250" width="40" height="90" />
-      {/* building under construction: frame only */}
-      <path
-        d="M330 210V120M390 210V120M330 120H390M330 150H390M330 180H390"
-        strokeDasharray="4 4"
-      />
-      {windows.map(([x, y], i) => (
-        <rect
-          key={`${x}-${y}`}
-          x={x}
-          y={y}
-          width="10"
-          height="12"
-          className={i % 5 === 0 ? "w-window" : undefined}
-          fill={i % 5 === 0 ? "rgb(216 176 85 / 0.55)" : "rgb(255 255 255 / 0.06)"}
-          stroke="none"
-          style={{ animationDelay: `${(i % 7) * 0.9}s` }}
-        />
-      ))}
-      {/* tower crane */}
-      <path
-        d="M250 340V60M262 340V60M250 60H262M250 90L262 70M250 120L262 100M250 150L262 130M250 180L262 160M250 210L262 190M250 240L262 220M250 270L262 250M250 300L262 280"
-        stroke="rgb(216 176 85 / 0.45)"
-      />
-      <path
-        d="M160 60H420M256 60L256 30M256 30L160 60M256 30L420 60M160 60V74H190V60"
-        stroke="rgb(216 176 85 / 0.45)"
-      />
-      <g className="w-crane-hook">
-        <path d="M372 60V150" stroke="rgb(255 255 255 / 0.3)" />
-        <rect
-          x="362"
-          y="150"
-          width="20"
-          height="14"
-          rx="3"
-          fill="rgb(216 176 85 / 0.7)"
-          stroke="none"
-        />
-      </g>
     </svg>
   );
 }
@@ -311,14 +250,18 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
           aria-labelledby="hero-title"
           className="relative isolate overflow-hidden bg-[#0e0e10] text-white"
         >
+          {/* Background: construction footage (poster first, then the loop), a dark scrim that
+              keeps the text readable, the gold glow and the grid. */}
+          <div aria-hidden="true" className="w-hero-media absolute inset-0 -z-10">
+            <Image src={HERO_POSTER} alt="" fill priority sizes="100vw" className="object-cover" />
+            <HeroVideo />
+          </div>
+          <div aria-hidden="true" className="w-hero-scrim absolute inset-0 -z-10" />
           <div
             aria-hidden="true"
             className="absolute inset-0 -z-10 bg-[radial-gradient(60%_60%_at_80%_10%,rgb(255_196_0/0.2),transparent),radial-gradient(40%_50%_at_5%_95%,rgb(255_196_0/0.08),transparent)]"
           />
           <div aria-hidden="true" className="w-grid-bg absolute inset-0 -z-10" />
-          <div className="-z-10">
-            <Skyline />
-          </div>
           <div className="relative mx-auto grid max-w-6xl gap-12 px-4 pt-16 pb-14 sm:px-6 lg:grid-cols-[1.02fr_1fr] lg:items-center lg:pt-24 lg:pb-20">
             <div>
               <p className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-[#ffd54a] backdrop-blur">
