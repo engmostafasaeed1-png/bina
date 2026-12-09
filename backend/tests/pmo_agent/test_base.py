@@ -38,3 +38,11 @@ def test_long_head_without_text_fits() -> None:
 def test_short_head_is_untouched() -> None:
     out = result(_ctx(), {"gaps": [], "rows": [{"id": "A"}]})
     assert json.loads(out.content) == {"gaps": [], "rows": [{"id": "A"}]}
+
+
+def test_huge_non_list_value_gives_a_valid_error() -> None:
+    out = result(_ctx(), {"gaps": ["x"], "note": "y" * 5000}, [("A", "text")])
+    assert out.is_error and not out.untrusted
+    head = json.loads(out.content)
+    assert head["error"] == "result_too_large" and head["gaps"] == ["x"]
+    assert len(out.content) <= MAX_RESULT_CHARS

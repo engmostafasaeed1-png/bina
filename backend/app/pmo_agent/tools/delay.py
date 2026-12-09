@@ -270,7 +270,7 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
                 "records": [
                     ref_id("CR:", number_of[rid])
                     for rid, mids in mail_ids_of.items()
-                    if m.id in mids
+                    if m.id in mids and rid in number_of
                 ],
             }
         )

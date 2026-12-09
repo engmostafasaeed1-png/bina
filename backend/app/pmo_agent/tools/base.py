@@ -131,10 +131,11 @@ HEAD_MARGIN: Final = 40
 
 def _shrink(
     data: dict[str, Any], lines: list[tuple[str, str | None]]
-) -> tuple[dict[str, Any], list[tuple[str, str | None]]]:
+) -> tuple[dict[str, Any], list[tuple[str, str | None]]] | None:
     """``data`` cut to a head that fits: the last row of the longest list goes until the JSON
     fits (half the room when there is text, else all of it). ``truncated`` says what went and
-    ``gaps``, if there, gets ``truncated``. Never cuts the JSON text itself."""
+    ``gaps``, if there, gets ``truncated``. Never cuts the JSON text itself; None when no list is
+    left to cut and the head is still too long."""
     budget = MAX_RESULT_CHARS // 2 if lines else MAX_RESULT_CHARS - HEAD_MARGIN
     if len(dumps(data)) <= budget:
         return data, lines
@@ -145,7 +146,7 @@ def _shrink(
         lists = {k: v for k, v in data.items() if isinstance(v, list) and k not in KEPT_WHOLE}
         lists = {k: v for k, v in lists.items() if v}
         if not lists:
-            break
+            return None
         key = max(lists, key=lambda k: len(lists[k]))
         row = data[key].pop()
         dropped[key] = dropped.get(key, 0) + 1
@@ -166,7 +167,17 @@ def result(
     visual: Visual | None = None,
 ) -> ToolOutput:
     """The tool's answer: ``data`` as the JSON head and ``texts`` (id, text) as the block."""
-    data, texts = _shrink(data, list(texts))
+    shrunk = _shrink(data, list(texts))
+    if shrunk is None:
+        gaps = data.get("gaps")
+        too_large: dict[str, Any] = {
+            "error": "result_too_large",
+            "message": "Ask for fewer rows or a narrower question.",
+        }
+        if isinstance(gaps, list):
+            too_large["gaps"] = gaps
+        return ToolOutput(content=dumps(too_large)[:MAX_RESULT_CHARS], is_error=True)
+    data, texts = shrunk
     lines = []
     for ref_id, text in texts:
         cleaned = text_of(text)
