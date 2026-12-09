@@ -14,7 +14,7 @@ from typing import Any, Final
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from app.overview.api import Unavailable, days_late, project_overview
+from app.overview.api import Unavailable, project_overview, updates_days_late
 from app.pmo import forecast, schedule
 from app.pmo.earned_value import EvResult, earned_value, earned_value_history, without_cost
 from app.pmo.models import PmoProject
@@ -140,9 +140,11 @@ def _eac_range(ev: EvResult | None, ctx: PmoToolContext) -> tuple[Any, Any]:
 async def get_project_snapshot(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput:
     pid = require_project(ctx)
     async with ctx.session_factory(ctx.tenant_id) as session:
-        overview = await project_overview(session, ctx.user, ctx.readable, pid)
+        overview = await project_overview(
+            session, ctx.tenant_id, pid, ctx.readable, ctx.cost_visible
+        )
         updates = await schedule.list_updates(session, pid)
-    late = days_late(updates)
+    late = updates_days_late(updates)
     ev = overview.earned_value if isinstance(overview.earned_value, EvResult) else None
     gaps: list[str] = []
     if not any(u.is_baseline for u in updates):

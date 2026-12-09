@@ -15,7 +15,7 @@ from typing import Any, Final
 from sqlalchemy import select
 
 from app.notices import clocks
-from app.overview.api import days_late
+from app.overview.api import updates_days_late
 from app.pmo import schedule
 from app.pmo.change_status import is_approved
 from app.pmo.links import confirmed_links
@@ -74,7 +74,7 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
         data["finish"] = {
             "latest": iso_day(latest.finish_date) if latest else None,
             "baseline": iso_day(baseline.finish_date) if baseline else None,
-            "days_late": days_late(updates),
+            "days_late": updates_days_late(updates),
         }
         if latest is None:
             gaps.append("no_schedule")

@@ -553,7 +553,7 @@ async def portfolio_rows(
             row.spi = ev.spi
             row.cpi = ev.cpi if cost_visible else NOT_PERMITTED
             row.has_schedule = bool(updates)
-            row.days_late = _days_late(updates)
+            row.days_late = updates_days_late(updates)
             mail = mail_of.get(project.id)
             row.waiting.mail = mail.awaiting_reply if mail else 0
             records = records_of.get(project.id)
@@ -582,7 +582,7 @@ def days_late(finish: datetime | None, baseline: datetime | None) -> int | None:
     return (finish - baseline).days
 
 
-def _days_late(updates: list[UpdateView]) -> int | None:
+def updates_days_late(updates: list[UpdateView]) -> int | None:
     """Latest finish minus baseline finish in whole days; none without a baseline, a finish or
     a second update."""
     latest = updates[-1] if updates else None
@@ -603,7 +603,7 @@ async def get_late_projects(
         ids = list((await session.execute(select(Project.id).order_by(Project.name))).scalars())
         updates_of = await list_updates_many(session, ids)
     return LateProjects(
-        project_ids=[i for i in ids if (_days_late(updates_of[i]) or 0) > 0],
+        project_ids=[i for i in ids if (updates_days_late(updates_of[i]) or 0) > 0],
     )
 
 

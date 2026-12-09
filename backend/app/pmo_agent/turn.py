@@ -56,7 +56,7 @@ from app.ai.types import (
 from app.auth import CurrentUser
 from app.db import tenant_session
 from app.documents.storage import ObjectStore
-from app.overview.api import readable_modules
+from app.overview.api import readable_modules_of
 from app.pmo_agent.models import PmoAgentConversation, PmoAgentEvent, PmoAgentMessage
 from app.pmo_agent.prompts import (
     AGENT_ID_PATTERN,
@@ -827,11 +827,13 @@ class _Turn:
 
 
 async def _context(job: ClaimedJob, loaded: _Loaded, store: ObjectStore | None) -> PmoToolContext:
+    async with tenant_session(job.tenant_id) as session:
+        readable = await readable_modules_of(session, job.tenant_id)
     return PmoToolContext(
         tenant_id=job.tenant_id,
         user=loaded.user,
         project_id=loaded.project_id,
-        readable=await readable_modules(job.tenant_id),
+        readable=readable,
         cost_visible=sees_cost(loaded.user),
         store=store,
     )
