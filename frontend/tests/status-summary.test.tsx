@@ -36,7 +36,9 @@ const DETAIL: SummaryDetail = {
     contract: { en: "Not available.", ar: "غير متاح.", available: false },
     changes: { en: "Three changes pending.", ar: "ثلاثة تغييرات معلقة.", available: true },
   },
-  decisions: [{ figure: "deadlines.d7", en: "Answer the notice.", ar: "الرد على الإشعار." }],
+  decisions: [
+    { figure: "contract.deadlines_due_7", en: "Answer the notice.", ar: "الرد على الإشعار." },
+  ],
   freshness: [{ source: "earned_value", as_of: "2026-11-27" }],
   unmatched: [],
   withheld: false,
@@ -82,7 +84,8 @@ describe("StatusSummary", () => {
     expect(arabic).toHaveAttribute("lang", "ar");
     expect(get).toHaveBeenCalledWith("p1", "s1");
     expect(screen.getByText("Answer the notice.")).toBeInTheDocument();
-    expect(screen.getByText("deadlines.d7")).toBeInTheDocument();
+    expect(screen.getByText("Figure: Deadlines due within 7 days")).toBeInTheDocument();
+    expect(screen.queryByText(/contract\.deadlines_due_7/)).toBeNull();
     expect(screen.getByText("Earned value")).toBeInTheDocument();
     for (const grid of screen.getAllByText("Answer the notice.").map((p) => p.parentElement)) {
       expect(grid).toHaveAttribute("dir", "ltr");
@@ -109,10 +112,13 @@ describe("StatusSummary", () => {
     fireEvent.click(await screen.findByRole("button", { name: /At risk/ }));
     expect(await screen.findByText("Cost budget")).toBeInTheDocument();
     expect(screen.getAllByText("mystery")).toHaveLength(2);
+    // a figure key with no label shows no figure line, never the raw key
+    expect(screen.queryByText(/^Figure:/)).toBeNull();
+    expect(screen.queryByText(/a\.b/)).toBeNull();
     expect(errors).not.toHaveBeenCalled();
   });
 
-  it("prints the project name, title and date as a print-only heading", async () => {
+  it("prints the project name and title as a print-only heading, without a second date", async () => {
     vi.spyOn(statusSummaryApi, "list").mockResolvedValue([ITEM]);
     vi.spyOn(statusSummaryApi, "get").mockResolvedValue(DETAIL);
     render(
@@ -129,6 +135,19 @@ describe("StatusSummary", () => {
     expect(within(heading).getByText("Tower A")).toBeInTheDocument();
     expect(heading).toHaveClass("hidden", "print:block");
     expect(within(heading).getByRole("heading", { name: "Status summary" })).toBeInTheDocument();
+    expect(within(heading).queryByText(/2026/)).toBeNull(); // the date shows once, beside the label
+  });
+
+  it("labels a status reason figure in Arabic", async () => {
+    vi.spyOn(statusSummaryApi, "list").mockResolvedValue([ITEM]);
+    vi.spyOn(statusSummaryApi, "get").mockResolvedValue({
+      ...DETAIL,
+      decisions: [{ figure: "status.because.0", en: "Act on it.", ar: "تصرّف." }],
+    });
+    renderCard("ar");
+    fireEvent.click(await screen.findByRole("button", { name: /في خطر/ }));
+    expect(await screen.findByText("المؤشر: سبب الحالة")).toBeInTheDocument();
+    expect(screen.queryByText(/status\.because/)).toBeNull();
   });
 
   it("clears an error when another summary is opened", async () => {
