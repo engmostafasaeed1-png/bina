@@ -71,6 +71,18 @@ class FakeBackend:
         scripted = self.script.get(req.question) or self.script.get(req.task)
         if scripted is not None:
             return scripted
+        if req.task == "status_summary":
+            # The status summary only accepts a JSON answer; without this, local runs on the
+            # fake backend could never write one. Imported here: app.demo imports app.ai.
+            from app.demo.scripted import status_summary_answer
+
+            return AskResult(
+                status="answered",
+                parts=[AnswerPart(text=status_summary_answer(req.question), citations=[])],
+                model="fake",
+                input_tokens=0,
+                output_tokens=0,
+            )
         citations: list[Citation] = []
         if req.documents:
             doc = req.documents[0]
