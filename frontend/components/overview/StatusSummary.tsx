@@ -230,14 +230,18 @@ function Detail({ detail }: { detail: SummaryDetail }) {
   const reviewId = useId();
   const project = useContext(PmoProjectContext)?.project;
   const source = (code: string) => (t.has(`sources.${code}`) ? t(`sources.${code}`) : code);
+  // A decision's figure key (e.g. "contract.letters_overdue", "status.because.0") as a label:
+  // the last named part that has one; null hides the line rather than show a raw key.
+  const figureLabel = (key: string): string | null => {
+    const parts = key.split(".").filter((part) => part && !/^\d+$/.test(part));
+    const known = parts.reverse().find((part) => t.has(`figureLabels.${part}`));
+    return known ? t(`figureLabels.${known}`) : null;
+  };
   return (
     <article className="space-y-4 border-t border-line pt-4" data-testid="status-summary-detail">
       <header className="hidden space-y-1 print:block" data-testid="status-summary-print-heading">
         {project?.name && <p className="text-sm">{project.name}</p>}
         <h2 className="font-display text-xl font-semibold">{t("printTitle")}</h2>
-        <p className="text-sm">
-          <DualDate value={detail.finished_at ?? detail.created_at} timestamp />
-        </p>
       </header>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex flex-wrap items-center gap-2 text-sm">
@@ -300,10 +304,10 @@ function Detail({ detail }: { detail: SummaryDetail }) {
             <section key={key} className="space-y-2">
               <h3 className="font-display text-base font-semibold">{t(`sections.${key}`)}</h3>
               <div dir="ltr" className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <p dir="ltr" lang="en" className="whitespace-pre-line text-start">
+                <p dir="ltr" lang="en" className="whitespace-pre-line text-start text-pretty">
                   {section.en}
                 </p>
-                <p dir="rtl" lang="ar" className="whitespace-pre-line text-start">
+                <p dir="rtl" lang="ar" className="whitespace-pre-line text-start text-pretty">
                   {section.ar}
                 </p>
               </div>
@@ -314,21 +318,26 @@ function Detail({ detail }: { detail: SummaryDetail }) {
         <section className="space-y-2">
           <h3 className="font-display text-base font-semibold">{t("decisions")}</h3>
           <ul className="space-y-2">
-            {detail.decisions.map((d, i) => (
-              <li key={`${i}-${d.figure}`} className="space-y-1">
-                <p className="text-xs text-muted">
-                  {t("figure")}: <code dir="ltr">{d.figure}</code>
-                </p>
-                <div dir="ltr" className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  <p dir="ltr" lang="en">
-                    {d.en}
-                  </p>
-                  <p dir="rtl" lang="ar">
-                    {d.ar}
-                  </p>
-                </div>
-              </li>
-            ))}
+            {detail.decisions.map((d, i) => {
+              const label = figureLabel(d.figure);
+              return (
+                <li key={`${i}-${d.figure}`} className="space-y-1">
+                  {label && (
+                    <p className="text-xs text-muted">
+                      {t("figure")}: {label}
+                    </p>
+                  )}
+                  <div dir="ltr" className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <p dir="ltr" lang="en" className="text-pretty">
+                      {d.en}
+                    </p>
+                    <p dir="rtl" lang="ar" className="text-pretty">
+                      {d.ar}
+                    </p>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
