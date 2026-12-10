@@ -3,14 +3,14 @@ import type { ButtonHTMLAttributes } from "react";
 type Kind = "brass" | "ghost" | "dark";
 
 const KIND: Record<Kind, string> = {
-  brass: "bg-[linear-gradient(135deg,#ffc533,#ffb500)] text-ink font-semibold",
-  ghost: "border border-line bg-surface text-text hover:bg-surface-2",
+  brass: "bg-[#ffb500] text-ink hover:bg-[#ffc533]",
+  ghost: "border border-line bg-surface text-text hover:border-lapis/40 hover:bg-surface-2",
   dark: "bg-nav text-white",
 };
 
 /** The classes of a button of this kind, for a link or other element that must look like one. */
 export function buttonClass(kind: Kind, extra = ""): string {
-  return `inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-[var(--radius-ctl)] px-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50 ${KIND[kind]} ${extra}`.trim();
+  return `inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis disabled:cursor-not-allowed disabled:opacity-50 ${KIND[kind]} ${extra}`.trim();
 }
 
 export function Button({

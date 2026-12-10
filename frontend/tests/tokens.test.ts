@@ -41,8 +41,8 @@ describe("design tokens", () => {
     ["--color-on-grey", "#4f6470"],
     ["--color-on-teal", "#0b6b62"],
     ["--radius-ctl", "12px"],
-    ["--radius-card", "16px"],
-    ["--radius-hero", "24px"],
+    ["--radius-card", "12px"],
+    ["--radius-hero", "16px"],
     ["--shadow-hover", "0 6px 18px rgb\\(15 36 48 / 0.08\\)"],
   ])("defines %s as %s", (name, value) => {
     expect(css).toMatch(new RegExp(`${name}:\\s*${value}`, "i"));

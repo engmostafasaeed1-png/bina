@@ -29,7 +29,7 @@ export function LinkTabs<K extends string>({
             key={tab.key}
             href={tab.href ?? `${basePath}?tab=${tab.key}`}
             aria-current={on ? "page" : undefined}
-            className={`inline-flex min-h-11 items-center whitespace-nowrap rounded-lg px-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
+            className={`inline-flex min-h-9 items-center whitespace-nowrap rounded-lg px-3 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
               on ? "bg-nav text-white" : "text-muted hover:bg-surface-2"
             }`}
           >

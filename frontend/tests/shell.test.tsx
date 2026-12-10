@@ -92,14 +92,23 @@ const crumbs = () => screen.getByRole("navigation", { name: en.trail.label });
 const jumpBox = () => screen.getByRole("combobox", { name: en.topbar.jump });
 
 async function projectsLoaded() {
-  await waitFor(() => expect(within(menu()).getByText("Bridge")).toBeInTheDocument());
+  await waitFor(() => expect(listProjects).toHaveBeenCalled());
+  await act(async () => {});
 }
 
 describe("side menu", () => {
   it("lists the company items with one current page", async () => {
     renderShell();
     await projectsLoaded();
-    for (const key of ["portfolio", "projects", "deadlines", "documents", "preview", "admin"]) {
+    for (const key of [
+      "portfolio",
+      "projects",
+      "deadlines",
+      "documents",
+      "modules",
+      "preview",
+      "admin",
+    ]) {
       expect(
         within(menu()).getByRole("link", { name: en.nav[key as "portfolio"] }),
       ).toBeInTheDocument();
@@ -129,7 +138,7 @@ describe("side menu", () => {
     for (const label of [ar.nav.portfolio, ar.nav.projects, ar.nav.deadlines, ar.nav.documents]) {
       expect(within(arMenu).getByRole("link", { name: label })).toBeInTheDocument();
     }
-    await waitFor(() => expect(within(arMenu).getByText("Bridge")).toBeInTheDocument());
+    await projectsLoaded();
   });
 
   it("inside a project shows its tools under its name, with the current tool", async () => {
@@ -157,24 +166,6 @@ describe("side menu", () => {
       .getAllByRole("link")
       .filter((a) => a.getAttribute("aria-current") === "page");
     expect(current).toEqual([cost]);
-  });
-
-  it("lists recent projects, then All projects", async () => {
-    localStorage.setItem("manara.recentProjects", JSON.stringify(["p3", "p3", "p1"]));
-    renderShell();
-    const recent = await within(menu()).findByRole("list", { name: en.nav.recent });
-    await waitFor(() => expect(within(recent).getAllByRole("link")).toHaveLength(6));
-    const links = within(recent).getAllByRole("link");
-    expect(links.map((a) => a.textContent)).toEqual([
-      "Villas Phase 2",
-      "Tower A",
-      "Bridge",
-      "Hospital",
-      "Mall extension",
-      en.nav.allProjects,
-    ]);
-    expect(links[0]).toHaveAttribute("href", "/projects/p3/overview");
-    expect(links[5]).toHaveAttribute("href", "/projects");
   });
 
   it("collapses to icons, keeps each name, and remembers it", async () => {
@@ -213,30 +204,24 @@ describe("side menu", () => {
     );
   });
 
-  it("renders expanded with the first five projects by name when storage is blocked", async () => {
+  it("renders expanded when storage is blocked", async () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("blocked");
     });
     renderShell();
-    const recent = await within(menu()).findByRole("list", { name: en.nav.recent });
-    await waitFor(() =>
-      expect(
-        within(recent)
-          .getAllByRole("link")
-          .map((a) => a.textContent),
-      ).toEqual([
-        "Bridge",
-        "Hospital",
-        "Mall extension",
-        "School block C",
-        "Tower A",
-        "All projects",
-      ]),
-    );
+    await projectsLoaded();
     expect(within(menu()).getByRole("button", { name: en.nav.collapse })).toHaveAttribute(
       "aria-expanded",
       "true",
     );
+  });
+
+  it("lists no recent projects: the menu is the company items alone", async () => {
+    localStorage.setItem("manara.recentProjects", JSON.stringify(["p3", "p1"]));
+    renderShell();
+    await projectsLoaded();
+    expect(within(menu()).queryByRole("list", { name: en.nav.recent })).toBeNull();
+    expect(within(menu()).queryByText("Bridge")).toBeNull();
   });
 
   it("gives the platform owner only the platform items, without the project list", async () => {

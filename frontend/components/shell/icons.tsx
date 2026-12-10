@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  Blocks,
   BookOpen,
   Building2,
   CalendarDays,
@@ -24,6 +25,7 @@ import {
 /** The lucide icon of each name `lib/nav.ts` emits. */
 const ICONS: Record<string, LucideIcon> = {
   grid: LayoutGrid,
+  blocks: Blocks,
   building: Building2,
   clock: Clock,
   file: FileText,

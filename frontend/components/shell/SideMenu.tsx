@@ -6,8 +6,6 @@ import { useEffect, useId, useState } from "react";
 
 import { NavLink } from "@/components/ui/NavLink";
 import type { NavItem } from "@/lib/nav";
-import { projectHref } from "@/lib/nav";
-import { readRecent, recentProjects } from "@/lib/recent-projects";
 
 import { NavIcon } from "./icons";
 import { useShellNav } from "./useShellNav";
@@ -31,7 +29,7 @@ function writeCollapsed(value: boolean): void {
 }
 
 const LINK =
-  "flex min-h-11 shrink-0 items-center gap-3 rounded-ctl px-3 text-sm whitespace-nowrap transition-colors duration-[120ms] hover:bg-white/6 hover:text-white focus-visible:outline-2 focus-visible:outline-white/70 motion-reduce:transition-none";
+  "flex min-h-10 shrink-0 items-center gap-3 rounded-xl px-3 text-[13px] whitespace-nowrap outline-none transition-colors duration-[120ms] hover:bg-white/6 hover:text-white focus-visible:ring-2 focus-visible:ring-white/50 motion-reduce:transition-none";
 
 function MenuLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
   return (
@@ -40,7 +38,7 @@ function MenuLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
       aria-current={item.active ? "page" : undefined}
       aria-label={collapsed ? item.label : undefined}
       title={collapsed ? item.label : undefined}
-      className={`${LINK} ${item.active ? "bg-white/12 font-medium text-white" : "text-navfg"}`}
+      className={`${LINK} ${item.active ? "bg-white/10 font-medium text-white" : "text-navfg"}`}
     >
       <NavIcon name={item.icon} className="shrink-0" />
       <span className={collapsed ? "md:hidden" : undefined}>{item.label}</span>
@@ -68,34 +66,27 @@ function MenuList({
   );
 }
 
-const HEADING =
-  "hidden shrink-0 px-3 pt-4 pb-1.5 text-[11px] font-medium tracking-[0.05em] text-navfg/80 uppercase md:block";
 const PROJECT_HEADING =
   "hidden shrink-0 truncate px-3 pt-4 pb-1.5 text-xs font-semibold text-white md:block";
 
 /**
- * The dark side menu: brand, company items, inside a project that project's tools, recent
- * projects, and a collapse button (256 px or 76 px, kept in `manara.menuCollapsed`). Below
+ * The dark side menu: brand, company items, inside a project that project's tools, and a collapse button (256 px or 76 px, kept in `manara.menuCollapsed`). Below
  * 768 px it is a horizontal strip of the same links under the top bar.
  */
 export function SideMenu() {
   const t = useTranslations();
-  const { pathname, owner, items, project, projects } = useShellNav();
+  const { items, project } = useShellNav();
   const toolsHeading = useId();
-  const recentHeading = useId();
   const menuId = useId();
   const [collapsed, setCollapsed] = useState(false);
-  const [recent, setRecent] = useState<string[]>([]);
 
   // Read after hydration: the server render is always expanded.
   useEffect(() => setCollapsed(readCollapsed()), []);
-  useEffect(() => setRecent(readRecent()), [pathname]);
 
   const toggle = () => {
     writeCollapsed(!collapsed);
     setCollapsed(!collapsed);
   };
-  const recents = owner ? [] : recentProjects(projects, recent);
   const projectName = project ? (project.name ?? t("trail.project")) : "";
 
   return (
@@ -140,35 +131,6 @@ export function SideMenu() {
           />
           <MenuList items={project.tools} collapsed={collapsed} labelledBy={toolsHeading} />
         </>
-      )}
-
-      {!owner && !collapsed && (
-        <div className="hidden shrink-0 md:block">
-          <p id={recentHeading} className={HEADING}>
-            {t("nav.recent")}
-          </p>
-          <ul aria-labelledby={recentHeading} className="flex flex-col gap-0.5">
-            {recents.map((p) => (
-              <li key={p.id}>
-                <NavLink href={projectHref(p.id, "overview")} className={`${LINK} text-navfg`}>
-                  <span
-                    aria-hidden="true"
-                    className="mx-1.5 size-1.5 shrink-0 rounded-full bg-navfg/60"
-                  />
-                  <span dir="auto" title={p.name} className="min-w-0 truncate">
-                    {p.name}
-                  </span>
-                </NavLink>
-              </li>
-            ))}
-            <li>
-              <NavLink href="/projects" className={`${LINK} text-navfg`}>
-                <span aria-hidden="true" className="mx-1.5 size-1.5 shrink-0" />
-                {t("nav.allProjects")}
-              </NavLink>
-            </li>
-          </ul>
-        </div>
       )}
 
       <div className="hidden flex-1 md:block" />

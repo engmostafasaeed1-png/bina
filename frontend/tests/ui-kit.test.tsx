@@ -49,7 +49,7 @@ describe("Segmented", () => {
     expect(screen.getByRole("tablist", { name: "View" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Alpha" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Beta" })).toHaveAttribute("aria-selected", "false");
-    expect(screen.getByRole("tab", { name: "Beta" })).toHaveClass("min-h-11");
+    expect(screen.getByRole("tab", { name: "Beta" })).toHaveClass("min-h-9");
     fireEvent.click(screen.getByRole("tab", { name: "Beta" }));
     expect(onChange).toHaveBeenCalledWith("b");
   });
@@ -198,9 +198,9 @@ describe("KpiCard as a filter button", () => {
 });
 
 describe("Button", () => {
-  it("has a 44px touch target", () => {
+  it("is compact and sharp: 36px tall with 8px corners", () => {
     render(<Button kind="brass">Save</Button>);
-    expect(screen.getByRole("button", { name: "Save" })).toHaveClass("min-h-11");
+    expect(screen.getByRole("button", { name: "Save" })).toHaveClass("min-h-9", "rounded-lg");
   });
 });
 
@@ -532,7 +532,7 @@ describe("LinkTabs", () => {
     expect(screen.getByRole("link", { name: "Alpha" })).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("link", { name: "Alpha" })).toHaveAttribute("href", "/p?tab=a");
     expect(screen.queryByRole("tab")).toBeNull();
-    expect(screen.getByRole("link", { name: "Alpha" })).toHaveClass("min-h-11");
+    expect(screen.getByRole("link", { name: "Alpha" })).toHaveClass("min-h-9");
   });
 
   it("links a tab with its own href to that page, the others by ?tab=", () => {
@@ -594,7 +594,7 @@ describe("DataTable extras", () => {
 
 describe("buttonClass", () => {
   it("gives a link the look of a button", () => {
-    expect(buttonClass("brass")).toContain("min-h-11");
+    expect(buttonClass("brass")).toContain("min-h-9");
     expect(buttonClass("ghost", "w-full")).toContain("w-full");
   });
 });

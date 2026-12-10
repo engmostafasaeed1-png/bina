@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import HomeGate from "@/app/[locale]/(portal)/HomeGate";
+import ModulesGate from "@/app/[locale]/(portal)/modules/ModulesGate";
 import PortfolioPage from "@/app/[locale]/(portal)/portfolio/page";
 import { ProjectsProvider } from "@/components/shell/useProjects";
 import { ApiError } from "@/lib/api";
@@ -16,7 +17,11 @@ import en from "@/messages/en.json";
 import { entitlements, withEntitlements } from "./helpers/entitlements";
 import { SCHEDULE_CASES } from "./helpers/schedule-cases";
 
-const nav = vi.hoisted(() => ({ push: vi.fn(), profile: { name: "Mostafa Salem" } as unknown }));
+const nav = vi.hoisted(() => ({
+  push: vi.fn(),
+  replace: vi.fn(),
+  profile: { name: "Mostafa Salem" } as unknown,
+}));
 
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ href, children, ...rest }: React.ComponentProps<"a">) => (
@@ -25,7 +30,7 @@ vi.mock("@/i18n/navigation", () => ({
     </a>
   ),
   usePathname: () => "/",
-  useRouter: () => ({ push: nav.push }),
+  useRouter: () => ({ push: nav.push, replace: nav.replace }),
 }));
 vi.mock("@/lib/auth", () => ({
   getProfile: vi.fn(async () => nav.profile),
@@ -507,36 +512,38 @@ describe("Home", () => {
     created_at: "2026-11-01T00:00:00Z",
   });
 
-  function renderHome(projects: Promise<PmoProjectView[]>) {
+  function renderGate(gate: React.ReactNode, projects: Promise<PmoProjectView[]>) {
     vi.spyOn(pmoApi, "listProjects").mockReturnValue(projects);
     return render(
       <NextIntlClientProvider locale="en" messages={en}>
-        {withEntitlements(
-          <ProjectsProvider>
-            <HomeGate />
-          </ProjectsProvider>,
-          entitlements(),
-        )}
+        {withEntitlements(<ProjectsProvider>{gate}</ProjectsProvider>, entitlements())}
       </NextIntlClientProvider>,
     );
   }
 
-  it.each(["employer", "contractor"] as const)(
-    "is the launchpad for a company on the %s side, with Portfolio one click away",
-    async (role) => {
-      renderHome(Promise.resolve([project(role)]));
-      expect(await screen.findByTestId("launchpad")).toBeInTheDocument();
-      expect(screen.queryByTestId("portfolio")).toBeNull();
-      expect(screen.queryByText("deadlines-page")).toBeNull();
-      expect(
-        screen.getByRole("link", { name: en.home.functions.portfolio.dashboard }),
-      ).toHaveAttribute("href", "/portfolio");
-    },
-  );
+  it.each([
+    ["employer", "/portfolio"],
+    ["contractor", "/notices"],
+  ] as const)("opens on the work: a company on the %s side goes to %s", async (role, path) => {
+    nav.replace.mockClear();
+    renderGate(<HomeGate />, Promise.resolve([project(role)]));
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(path));
+    expect(screen.queryByTestId("launchpad")).toBeNull();
+  });
 
-  it("shows the launchpad while the project list loads, and when it fails", async () => {
-    renderHome(new Promise(() => {}));
+  it("waits for the project list before choosing", async () => {
+    nav.replace.mockClear();
+    renderGate(<HomeGate />, new Promise(() => {}));
+    await act(async () => {});
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
+  it("keeps the launchpad under All modules, with Portfolio one click away", async () => {
+    renderGate(<ModulesGate />, Promise.resolve([project("employer")]));
     expect(await screen.findByTestId("launchpad")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: en.home.functions.portfolio.dashboard }),
+    ).toHaveAttribute("href", "/portfolio");
   });
 });
 

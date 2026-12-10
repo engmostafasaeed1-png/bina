@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import DocumentsPage from "@/app/[locale]/(portal)/documents/page";
-import HomeGate from "@/app/[locale]/(portal)/HomeGate";
+import ModulesGate from "@/app/[locale]/(portal)/modules/ModulesGate";
 import RegisterPage from "@/app/[locale]/(portal)/contracts/[id]/register/page";
 import ClockPage from "@/app/[locale]/(portal)/notices/[id]/page";
 import { EntitlementsProvider, useEntitlements } from "@/components/licence/EntitlementsProvider";
@@ -414,13 +414,13 @@ describe("home", () => {
     created_at: "2026-01-01T00:00:00Z",
   };
 
-  /** Home with the company's project list (one project unless told otherwise). */
+  /** All modules (the launchpad) with the company's project list (one project unless told otherwise). */
   function renderHome(ent: ReturnType<typeof entitlements>, projects = [project]) {
     vi.spyOn(pmoApi, "listProjects").mockResolvedValue(projects as never);
     return wrap(
       withEntitlements(
         <ProjectsProvider>
-          <HomeGate />
+          <ModulesGate />
         </ProjectsProvider>,
         ent,
       ),
@@ -629,7 +629,7 @@ describe("home", () => {
   it("shows nothing until the entitlements load", () => {
     wrap(
       <EntitlementsProvider initial={null}>
-        <HomeGate />
+        <ModulesGate />
       </EntitlementsProvider>,
     );
     expect(screen.queryByTestId("launchpad")).toBeNull();
@@ -679,7 +679,7 @@ describe("home when the entitlements fail", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 500 })));
     wrap(
       <EntitlementsProvider>
-        <HomeGate />
+        <ModulesGate />
       </EntitlementsProvider>,
     );
     expect(await screen.findByTestId("launchpad")).toBeVisible();
