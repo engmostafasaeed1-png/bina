@@ -18,8 +18,9 @@ export function HeroDaypart({ t, locale }: { t: DaypartText; locale: string }) {
       const { hour } = riyadhTime(at);
       const time = new Intl.DateTimeFormat(locale === "ar" ? "ar-SA" : "en-GB", {
         timeZone: "Asia/Riyadh",
-        hour: "numeric",
+        hour: "2-digit",
         minute: "2-digit",
+        hourCycle: "h23",
       }).format(at);
       setNow({ part: dayPart(hour), time });
     };
@@ -49,16 +50,17 @@ export function HeroDaypart({ t, locale }: { t: DaypartText; locale: string }) {
   );
 }
 
-// Where the site lights sit at night, as [percent from the end edge, percent from the top].
+// Where the site lights sit at night, as [percent from the end edge, percent from the top]: a
+// band along the top of the hero, above the chat card and clear of the crane scroll bar.
 const LIGHTS: [number, number][] = [
-  [6, 22],
-  [11, 30],
-  [16, 18],
-  [22, 41],
-  [9, 52],
-  [27, 26],
-  [33, 47],
-  [14, 63],
-  [38, 34],
-  [20, 71],
+  [7, 4],
+  [12, 9],
+  [17, 3],
+  [23, 7],
+  [29, 2.5],
+  [34, 8],
+  [40, 4],
+  [47, 9],
+  [53, 3],
+  [60, 6],
 ];
