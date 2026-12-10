@@ -65,7 +65,7 @@ async def _run(
     owner_engine: AsyncEngine,
     store: ObjectStore,
     tenant: uuid.UUID,
-    result: AskResult,
+    result: AskResult | None,
     *,
     with_schedule: bool = True,
     db_attempts: int = 1,
@@ -93,7 +93,7 @@ async def _run(
                 {"t": tenant, "r": summary, "a": db_attempts},
             )
         ).scalar_one()
-    backend = FakeBackend(script={"status_summary": result})
+    backend = FakeBackend(script={} if result is None else {"status_summary": result})
     ctx = WorkerContext(
         store=store,
         backends=FixedBackends(backend),
@@ -189,6 +189,17 @@ async def test_section_without_data_forced_not_available(
     assert row["sections"]["schedule_cost"] == NOT_AVAILABLE
     assert "9.99" not in row["unmatched"]
     assert row["needs_review"] is False
+
+
+@needs_db
+async def test_unscripted_fake_backend_writes_a_clean_summary(
+    owner_engine: AsyncEngine, store: ObjectStore, pmo_tenants: list[uuid.UUID]
+) -> None:
+    # local runs use the plain fake backend: it must answer in the JSON the job accepts
+    row, _, _ = await _run(owner_engine, store, pmo_tenants[0], None)
+    assert row["status"] == "done"
+    assert row["needs_review"] is False
+    assert row["unmatched"] == []
 
 
 @needs_db
