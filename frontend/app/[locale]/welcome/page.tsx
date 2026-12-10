@@ -4,14 +4,20 @@ import { notFound } from "next/navigation";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 
 import { buttonClass } from "@/components/ui/Button";
+import { BlueprintReveal, type BlueprintItem } from "@/components/welcome/BlueprintReveal";
+import { CountUp } from "@/components/welcome/CountUp";
+import { CraneScroll } from "@/components/welcome/CraneScroll";
+import { HeroDaypart, type DaypartText } from "@/components/welcome/HeroDaypart";
 import { HeroChat, type HeroChatText } from "@/components/welcome/HeroChat";
 import { HeroVideo } from "@/components/welcome/HeroVideo";
 import { HERO_POSTER } from "@/components/welcome/heroVideoSources";
 import { MobileMenu } from "@/components/welcome/MobileMenu";
 import { GroupIcon, ModuleExplorer } from "@/components/welcome/ModuleExplorer";
 import { ThemeToggle } from "@/components/welcome/ThemeToggle";
+import { TimelineDemo, type TimelineText } from "@/components/welcome/TimelineDemo";
 import { TourTabs } from "@/components/welcome/TourTabs";
 import { WelcomeEffects } from "@/components/welcome/WelcomeEffects";
+import { demoTimeline } from "@/components/welcome/welcomeMotion";
 import { isLocale } from "@/i18n/routing";
 
 import "@/components/welcome/welcome.css";
@@ -119,6 +125,16 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
   const sources = t.raw("problem.sources") as Source[];
   const problemQs = t.raw("problem.questions") as string[];
   const steps = t.raw("how.steps") as Step[];
+  const blueprint = (
+    t.raw("blueprint.items") as { step: string; title: string; body: string; alt: string }[]
+  ).map((it, i): BlueprintItem => ({
+    ...it,
+    src: `/welcome/site/${["plan", "coordinate", "build"][i]}.webp`,
+  }));
+  const timeline = t.raw("timeline") as TimelineText & { stats: string[] };
+  const daypart = t.raw("daypart") as DaypartText;
+  // The figures in the count-up strip come from the same demo project as the slider.
+  const demoStats = [demoTimeline(9).slipDays, 3, 4];
   const fTrust = t.raw("forecast.trust") as string[];
   const fCards = t.raw("forecast.cards") as ForecastCard[];
   const groups = t.raw("modules.groups") as Group[];
@@ -173,6 +189,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
   return (
     <div className="welcome bg-page text-text">
       <WelcomeEffects />
+      <CraneScroll />
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:start-4 focus:top-4 focus:z-50 focus:rounded-[var(--radius-ctl)] focus:bg-surface focus:px-4 focus:py-2 focus:text-text focus:outline-2 focus:outline-lapis"
@@ -275,6 +292,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
             className="absolute inset-0 -z-10 bg-[radial-gradient(60%_60%_at_80%_10%,rgb(255_196_0/0.2),transparent),radial-gradient(40%_50%_at_5%_95%,rgb(255_196_0/0.08),transparent)]"
           />
           <div aria-hidden="true" className="w-grid-bg absolute inset-0 -z-10" />
+          <HeroDaypart t={daypart} locale={locale} />
           <div className="relative mx-auto grid max-w-6xl gap-12 px-4 pt-16 pb-14 sm:px-6 lg:grid-cols-[1.02fr_1fr] lg:items-center lg:pt-24 lg:pb-20">
             <div>
               <p className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-[#ffd54a] backdrop-blur">
@@ -459,6 +477,20 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
           </div>
         </section>
 
+        {/* From drawing to site */}
+        <section aria-labelledby="blueprint" className="bg-[#0e0e10] py-20 text-white lg:py-24">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
+            <SectionHead
+              id="blueprint"
+              kicker={t("blueprint.kicker")}
+              title={t("blueprint.title")}
+              subtitle={t("blueprint.lead")}
+              dark
+            />
+            <BlueprintReveal items={blueprint} />
+          </div>
+        </section>
+
         {/* Forecast */}
         <section
           aria-labelledby="forecast"
@@ -592,6 +624,34 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
               </li>
             ))}
           </ul>
+        </section>
+
+        {/* Drag the project through time */}
+        <section aria-labelledby="timeline" className="pb-20 lg:pb-24">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6">
+            <SectionHead
+              id="timeline"
+              kicker={t("timeline.kicker")}
+              title={t("timeline.title")}
+              subtitle={t("timeline.lead")}
+            />
+            <ul data-reveal className="mt-10 grid gap-4 sm:grid-cols-3">
+              {timeline.stats.map((label, i) => (
+                <li
+                  key={label}
+                  className="rounded-[var(--radius-card)] border border-line bg-surface p-5"
+                >
+                  <span className="block font-display text-4xl font-medium w-tl-warn">
+                    <CountUp value={demoStats[i] ?? 0} locale={locale} />
+                  </span>
+                  <span className="mt-2 block text-sm text-muted">{label}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-6">
+              <TimelineDemo t={timeline} locale={locale} />
+            </div>
+          </div>
         </section>
 
         {/* Modules */}

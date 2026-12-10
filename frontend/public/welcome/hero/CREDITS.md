@@ -36,3 +36,9 @@ colorbalance=rs=0.04:gs=0.01:bs=-0.06:rm=0.03:bm=-0.04[out]" -map "[out]" -an -c
 | hero-640.webm | VP9, 2-pass, 380 kb/s | 0.8 MB |
 | hero-640.mp4 | H.264 High, CRF 31, veryslow, faststart | 0.9 MB |
 | hero-poster.webp | first frame, WebP q55 | 0.16 MB |
+
+## Site stills (`../site/`)
+
+`plan.webp`, `coordinate.webp` and `build.webp` are single frames from `hero-1280.mp4` (at 2.5 s,
+7.5 s and 13 s), one from each of the three clips above, scaled to 960 px wide (WebP q70). Same
+Pexels License.

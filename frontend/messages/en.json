@@ -5143,6 +5143,31 @@
         }
       ]
     },
+    "blueprint": {
+      "kicker": "From drawing to site",
+      "title": "The plan and the site, read together",
+      "lead": "QIYADAH AI connects what was planned with what is happening on site, so every figure can be traced back to its source.",
+      "items": [
+        {
+          "step": "Plan",
+          "title": "Schedule and drawings",
+          "body": "The Primavera P6 programme, its baselines and the contract dates.",
+          "alt": "Aerial view of a high-rise under construction with two tower cranes"
+        },
+        {
+          "step": "Coordinate",
+          "title": "Letters and approvals",
+          "body": "Submittals, RFIs and notices, with every deadline visible.",
+          "alt": "Two site engineers in hard hats reviewing a tablet on site"
+        },
+        {
+          "step": "Build",
+          "title": "Progress on site",
+          "body": "Measured progress feeds earned value and the forecast finish.",
+          "alt": "Two workers tying a steel rebar cage"
+        }
+      ]
+    },
     "forecast": {
       "kicker": "Forecasts",
       "title": "See the slip before it reaches the contract date",
@@ -5178,6 +5203,28 @@
           "body": "Every contractual notice duty with its clock, so no deadline passes unnoticed.",
           "example": "Clause 20.2.1 · 2 days left"
         }
+      ]
+    },
+    "timeline": {
+      "kicker": "Try it",
+      "title": "Drag the project through time",
+      "lead": "A demo tower: 18 months, 20 floors. Move the slider and watch the forecast react.",
+      "slider": "Project month",
+      "month": "Month {m} of {n}",
+      "planned": "Planned progress",
+      "actual": "Actual progress",
+      "spi": "Schedule index (SPI)",
+      "cpi": "Cost index (CPI)",
+      "slip": "Forecast delay",
+      "days": "{n} days",
+      "onTime": "On time",
+      "floors": "Floors built:",
+      "of": "{n} of {total}",
+      "demo": "Demo data for illustration, not a real project.",
+      "stats": [
+        "days of forecast delay, found at month 9",
+        "activities driving the delay",
+        "notice deadlines tracked"
       ]
     },
     "modules": {
@@ -5681,6 +5728,13 @@
     },
     "mail": {
       "subject": "QIYADAH AI pilot request"
+    },
+    "daypart": {
+      "place": "Riyadh, {time}",
+      "dawn": "dawn on site",
+      "day": "daytime on site",
+      "dusk": "dusk on site",
+      "night": "night shift"
     }
   }
 }
