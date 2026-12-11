@@ -26,7 +26,10 @@ export function KpiCard({
   const body = (
     <>
       <div className="text-sm text-muted">{label}</div>
-      <div className="font-display mt-2 text-3xl font-semibold leading-tight tabular-nums">
+      {/* A figure such as "SAR 444.8K" keeps a no-break space, so it cannot wrap; on a narrow
+          card it overflowed and was clipped. Size it to the card's own width (each card is an
+          @container) instead. */}
+      <div className="font-display mt-2 text-xl font-semibold leading-tight tabular-nums @[9.5rem]:text-2xl @[12rem]:text-3xl">
         {value}
       </div>
       <div className="mt-1 flex items-center gap-1.5 text-xs text-muted">
@@ -46,7 +49,7 @@ export function KpiCard({
         type="button"
         onClick={onClick}
         aria-pressed={pressed === undefined ? undefined : pressed}
-        className={`block min-h-11 w-full cursor-pointer rounded-[var(--radius-card)] border bg-surface p-4 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
+        className={`@container block min-h-11 w-full cursor-pointer rounded-[var(--radius-card)] border bg-surface p-4 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
           pressed ? "border-lapis ring-1 ring-lapis" : "border-line"
         } ${hover}`}
       >
@@ -58,11 +61,11 @@ export function KpiCard({
     return (
       <Link
         href={href}
-        className={`block min-h-11 rounded-[var(--radius-card)] border border-line bg-surface p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${hover}`}
+        className={`@container block min-h-11 rounded-[var(--radius-card)] border border-line bg-surface p-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${hover}`}
       >
         {body}
       </Link>
     );
   }
-  return <Card className="p-4">{body}</Card>;
+  return <Card className="@container p-4">{body}</Card>;
 }

@@ -11,6 +11,7 @@ import { ApiError } from "@/lib/api";
 import {
   BP_CATEGORIES,
   DATE_ORDERS,
+  ERP_SYSTEMS,
   erpSettingsComplete,
   isErpProfile,
   isEscrowProfile,
@@ -137,6 +138,12 @@ function SystemHelp({
   projectId: string;
 }) {
   const t = useTranslations("pmo.wizard");
+  const tp = useTranslations("pmo");
+  const erp = settings?.erp_system;
+  // Show the system's name ("SAP Business One"), not its code ("sap_b1").
+  const erpName = (ERP_SYSTEMS as readonly string[]).includes(erp ?? "")
+    ? tp(`erpSystems.${erp as (typeof ERP_SYSTEMS)[number]}`)
+    : erp;
   const checks: { ok: boolean; text: string }[] = [];
   if (source === "erp") {
     checks.push(
@@ -144,7 +151,7 @@ function SystemHelp({
         ? { ok: true, text: t("check.currency", { value: settings.currency }) }
         : { ok: false, text: t("check.noCurrency") },
       settings?.erp_system
-        ? { ok: true, text: t("check.erp", { value: settings.erp_system }) }
+        ? { ok: true, text: t("check.erp", { value: erpName ?? "" }) }
         : { ok: false, text: t("check.noErp") },
     );
   }
