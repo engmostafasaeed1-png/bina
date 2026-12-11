@@ -67,6 +67,14 @@ describe("useListFilters", () => {
     expect(tab.result.current.filters).toEqual({});
   });
 
+  it("treats a search of spaces only as no search", () => {
+    const { result } = setup("?q=%20%20&status=open");
+    expect(result.current.filters).toEqual({ status: "open" });
+    const blank = setup("?q=%20");
+    expect(blank.result.current.active).toBe(false);
+    expect(blank.result.current.query).toBe("");
+  });
+
   it("keeps Arabic and punctuation in text", () => {
     const { result } = setup("?q=%D8%AE%D8%B1%D8%B3%D8%A7%D9%86%D8%A9%20-%2050%25");
     expect(result.current.filters).toEqual({ q: "خرسانة - 50%" });
