@@ -1071,6 +1071,28 @@ describe("change record cards", () => {
     expect(new URLSearchParams(window.location.search).has("overdue")).toBe(false);
   });
 
+  it("a new filter shows the cards loading, not the previous figures, until its summary is in", async () => {
+    listMock();
+    let finish!: (s: typeof RECORD_SUMMARY) => void;
+    vi.spyOn(pmoApi, "getChangeRecordSummary")
+      .mockResolvedValueOnce(RECORD_SUMMARY)
+      .mockReturnValueOnce(new Promise((res) => (finish = res)));
+    open(at(""));
+    const strip = await screen.findByRole("region", { name: en.pmo.changes.summaryLabel });
+    await within(strip).findByText(en.summary.changes.open);
+    const f = en.pmo.changes.filters;
+    const form = screen.getByRole("form", { name: f.title });
+    await userEvent.type(within(form).getByRole("searchbox", { name: f.search }), "slab");
+    await userEvent.click(within(form).getByRole("button", { name: en.pmo.filters.apply }));
+    await waitFor(() => expect(within(strip).getByTestId("skeleton-cards")).toBeInTheDocument());
+    expect(within(strip).queryAllByRole("button")).toHaveLength(0);
+    finish({ ...RECORD_SUMMARY, open: 1 });
+    const card = await within(strip).findByRole("button", {
+      name: new RegExp(en.summary.changes.open),
+    });
+    expect(card).toHaveTextContent(`${en.summary.changes.open}1`);
+  });
+
   it("clicking Open sets ?open=1", async () => {
     const list = listMock();
     summaryMock();

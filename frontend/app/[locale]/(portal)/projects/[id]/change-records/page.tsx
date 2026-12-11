@@ -106,10 +106,14 @@ function ChangeRecords({ projectId }: { projectId: string }) {
     ) as Filters;
   }, [filterText]);
   const offset = Number(values.offset ?? 0) || 0;
-  const summaryFilters = useMemo<Filters>(
-    () => Object.fromEntries(SUMMARY_KEYS.flatMap((k) => (filters[k] ? [[k, filters[k]]] : []))),
-    [filters],
-  );
+  // Kept while only a card's own filter changes: the cards then keep their figures.
+  const summaryText = JSON.stringify(SUMMARY_KEYS.map((k) => filters[k] ?? ""));
+  const summaryFilters = useMemo<Filters>(() => {
+    const list = JSON.parse(summaryText) as string[];
+    return Object.fromEntries(
+      SUMMARY_KEYS.flatMap((k, i) => (list[i] ? [[k, list[i]]] : [])),
+    ) as Filters;
+  }, [summaryText]);
 
   useEffect(() => {
     let cancelled = false;
@@ -127,9 +131,11 @@ function ChangeRecords({ projectId }: { projectId: string }) {
     };
   }, [projectId, filters, offset, toNotice]);
 
-  // The cards run beside the list and follow only the filters they do not own.
+  // The cards run beside the list and follow only the filters they do not own. A new filter
+  // shows them loading (and not buttons), never the previous filter's figures.
   useEffect(() => {
     let cancelled = false;
+    setSummary(null);
     pmoApi
       .getChangeRecordSummary(projectId, summaryFilters)
       .then((s) => {
@@ -163,8 +169,7 @@ function ChangeRecords({ projectId }: { projectId: string }) {
     label: tSummary(key),
     value: value ?? 0,
     tone,
-    pressed: isPressed(own),
-    onToggle: choose(own),
+    ...(summary === null ? {} : { pressed: isPressed(own), onToggle: choose(own) }),
   });
   // The money cards are figures only: no filter of the list gives their sums.
   const cards: SummaryCard[] = [
