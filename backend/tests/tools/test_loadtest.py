@@ -3,14 +3,14 @@ import httpx
 from tools.loadtest import PathStats, percentile, report, run
 
 
-def test_percentile_nearest_rank():
+def test_percentile_nearest_rank() -> None:
     values = [0.1 * i for i in range(1, 11)]  # 0.1 .. 1.0
     assert percentile(values, 50) == 0.5
     assert percentile(values, 95) == 1.0
     assert percentile([], 95) == 0.0
 
 
-def test_report_fails_a_path_over_budget():
+def test_report_fails_a_path_over_budget() -> None:
     stats = {
         "/fast": PathStats(times=[0.05] * 20),
         "/slow": PathStats(times=[0.05] * 18 + [2.0, 2.0]),
@@ -21,7 +21,7 @@ def test_report_fails_a_path_over_budget():
     assert lines[2].endswith("FAIL")
 
 
-def test_report_fails_on_errors_and_on_no_requests():
+def test_report_fails_on_errors_and_on_no_requests() -> None:
     _, passed = report(
         {"/x": PathStats(times=[0.01] * 9, errors=1)}, 1, p95_budget_ms=800, max_error_rate=0.01
     )
@@ -30,7 +30,7 @@ def test_report_fails_on_errors_and_on_no_requests():
     assert not passed
 
 
-async def test_run_counts_requests_and_errors_and_sends_the_token():
+async def test_run_counts_requests_and_errors_and_sends_the_token() -> None:
     seen_auth: set[str | None] = set()
 
     def answer(request: httpx.Request) -> httpx.Response:
