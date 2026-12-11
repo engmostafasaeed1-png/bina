@@ -77,20 +77,20 @@ test("ali sets up the formula and sees the results wait for periods", async () =
   await expect(page.getByText("Price escalation is not set up yet")).toBeVisible();
 
   await page.goto(escalation("setup"));
-  await page.getByLabel("Contract value").fill("10000000");
-  await page.getByLabel("Completion date").fill("2026-06-30");
-  await page.getByLabel("Base month").fill("2025-01");
-  await page.getByLabel("Fixed portion (a)").fill("0.30");
+  await page.getByLabel("Contract value", { exact: true }).fill("10000000");
+  await page.getByLabel("Completion date", { exact: true }).fill("2026-06-30");
+  await page.getByLabel("Base month", { exact: true }).fill("2025-01");
+  await page.getByLabel("Fixed portion (a)", { exact: true }).fill("0.30");
   await page.getByRole("button", { name: "Add an index" }).click();
-  await page.getByLabel("Index series").selectOption({ label: SERIES });
+  await page.getByLabel("Index series", { exact: true }).selectOption({ label: SERIES });
 
   // Fixed portion and weights must add up to exactly 1.0000: 0.30 alone does not.
-  await page.getByLabel("Weight (b)").fill("0.60");
+  await page.getByLabel("Weight (b)", { exact: true }).fill("0.60");
   await expect(page.getByTestId("weights-sum")).toHaveAttribute("data-ok", "false");
-  await page.getByLabel("Weight (b)").fill("0.70");
+  await page.getByLabel("Weight (b)", { exact: true }).fill("0.70");
   await expect(page.getByTestId("weights-sum")).toHaveAttribute("data-ok", "true");
 
-  await page.getByLabel("Threshold (%)").fill("5");
+  await page.getByLabel("Threshold (%)", { exact: true }).fill("5");
   await page.getByRole("button", { name: "Save setup" }).click();
   await expect(page.getByText("Setup saved.")).toBeVisible();
 
