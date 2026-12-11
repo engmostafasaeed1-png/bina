@@ -182,6 +182,20 @@ describe("Projects cards", () => {
     expect(bodyRows()).toHaveLength(1);
   });
 
+  it("with ?behind=1 the cards show loading, not unfiltered totals, while the late ones load", async () => {
+    let finish!: (v: Late) => void;
+    mockApis(new Promise<Late>((res) => (finish = res)));
+    renderPage("?behind=1");
+    await screen.findByRole("region", { name: en.projects.summaryLabel });
+    expect(within(summary()).getByTestId("skeleton-cards")).toBeInTheDocument();
+    expect(within(summary()).queryByRole("button")).toBeNull();
+    expect(screen.queryByTestId("chart-panel")).toBeNull();
+    finish({ project_ids: ["3"] });
+    await screen.findByRole("table");
+    expect(within(summary()).queryByTestId("skeleton-cards")).toBeNull();
+    expect(figure("Projects")).toHaveTextContent("1");
+  });
+
   it("late not licensed: no Behind schedule card, the others stay", async () => {
     mockApis({ unavailable: "not_licensed" });
     renderPage();

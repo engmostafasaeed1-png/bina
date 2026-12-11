@@ -10,8 +10,7 @@ import { useCoreAccess, useNoticesAccess } from "@/components/licence/useAccess"
 import { ChecklistGaps } from "@/components/notices/ChecklistGaps";
 import { VerifiedQuotesLabel } from "@/components/documents/VerifiedQuotesLabel";
 import { ContractDocuments } from "@/components/notices/ContractDocuments";
-import { RegisterDuties } from "@/components/notices/RegisterDuties";
-import { RegisterTable } from "@/components/notices/RegisterTable";
+import { EarlierConfirmedDuties, RegisterDuties } from "@/components/notices/RegisterDuties";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { DetailHeader } from "@/components/ui/DetailHeader";
@@ -298,17 +297,11 @@ export function ContractRegister({ id, embedded = false }: { id: string; embedde
           )}
 
           {view.previous_confirmed.length > 0 && (
-            <Card as="section" aria-labelledby="register-previous" className="space-y-2 p-4">
-              <h2 id="register-previous" className="font-display text-lg font-semibold">
-                {t("previousTitle")}
-              </h2>
-              <RegisterTable
-                duties={view.previous_confirmed}
-                canDecide={false}
-                onDecided={() => {}}
-                previous
-              />
-            </Card>
+            <EarlierConfirmedDuties
+              duties={view.previous_confirmed}
+              // the search box shows only above the latest version's duties
+              searchable={!!summary && summary.status !== "reading" && view.duties.length > 0}
+            />
           )}
         </>
       )}

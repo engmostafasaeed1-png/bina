@@ -324,7 +324,8 @@ function Deadlines({ fixedProjectId, selectedId }: Props) {
         )}
       </div>
 
-      {!error && !projectMissing && (
+      {/* A failed reload keeps the cards and the filters (the filters can still be cleared). */}
+      {!projectMissing && (deadlines !== null || !error) && (
         <div className="mb-4 space-y-3">
           <SummaryStrip
             cards={cards}

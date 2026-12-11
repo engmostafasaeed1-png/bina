@@ -1034,6 +1034,9 @@ describe("the list and the clock beside it stay in step", () => {
     await userEvent.click(within(group).getByRole("button", { name: en.deadlines.confirmSubmit }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.getByTestId("deadline-k3")).toBeInTheDocument();
+    // The cards and the filters stay too, so the filters can still be cleared.
+    expect(screen.getByRole("region", { name: en.deadlines.summaryLabel })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: en.deadlines.dateRange })).toBeInTheDocument();
   });
 
   it("the search lives in the address: cards and the way back keep it", async () => {

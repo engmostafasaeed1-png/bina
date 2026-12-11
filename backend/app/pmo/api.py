@@ -31,7 +31,8 @@ from pydantic import (
     StringConstraints,
     ValidationError,
 )
-from sqlalchemy import Date, Row, func, select, update
+from sqlalchemy import ColumnElement, Date, Row, func, select, update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -225,6 +226,8 @@ class SourceSync(BaseModel):
 
 class ImportsSummaryView(BaseModel):
     last: ImportSummary | None
+    # The day of the newest import in the company's time zone (the history's dates are too).
+    last_day: date | None = None
     failed: int
     links_proposed: int
     # Per source kind that has any import: its latest, and its last successful finish.
@@ -429,6 +432,11 @@ async def _shown(session: AsyncSession, found: Sequence[Row[Any]]) -> list[tuple
     ]
 
 
+def _may_show(status: str) -> tuple[str, ...]:
+    """The stored statuses of the rows that can show ``status``."""
+    return ("failed", *RUNNING) if status == "failed" else (status,)
+
+
 @import_read_router.get("/projects/{project_id}/pmo/imports")
 async def list_imports(
     project_id: uuid.UUID,
@@ -457,7 +465,12 @@ async def list_imports(
             query = query.where(created_on >= from_)
         if to is not None:
             query = query.where(created_on <= to)
-        if status is None:
+        if status is not None:
+            # A row shows its stored status, except a running one whose job died: it shows
+            # failed. So only rows stored with that status (and, for failed, running ones) can.
+            query = query.where(PmoImport.status.in_(_may_show(status)))
+        if status is None or not set(_may_show(status)) & set(RUNNING):
+            # Every row read shows its stored status: the database applies the limit.
             found = (await session.execute(query.limit(limit))).all()
             shown = await _shown(session, found)
         else:
@@ -487,31 +500,64 @@ async def imports_summary(
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
         tz, _ = await get_work_settings(session, user.tenant_id)
-        every = (
+        newest_first = (PmoImport.created_at.desc(), PmoImport.id)
+        of_project = PmoImport.project_id == project_id
+        first = (
             await session.execute(
-                select(*_IMPORT_COLUMNS)
-                .where(PmoImport.project_id == project_id)
-                .order_by(PmoImport.created_at.desc(), PmoImport.id)
+                select(*_IMPORT_COLUMNS).where(of_project).order_by(*newest_first).limit(1)
             )
         ).all()
-        shown = await _shown(session, every)
-        last = (await _import_summaries(session, every[:1], shown[:1]))[0] if every else None
-        # Newest first, so the first row of a kind is its latest; the first shown "done" of a
-        # kind is its last successful import.
-        newest: dict[str, int] = {}
-        done_at: dict[str, datetime] = {}
-        for i, (r, (status, _)) in enumerate(zip(every, shown, strict=True)):
-            newest.setdefault(r.source_kind, i)
-            if status == "done" and r.source_kind not in done_at:
-                done_at[r.source_kind] = r.finished_at or r.created_at
-        picks = sorted(newest.values())
-        latest = await _import_summaries(
-            session, [every[i] for i in picks], [shown[i] for i in picks]
+        newest = await _import_summaries(session, first, await _shown(session, first))
+        last = newest[0] if newest else None
+        # Each source kind's latest import (whatever it shows), newest first.
+        latest_rows = sorted(
+            (
+                await session.execute(
+                    select(*_IMPORT_COLUMNS)
+                    .where(of_project)
+                    .ext(distinct_on(PmoImport.source_kind))
+                    .order_by(PmoImport.source_kind, *newest_first)
+                )
+            ).all(),
+            key=lambda r: r.id,
         )
+        latest_rows.sort(key=lambda r: r.created_at, reverse=True)
+        latest = await _import_summaries(session, latest_rows, await _shown(session, latest_rows))
+        # A row shows "done" only when stored "done": each kind's newest of those is its last
+        # successful import.
+        done_at = {
+            r.source_kind: r.finished_at or r.created_at
+            for r in await session.execute(
+                select(PmoImport.source_kind, PmoImport.finished_at, PmoImport.created_at)
+                .where(of_project, PmoImport.status == "done")
+                .ext(distinct_on(PmoImport.source_kind))
+                .order_by(PmoImport.source_kind, *newest_first)
+            )
+        }
         by_source = {
             s.source_kind: SourceSync(last=s, last_done_at=done_at.get(s.source_kind))
             for s in latest
         }
+        # Failed: the rows stored failed, and the running ones whose job died.
+        created_on = func.timezone(tz.key, PmoImport.created_at).cast(Date)
+        dated: list[ColumnElement[bool]] = [of_project]
+        if from_ is not None:
+            dated.append(created_on >= from_)
+        if to is not None:
+            dated.append(created_on <= to)
+        stored_failed = (
+            await session.execute(
+                select(func.count())
+                .select_from(PmoImport)
+                .where(*dated, PmoImport.status == "failed")
+            )
+        ).scalar_one()
+        running = (
+            await session.execute(
+                select(*_IMPORT_COLUMNS).where(*dated, PmoImport.status.in_(RUNNING))
+            )
+        ).all()
+        died = sum(1 for shown_as, _ in await _shown(session, running) if shown_as == "failed")
         proposed = (
             await session.execute(
                 select(func.count())
@@ -521,13 +567,8 @@ async def imports_summary(
         ).scalar_one()
         return ImportsSummaryView(
             last=last,
-            failed=sum(
-                1
-                for r, (status, _) in zip(every, shown, strict=True)
-                if status == "failed"
-                and (from_ is None or r.created_at.astimezone(tz).date() >= from_)
-                and (to is None or r.created_at.astimezone(tz).date() <= to)
-            ),
+            last_day=last.created_at.astimezone(tz).date() if last else None,
+            failed=stored_failed + died,
             links_proposed=proposed,
             by_source=by_source,
         )

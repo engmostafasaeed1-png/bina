@@ -858,7 +858,13 @@ async def test_summary_of_an_empty_project_is_null_and_zeros(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json() == {"last": None, "failed": 0, "links_proposed": 0, "by_source": {}}
+    assert response.json() == {
+        "last": None,
+        "last_day": None,
+        "failed": 0,
+        "links_proposed": 0,
+        "by_source": {},
+    }
 
 
 async def test_summary_names_each_sources_latest_import_and_last_success(
@@ -955,3 +961,52 @@ async def test_summary_failed_count_follows_the_date_range_but_last_does_not(
     # 22:30 UTC on the 10th is the 11th in the company zone.
     assert narrow.json()["failed"] == 1
     assert narrow.json()["last"]["id"] == str(newest)
+
+
+async def test_summary_last_day_is_in_the_company_time_zone(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+    # 22:30 UTC on the 10th is 01:30 on the 11th in the company zone (Asia/Riyadh, UTC+3).
+    await _seed_import(tenant, project, "done", datetime(2026, 3, 10, 22, 30, tzinfo=UTC))
+
+    response = await client.get(
+        f"/projects/{project}/pmo/imports/summary", headers=bearer(tenant, "viewer")
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["last_day"] == "2026-03-11"
+
+
+async def test_list_status_filter_with_a_limit_below_the_matches(
+    client: httpx.AsyncClient, pmo_tenants: list[uuid.UUID]
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await seed_project(tenant)
+
+    def day(d: int) -> datetime:
+        return datetime(2026, 3, d, 9, tzinfo=UTC)
+
+    done = [await _seed_import(tenant, project, "done", day(d)) for d in (1, 3, 5)]
+    stored_failed = await _seed_import(tenant, project, "failed", day(2))
+    died = await _seed_import(tenant, project, "parsing", day(4))  # no live job: shows failed
+    await _seed_import(tenant, project, "failed", day(6))
+    newest_failed = await _seed_import(tenant, project, "queued", day(7))  # no job either
+    headers = bearer(tenant, "viewer")
+    base = f"/projects/{project}/pmo/imports"
+
+    two_done = await client.get(f"{base}?status=done&limit=2", headers=headers)
+    three_failed = await client.get(f"{base}?status=failed&limit=3", headers=headers)
+    summary = await client.get(f"{base}/summary", headers=headers)
+
+    # newest first, cut at the limit, and only rows that show the status asked for
+    assert [i["id"] for i in two_done.json()] == [str(done[2]), str(done[1])]
+    failed_ids = [i["id"] for i in three_failed.json()]
+    assert len(failed_ids) == 3
+    assert failed_ids[0] == str(newest_failed)
+    assert failed_ids[2] == str(died)
+    assert str(stored_failed) not in failed_ids
+    assert {i["status"] for i in three_failed.json()} == {"failed"}
+    # the cards count every one of them
+    assert summary.json()["failed"] == 4

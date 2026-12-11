@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import AiLayout from "@/app/[locale]/(portal)/platform/ai/layout";
 import ProvidersPage from "@/app/[locale]/(portal)/platform/ai/page";
@@ -131,7 +131,25 @@ async function fillOpenAi(user: ReturnType<typeof userEvent.setup>, form: HTMLEl
   await user.type(f.getByLabelText(P.form.context), "128000");
 }
 
+// This month's cost is read beside the list: answered here, never left to a real request.
+let getUsage: MockInstance<typeof platformApi.getUsage>;
+let network: MockInstance<typeof fetch>;
+beforeEach(() => {
+  getUsage = vi.spyOn(platformApi, "getUsage").mockResolvedValue({
+    month: "2026-11",
+    totals: { calls: 0, input_tokens: 0, output_tokens: 0, total_tokens: 0, usd_estimate: "0" },
+    rows: [],
+  });
+  network = vi.fn<typeof fetch>(async () => {
+    throw new Error("a test reached the network");
+  });
+  vi.stubGlobal("fetch", network);
+});
+
 afterEach(() => {
+  // Every call of these tests is mocked: none goes out as a request.
+  expect(network).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -148,6 +166,7 @@ describe("AI console: layout", () => {
   it("has one h1, the three link tabs and the switch card", async () => {
     mockApi();
     wrap();
+    await waitFor(() => expect(getUsage).toHaveBeenCalledWith({ month: expect.any(String) }, "day"));
     await screen.findByRole("table", { name: P.providers.tableCaption });
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(P.title);

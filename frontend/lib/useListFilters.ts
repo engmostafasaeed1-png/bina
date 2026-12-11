@@ -30,8 +30,9 @@ export function accepts(rule: FilterSpec[string], value: string): boolean {
       return value === "1";
     case "text":
       // A control character (a null, a tab) never belongs in a search, and the database
-      // refuses a null byte outright.
-      return value.length > 0 && !/[\u0000-\u001f\u007f]/.test(value);
+      // refuses a null byte outright. Spaces only are no search at all. (The value is kept as
+      // typed otherwise: the search box shows it, so a space between words must survive.)
+      return value.trim().length > 0 && !/[\u0000-\u001f\u007f]/.test(value);
   }
 }
 
