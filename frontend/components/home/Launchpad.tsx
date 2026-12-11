@@ -1,9 +1,11 @@
 "use client";
 
 import { ChevronRight, Lock } from "lucide-react";
+import Image from "next/image";
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useMemo, useState } from "react";
 
+import { HomeStats } from "@/components/home/HomeStats";
 import { NavIcon } from "@/components/shell/icons";
 import { Card } from "@/components/ui/Card";
 import { Field } from "@/components/ui/Field";
@@ -21,6 +23,7 @@ import {
   saveRole,
   type JobRole,
 } from "@/lib/launchpad";
+import { homeFor } from "@/lib/nav";
 import type { PmoProjectView } from "@/lib/pmo-api";
 import { readRecent, recentProjects } from "@/lib/recent-projects";
 
@@ -76,6 +79,9 @@ export function Launchpad({
           className="h-auto w-64 max-w-full sm:w-80"
         />
       </div>
+      {/* The portfolio's figures, for whoever's home is the Portfolio (a company with a project
+          it runs as employer). */}
+      {homeFor(ent, projects) === "portfolio" && <HomeStats />}
       <PageHeader title={t("title")} sub={t("sub")} />
       {children}
 
@@ -118,30 +124,50 @@ export function Launchpad({
                   aria-controls={panelId}
                   data-testid={`module-${m.key}`}
                   onClick={() => setChosen(m.key)}
-                  className={`flex h-full w-full flex-col gap-2 rounded-[var(--radius-card)] border bg-surface p-4 text-start transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
+                  className={`group flex h-full w-full flex-col overflow-hidden rounded-[var(--radius-card)] border bg-surface text-start transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
                     on ? "border-lapis ring-2 ring-lapis/30" : "border-line"
                   } ${access === "locked" ? "opacity-70" : ""}`}
                 >
-                  <span className="flex items-center justify-between gap-2">
-                    <span
-                      className={`grid size-10 place-items-center rounded-ctl ${
-                        on ? "bg-lapis text-white" : "bg-tint-lapis text-lapis"
+                  {/* A photo of the module's work; decorative, the name below says what it is.
+                      Sources and licence: public/modules/CREDITS.md. */}
+                  <span className="relative block aspect-[16/9] w-full overflow-hidden bg-surface-2">
+                    <Image
+                      src={`/modules/${m.key}.webp`}
+                      alt=""
+                      fill
+                      sizes="(min-width: 1280px) 22rem, (min-width: 640px) 50vw, 100vw"
+                      data-testid={`tile-photo-${m.key}`}
+                      className={`object-cover transition-transform duration-500 motion-safe:group-hover:scale-105 ${
+                        access === "locked" ? "grayscale" : ""
                       }`}
-                    >
-                      <NavIcon name={m.icon} />
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-0 bg-[linear-gradient(180deg,rgb(10_26_34/0.35),transparent_45%)]"
+                    />
+                    <span className="absolute inset-x-3 top-3 flex items-center justify-between gap-2">
+                      <span
+                        className={`grid size-10 place-items-center rounded-ctl shadow-sm ${
+                          on ? "bg-lapis text-white" : "bg-white/95 text-lapis"
+                        }`}
+                      >
+                        <NavIcon name={m.icon} />
+                      </span>
+                      {access === "locked" ? (
+                        <Pill tone="grey">
+                          <Lock size={12} aria-hidden="true" /> {t("locked")}
+                        </Pill>
+                      ) : forRole ? (
+                        <Pill tone="lapis">{t("forRole")}</Pill>
+                      ) : null}
                     </span>
-                    {access === "locked" ? (
-                      <Pill tone="grey">
-                        <Lock size={12} aria-hidden="true" /> {t("locked")}
-                      </Pill>
-                    ) : forRole ? (
-                      <Pill tone="lapis">{t("forRole")}</Pill>
-                    ) : null}
                   </span>
-                  <span className="font-display text-base font-semibold text-text">
-                    {t(`modules.${m.key}.name`)}
+                  <span className="flex flex-col gap-2 p-4">
+                    <span className="font-display text-base font-semibold text-text">
+                      {t(`modules.${m.key}.name`)}
+                    </span>
+                    <span className="text-sm text-muted">{t(`modules.${m.key}.value`)}</span>
                   </span>
-                  <span className="text-sm text-muted">{t(`modules.${m.key}.value`)}</span>
                 </button>
               </li>
             );

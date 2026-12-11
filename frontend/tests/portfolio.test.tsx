@@ -9,6 +9,7 @@ import ModulesGate from "@/app/[locale]/(portal)/modules/ModulesGate";
 import PortfolioPage from "@/app/[locale]/(portal)/portfolio/page";
 import { ProjectsProvider } from "@/components/shell/useProjects";
 import { ApiError } from "@/lib/api";
+import { clearCache } from "@/lib/cache";
 import { overviewApi, type PortfolioRow, type Unavailable } from "@/lib/overview-api";
 import { pmoApi, type PmoProjectView } from "@/lib/pmo-api";
 import ar from "@/messages/ar.json";
@@ -546,6 +547,74 @@ describe("Home", () => {
     expect(
       screen.getByRole("link", { name: en.home.functions.portfolio.dashboard }),
     ).toHaveAttribute("href", "/portfolio");
+  });
+
+  it("shows the Portfolio's figures and schedule health above the modules, each opening the Portfolio", async () => {
+    clearCache();
+    vi.spyOn(overviewApi, "getPortfolioTable").mockResolvedValue(ROWS);
+    renderGate(<ModulesGate />, Promise.resolve([project("employer")]));
+    const stats = within(await screen.findByTestId("home-stats"));
+    expect(stats.getByRole("heading", { level: 2 })).toHaveTextContent(en.home.stats.title);
+    const card = (name: string) => stats.getByRole("link", { name: new RegExp(name) });
+    // The same figures as the Portfolio's own cards: 4 projects, 2 behind, 1 over, 4 waiting.
+    expect(card(en.portfolio.kpi.projects)).toHaveTextContent("4");
+    expect(card(en.portfolio.kpi.behind)).toHaveTextContent("2");
+    expect(card(en.portfolio.kpi.behind)).toHaveAttribute("href", "/portfolio?attention=behind");
+    expect(card(en.portfolio.kpi.over)).toHaveTextContent("1");
+    expect(card(en.portfolio.kpi.over)).toHaveAttribute("href", "/portfolio?attention=over");
+    expect(card(en.portfolio.kpi.waiting)).toHaveTextContent("4");
+    expect(stats.getByRole("link", { name: en.home.stats.open })).toHaveAttribute(
+      "href",
+      "/portfolio",
+    );
+    expect(stats.getByTestId("home-schedule-health")).toHaveTextContent(
+      en.charts.titles.scheduleHealth,
+    );
+    // It comes before the modules.
+    const stripFirst =
+      screen.getByTestId("home-stats").compareDocumentPosition(screen.getByTestId("module-cost")) &
+      Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(stripFirst).toBeTruthy();
+  });
+
+  it("shows no figures to a contractor-only company, nor when the table fails or is empty", async () => {
+    clearCache();
+    const get = vi.spyOn(overviewApi, "getPortfolioTable").mockResolvedValue(ROWS);
+    const first = renderGate(<ModulesGate />, Promise.resolve([project("contractor")]));
+    await screen.findByTestId("launchpad");
+    expect(screen.queryByTestId("home-stats")).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    first.unmount();
+
+    for (const answer of [Promise.reject(new ApiError(500, "boom")), Promise.resolve([])]) {
+      clearCache();
+      answer.catch(() => {});
+      get.mockReturnValue(answer as Promise<PortfolioRow[]>);
+      const view = renderGate(<ModulesGate />, Promise.resolve([project("employer")]));
+      await screen.findByTestId("launchpad");
+      await waitFor(() => expect(screen.queryByTestId("home-stats-loading")).toBeNull());
+      expect(screen.queryByTestId("home-stats")).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it("puts a photo on every module tile, in grey when the module is not licensed", async () => {
+    renderGate(<ModulesGate />, Promise.resolve([project("contractor")]));
+    await screen.findByTestId("launchpad");
+    const tiles = within(screen.getByRole("list", { name: en.home.modulesLabel })).getAllByRole(
+      "button",
+    );
+    expect(tiles.length).toBeGreaterThan(5);
+    for (const tile of tiles) {
+      const key = tile.dataset.testid!.slice("module-".length);
+      const photo = within(tile).getByTestId(`tile-photo-${key}`);
+      expect(photo.getAttribute("src")).toMatch(new RegExp(`modules(%2F|/)${key}\\.webp`));
+      // Decorative: the tile's name says what it is.
+      expect(photo).toHaveAttribute("alt", "");
+      expect(photo.className.includes("grayscale")).toBe(
+        within(tile).queryByText(en.home.locked) !== null,
+      );
+    }
   });
 });
 
