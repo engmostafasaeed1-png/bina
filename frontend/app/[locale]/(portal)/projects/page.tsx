@@ -199,7 +199,8 @@ export default function ProjectsPage() {
         behind === null ? undefined : () => set({ behind: filters.behind === "1" ? null : "1" }),
     });
   }
-  // A link with `behind=1` must not show every project while the late ones are unknown.
+  // A link with `behind=1` must not show every project while the late ones are unknown: the
+  // table, the cards and the charts wait for them.
   const waitingForLate = late === "loading" && filters.behind === "1";
 
   const columns: Column<ProjectView>[] = [
@@ -265,8 +266,10 @@ export default function ProjectsPage() {
           <Skeleton lines={5} />
         </Card>
       )}
-      {projects !== null && <SummaryStrip cards={cards} label={t("summaryLabel")} />}
-      {projects !== null && projects.length > 0 && (
+      {projects !== null && (
+        <SummaryStrip cards={cards} loading={waitingForLate} label={t("summaryLabel")} />
+      )}
+      {projects !== null && projects.length > 0 && !waitingForLate && (
         <ChartPanel screen="projects">
           <RingChart
             title={tCharts("projectsByRole")}
