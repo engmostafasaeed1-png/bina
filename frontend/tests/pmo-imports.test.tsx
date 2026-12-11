@@ -886,6 +886,23 @@ describe("imports summary and filters", () => {
     await waitFor(() => expect(card1.parentElement).toHaveTextContent(/24 Nov 2026/));
   });
 
+  it("the Last import card says the company's day, not the browser's", async () => {
+    signedInAs("viewer");
+    mockImportsScreen();
+    // 02:00 UTC on the 25th is still the 24th for a company in a zone behind UTC, whatever
+    // zone the browser (here, the 25th in UTC or Riyadh) is in.
+    const last = importView({ id: "i1", status: "done", created_at: "2026-11-25T02:00:00Z" });
+    vi.spyOn(pmoApi, "getImportsSummary").mockResolvedValue({
+      last,
+      last_day: "2026-11-24",
+      failed: 0,
+      links_proposed: 0,
+    });
+    at("");
+    const card1 = await waitFor(() => screen.getByText(en.summary.imports.last).closest("div")!);
+    await waitFor(() => expect(card1.parentElement).toHaveTextContent(/24 Nov 2026/));
+  });
+
   it("the date range and bad values: a bad status is ignored, from after to is ignored", async () => {
     signedInAs("viewer");
     mockImportsScreen();

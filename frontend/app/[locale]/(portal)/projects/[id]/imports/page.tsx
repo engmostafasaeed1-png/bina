@@ -94,14 +94,19 @@ function ImportsAndLinks({ projectId }: { projectId: string }) {
   );
 }
 
-/** "24 Nov 2026" / "24 نوفمبر 2026": the import's day, Latin digits, in the reader's language. */
-function importDay(value: string, locale: "en" | "ar"): string {
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
+/**
+ * "24 Nov 2026" / "24 نوفمبر 2026": the import's day, Latin digits, in the reader's language.
+ * `day` is the company's day (`YYYY-MM-DD`, as the history's dates are); an older answer without
+ * it falls back to the time's day in the browser.
+ */
+function importDay(day: string | null | undefined, at: string, locale: "en" | "ar"): string {
+  const d = day ? new Date(`${day}T00:00:00Z`) : new Date(at);
+  if (Number.isNaN(d.getTime())) return day ?? at;
   return new Intl.DateTimeFormat(`${locale === "ar" ? "ar" : "en-GB"}-u-nu-latn`, {
     day: "numeric",
     month: "short",
     year: "numeric",
+    ...(day ? { timeZone: "UTC" } : {}),
   }).format(d);
 }
 
@@ -229,7 +234,7 @@ function Imports({ projectId, pmo }: { projectId: string; pmo: boolean }) {
       label: tSummary("last"),
       value: summary?.last ? say.status(summary.last.status) : tSummary("none"),
       hint: summary?.last
-        ? `${say.source(summary.last.source_kind)} · ${importDay(summary.last.created_at, locale)}`
+        ? `${say.source(summary.last.source_kind)} · ${importDay(summary.last_day, summary.last.created_at, locale)}`
         : undefined,
       tone: lastTone(summary?.last ?? null),
     },
@@ -348,7 +353,7 @@ function Imports({ projectId, pmo }: { projectId: string; pmo: boolean }) {
                 );
                 return {
                   key: i.id,
-                  label: `${say.source(i.source_kind)} · ${importDay(i.created_at, locale)}`,
+                  label: `${say.source(i.source_kind)} · ${importDay(null, i.created_at, locale)}`,
                   value: seconds,
                   text:
                     seconds < 120

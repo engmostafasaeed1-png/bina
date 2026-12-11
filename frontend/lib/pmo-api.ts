@@ -124,6 +124,8 @@ export type ImportSummary = {
 /** The imports' cards: the newest import, how many show `failed`, and links to decide. */
 export type ImportsSummary = {
   last: ImportSummary | null;
+  /** The newest import's day (`YYYY-MM-DD`) in the company's time zone. */
+  last_day?: string | null;
   failed: number;
   links_proposed: number;
   /** Per source that has any import: its latest import and when one last finished `done`. */
