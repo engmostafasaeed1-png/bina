@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import RegisterPage from "@/app/[locale]/(portal)/contracts/[id]/register/page";
 import { ChecklistGaps } from "@/components/notices/ChecklistGaps";
 import { DutyReview } from "@/components/notices/DutyReview";
+import { ProjectRegisterTab } from "@/components/notices/ProjectRegisterTab";
 import { RegisterTable } from "@/components/notices/RegisterTable";
 import { ApiError } from "@/lib/api";
 import { summariseRegister } from "@/lib/summaries/register";
@@ -740,5 +741,53 @@ describe("register dashboard and filters", () => {
     await open("?q=zzz");
     expect(card("Rejected")).toHaveTextContent("0");
     expect(screen.getByText(en.register.noMatches)).toBeInTheDocument();
+  });
+
+  it("the search filters the earlier confirmed duties too", async () => {
+    const previous = [
+      duty({ id: "p1", version: 1, clause_ref: "8.1", title: "Old start notice", status: "confirmed" }),
+      duty({ id: "p2", version: 1, clause_ref: "2.1", title: "Old beta", status: "confirmed" }),
+    ];
+    await open("?q=2.1", register({ duties: mixed, previous_confirmed: previous }));
+    const earlier = screen.getByRole("region", { name: en.register.previousTitle });
+    const earlierRows = within(earlier).getAllByRole("row").slice(1);
+    expect(earlierRows).toHaveLength(1);
+    expect(earlierRows[0]).toHaveTextContent("Old beta");
+  });
+
+  it("says so when the search leaves no earlier confirmed duty", async () => {
+    const previous = [duty({ id: "p1", version: 1, title: "Old start notice", status: "confirmed" })];
+    await open("?q=zzz", register({ duties: mixed, previous_confirmed: previous }));
+    const earlier = screen.getByRole("region", { name: en.register.previousTitle });
+    expect(within(earlier).queryByRole("table")).toBeNull();
+    expect(within(earlier).getByText(en.register.noMatches)).toBeInTheDocument();
+  });
+
+  it("choosing another contract drops the status and search of the one before", async () => {
+    signedInAs("viewer");
+    window.history.replaceState(null, "", "/projects/p1/contract?tab=register&status=rejected&q=2.1");
+    onTestFinished(() => window.history.replaceState(null, "", "/"));
+    vi.spyOn(noticesApi, "listContracts").mockResolvedValue([
+      contract({ id: "c1", title: "Main works", is_main: true }),
+      contract({ id: "c2", title: "Fit-out", is_main: false }),
+    ]);
+    vi.spyOn(noticesApi, "getContract").mockImplementation(async (id) => contract({ id }));
+    vi.spyOn(noticesApi, "getRegister").mockResolvedValue(register({ duties: mixed }));
+    vi.spyOn(noticesApi, "listDocuments").mockResolvedValue([]);
+    wrap(
+      <SearchParamsContext.Provider
+        value={new URLSearchParams("tab=register&status=rejected&q=2.1") as never}
+      >
+        <Suspense fallback={null}>
+          <ProjectRegisterTab projectId="p1" />
+        </Suspense>
+      </SearchParamsContext.Provider>,
+    );
+    const picker = await screen.findByLabelText(en.contract.picker);
+    await userEvent.selectOptions(picker, "c2");
+    const now = new URLSearchParams(window.location.search);
+    expect(now.has("status")).toBe(false);
+    expect(now.has("q")).toBe(false);
+    expect(now.get("tab")).toBe("register");
   });
 });

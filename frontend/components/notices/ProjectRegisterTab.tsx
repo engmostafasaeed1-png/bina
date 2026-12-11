@@ -11,6 +11,10 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Field } from "@/components/ui/Field";
 import { NOTICE } from "@/components/ui/notice";
 import { noticesApi, useNoticeError, type ContractView } from "@/lib/notices-api";
+import { useQueryState } from "@/lib/useQueryState";
+
+/** The register's own filters in the address: another contract's register starts without them. */
+const REGISTER_KEYS = ["status", "q"] as const;
 
 /**
  * The Register tab of the Contract screen: the register of the project's contract. With more
@@ -31,6 +35,7 @@ export function ProjectRegisterTab({
   const [contracts, setContracts] = useState<ContractView[] | null>(null);
   const [chosen, setChosen] = useState<string | null>(initialContract);
   const [error, setError] = useState<ErrorNotice | null>(null);
+  const { set: setQuery } = useQueryState(REGISTER_KEYS);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,7 +76,10 @@ export function ProjectRegisterTab({
           id={pickerId}
           label={t("picker")}
           value={selected.id}
-          onChange={(e) => setChosen(e.target.value)}
+          onChange={(e) => {
+            setQuery({ status: null, q: null });
+            setChosen(e.target.value);
+          }}
           wrapperClassName="max-w-md"
         >
           {contracts.map((c) => (

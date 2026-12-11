@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 import { Suspense } from "react";
 
+import { Card } from "@/components/ui/Card";
 import { FilterBar } from "@/components/ui/FilterBar";
 import { ListSearch } from "@/components/ui/ListSearch";
 import { SkeletonCards } from "@/components/ui/Skeleton";
@@ -89,5 +90,45 @@ function Duties({ duties, canDecide, onDecided }: Props) {
         <p className="text-muted">{t("noMatches")}</p>
       )}
     </div>
+  );
+}
+
+/**
+ * The confirmed duties of earlier versions, in their own table. The register's search (`?q=`)
+ * narrows them too when `searchable` (the search box is shown above); the status cards do not
+ * count them, so `?status=` leaves them be.
+ */
+export function EarlierConfirmedDuties({
+  duties,
+  searchable,
+}: {
+  duties: DutyView[];
+  searchable: boolean;
+}) {
+  return (
+    <Suspense fallback={<EarlierTable duties={duties} />}>
+      {searchable ? <SearchedEarlier duties={duties} /> : <EarlierTable duties={duties} />}
+    </Suspense>
+  );
+}
+
+function SearchedEarlier({ duties }: { duties: DutyView[] }) {
+  const { filters } = useListFilters(REGISTER_FILTERS);
+  return <EarlierTable duties={filterDuties(duties, { q: filters.q })} />;
+}
+
+function EarlierTable({ duties }: { duties: DutyView[] }) {
+  const t = useTranslations("register");
+  return (
+    <Card as="section" aria-labelledby="register-previous" className="space-y-2 p-4">
+      <h2 id="register-previous" className="font-display text-lg font-semibold">
+        {t("previousTitle")}
+      </h2>
+      {duties.length > 0 ? (
+        <RegisterTable duties={duties} canDecide={false} onDecided={() => {}} previous />
+      ) : (
+        <p className="text-muted">{t("noMatches")}</p>
+      )}
+    </Card>
   );
 }
