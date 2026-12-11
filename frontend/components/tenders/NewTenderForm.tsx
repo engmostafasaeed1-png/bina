@@ -51,7 +51,8 @@ export function NewTenderForm({
       <h2 id="new-tender-heading" className="font-display text-lg font-semibold">
         {t("heading")}
       </h2>
-      <form onSubmit={submit} className="grid gap-3 sm:grid-cols-[2fr_1fr_1fr_auto] sm:items-end">
+      {/* Fields line up at the top (two have hints below them); the button sits on its own row. */}
+      <form onSubmit={submit} className="grid gap-3 sm:grid-cols-[2fr_1fr_1fr] sm:items-start">
         <Field
           label={t("title")}
           value={title}
@@ -82,7 +83,12 @@ export function NewTenderForm({
           required
           dir="ltr"
         />
-        <Button kind="brass" type="submit" disabled={busy || !title.trim()}>
+        <Button
+          kind="brass"
+          type="submit"
+          disabled={busy || !title.trim()}
+          className="justify-self-start sm:col-span-3"
+        >
           {busy ? t("creating") : t("submit")}
         </Button>
       </form>

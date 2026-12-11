@@ -541,6 +541,8 @@ describe("Home", () => {
   it("keeps the launchpad under All modules, with Portfolio one click away", async () => {
     renderGate(<ModulesGate />, Promise.resolve([project("employer")]));
     expect(await screen.findByTestId("launchpad")).toBeInTheDocument();
+    // The heading matches the menu item and the breadcrumb, not "Home"
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(en.nav.modules);
     expect(
       screen.getByRole("link", { name: en.home.functions.portfolio.dashboard }),
     ).toHaveAttribute("href", "/portfolio");
