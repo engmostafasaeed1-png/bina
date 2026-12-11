@@ -68,7 +68,7 @@
   },
   "comingSoon": {
     "title": "Coming soon",
-    "body": "This area is not available yet. Contracts is the first module."
+    "body": "This area is not available to you yet."
   },
   "scheduleStatus": {
     "withIndex": "{index} · {words}",
@@ -2668,7 +2668,7 @@
     }
   },
   "home": {
-    "title": "Home",
+    "title": "All modules",
     "sub": "Choose your role to bring your modules first, then pick a module to see its main functions.",
     "roleLabel": "Your role",
     "modulesLabel": "Modules",
