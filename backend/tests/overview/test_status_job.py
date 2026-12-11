@@ -69,6 +69,7 @@ async def _run(
     *,
     with_schedule: bool = True,
     db_attempts: int = 1,
+    arabic_style: str = "msa",
 ) -> tuple[dict[str, Any], FakeBackend, uuid.UUID]:
     if with_schedule:
         project = await seed_project(owner_engine, tenant, "Tower", date.today())
@@ -79,9 +80,9 @@ async def _run(
             await conn.execute(
                 text(
                     "insert into project_status_summaries (tenant_id, project_id, status, "
-                    "requested_by) values (:t, :p, 'queued', 'u') returning id"
+                    "requested_by, arabic_style) values (:t, :p, 'queued', 'u', :s) returning id"
                 ),
-                {"t": tenant, "p": project},
+                {"t": tenant, "p": project, "s": arabic_style},
             )
         ).scalar_one()
         job_id = (
@@ -359,3 +360,29 @@ async def test_stale_attempt_writes_nothing(
         db_attempts=2,
     )
     assert row["status"] == "running" and row["error_code"] is None
+
+
+@needs_db
+@pytest.mark.parametrize(
+    ("style", "said", "not_said"),
+    [
+        ("msa", "Modern Standard Arabic", "dialect"),
+        ("saudi", "Saudi dialect", "Egyptian"),
+        ("egyptian", "Egyptian dialect", "Saudi dialect"),
+    ],
+)
+async def test_job_asks_for_the_rows_arabic_style(
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    pmo_tenants: list[uuid.UUID],
+    style: str,
+    said: str,
+    not_said: str,
+) -> None:
+    row, backend, _ = await _run(
+        owner_engine, store, pmo_tenants[0], _result(_answer()), arabic_style=style
+    )
+    assert row["status"] == "done"
+    assert row["arabic_style"] == style
+    instructions = backend.requests[0].instructions
+    assert said in instructions and not_said not in instructions

@@ -9,12 +9,16 @@ import { PmoProjectContext } from "@/components/pmo/usePmoProject";
 import { Notice } from "@/components/pmo/ui";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { FIELD_BASE } from "@/components/ui/Field";
 import { Pill } from "@/components/ui/Pill";
 import { ApiError } from "@/lib/api";
 import { canDecide, useRoles } from "@/lib/notices-api";
 import type { Tone } from "@/lib/status";
 import {
+  ARABIC_LANG,
+  ARABIC_STYLES,
   statusSummaryApi,
+  type ArabicStyle,
   type Headline,
   type SectionKey,
   type SummaryDetail,
@@ -35,7 +39,8 @@ const isRunning = (item: SummaryItem | undefined) =>
 
 /**
  * The AI status summary of the project: write one (contracts managers and admins), the history
- * of earlier ones, and the open one in English and Arabic side by side. The list is re-read
+ * of earlier ones, and the open one in English and Arabic side by side. The writer picks how the
+ * Arabic is written (formal, Saudi or Egyptian) before writing. The list is re-read
  * every 3 s while the newest summary is queued or running. Printing shows the open summary only
  * (the rest of the page is `print:hidden`).
  */
@@ -48,6 +53,8 @@ export function StatusSummary({ projectId }: { projectId: string }) {
   const [detail, setDetail] = useState<SummaryDetail | null>(null);
   const [error, setError] = useState<ErrorNotice | null>(null);
   const [starting, setStarting] = useState(false);
+  const [arabicStyle, setArabicStyle] = useState<ArabicStyle>("msa");
+  const styleId = useId();
 
   const mounted = useRef(true);
   useEffect(() => {
@@ -108,7 +115,7 @@ export function StatusSummary({ projectId }: { projectId: string }) {
     setStarting(true);
     setError(null);
     try {
-      const created = await statusSummaryApi.request(projectId);
+      const created = await statusSummaryApi.request(projectId, arabicStyle);
       setItems((list) => [created, ...(list ?? [])]);
     } catch (err) {
       if (err instanceof ApiError && err.code === "summary_in_progress") {
@@ -138,9 +145,27 @@ export function StatusSummary({ projectId }: { projectId: string }) {
           <p className="text-sm text-muted">{t("intro")}</p>
         </div>
         {mayWrite && (
-          <Button kind="brass" onClick={start} disabled={running || starting}>
-            {t("write")}
-          </Button>
+          <div className="flex flex-wrap items-end gap-2">
+            <label htmlFor={styleId} className="flex flex-col gap-1 text-xs text-muted">
+              {t("arabicStyle")}
+              <select
+                id={styleId}
+                value={arabicStyle}
+                onChange={(e) => setArabicStyle(e.target.value as ArabicStyle)}
+                disabled={running || starting}
+                className={FIELD_BASE}
+              >
+                {ARABIC_STYLES.map((style) => (
+                  <option key={style} value={style}>
+                    {t(`arabicStyles.${style}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button kind="brass" onClick={start} disabled={running || starting}>
+              {t("write")}
+            </Button>
+          </div>
         )}
       </div>
       <div role="status" className="text-sm print:hidden">
@@ -199,6 +224,9 @@ function HistoryRow({
     <span className="flex flex-wrap items-center gap-2">
       <DualDate value={item.created_at} timestamp />
       {item.status === "done" && <HeadlinePill item={item} />}
+      {item.arabic_style && item.arabic_style !== "msa" && (
+        <span className="text-xs text-muted">{t(`arabicStyles.${item.arabic_style}`)}</span>
+      )}
       {failed && (
         <span className="text-sm text-on-red">
           {t("failed")}
@@ -232,6 +260,7 @@ function Detail({ detail }: { detail: SummaryDetail }) {
   const source = (code: string) => (t.has(`sources.${code}`) ? t(`sources.${code}`) : code);
   // A decision's figure key (e.g. "contract.letters_overdue", "status.because.0") as a label:
   // the last named part that has one; null hides the line rather than show a raw key.
+  const arabicLang = ARABIC_LANG[detail.arabic_style] ?? "ar";
   const figureLabel = (key: string): string | null => {
     const parts = key.split(".").filter((part) => part && !/^\d+$/.test(part));
     const known = parts.reverse().find((part) => t.has(`figureLabels.${part}`));
@@ -292,7 +321,7 @@ function Detail({ detail }: { detail: SummaryDetail }) {
         >
           <span>{t("english")}</span>
           <span dir="rtl" className="text-start">
-            {t("arabic")}
+            {t("arabic")} · {t(`arabicStyles.${detail.arabic_style ?? "msa"}`)}
           </span>
         </div>
       )}
@@ -307,7 +336,11 @@ function Detail({ detail }: { detail: SummaryDetail }) {
                 <p dir="ltr" lang="en" className="whitespace-pre-line text-start text-pretty">
                   {section.en}
                 </p>
-                <p dir="rtl" lang="ar" className="whitespace-pre-line text-start text-pretty">
+                <p
+                  dir="rtl"
+                  lang={arabicLang}
+                  className="whitespace-pre-line text-start text-pretty"
+                >
                   {section.ar}
                 </p>
               </div>
@@ -331,7 +364,7 @@ function Detail({ detail }: { detail: SummaryDetail }) {
                     <p dir="ltr" lang="en" className="text-pretty">
                       {d.en}
                     </p>
-                    <p dir="rtl" lang="ar" className="text-pretty">
+                    <p dir="rtl" lang={arabicLang} className="text-pretty">
                       {d.ar}
                     </p>
                   </div>

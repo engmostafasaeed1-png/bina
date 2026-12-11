@@ -1,7 +1,12 @@
 import json
 
 from app.overview.status.answer import NOT_AVAILABLE, SECTION_KEYS, Answer, Decision, parse_answer
-from app.overview.status.prompts import STATUS_SUMMARY_INSTRUCTIONS, STATUS_SUMMARY_TASK
+from app.overview.status.prompts import (
+    ARABIC_STYLES,
+    STATUS_SUMMARY_INSTRUCTIONS,
+    STATUS_SUMMARY_TASK,
+    status_summary_instructions,
+)
 
 
 def _section(en: str = "Text.", ar: str = "نص.") -> dict[str, str]:
@@ -93,3 +98,17 @@ def test_prompt_pins() -> None:
     assert "YYYY-MM-DD" in STATUS_SUMMARY_INSTRUCTIONS
     assert "Do not name the project" in STATUS_SUMMARY_INSTRUCTIONS
     assert len(STATUS_SUMMARY_INSTRUCTIONS.split()) <= 450
+
+
+def test_instructions_per_arabic_style() -> None:
+    assert ARABIC_STYLES == ("msa", "saudi", "egyptian")
+    assert STATUS_SUMMARY_INSTRUCTIONS == status_summary_instructions("msa")
+    assert "Modern Standard Arabic" in status_summary_instructions("msa")
+    assert "Saudi" in status_summary_instructions("saudi")
+    assert "Egyptian" in status_summary_instructions("egyptian")
+    assert status_summary_instructions("klingon") == STATUS_SUMMARY_INSTRUCTIONS
+    for style in ARABIC_STYLES:
+        written = status_summary_instructions(style)
+        assert "{arabic_rule}" not in written
+        assert "Keep numbers and dates as given" in written
+        assert len(written.split()) <= 450

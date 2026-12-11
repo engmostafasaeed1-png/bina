@@ -31,7 +31,7 @@ from app.overview.status.answer import NOT_AVAILABLE, SECTION_KEYS, Answer, pars
 from app.overview.status.figures import figure_keys, status_figures
 from app.overview.status.models import ProjectStatusSummary
 from app.overview.status.numbers import unmatched
-from app.overview.status.prompts import STATUS_SUMMARY_INSTRUCTIONS, STATUS_SUMMARY_TASK
+from app.overview.status.prompts import STATUS_SUMMARY_TASK, status_summary_instructions
 from app.worker import queue
 from app.worker.ai_jobs import JobEndedError, JobStepError, run_ai_job
 from app.worker.queue import ClaimedJob
@@ -73,17 +73,18 @@ async def _holds(session: AsyncSession, job: ClaimedJob) -> bool:
     return False
 
 
-def summary_request(figures: dict[str, Any]) -> AskRequest:
+def summary_request(figures: dict[str, Any], arabic_style: str = "msa") -> AskRequest:
     return AskRequest(
         question=json.dumps(figures, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
         documents=[],
-        instructions=STATUS_SUMMARY_INSTRUCTIONS,
+        instructions=status_summary_instructions(arabic_style),
         task=STATUS_SUMMARY_TASK,
     )
 
 
-async def _begin(job: ClaimedJob) -> dict[str, Any] | None:
-    """Mark the row running and build its figures, or ``None`` when there is nothing to do."""
+async def _begin(job: ClaimedJob) -> tuple[dict[str, Any], str] | None:
+    """Mark the row running and build its figures (with the row's Arabic style), or ``None``
+    when there is nothing to do."""
     async with tenant_session(job.tenant_id) as session:
         row = (
             await session.execute(
@@ -100,10 +101,12 @@ async def _begin(job: ClaimedJob) -> dict[str, Any] | None:
         overview = await project_overview(
             session, job.tenant_id, row.project_id, readable, cost_visible=True
         )
-        return status_figures(overview)
+        return status_figures(overview), row.arabic_style
 
 
-async def _ask(ctx: "WorkerContext", job: ClaimedJob, figures: dict[str, Any]) -> AskResult | None:
+async def _ask(
+    ctx: "WorkerContext", job: ClaimedJob, figures: dict[str, Any], arabic_style: str
+) -> AskResult | None:
     """The model's answer, or ``None`` after the job was skipped (no usable AI).
 
     Raises ``JobStepError`` for a transient failure (retried) and ``JobEndedError`` for one no
@@ -112,7 +115,7 @@ async def _ask(ctx: "WorkerContext", job: ClaimedJob, figures: dict[str, Any]) -
     model = await ctx.backends.for_tenant(job.tenant_id)
     try:
         answer: AskResult = await asyncio.wait_for(
-            model.ask(summary_request(figures)), timeout=MODEL_TIMEOUT_SECONDS
+            model.ask(summary_request(figures, arabic_style)), timeout=MODEL_TIMEOUT_SECONDS
         )
     except TimeoutError as exc:
         raise JobStepError("timeout") from exc
@@ -220,17 +223,18 @@ async def mark_failed(job: ClaimedJob, code: str) -> None:
 
 
 async def _summarise(job: ClaimedJob, ctx: "WorkerContext") -> None:
-    begun = await _begin(job)  # the figures, or None: nothing to do
+    begun = await _begin(job)  # the figures and Arabic style, or None: nothing to do
     if begun is None:
         return
-    result = await _ask(ctx, job, begun)
+    figures, arabic_style = begun
+    result = await _ask(ctx, job, figures, arabic_style)
     if result is None:
         return  # skipped
     text = "\n\n".join(p.text.strip() for p in result.parts if p.text.strip())
     answer = parse_answer(text)
     if answer is None:
         raise JobEndedError("bad_answer")
-    await _store(job, begun, answer, result)
+    await _store(job, figures, answer, result)
 
 
 async def status_summary(job: ClaimedJob, ctx: "WorkerContext") -> None:

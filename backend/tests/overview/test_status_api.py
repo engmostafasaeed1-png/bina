@@ -85,7 +85,7 @@ async def test_manager_requests_and_job_queued(
     response = await client.post(_url(project), headers=bearer(tenant, MANAGER))
     assert response.status_code == 202
     body = response.json()
-    assert body["status"] == "queued"
+    assert body["status"] == "queued" and body["arabic_style"] == "msa"
     assert body["headline"] is None and body["needs_review"] is False
     async with owner_engine.connect() as conn:
         jobs = (
@@ -105,7 +105,7 @@ async def test_manager_requests_and_job_queued(
         ).all()
     assert [str(j.ref_id) for j in jobs] == [body["id"]]
     assert [(a.target_type, a.target_id, a.data) for a in audit] == [
-        ("project", str(project), {"summary_id": body["id"]})
+        ("project", str(project), {"summary_id": body["id"], "arabic_style": "msa"})
     ]
 
 
@@ -327,3 +327,32 @@ async def test_request_needs_a_licensed_module(
             )
         ).scalar_one()
     assert queued == 0 and denied == 1
+
+
+async def test_request_with_arabic_style(
+    client: httpx.AsyncClient,
+    owner_engine: AsyncEngine,
+    store: ObjectStore,
+    pmo_tenants: list[uuid.UUID],
+) -> None:
+    tenant = pmo_tenants[0]
+    project = await make_project(owner_engine, store, tenant)
+    headers = bearer(tenant, MANAGER)
+    bad = await client.post(_url(project), headers=headers, json={"arabic_style": "levantine"})
+    assert bad.status_code == 422
+    response = await client.post(_url(project), headers=headers, json={"arabic_style": "egyptian"})
+    assert response.status_code == 202
+    assert response.json()["arabic_style"] == "egyptian"
+    listed = (await client.get(_url(project), headers=headers)).json()
+    assert [item["arabic_style"] for item in listed] == ["egyptian"]
+    async with owner_engine.connect() as conn:
+        data = (
+            await conn.execute(
+                text(
+                    "select data from audit_events "
+                    "where action = 'overview.status_summary_requested' and tenant_id = :t"
+                ),
+                {"t": tenant},
+            )
+        ).scalar_one()
+    assert data["arabic_style"] == "egyptian"
