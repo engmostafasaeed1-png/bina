@@ -7,6 +7,10 @@ assertFakeAiBackend(); // fail fast: the specs must never reach the real Claude 
 
 // Needs the Docker services (db, s3, keycloak) up. `uv` must be on PATH for the backend server.
 // Browsers: set PLAYWRIGHT_BROWSERS_PATH if Chromium is not in the default location.
+// The backend's address. Locally another port can be used when 8000 is taken (E2E_API_PORT=8001
+// reuses a backend already running there; the portal must point at it through BINA_API_URL).
+const API_PORT = process.env.E2E_API_PORT ?? "8000";
+
 export default defineConfig({
   testDir: "./e2e",
   workers: 1,
@@ -32,9 +36,9 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: "uv run python -m uvicorn app.main:create_app --factory --port 8000",
+      command: `uv run python -m uvicorn app.main:create_app --factory --port ${API_PORT}`,
       cwd: "../backend",
-      url: "http://localhost:8000/health",
+      url: `http://localhost:${API_PORT}/health`,
       env: { BINA_AI_BACKEND: "fake" },
       // CI always starts a fresh backend with the env above; locally a running one is reused.
       reuseExistingServer: !process.env.CI,

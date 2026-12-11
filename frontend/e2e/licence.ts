@@ -28,11 +28,11 @@ export type LicenceOptions = {
   graceDays?: number;
   /** ISO timestamp with a timezone; default now, so a later call is always newer. */
   issuedAt?: string;
-  /** The tool's `--modules` (default both modules the e2e specs use: notices and PMO). */
+  /** The tool's `--modules` (default every module the e2e specs use). */
   modules?: string;
 };
 
-const DEFAULT_MODULES = "notices_claims,pmo";
+const DEFAULT_MODULES = "notices_claims,pmo,tender_analysis,offplan_escrow,price_escalation";
 
 function dayOffset(days: number): string {
   const d = new Date();
