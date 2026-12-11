@@ -650,6 +650,24 @@ describe("imports screen", () => {
     });
   });
 
+  it("the ERP check names the system, not its code, en and ar", async () => {
+    signedInAs("project_user");
+    mockImportsScreen();
+    const user = userEvent.setup();
+    const { unmount } = renderImports();
+    await user.selectOptions(await screen.findByLabelText(en.pmo.upload.source), "erp");
+    expect(
+      await screen.findByText(`ERP system: ${en.pmo.erpSystems.sap_s4hana}`),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/sap_s4hana/)).not.toBeInTheDocument();
+    unmount();
+
+    renderImports("ar");
+    await user.selectOptions(await screen.findByLabelText(ar.pmo.upload.source), "erp");
+    expect(await screen.findByText(new RegExp(ar.pmo.erpSystems.sap_s4hana))).toBeInTheDocument();
+    expect(screen.queryByText(/sap_s4hana/)).not.toBeInTheDocument();
+  });
+
   it("erp upload blocked until settings complete", async () => {
     signedInAs("project_user");
     mockImportsScreen(settings({ currency: null }));
@@ -1339,7 +1357,7 @@ describe("import wizard and last sync", () => {
     await user.selectOptions(await screen.findByLabelText(en.pmo.upload.source), "erp");
     const step1 = screen.getByTestId("wizard-step-1");
     await waitFor(() => expect(step1).toHaveTextContent(en.pmo.wizard.check.noCurrency));
-    expect(step1).toHaveTextContent("ERP system: sap_s4hana");
+    expect(step1).toHaveTextContent("ERP system: SAP S/4HANA");
     expect(step1).toHaveAttribute("data-done", "false");
     expect(within(step1).getByRole("link", { name: en.pmo.wizard.openSettings })).toHaveAttribute(
       "href",
