@@ -2672,6 +2672,16 @@
     "sub": "Choose your role to bring your modules first, then pick a module to see its main functions.",
     "roleLabel": "Your role",
     "modulesLabel": "Modules",
+    "stats": {
+      "title": "Your portfolio today",
+      "open": "See the portfolio",
+      "projectsHint": "Projects you run or build",
+      "behindHint": "Later than their plan",
+      "overHint": "Spending above budget",
+      "waitingHint": "Deadlines, mail and changes",
+      "noSchedule": "No schedule figures yet",
+      "noCost": "No cost figures yet"
+    },
     "forRole": "For your role",
     "locked": "Not licensed",
     "lockedBody": "This module is not in your company licence. Your administrator can add it.",
