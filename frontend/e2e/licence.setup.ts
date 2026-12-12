@@ -6,9 +6,9 @@ import { chooseLicenceFile, issueDevLicence, seatSwitch } from "./licence";
 assertFakeAiBackend();
 
 // Since the licensing work the portal needs a licence: the menus and the home page follow
-// /me/entitlements. As ali (admin) this uploads a pooled licence for tenant A with both modules,
-// notices_claims and pmo (5 seats, issued now, running for a year), and gives ali and pat a
-// seat, so the specs (documents, notices, shell, pmo) work on a fresh database. Safe to repeat: a newer licence
+// /me/entitlements. As ali (admin) this uploads a pooled licence for tenant A with every module
+// the specs use (licence.ts DEFAULT_MODULES; 5 seats, issued now, running for a year), and gives
+// ali and pat a seat, so the specs work on a fresh database. Safe to repeat: a newer licence
 // is accepted each time, and a seat that is already assigned is left alone.
 setup("licence and seats for tenant A", async ({ page }) => {
   await page.goto("/en/admin/licence");

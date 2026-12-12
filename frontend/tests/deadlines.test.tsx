@@ -1032,7 +1032,8 @@ describe("the list and the clock beside it stay in step", () => {
       expect(within(group).getByRole("button", { name: en.deadlines.confirmSubmit })).toBeEnabled(),
     );
     await userEvent.click(within(group).getByRole("button", { name: en.deadlines.confirmSubmit }));
-    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    // Every reload that fails says so; depending on timing more than one may have failed.
+    expect((await screen.findAllByRole("alert"))[0]).toHaveTextContent(en.documents.errors.generic);
     expect(screen.getByTestId("deadline-k3")).toBeInTheDocument();
     // The cards and the filters stay too, so the filters can still be cleared.
     expect(screen.getByRole("region", { name: en.deadlines.summaryLabel })).toBeInTheDocument();
