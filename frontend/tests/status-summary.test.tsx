@@ -26,6 +26,7 @@ const ITEM: SummaryItem = {
   finished_at: "2026-12-01T09:01:00Z",
   headline: "at_risk",
   needs_review: false,
+  arabic_style: "msa",
 };
 
 const DETAIL: SummaryDetail = {
@@ -276,6 +277,51 @@ describe("StatusSummary", () => {
       .mockResolvedValue({ ...ITEM, status: "queued", headline: null });
     renderCard();
     fireEvent.click(await screen.findByRole("button", { name: "Write status summary" }));
-    await waitFor(() => expect(request).toHaveBeenCalledWith("p1"));
+    await waitFor(() => expect(request).toHaveBeenCalledWith("p1", "msa"));
+  });
+
+  it("queues a summary in the Arabic style picked", async () => {
+    vi.spyOn(statusSummaryApi, "list").mockResolvedValue([]);
+    const request = vi
+      .spyOn(statusSummaryApi, "request")
+      .mockResolvedValue({ ...ITEM, status: "queued", headline: null, arabic_style: "saudi" });
+    renderCard();
+    const style = await screen.findByLabelText("Arabic style");
+    expect(
+      within(style)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Formal Arabic", "Saudi Arabic", "Egyptian Arabic"]);
+    fireEvent.change(style, { target: { value: "saudi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Write status summary" }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith("p1", "saudi"));
+  });
+
+  it("hides the Arabic style picker from readers", async () => {
+    roles.value = ["viewer"];
+    vi.spyOn(statusSummaryApi, "list").mockResolvedValue([]);
+    renderCard();
+    expect(await screen.findByText(en.statusSummary.none)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Arabic style")).toBeNull();
+  });
+
+  it("shows an Egyptian summary's style and marks its Arabic as ar-EG", async () => {
+    const item: SummaryItem = { ...ITEM, arabic_style: "egyptian" };
+    vi.spyOn(statusSummaryApi, "list").mockResolvedValue([item]);
+    vi.spyOn(statusSummaryApi, "get").mockResolvedValue({ ...DETAIL, arabic_style: "egyptian" });
+    renderCard();
+    const row = await screen.findByRole("button", { name: /At risk/ });
+    expect(within(row).getByText("Egyptian Arabic")).toBeInTheDocument();
+    fireEvent.click(row);
+    const arabic = await screen.findByText("المشروع معرض للخطر.");
+    expect(arabic).toHaveAttribute("lang", "ar-EG");
+    expect(screen.getByText(/العربية · Egyptian Arabic/)).toBeInTheDocument();
+  });
+
+  it("shows no style note on a formal summary row", async () => {
+    vi.spyOn(statusSummaryApi, "list").mockResolvedValue([ITEM]);
+    renderCard();
+    const row = await screen.findByRole("button", { name: /At risk/ });
+    expect(within(row).queryByText("Formal Arabic")).toBeNull();
   });
 });

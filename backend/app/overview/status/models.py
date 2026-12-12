@@ -43,6 +43,8 @@ class ProjectStatusSummary(Base):
     tenant_id: Mapped[uuid.UUID]
     project_id: Mapped[uuid.UUID]
     status: Mapped[str] = mapped_column(Text)  # queued | running | done | failed | skipped
+    # How the Arabic is written: msa | saudi | egyptian (0045_status_summary_arabic_style)
+    arabic_style: Mapped[str] = mapped_column(Text, default="msa", server_default=text("'msa'"))
     error_code: Mapped[str | None] = mapped_column(Text)
     requested_by: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

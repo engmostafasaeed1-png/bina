@@ -4993,6 +4993,12 @@
     },
     "english": "English",
     "arabic": "العربية",
+    "arabicStyle": "Arabic style",
+    "arabicStyles": {
+      "msa": "Formal Arabic",
+      "saudi": "Saudi Arabic",
+      "egyptian": "Egyptian Arabic"
+    },
     "decisions": "Decisions to take",
     "figure": "Figure",
     "figureLabels": {

@@ -1,7 +1,9 @@
 """The routes of the AI status summary of a project.
 
-- ``POST /projects/{id}/status-summaries`` (``CAN_DECIDE``) queues a summary: 202 with the new
-  row, 409 ``summary_in_progress`` while the project's latest summary is still queued or running.
+- ``POST /projects/{id}/status-summaries`` (``CAN_DECIDE``) queues a summary, its Arabic in the
+  optional ``arabic_style`` of the body (``msa``, the default, ``saudi`` or ``egyptian``): 202
+  with the new row, 409 ``summary_in_progress`` while the project's latest summary is still
+  queued or running.
 - ``GET /projects/{id}/status-summaries`` (``CAN_READ``) lists the project's summaries, newest
   first, at most 50.
 - ``GET /projects/{id}/status-summaries/{summary_id}`` (``CAN_READ``) opens one.
@@ -28,6 +30,7 @@ from app.db import tenant_session
 from app.licensing.enforce import any_module_guard
 from app.overview.api import _readable_modules
 from app.overview.status.models import ProjectStatusSummary
+from app.overview.status.prompts import ArabicStyle
 from app.pmo.settings import ensure_project
 from app.roles import CAN_DECIDE, CAN_READ, require_roles, sees_cost
 from app.worker.ai_jobs import shown_status
@@ -51,6 +54,11 @@ class SummaryItem(BaseModel):
     finished_at: datetime | None
     headline: str | None
     needs_review: bool
+    arabic_style: str  # msa | saudi | egyptian
+
+
+class SummaryRequest(BaseModel):
+    arabic_style: ArabicStyle = "msa"
 
 
 class SectionText(BaseModel):
@@ -85,6 +93,7 @@ async def _item(session: AsyncSession, row: ProjectStatusSummary) -> SummaryItem
         finished_at=row.finished_at,
         headline=row.headline,
         needs_review=row.needs_review,
+        arabic_style=row.arabic_style,
     )
 
 
@@ -95,8 +104,12 @@ async def _item(session: AsyncSession, row: ProjectStatusSummary) -> SummaryItem
     dependencies=[Depends(any_module_guard(*WRITE_MODULES))],  # writing needs one *licensed*
 )
 async def request_summary(
-    project_id: uuid.UUID, request: Request, user: Annotated[CurrentUser, Depends(DECIDERS)]
+    project_id: uuid.UUID,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(DECIDERS)],
+    body: SummaryRequest | None = None,
 ) -> SummaryItem | JSONResponse:
+    arabic_style = (body or SummaryRequest()).arabic_style
     await _readable_modules(user, request)
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)  # another company's project is a plain 404
@@ -122,6 +135,7 @@ async def request_summary(
             project_id=project_id,
             status="queued",
             requested_by=user.user_id,
+            arabic_style=arabic_style,
         )
         session.add(row)
         await session.flush()
@@ -133,7 +147,7 @@ async def request_summary(
             "overview.status_summary_requested",
             "project",
             str(project_id),
-            data={"summary_id": str(row.id)},
+            data={"summary_id": str(row.id), "arabic_style": arabic_style},
         )
         return await _item(session, row)
 

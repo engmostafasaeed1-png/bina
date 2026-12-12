@@ -4993,6 +4993,12 @@
     },
     "english": "English",
     "arabic": "العربية",
+    "arabicStyle": "أسلوب العربية",
+    "arabicStyles": {
+      "msa": "العربية الفصحى",
+      "saudi": "اللهجة السعودية",
+      "egyptian": "اللهجة المصرية"
+    },
     "decisions": "قرارات مطلوبة",
     "figure": "المؤشر",
     "figureLabels": {
