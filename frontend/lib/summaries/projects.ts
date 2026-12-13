@@ -1,5 +1,6 @@
 import type { ProjectView } from "@/lib/notices-api";
 import type { ContractRole } from "@/lib/pmo-api";
+import { matchesSearch } from "@/lib/search";
 
 /** The Projects screen's filters in the address: `behind=1` keeps the late projects. */
 export const PROJECT_FILTERS = {
@@ -44,12 +45,7 @@ export function summariseProjects(
 
 /** Rows whose name or code holds the search; an empty search keeps all. */
 export function searchProjects(rows: readonly ProjectView[], q: string | undefined): ProjectView[] {
-  const needle = q?.trim().toLocaleLowerCase() ?? "";
-  if (!needle) return [...rows];
-  return rows.filter(
-    (p) =>
-      p.name.toLocaleLowerCase().includes(needle) || p.code.toLocaleLowerCase().includes(needle),
-  );
+  return rows.filter((p) => matchesSearch(q ?? "", p.name, p.code));
 }
 
 /** The projects the filters keep; `behind` is ignored while the late projects are not known. */

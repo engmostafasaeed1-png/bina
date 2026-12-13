@@ -1,5 +1,6 @@
 import { request } from "@/lib/api";
 import { invalidate, OVERVIEW_PREFIX, PROJECTS_PREFIX, written } from "@/lib/cache";
+import { localDay } from "@/lib/days";
 
 import codes from "./pmo-codes.json";
 
@@ -583,27 +584,36 @@ export const PICKER_LIMIT = 20;
 /** A cost element as a picker lists it (backend `cost_api.CostElementChoice`), no amounts. */
 export type CostElementChoice = { cost_element_id: string; code: string; name: string | null };
 
+/** The filters as query parameters, each trimmed; blank filters are left out. */
+function filterParams(filters: Record<string, string | undefined>): URLSearchParams {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(filters)) {
+    const trimmed = value?.trim();
+    if (trimmed) query.set(name, trimmed);
+  }
+  return query;
+}
+
+/** `?a=1&b=2` of the filters (as `filterParams` keeps them), or "" when none is set. */
+export function filterQuery(filters: Record<string, string | undefined>): string {
+  const text = filterParams(filters).toString();
+  return text ? `?${text}` : "";
+}
+
 /** A query string of the filters and the page; blank filters are left out. */
 export function listQuery(
   filters: Record<string, string | undefined>,
   offset = 0,
   limit = PAGE_SIZE,
 ): string {
-  const query = new URLSearchParams();
-  for (const [name, value] of Object.entries(filters)) {
-    const trimmed = value?.trim();
-    if (trimmed) query.set(name, trimmed);
-  }
+  const query = filterParams(filters);
   query.set("limit", String(limit));
   if (offset > 0) query.set("offset", String(offset));
   return query.toString();
 }
 
 /** The user's calendar day, `YYYY-MM-DD`. */
-export function todayIso(now: Date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
+export const todayIso = localDay;
 
 /** The reply-by date has passed and nothing in the thread answers the mail. */
 export function replyOverdue(mail: MailView, today: string = todayIso()): boolean {
@@ -658,20 +668,14 @@ export const pmoApi = {
     );
   },
   listImports(projectId: string, filters: ImportFilters = {}): Promise<ImportSummary[]> {
-    const query = new URLSearchParams(
-      Object.entries(filters).filter((entry): entry is [string, string] => !!entry[1]),
-    ).toString();
-    return request(`/projects/${id(projectId)}/pmo/imports${query ? `?${query}` : ""}`);
+    return request(`/projects/${id(projectId)}/pmo/imports${filterQuery(filters)}`);
   },
   /** The cards' figures: `failed` follows the date range, the others no filter. */
   getImportsSummary(
     projectId: string,
     range: Pick<ImportFilters, "from" | "to"> = {},
   ): Promise<ImportsSummary> {
-    const query = new URLSearchParams(
-      Object.entries(range).filter((entry): entry is [string, string] => !!entry[1]),
-    ).toString();
-    return request(`/projects/${id(projectId)}/pmo/imports/summary${query ? `?${query}` : ""}`);
+    return request(`/projects/${id(projectId)}/pmo/imports/summary${filterQuery(range)}`);
   },
   getImport(importId: string): Promise<ImportView> {
     // An import ends in the background, after the upload that started it: when it is seen
@@ -727,12 +731,7 @@ export const pmoApi = {
     projectId: string,
     filters: Pick<MailFilters, "category" | "from_org" | "q">,
   ): Promise<MailSummary> {
-    const query = new URLSearchParams();
-    for (const [name, value] of Object.entries(filters)) {
-      if (value?.trim()) query.set(name, value.trim());
-    }
-    const text = query.toString();
-    return request(`/projects/${id(projectId)}/pmo/mail/summary${text ? `?${text}` : ""}`);
+    return request(`/projects/${id(projectId)}/pmo/mail/summary${filterQuery(filters)}`);
   },
   getMail(mailId: string): Promise<MailDetail> {
     return request(`/pmo/mail/${id(mailId)}`);
@@ -755,14 +754,7 @@ export const pmoApi = {
       "bp_type" | "category" | "q" | "created_from" | "created_to"
     >,
   ): Promise<ChangeRecordSummary> {
-    const query = new URLSearchParams();
-    for (const [name, value] of Object.entries(filters)) {
-      if (value?.trim()) query.set(name, value.trim());
-    }
-    const text = query.toString();
-    return request(
-      `/projects/${id(projectId)}/pmo/change-records/summary${text ? `?${text}` : ""}`,
-    );
+    return request(`/projects/${id(projectId)}/pmo/change-records/summary${filterQuery(filters)}`);
   },
   /** A page of the cost elements; with `q`, those whose code or name contains it. */
   listCostElements(

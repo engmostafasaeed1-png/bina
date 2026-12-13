@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import { BarChart, ChartPanel, Columns, RingChart } from "@/components/ui/Charts";
 import { TrendChart, binCounts, useWeekBucketsFn } from "@/components/ui/ChartsMore";
 import { SummaryStrip, type SummaryCard } from "@/components/ui/SummaryStrip";
+import { daysBetween as daysFromTo } from "@/lib/days";
 import type { CriticalPath, ScheduleUpdate } from "@/lib/pmo-api";
 import type { Tone } from "@/lib/status";
 import { useQueryState } from "@/lib/useQueryState";
@@ -18,8 +19,8 @@ const KEYS = ["path"] as const;
 /** Whole days from `from` to `to` (dates `YYYY-MM-DD…`); null when either is missing. */
 export function daysBetween(from: string | null, to: string | null): number | null {
   if (!from || !to) return null;
-  const ms = Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10));
-  return Number.isNaN(ms) ? null : Math.round(ms / 86_400_000);
+  const days = daysFromTo(from, to);
+  return Number.isNaN(days) ? null : days;
 }
 
 /** Later is red, earlier green, no change or unknown grey. */

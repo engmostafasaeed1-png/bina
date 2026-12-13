@@ -1,3 +1,4 @@
+import { daysBetween, localDay } from "@/lib/days";
 import { isUnavailable, type PortfolioRow, type Waiting } from "@/lib/overview-api";
 import {
   indexTone,
@@ -5,6 +6,7 @@ import {
   type ScheduleStatus,
   type Tone,
 } from "@/lib/status";
+import { matchesSearch } from "@/lib/search";
 
 /**
  * The Portfolio screen's derivations, from the rows of `GET /overview/portfolio/table` only.
@@ -62,10 +64,7 @@ export function waitingParts(w: Waiting): WaitingPart[] {
 
 /** Whole days from the local today to an ISO date (negative once it has passed). */
 export function daysUntil(isoDate: string, now: Date): number {
-  const [y, m, d] = isoDate.slice(0, 10).split("-").map(Number);
-  const target = Date.UTC(y, m - 1, d);
-  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  return Math.round((target - today) / 86_400_000);
+  return daysBetween(localDay(now), isoDate);
 }
 
 /** Overdue or within 7 days red, within 14 amber, later lapis, no date grey. */
@@ -168,13 +167,10 @@ export function scopeRows(
   rows: readonly PortfolioRow[],
   scope: { role?: string; q?: string },
 ): PortfolioRow[] {
-  const needle = scope.q?.trim().toLocaleLowerCase() ?? "";
   return rows.filter(
     (r) =>
       (!scope.role || (scope.role === "contractor") === !isDeveloperSide(r)) &&
-      (!needle ||
-        r.name.toLocaleLowerCase().includes(needle) ||
-        (r.code ?? "").toLocaleLowerCase().includes(needle)),
+      matchesSearch(scope.q ?? "", r.name, r.code),
   );
 }
 

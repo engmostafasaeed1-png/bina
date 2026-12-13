@@ -28,6 +28,7 @@ import {
   type ClaimStatus,
   type ClaimSummary,
 } from "@/lib/notices-api";
+import { matchesSearch } from "@/lib/search";
 import type { Tone } from "@/lib/status";
 import { useListFilters, type FilterSpec } from "@/lib/useListFilters";
 
@@ -61,10 +62,9 @@ export function filterClaims(
   claims: readonly ClaimSummary[],
   f: Partial<Record<keyof typeof CLAIM_FILTERS, string>>,
 ): ClaimSummary[] {
-  const q = f.q?.trim().toLocaleLowerCase();
   return claims.filter(
     (c) =>
-      (!q || c.title.toLocaleLowerCase().includes(q)) &&
+      matchesSearch(f.q ?? "", c.title) &&
       (!f.status || c.status === f.status) &&
       (!f.late || isLate(c)) &&
       (!f.due || isDueSoon(c)),

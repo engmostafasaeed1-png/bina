@@ -1,4 +1,6 @@
+import { daysBetween } from "@/lib/days";
 import type { CompanyRow } from "@/lib/platform-api";
+import { matchesSearch } from "@/lib/search";
 
 export const COMPANY_STATUSES = ["active", "ending", "ended"] as const;
 export type CompanyStatus = (typeof COMPANY_STATUSES)[number];
@@ -13,13 +15,6 @@ export type CompanyFilters = { status?: string; q?: string };
 
 /** A licence that ends within this many days (counting the end day) is "ending". */
 export const ENDING_DAYS = 30;
-
-const DAY_MS = 86_400_000;
-
-/** Whole days from `from` to `to`, both `YYYY-MM-DD`, with no clock or time-zone shift. */
-function daysBetween(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
-}
 
 /**
  * Where a company's licence stands on `today` (`YYYY-MM-DD`): "ended" when the end date is
@@ -60,11 +55,10 @@ export function filterCompanies(
   today: string,
   skip?: "status",
 ): CompanyRow[] {
-  const needle = (filters.q ?? "").trim().toLocaleLowerCase();
   return rows.filter((r) => {
     if (skip !== "status" && filters.status && companyStatus(r, today) !== filters.status) {
       return false;
     }
-    return !needle || r.name.toLocaleLowerCase().includes(needle);
+    return matchesSearch(filters.q ?? "", r.name);
   });
 }

@@ -10,6 +10,7 @@ import { FilterBar } from "@/components/ui/FilterBar";
 import { ListSearch } from "@/components/ui/ListSearch";
 import { Pill } from "@/components/ui/Pill";
 import type { ActivityView, CriticalPath as CriticalPathData } from "@/lib/pmo-api";
+import { matchesSearch } from "@/lib/search";
 import { useListFilters, type FilterSpec } from "@/lib/useListFilters";
 
 import { DualDate, dualDateText } from "./DualDate";
@@ -28,10 +29,9 @@ export function filterActivities(
   activities: readonly ActivityView[],
   f: Partial<Record<keyof typeof CRITICAL_FILTERS, string>>,
 ): ActivityView[] {
-  const q = f.q?.trim().toLocaleLowerCase();
   return activities.filter(
     (a) =>
-      (!q || a.code.toLocaleLowerCase().includes(q) || a.name.toLocaleLowerCase().includes(q)) &&
+      matchesSearch(f.q ?? "", a.code, a.name) &&
       (f.path !== "driving" || a.driving_path) &&
       (f.path !== "critical" || a.is_critical),
   );

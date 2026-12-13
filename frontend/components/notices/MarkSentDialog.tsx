@@ -5,15 +5,13 @@ import { useId, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { Card } from "@/components/ui/Card";
+import { localDay } from "@/lib/days";
 import { noticesApi, useClockError, type ClockDetail, type SentView } from "@/lib/notices-api";
 
 import { Alert, field, primary, secondary, useDualDate } from "./EventReview";
 
 /** Today's date ("YYYY-MM-DD") on this device; the API checks it again in tenant time. */
-export function localToday(now: Date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
+export const localToday = localDay;
 
 type Props = {
   clock: ClockDetail;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { Suspense, use, useEffect, useMemo, useState } from "react";
+import { Suspense, use, useCallback, useEffect, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { ChangeRecordDetail } from "@/components/pmo/ChangeRecordDetail";
@@ -30,8 +30,9 @@ import {
   type Page,
 } from "@/lib/pmo-api";
 import { useFormKey } from "@/lib/useFormKey";
-import { cleanFilters, type FilterSpec } from "@/lib/useListFilters";
+import { cleanFilters, filtersText, usePicked, type FilterSpec } from "@/lib/useListFilters";
 import { useQueryState, withQuery } from "@/lib/useQueryState";
+import { cardChange, cardsMatch, useSummary } from "@/lib/useSummary";
 
 /** What the address may carry for each filter; any other value is ignored as if absent. */
 const SPEC = {
@@ -90,30 +91,16 @@ function ChangeRecords({ projectId }: { projectId: string }) {
   const { values, set, query } = useQueryState(KEYS);
   const chosen = values.record ?? null;
   const [page, setPage] = useState<Page<ChangeRecordView> | null>(null);
-  const [summary, setSummary] = useState<ChangeRecordSummary | null>(null);
-  const [summaryFailed, setSummaryFailed] = useState(false);
   const [bpTypes, setBpTypes] = useState<string[]>([]);
   const [error, setError] = useState<ErrorNotice | null>(null);
 
   const clean = cleanFilters(SPEC, values, ["created_from", "created_to"]);
-  const filterText = JSON.stringify(FILTER_KEYS.map((k) => clean[k] ?? ""));
+  const { picked: filters, text: filterText } = usePicked<keyof Filters>(clean, FILTER_KEYS);
   // The form is drawn again from the address on Back and Forward, not after its own Apply.
   const form = useFormKey(filterText);
-  const filters = useMemo<Filters>(() => {
-    const list = JSON.parse(filterText) as string[];
-    return Object.fromEntries(
-      FILTER_KEYS.flatMap((k, i) => (list[i] ? [[k, list[i]]] : [])),
-    ) as Filters;
-  }, [filterText]);
   const offset = Number(values.offset ?? 0) || 0;
   // Kept while only a card's own filter changes: the cards then keep their figures.
-  const summaryText = JSON.stringify(SUMMARY_KEYS.map((k) => filters[k] ?? ""));
-  const summaryFilters = useMemo<Filters>(() => {
-    const list = JSON.parse(summaryText) as string[];
-    return Object.fromEntries(
-      SUMMARY_KEYS.flatMap((k, i) => (list[i] ? [[k, list[i]]] : [])),
-    ) as Filters;
-  }, [summaryText]);
+  const { picked: summaryFilters } = usePicked(filters, SUMMARY_KEYS);
 
   useEffect(() => {
     let cancelled = false;
@@ -133,32 +120,18 @@ function ChangeRecords({ projectId }: { projectId: string }) {
 
   // The cards run beside the list and follow only the filters they do not own. A new filter
   // shows them loading (and not buttons), never the previous filter's figures.
-  useEffect(() => {
-    let cancelled = false;
-    setSummary(null);
-    pmoApi
-      .getChangeRecordSummary(projectId, summaryFilters)
-      .then((s) => {
-        if (cancelled) return;
-        setSummary(s);
-        setSummaryFailed(false);
-      })
-      .catch(() => !cancelled && setSummaryFailed(true));
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, summaryFilters]);
+  const { summary, failed: summaryFailed } = useSummary<ChangeRecordSummary>(
+    useCallback(
+      () => pmoApi.getChangeRecordSummary(projectId, summaryFilters),
+      [projectId, summaryFilters],
+    ),
+    { clearOnChange: true },
+  );
 
-  const isPressed = (own: Record<string, string>) =>
-    CARD_KEYS.every((k) => (filters[k] ?? "") === (own[k] ?? ""));
+  const isPressed = (own: Record<string, string>) => cardsMatch(CARD_KEYS, filters, own);
   // A card sets exactly its own filter and clears the other card's, so the list shows its figure.
   const choose = (own: Record<string, string>) => () =>
-    set({
-      ...Object.fromEntries(CARD_KEYS.map((k) => [k, null])),
-      ...(isPressed(own) ? {} : own),
-      offset: null,
-      record: null,
-    });
+    set({ ...cardChange(CARD_KEYS, own, isPressed(own)), offset: null, record: null });
   const toggle = (
     key: string,
     value: number | undefined,
@@ -209,7 +182,7 @@ function ChangeRecords({ projectId }: { projectId: string }) {
           bpTypes={bpTypes}
           initial={filters}
           onApply={(f) => {
-            form.markApplied(JSON.stringify(FILTER_KEYS.map((k) => f[k] || "")));
+            form.markApplied(filtersText(FILTER_KEYS, f));
             set({
               ...Object.fromEntries(FILTER_KEYS.map((k) => [k, f[k] ?? null])),
               offset: null,

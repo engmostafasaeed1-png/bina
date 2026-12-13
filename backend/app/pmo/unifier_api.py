@@ -17,6 +17,7 @@ from app.auth import CurrentUser
 from app.db import tenant_session
 from app.notices import clocks
 from app.pmo.change_status import CurrencyAmount, approved_sql
+from app.pmo.filters import contains, day_range
 from app.pmo.links_api import LinkItem, link_items
 from app.pmo.models import PmoLink, UnifierRecord
 from app.pmo.reasons import PmoError
@@ -68,11 +69,6 @@ class ChangeRecordDetail(ChangeRecordView):
     links: list[LinkItem]
 
 
-def _like(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
-
-
 def record_filters(
     project_id: uuid.UUID,
     *,
@@ -99,7 +95,7 @@ def record_filters(
     if open:
         where.append(~approved_sql(UnifierRecord.status_raw))
     if q:
-        pattern = _like(q)
+        pattern = contains(q)
         where.append(
             or_(
                 UnifierRecord.record_number.ilike(pattern, escape="\\"),
@@ -108,10 +104,7 @@ def record_filters(
         )
     if overdue:
         where.extend((UnifierRecord.due_on < on, ~approved_sql(UnifierRecord.status_raw)))
-    if created_from:
-        where.append(UnifierRecord.created_on >= created_from)
-    if created_to:
-        where.append(UnifierRecord.created_on <= created_to)
+    where.extend(day_range(UnifierRecord.created_on, created_from, created_to))
     return where
 
 

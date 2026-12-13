@@ -31,7 +31,7 @@ from pydantic import (
     StringConstraints,
     ValidationError,
 )
-from sqlalchemy import ColumnElement, Date, Row, func, select, update
+from sqlalchemy import Row, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,6 +53,7 @@ from app.licensing.enforce import (
 )
 from app.pmo import cost, uploads
 from app.pmo.cost_api import cost_router
+from app.pmo.filters import company_day, day_range
 from app.pmo.links_api import links_router
 from app.pmo.mail_api import mail_router
 from app.pmo.models import RUNNING, PmoImport, PmoImportFile, PmoLink, PmoMapping, SourceKind
@@ -455,16 +456,14 @@ async def list_imports(
     async with tenant_session(user.tenant_id) as session:
         await ensure_project(session, project_id)
         tz, _ = await get_work_settings(session, user.tenant_id)
-        created_on = func.timezone(tz.key, PmoImport.created_at).cast(Date)
         query = (
             select(*_IMPORT_COLUMNS)
-            .where(PmoImport.project_id == project_id)
+            .where(
+                PmoImport.project_id == project_id,
+                *day_range(company_day(PmoImport.created_at, tz), from_, to),
+            )
             .order_by(PmoImport.created_at.desc(), PmoImport.id)
         )
-        if from_ is not None:
-            query = query.where(created_on >= from_)
-        if to is not None:
-            query = query.where(created_on <= to)
         if status is not None:
             # A row shows its stored status, except a running one whose job died: it shows
             # failed. So only rows stored with that status (and, for failed, running ones) can.
@@ -539,12 +538,7 @@ async def imports_summary(
             for s in latest
         }
         # Failed: the rows stored failed, and the running ones whose job died.
-        created_on = func.timezone(tz.key, PmoImport.created_at).cast(Date)
-        dated: list[ColumnElement[bool]] = [of_project]
-        if from_ is not None:
-            dated.append(created_on >= from_)
-        if to is not None:
-            dated.append(created_on <= to)
+        dated = [of_project, *day_range(company_day(PmoImport.created_at, tz), from_, to)]
         stored_failed = (
             await session.execute(
                 select(func.count())

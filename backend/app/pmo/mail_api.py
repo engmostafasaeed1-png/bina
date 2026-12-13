@@ -18,6 +18,7 @@ from app.auth import CurrentUser
 from app.db import tenant_session
 from app.documents.models import Document
 from app.notices import clocks
+from app.pmo.filters import contains, day_range
 from app.pmo.models import MailAttachment, MailItem
 from app.pmo.reasons import PmoError
 from app.pmo.settings import ensure_project
@@ -107,11 +108,6 @@ class ThreadItem(BaseModel):
 class MailDetail(MailView):
     attachments: list[AttachmentView]
     thread: list[ThreadItem]
-
-
-def _like(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
 
 
 _ATTACHMENTS = (
@@ -206,19 +202,16 @@ def _mail_where(
     if direction:
         where.append(MailItem.direction == direction)
     if from_org:
-        where.append(MailItem.from_org.ilike(_like(from_org), escape="\\"))
+        where.append(MailItem.from_org.ilike(contains(from_org), escape="\\"))
     if q:
-        pattern = _like(q)
+        pattern = contains(q)
         where.append(
             or_(
                 MailItem.mail_number.ilike(pattern, escape="\\"),
                 MailItem.subject.ilike(pattern, escape="\\"),
             )
         )
-    if sent_from:
-        where.append(MailItem.sent_on >= sent_from)
-    if sent_to:
-        where.append(MailItem.sent_on <= sent_to)
+    where.extend(day_range(MailItem.sent_on, sent_from, sent_to))
     if status == "awaiting":
         where.extend(AWAITING_REPLY)
     elif status == "replied":
