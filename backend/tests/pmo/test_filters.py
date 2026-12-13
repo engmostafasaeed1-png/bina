@@ -4,17 +4,15 @@ from datetime import date
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import ClauseElement
 
 from app.pmo.filters import company_day, contains, day_range
 from app.pmo.models import MailItem, PmoImport
 
 
-def _sql(clause: object) -> str:
-    return str(
-        clause.compile(  # type: ignore[attr-defined]
-            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-        )
-    )
+def _sql(clause: ClauseElement) -> str:
+    dialect = postgresql.dialect()  # type: ignore[no-untyped-call]
+    return str(clause.compile(dialect=dialect, compile_kwargs={"literal_binds": True}))
 
 
 def test_contains_takes_like_characters_literally() -> None:
