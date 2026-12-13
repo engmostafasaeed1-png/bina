@@ -59,6 +59,32 @@ export function cleanFilters<S extends FilterSpec>(
   return out as ListFilters<S>;
 }
 
+/** The values of `keys` in order as one text, "" for a missing one: to compare them, or key by. */
+export function filtersText(
+  keys: readonly string[],
+  values: Partial<Record<string, string>>,
+): string {
+  return JSON.stringify(keys.map((k) => values[k] || ""));
+}
+
+/**
+ * The set values of `keys`, as one object kept while they are unchanged (so an effect that reads
+ * it runs again only when one of them changes), and their `filtersText`. `keys` must be stable.
+ */
+export function usePicked<K extends string>(
+  values: Partial<Record<K, string>>,
+  keys: readonly K[],
+): { picked: Partial<Record<K, string>>; text: string } {
+  const text = filtersText(keys, values);
+  const picked = useMemo(() => {
+    const list = JSON.parse(text) as string[];
+    return Object.fromEntries(keys.flatMap((k, i) => (list[i] ? [[k, list[i]]] : []))) as Partial<
+      Record<K, string>
+    >;
+  }, [text, keys]);
+  return { picked, text };
+}
+
 /**
  * A list screen's filters kept in the address. Values that do not fit the spec (an unknown enum
  * value, a malformed date, a flag other than "1") and a range whose `from` is after its `to`

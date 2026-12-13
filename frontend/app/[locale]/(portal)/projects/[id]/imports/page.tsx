@@ -49,6 +49,7 @@ import {
 import type { Tone } from "@/lib/status";
 import { IMPORT_FILTERS } from "@/lib/summaries/imports";
 import { useListFilters } from "@/lib/useListFilters";
+import { useSummary } from "@/lib/useSummary";
 
 /**
  * Imports | Links, chosen by `?tab=imports|links` (imports by default). Imports: upload a file
@@ -143,8 +144,6 @@ function Imports({ projectId, pmo }: { projectId: string; pmo: boolean }) {
   const [settings, setSettings] = useState<PmoSettings | null>(null);
   const [profiles, setProfiles] = useState<ProfileView[]>([]);
   const [error, setError] = useState<ErrorNotice | null>(null);
-  const [summary, setSummary] = useState<ImportsSummary | null>(null);
-  const [summaryFailed, setSummaryFailed] = useState(false);
   // A system picked on its "Last sync" card: the wizard starts again on it.
   const [requested, setRequested] = useState<{ kind: SourceKind; n: number } | null>(null);
   const { filters, set, clear, active } = useListFilters(IMPORT_FILTERS);
@@ -168,28 +167,15 @@ function Imports({ projectId, pmo }: { projectId: string; pmo: boolean }) {
     [projectId, listFilters, toNotice],
   );
 
-  const loadSummary = useCallback(
-    (isCancelled: () => boolean = () => false) =>
-      pmoApi
-        .getImportsSummary(projectId, range)
-        .then((s) => {
-          if (isCancelled()) return;
-          setSummary(s);
-          setSummaryFailed(false);
-        })
-        .catch(() => !isCancelled() && setSummaryFailed(true)),
-    [projectId, range],
-  );
-
   // The cards run beside the list and follow only the dates (PMO only).
-  useEffect(() => {
-    if (!pmo) return;
-    let cancelled = false;
-    void loadSummary(() => cancelled);
-    return () => {
-      cancelled = true;
-    };
-  }, [loadSummary, pmo]);
+  const {
+    summary,
+    failed: summaryFailed,
+    reload: reloadSummary,
+  } = useSummary<ImportsSummary>(
+    useCallback(() => pmoApi.getImportsSummary(projectId, range), [projectId, range]),
+    { enabled: pmo },
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -291,7 +277,7 @@ function Imports({ projectId, pmo }: { projectId: string; pmo: boolean }) {
             profiles={profiles}
             onUploaded={() => {
               void loadImports();
-              void loadSummary();
+              reloadSummary();
             }}
           />
         </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ErrorNotice } from "@/components/documents/useErrorNotice";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -25,8 +25,9 @@ import {
   type Page,
 } from "@/lib/pmo-api";
 import { useFormKey } from "@/lib/useFormKey";
-import { cleanFilters, type FilterSpec } from "@/lib/useListFilters";
+import { cleanFilters, filtersText, usePicked, type FilterSpec } from "@/lib/useListFilters";
 import { useQueryState } from "@/lib/useQueryState";
+import { cardChange, cardsMatch, useSummary } from "@/lib/useSummary";
 
 import { MailDetail } from "./MailDetail";
 import { MailFilters } from "./MailFilters";
@@ -78,20 +79,12 @@ function Correspondence({ projectId, selectedId }: Props) {
   const toNotice = usePmoErrorNotice();
   const { values, set, query } = useQueryState(KEYS);
   const [page, setPage] = useState<Page<MailView> | null>(null);
-  const [summary, setSummary] = useState<MailSummary | null>(null);
-  const [summaryFailed, setSummaryFailed] = useState(false);
   const [error, setError] = useState<ErrorNotice | null>(null);
 
   const clean = cleanFilters(SPEC, values, ["sent_from", "sent_to"]);
-  const filterText = JSON.stringify(FILTER_KEYS.map((k) => clean[k] ?? ""));
+  const { picked: filters, text: filterText } = usePicked<keyof Filters>(clean, FILTER_KEYS);
   // The form is drawn again from the address on Back and Forward, not after its own Apply.
   const form = useFormKey(filterText);
-  const filters = useMemo<Filters>(() => {
-    const list = JSON.parse(filterText) as string[];
-    return Object.fromEntries(
-      FILTER_KEYS.flatMap((k, i) => (list[i] ? [[k, list[i]]] : [])),
-    ) as Filters;
-  }, [filterText]);
   const offset = Number(values.offset ?? 0) || 0;
   const summaryFilters = useMemo<Filters>(
     () => Object.fromEntries(SUMMARY_KEYS.flatMap((k) => (filters[k] ? [[k, filters[k]]] : []))),
@@ -114,37 +107,25 @@ function Correspondence({ projectId, selectedId }: Props) {
   }, [projectId, filters, offset, toNotice]);
 
   // The cards run beside the list and follow only the filters they do not own.
-  useEffect(() => {
-    let cancelled = false;
-    pmoApi
-      .getMailSummary(projectId, summaryFilters)
-      .then((s) => {
-        if (cancelled) return;
-        setSummary(s);
-        setSummaryFailed(false);
-      })
-      .catch(() => !cancelled && setSummaryFailed(true));
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, summaryFilters]);
+  const { summary, failed: summaryFailed } = useSummary<MailSummary>(
+    useCallback(
+      () => pmoApi.getMailSummary(projectId, summaryFilters),
+      [projectId, summaryFilters],
+    ),
+  );
 
   // A card sets exactly its own filters and clears the other cards', so the list shows its figure.
   const CARD_KEYS = ["status", "due", "direction", "sent_from", "sent_to"] as const;
+  // Here a click lets go of a card whose own filters are all set, whatever else is.
   const choose = (own: Record<string, string>) => () => {
     const pressed = Object.entries(own).every(([k, v]) => filters[k as keyof Filters] === v);
-    set({
-      ...Object.fromEntries(CARD_KEYS.map((k) => [k, null])),
-      ...(pressed ? {} : own),
-      offset: null,
-    });
+    set({ ...cardChange(CARD_KEYS, own, pressed), offset: null });
   };
   const monthOwn = (direction: string): Record<string, string> => ({
     direction,
     ...(summary ? { sent_from: summary.month_from, sent_to: summary.month_to } : {}),
   });
-  const isPressed = (own: Record<string, string>) =>
-    CARD_KEYS.every((k) => (filters[k] ?? "") === (own[k] ?? ""));
+  const isPressed = (own: Record<string, string>) => cardsMatch(CARD_KEYS, filters, own);
   const card = (
     key: string,
     value: number | undefined,
@@ -178,7 +159,7 @@ function Correspondence({ projectId, selectedId }: Props) {
           key={form.key}
           initial={filters}
           onApply={(f) => {
-            form.markApplied(JSON.stringify(FILTER_KEYS.map((k) => f[k] || "")));
+            form.markApplied(filtersText(FILTER_KEYS, f));
             set({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, f[k] ?? null])), offset: null });
           }}
         />
