@@ -290,6 +290,7 @@ async def _send(
                 days_left=(clock.due_date - clocks.today(tz)).days,
                 owner_name=_owner_label(recipients, lang),
                 public_app_url=get_settings().public_app_url,
+                immediate=duty.immediate,
             ),
             lang,
         )

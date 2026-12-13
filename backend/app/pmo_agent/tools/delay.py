@@ -161,7 +161,7 @@ async def explain_delay(ctx: PmoToolContext, args: dict[str, Any]) -> ToolOutput
             for clock, duty in await clocks.deadline_clocks(session, on, "us", contract_ids):
                 if clock.status == "received":
                     continue
-                facts = clocks.facts(clock, on)
+                facts = clocks.facts(clock, on, immediate=duty.immediate)
                 key = next_ref(ctx, "N", str(clock.id))
                 notice_rows.append(
                     {

@@ -390,7 +390,7 @@ async def list_notice_clocks(ctx: PmoToolContext, args: dict[str, Any]) -> ToolO
         found = await clocks.deadline_clocks(session, on, side, contract_ids)
     chosen = []
     for clock, duty in found:
-        facts = clocks.facts(clock, on)
+        facts = clocks.facts(clock, on, immediate=duty.immediate)
         if within is not None and (facts.days_left is None or facts.days_left > within):
             continue
         chosen.append((clock, duty, facts))

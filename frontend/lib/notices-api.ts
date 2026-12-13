@@ -81,7 +81,7 @@ export type ContractView = ContractIn & {
   has_general_conditions: boolean;
 };
 
-export const PERIOD_UNITS = ["calendar_days", "working_days", "months"] as const;
+export const PERIOD_UNITS = ["calendar_days", "working_days", "months", "hours"] as const;
 export type PeriodUnit = (typeof PERIOD_UNITS)[number];
 export const MONTH_CALENDARS = ["hijri", "gregorian"] as const;
 export type MonthCalendar = (typeof MONTH_CALENDARS)[number];
@@ -115,6 +115,8 @@ export type DutyView = {
   period_value: number | null;
   period_unit: PeriodUnit | null;
   month_calendar: MonthCalendar | null;
+  /** Due at once when its event happens: the contract says immediately; no period. */
+  immediate: boolean;
   awareness_rule: string | null;
   from_party: string | null;
   to_party: string | null;
@@ -182,10 +184,16 @@ export type RegisterView = {
   project_role?: ContractRole;
 };
 
-export type ConfirmIn = {
-  period_value: number;
-  period_unit: PeriodUnit;
-  month_calendar: MonthCalendar | null;
+export type ConfirmIn = (
+  | {
+      period_value: number;
+      period_unit: PeriodUnit;
+      month_calendar: MonthCalendar | null;
+      immediate: false;
+    }
+  /** Due at once (the contract says immediately): no period goes with it. */
+  | { period_value: null; period_unit: null; month_calendar: null; immediate: true }
+) & {
   /** A correction of whose the duty is (audited); left out keeps the extracted value. */
   owed_by?: OwedBy;
 };
@@ -319,7 +327,8 @@ export type DirectoryUser = { user_id: string; name: string; email: string; role
 
 // --- Deadlines, clock detail and letter drafts (Task 8, 10, 11 APIs) ----------------------
 
-export const URGENCIES = ["overdue", "le7", "le14", "later"] as const;
+/** "immediate": a duty due at once, with no countdown (never overdue by days). */
+export const URGENCIES = ["overdue", "le7", "le14", "later", "immediate"] as const;
 export type Urgency = (typeof URGENCIES)[number];
 export type ClockStatus = ClockView["status"];
 

@@ -114,6 +114,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function usePeriodText(): (duty: DutyView) => string | null {
   const t = useTranslations("clock.periods");
   return (duty) => {
+    if (duty.immediate) return t("immediate");
     if (duty.period_value === null || duty.period_unit === null) return null;
     const key =
       duty.period_unit === "months"

@@ -117,6 +117,7 @@ class DutyView(BaseModel):
     period_value: int | None
     period_unit: PeriodUnit | None
     month_calendar: MonthCalendar | None
+    immediate: bool = False  # due at once when its event happens: no counted period
     awareness_rule: str | None
     from_party: str | None
     to_party: str | None
@@ -176,6 +177,8 @@ class ConfirmIn(BaseModel):
     period_value: int | None = None
     period_unit: PeriodUnit | None = None
     month_calendar: MonthCalendar | None = None
+    # True: due at once, with no period (the contract says immediately); False ends it.
+    immediate: bool | None = None
     # A person's correction of whose the duty is (audited); None keeps the extracted value.
     owed_by: OwedBy | None = None
 
@@ -207,6 +210,7 @@ def _duty_view(
             "period_value",
             "period_unit",
             "month_calendar",
+            "immediate",
             "awareness_rule",
             "from_party",
             "to_party",
@@ -1019,7 +1023,7 @@ class DeadlineView(BaseModel):
     due_date: date | None
     owner_user_id: str
     days_left: int | None
-    urgency: Literal["overdue", "le7", "le14", "later"] | None
+    urgency: Literal["overdue", "le7", "le14", "later", "immediate"] | None
     due_dual_en: str | None
     due_dual_ar: str | None
     explanation_en: str | None
@@ -1093,7 +1097,7 @@ def _deadline_data(
     data.update(
         clause_ref=duty.clause_ref, title=duty.title, kind=duty.kind, owed_by=duty.owed_by or "us"
     )
-    data.update(asdict(clocks.facts(clock, on)))
+    data.update(asdict(clocks.facts(clock, on, immediate=duty.immediate)))
     data["failed_reminders"] = failed_reminders
     data["late_by_days"] = clocks.late_by_days(clock)
     return data

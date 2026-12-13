@@ -141,6 +141,27 @@ CONTRACTOR_PROMPT_CHANGES = (
         "submission it receives (for example the Engineer's response to a claim, or a reply to "
         "the other side's notice); from_party and to_party say who replies to whom.\n",
     ),
+    # Added later, for periods in hours and duties due immediately.
+    (
+        'number (e.g. "as soon as practicable")\n'
+        "period_unit: calendar_days | working_days | months; leave empty when period_value is "
+        "empty\n",
+        'number (e.g. "as soon as practicable", "immediately") or leaves the number blank for '
+        'the parties to fill in (e.g. "[enter period]", "[أدخل المدة]")\n'
+        "period_unit: calendar_days | working_days | months | hours; leave empty when "
+        'period_value is empty. Use hours when the clause counts hours (e.g. "within 24 '
+        'hours"); use working_days when the clause says working days or when the contract '
+        "defines a day as a working day\n",
+    ),
+    (
+        "otherwise leave empty\nawareness_rule",
+        "otherwise leave empty\n"
+        "immediate: yes when the clause sets no number but says to act immediately, at once, "
+        'forthwith, as soon as possible or upon the event (e.g. "فوراً", "على الفور", "فور", '
+        '"في أقرب وقت ممكن"); otherwise no. Write no when period_value is given, when the '
+        "period is left blank for the parties to fill in, and when the clause gives no time at "
+        "all\nawareness_rule",
+    ),
 )
 
 

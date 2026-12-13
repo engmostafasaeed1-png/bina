@@ -109,13 +109,18 @@ class ReadingError(JobStepError):
 _UNIT_WORDS = {
     ("calendar_days", None): ("calendar day", "calendar days"),
     ("working_days", None): ("working day", "working days"),
+    ("hours", None): ("hour", "hours"),
     ("months", "gregorian"): ("Gregorian month", "Gregorian months"),
     ("months", "hijri"): ("Hijri month", "Hijri months"),
 }
+IMMEDIATE_TEXT = "immediately"
 
 
 def period_text(duty: NoticeDuty) -> str | None:
-    """The duty's period in words, e.g. "28 calendar days"; ``None`` without a period."""
+    """The duty's period in words, e.g. "28 calendar days" or "immediately"; ``None`` without
+    a period."""
+    if duty.immediate:
+        return IMMEDIATE_TEXT
     words = _UNIT_WORDS.get((duty.period_unit or "", duty.month_calendar))
     if duty.period_value is None or words is None:
         return None

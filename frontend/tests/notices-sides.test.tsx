@@ -81,6 +81,7 @@ const duty = (over: Partial<DutyView> = {}): DutyView => ({
   period_value: 28,
   period_unit: "calendar_days",
   month_calendar: null,
+  immediate: false,
   awareness_rule: null,
   from_party: "Employer",
   to_party: "Contractor",
@@ -377,6 +378,7 @@ describe("register on both sides", () => {
       period_value: 28,
       period_unit: "calendar_days",
       month_calendar: null,
+      immediate: false,
       owed_by: "other_side",
     });
   });
@@ -390,6 +392,7 @@ describe("register on both sides", () => {
       period_value: 28,
       period_unit: "calendar_days",
       month_calendar: null,
+      immediate: false,
     });
   });
 

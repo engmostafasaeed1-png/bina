@@ -34,7 +34,14 @@ from app.auth import CurrentUser
 from app.directory import Directory, DirectoryUnavailableError
 from app.documents.intake import IntakeError, discard_object, ingest_pdf
 from app.documents.storage import ObjectStore
-from app.notices.calendar import DueDate, Period, WorkCalendar, compute_due, format_dual
+from app.notices.calendar import (
+    DueDate,
+    Period,
+    WorkCalendar,
+    compute_due,
+    format_dual,
+    immediate_due,
+)
 from app.notices.letters import confirmed_duties, normalise_ref
 from app.notices.models import Clock, NoticeDuty, PossibleEvent, ReminderStep, SignedCopy
 from app.notices.sides import OwedBy
@@ -42,7 +49,8 @@ from app.projects.models import Contract, ContractDocument, Letter
 from app.tenants.settings import get_work_settings
 
 StepStatus = Literal["pending", "skipped"]
-Urgency = Literal["overdue", "le7", "le14", "later"]
+# "immediate": a duty due at once, with no countdown (never "overdue" by days).
+Urgency = Literal["overdue", "le7", "le14", "later", "immediate"]
 
 # (step, days from the due date); "overdue" goes out the morning after the due day ends.
 SCHEDULE: tuple[tuple[str, int], ...] = (
@@ -184,7 +192,8 @@ async def company_today(session: AsyncSession, tenant_id: uuid.UUID) -> date:
 
 
 def _period(duty: NoticeDuty) -> Period:
-    # A confirmed duty always has a complete period (checked by the database, migration 0008).
+    # A confirmed duty that is not immediate always has a complete period (checked by the
+    # database, migrations 0008 and 0046).
     return Period(duty.period_value, duty.period_unit, duty.month_calendar)  # type: ignore[arg-type]
 
 
@@ -207,7 +216,10 @@ _NO_DUE: dict[str, Any] = {
 
 
 def due_for(start: date, duty: NoticeDuty, work: WorkCalendar) -> DueDate:
+    """The due date of ``duty`` counted from ``start``; an immediate duty is due on ``start``."""
     try:
+        if duty.immediate:
+            return immediate_due(start, work)
         return compute_due(start, _period(duty), work)
     except ValueError:
         raise ClockError(
@@ -233,10 +245,16 @@ async def _schedule(
     A watching clock (the other side's duty) gets no steps (ruling F7): this one guard covers
     every caller (confirm_event, confirm_proposed, edit_start and reopen).
     """
-    if is_theirs(await _duty(session, clock.duty_id)) or clock.due_date is None:
+    duty = await _duty(session, clock.duty_id)
+    if is_theirs(duty) or clock.due_date is None:
         return {"generation": None, "watching": True}
     generation = await _next_generation(session, clock.id)
-    planned = plan_steps(clock.due_date, now(), tz)
+    # An immediate duty has no countdown to remind along: the owner is told at once.
+    planned = (
+        [PlannedStep("new_deadline", now(), "pending", None)]
+        if duty.immediate
+        else plan_steps(clock.due_date, now(), tz)
+    )
     if keep_sent:
         sent = set(
             (
@@ -250,7 +268,7 @@ async def _schedule(
             ).scalars()
         )
         planned = [p for p in planned if p.step not in sent]
-        if not any(p.status == "skipped" for p in planned):
+        if not duty.immediate and not any(p.status == "skipped" for p in planned):
             planned = [p for p in planned if p.step != "new_deadline"]
     session.add_all(
         ReminderStep(
@@ -1165,19 +1183,25 @@ class ClockFacts:
     falls_on_non_working_day: bool | None
 
 
-def facts(clock: Clock, on: date) -> ClockFacts:
-    """The facts of ``clock`` as of tenant day ``on``.
+def facts(clock: Clock, on: date, *, immediate: bool = False) -> ClockFacts:
+    """The facts of ``clock`` as of tenant day ``on``; ``immediate`` is its duty's flag.
 
     The calculation and the non-working-day flag are the ones stored when the due date was
     computed; a later calendar change does not rewrite them. A watching clock past its due
     date shows ``overdue`` like ours; the screen says it in the other side's words (F14).
+    A clock of an immediate duty is due at once from its event: it counts no days (so it is
+    never ``overdue`` by days left) and its urgency is ``immediate`` until it ends.
     """
     if clock.due_date is None:
         return ClockFacts(None, None, None, None, None, None, None)
-    days_left = None if clock.status == "received" else (clock.due_date - on).days
+    counting = clock.status != "received" and not immediate
+    days_left = (clock.due_date - on).days if counting else None
+    shown: Urgency | None = None if days_left is None else urgency(days_left)
+    if immediate and clock.status in ("running", "proposed"):
+        shown = "immediate"
     return ClockFacts(
         days_left=days_left,
-        urgency=None if days_left is None else urgency(days_left),
+        urgency=shown,
         due_dual_en=format_dual(clock.due_date, "en"),
         due_dual_ar=format_dual(clock.due_date, "ar"),
         explanation_en=clock.explanation_en,

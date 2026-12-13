@@ -425,7 +425,9 @@
       "working_days": "{count, plural, one {# working day} other {# working days}}",
       "months": "{count, plural, one {# month} other {# months}}",
       "withCalendar": "{period} ({calendar})",
-      "none": "Not stated"
+      "none": "Not stated",
+      "hours": "{count, plural, one {# hour} other {# hours}}",
+      "immediate": "Immediately"
     },
     "calendars": {
       "hijri": "Hijri",
@@ -461,9 +463,12 @@
       "units": {
         "calendar_days": "Calendar days",
         "working_days": "Working days",
-        "months": "Months"
+        "months": "Months",
+        "hours": "Hours"
       },
-      "owedBy": "Owed by"
+      "owedBy": "Owed by",
+      "immediate": "Due immediately (the contract sets no number)",
+      "immediateHint": "Only when the contract says to act at once or as soon as possible. A period the contract leaves blank needs a number."
     },
     "gaps": {
       "title": "Checklist items not found",
@@ -487,7 +492,7 @@
       "register_in_progress": "The register of this contract is being read.",
       "already_decided": "This duty has already been decided.",
       "stale_version": "A newer register version exists; decide the duty there.",
-      "invalid_period": "Enter a whole number of 1 or more, and choose the calendar when the period is in months."
+      "invalid_period": "Enter a whole number of 1 or more (and choose the calendar when the period is in months), or mark the duty due immediately when the contract says to act at once."
     },
     "awareness": "Clock starts:",
     "consequence": "If late:",
@@ -800,7 +805,8 @@
       "overdue": "Overdue",
       "le7": "Due within 7 days",
       "le14": "Due within 14 days",
-      "later": "More than 14 days"
+      "later": "More than 14 days",
+      "immediate": "Due immediately"
     },
     "daysLeft": "{count, plural, one {# day left} other {# days left}}",
     "dueToday": "Due today",
@@ -887,7 +893,9 @@
       "calendar_days": "{count, plural, one {# calendar day} other {# calendar days}}",
       "working_days": "{count, plural, one {# working day} other {# working days}}",
       "months_hijri": "{count, plural, one {# Hijri month} other {# Hijri months}}",
-      "months_gregorian": "{count, plural, one {# Gregorian month} other {# Gregorian months}}"
+      "months_gregorian": "{count, plural, one {# Gregorian month} other {# Gregorian months}}",
+      "hours": "{count, plural, one {# hour} other {# hours}}",
+      "immediate": "Immediately"
     },
     "evidence": {
       "duty": "The clause in the contract",

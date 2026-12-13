@@ -68,6 +68,7 @@ const duty = (over: Partial<DutyView> = {}): DutyView => ({
   period_value: 28,
   period_unit: "calendar_days",
   month_calendar: null,
+  immediate: false,
   awareness_rule: "became aware or should have become aware",
   from_party: "Contractor",
   to_party: "Engineer",
@@ -482,6 +483,7 @@ describe("duty review", () => {
       period_value: 2,
       period_unit: "months",
       month_calendar: "hijri",
+      immediate: false,
     });
   });
 
@@ -502,6 +504,44 @@ describe("duty review", () => {
       period_value: 14,
       period_unit: "calendar_days",
       month_calendar: null,
+      immediate: false,
+    });
+  });
+
+  it("a duty the contract says to do immediately confirms with no number", async () => {
+    const confirm = vi
+      .spyOn(noticesApi, "confirmDuty")
+      .mockResolvedValue(duty({ status: "confirmed", immediate: true }));
+    const user = userEvent.setup();
+    const blank = duty({ period_value: null, period_unit: null });
+    wrap(<DutyReview duty={blank} onDecided={() => {}} />);
+    await user.click(screen.getByRole("button", { name: en.register.confirm }));
+    // A blank period cannot be confirmed until a number, or "immediately", is given.
+    expect(screen.getByRole("button", { name: en.register.confirmSubmit })).toBeDisabled();
+    await user.click(screen.getByTestId("duty-immediate"));
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: en.register.confirmSubmit }));
+    expect(confirm).toHaveBeenCalledWith("d1", {
+      period_value: null,
+      period_unit: null,
+      month_calendar: null,
+      immediate: true,
+    });
+  });
+
+  it("a period in hours can be confirmed", async () => {
+    const confirm = vi.spyOn(noticesApi, "confirmDuty").mockResolvedValue(duty());
+    const user = userEvent.setup();
+    const hours = duty({ period_value: 24, period_unit: "hours" });
+    wrap(<DutyReview duty={hours} onDecided={() => {}} />);
+    await user.click(screen.getByRole("button", { name: en.register.confirm }));
+    expect(screen.getByRole("combobox", { name: en.register.form.unit })).toHaveValue("hours");
+    await user.click(screen.getByRole("button", { name: en.register.confirmSubmit }));
+    expect(confirm).toHaveBeenCalledWith("d1", {
+      period_value: 24,
+      period_unit: "hours",
+      month_calendar: null,
+      immediate: false,
     });
   });
 
@@ -559,6 +599,25 @@ describe("register table", () => {
     expect(screen.queryByRole("button", { name: en.register.confirm })).not.toBeInTheDocument();
     expect(screen.getByText(en.register.statuses.confirmed)).toBeInTheDocument();
     expect(screen.getByText(en.register.statuses.rejected)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", en.register.period.immediate, "24 hours"],
+    ["ar", ar.register.period.immediate, "24 ساعة"],
+  ] as const)("shows an immediate duty and a period in hours (%s)", (locale, now, hours) => {
+    wrap(
+      <RegisterTable
+        duties={[
+          duty({ period_value: null, period_unit: null, immediate: true }),
+          duty({ id: "d4", clause_ref: "57", period_value: 24, period_unit: "hours" }),
+        ]}
+        canDecide={false}
+        onDecided={() => {}}
+      />,
+      locale,
+    );
+    expect(screen.getAllByText(now).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(hours).length).toBeGreaterThan(0);
   });
 
   it("labels a standard-only duty", () => {
@@ -621,6 +680,7 @@ describe("notices api helpers", () => {
       period_value: 2,
       period_unit: "months",
       month_calendar: "gregorian",
+      immediate: false,
     });
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("/api/duties/d1/confirm");
@@ -629,6 +689,7 @@ describe("notices api helpers", () => {
       period_value: 2,
       period_unit: "months",
       month_calendar: "gregorian",
+      immediate: false,
     });
     vi.unstubAllGlobals();
   });

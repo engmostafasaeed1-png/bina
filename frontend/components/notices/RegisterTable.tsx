@@ -40,10 +40,13 @@ const STATUS_TONE: Record<DutyView["status"], Tone> = {
 };
 
 export function usePeriodText(): (
-  d: Pick<DutyView, "period_value" | "period_unit" | "month_calendar">,
+  d: Pick<DutyView, "period_value" | "period_unit" | "month_calendar"> & {
+    immediate?: boolean;
+  },
 ) => string {
   const t = useTranslations("register");
   return (d) => {
+    if (d.immediate) return t("period.immediate");
     if (d.period_value === null || d.period_unit === null) return t("period.none");
     const period = t(`period.${d.period_unit}`, { count: d.period_value });
     return d.period_unit === "months" && d.month_calendar

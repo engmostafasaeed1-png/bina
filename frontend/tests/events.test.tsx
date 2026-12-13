@@ -122,6 +122,7 @@ const duty = (over: Partial<DutyView> = {}): DutyView => ({
   period_value: 28,
   period_unit: "calendar_days",
   month_calendar: null,
+  immediate: false,
   awareness_rule: null,
   from_party: "Contractor",
   to_party: "Engineer",

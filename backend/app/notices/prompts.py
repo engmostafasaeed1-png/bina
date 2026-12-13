@@ -13,6 +13,7 @@ REGISTER_KEY_ORDER = (
     "period_value",
     "period_unit",
     "month_calendar",
+    "immediate",
     "awareness_rule",
     "from_party",
     "to_party",
@@ -64,10 +65,17 @@ title: the clause or sub-clause title
 kind: notice_to_send | claim | reply_to_received
 trigger: what starts the period, in plain words
 period_value: the number in the period as digits (e.g. 28); leave empty if the clause sets no \
-number (e.g. "as soon as practicable")
-period_unit: calendar_days | working_days | months; leave empty when period_value is empty
+number (e.g. "as soon as practicable", "immediately") or leaves the number blank for the \
+parties to fill in (e.g. "[enter period]", "[أدخل المدة]")
+period_unit: calendar_days | working_days | months | hours; leave empty when period_value is \
+empty. Use hours when the clause counts hours (e.g. "within 24 hours"); use working_days when \
+the clause says working days or when the contract defines a day as a working day
 month_calendar: gregorian | hijri when period_unit is months (hijri when the clause or the \
 contract's dates use Hijri months); otherwise leave empty
+immediate: yes when the clause sets no number but says to act immediately, at once, forthwith, \
+as soon as possible or upon the event (e.g. "فوراً", "على الفور", "فور", "في أقرب وقت ممكن"); \
+otherwise no. Write no when period_value is given, when the period is left blank for the \
+parties to fill in, and when the clause gives no time at all
 awareness_rule: whose awareness starts the period, in the contract's terms (e.g. became aware \
 or should have become aware); leave empty if none
 from_party: who gives the notice, claim or reply
