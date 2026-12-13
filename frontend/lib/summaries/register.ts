@@ -1,4 +1,5 @@
 import type { DutyView } from "@/lib/notices-api";
+import { matchesSearch } from "@/lib/search";
 
 export type DutyStatus = DutyView["status"];
 
@@ -28,13 +29,8 @@ export function filterDuties(
   filters: RegisterFilters,
   skip?: "status",
 ): DutyView[] {
-  const needle = (filters.q ?? "").trim().toLocaleLowerCase();
   return duties.filter((d) => {
     if (skip !== "status" && filters.status && d.status !== filters.status) return false;
-    if (!needle) return true;
-    return (
-      d.clause_ref.toLocaleLowerCase().includes(needle) ||
-      d.title.toLocaleLowerCase().includes(needle)
-    );
+    return matchesSearch(filters.q ?? "", d.clause_ref, d.title);
   });
 }

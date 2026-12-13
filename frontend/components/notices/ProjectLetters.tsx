@@ -46,6 +46,7 @@ import {
   type ProjectView,
   type ReadingStatus,
 } from "@/lib/notices-api";
+import { matchesSearch } from "@/lib/search";
 import { useListFilters, type FilterSpec } from "@/lib/useListFilters";
 
 const STATUSES: readonly ReadingStatus[] = ["queued", "reading", "done", "failed"];
@@ -63,10 +64,9 @@ export function filterLetters(
   letters: readonly LetterSummary[],
   f: Partial<Record<keyof typeof LETTER_FILTERS, string>>,
 ): LetterSummary[] {
-  const q = f.q?.trim().toLocaleLowerCase();
   return letters.filter(
     (l) =>
-      (!q || l.title.toLocaleLowerCase().includes(q)) &&
+      matchesSearch(f.q ?? "", l.title) &&
       (!f.contract || l.contract_id === f.contract) &&
       (!f.status || l.reading_status === f.status) &&
       (!f.decide || l.proposed_count > 0),

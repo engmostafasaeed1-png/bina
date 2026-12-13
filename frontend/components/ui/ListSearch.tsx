@@ -1,5 +1,7 @@
 "use client";
 
+export { matchesSearch } from "@/lib/search";
+
 /**
  * The search box of a list-and-detail screen. Above the cards its label is for screen readers
  * only (the placeholder says it); inside a filter form, `showLabel` shows it like the form's
@@ -29,11 +31,4 @@ export function ListSearch({
       />
     </label>
   );
-}
-
-/** Whether a card's words contain the search, case-insensitively (an empty search keeps all). */
-export function matchesSearch(search: string, ...words: (string | null | undefined)[]): boolean {
-  const needle = search.trim().toLocaleLowerCase();
-  if (!needle) return true;
-  return words.some((w) => w?.toLocaleLowerCase().includes(needle));
 }

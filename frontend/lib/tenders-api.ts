@@ -3,6 +3,7 @@ import { useCallback, useRef } from "react";
 
 import { useErrorNotice, type ErrorNotice } from "@/components/documents/useErrorNotice";
 import { api, ApiError, request, requestBlob, type Citation, type DocumentView } from "@/lib/api";
+import { matchesSearch } from "@/lib/search";
 
 // --- Shapes of backend/app/tenders/api.py (amounts and scores are decimal strings) ---------
 
@@ -1064,10 +1065,9 @@ export function filterTenders(
   filters: TenderFilters,
   skip?: "status",
 ): TenderSummary[] {
-  const needle = (filters.q ?? "").trim().toLocaleLowerCase();
   return tenders.filter((x) => {
     if (skip !== "status" && filters.status && x.status !== filters.status) return false;
-    return !needle || x.title.toLocaleLowerCase().includes(needle);
+    return matchesSearch(filters.q ?? "", x.title);
   });
 }
 
@@ -1096,11 +1096,9 @@ export function filterLibrary(
   filters: LibraryFilters,
   skip?: "source",
 ): LibraryItemView[] {
-  const needle = (filters.q ?? "").trim().toLocaleLowerCase();
   return items.filter((x) => {
     if (skip !== "source" && filters.source && x.source !== filters.source) return false;
-    if (!needle) return true;
-    return [x.code, x.description].some((w) => (w ?? "").toLocaleLowerCase().includes(needle));
+    return matchesSearch(filters.q ?? "", x.code, x.description);
   });
 }
 

@@ -27,6 +27,7 @@ import {
   type DrawSummary,
   type EscrowView,
 } from "@/lib/escrow-api";
+import { matchesSearch } from "@/lib/search";
 import { useListFilters, type FilterSpec } from "@/lib/useListFilters";
 
 import { DrawDetail } from "./DrawDetail";
@@ -43,10 +44,8 @@ export function filterDraws(
   draws: readonly DrawSummary[],
   f: Partial<Record<keyof typeof DRAW_FILTERS, string>>,
 ): DrawSummary[] {
-  const q = f.q?.trim().toLocaleLowerCase();
   return draws.filter(
-    (d) =>
-      (!q || d.stage_name.toLocaleLowerCase().includes(q)) && (!f.status || d.status === f.status),
+    (d) => matchesSearch(f.q ?? "", d.stage_name) && (!f.status || d.status === f.status),
   );
 }
 

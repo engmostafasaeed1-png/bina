@@ -1,4 +1,5 @@
 import type { Provider } from "@/lib/platform-api";
+import { matchesSearch } from "@/lib/search";
 
 export const PROVIDER_STATUSES = ["enabled", "disabled", "failing"] as const;
 export type ProviderStatus = (typeof PROVIDER_STATUSES)[number];
@@ -45,12 +46,8 @@ export function filterProviders(
   filters: ProviderFilters,
   skip?: "status",
 ): Provider[] {
-  const needle = (filters.q ?? "").trim().toLocaleLowerCase();
   return list.filter((p) => {
     if (skip !== "status" && filters.status && !inStatus(p, filters.status)) return false;
-    if (!needle) return true;
-    return (
-      p.name.toLocaleLowerCase().includes(needle) || p.model.toLocaleLowerCase().includes(needle)
-    );
+    return matchesSearch(filters.q ?? "", p.name, p.model);
   });
 }

@@ -22,6 +22,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { Link, useRouter } from "@/i18n/navigation";
 import { getProfile } from "@/lib/auth";
 import { CACHE_KEYS, useCached } from "@/lib/cache";
+import { localDay } from "@/lib/days";
 import { isAuthDisabled } from "@/lib/guard";
 import { formatHijriDayMonth } from "@/lib/hijri";
 import { overviewApi } from "@/lib/overview-api";
@@ -56,11 +57,6 @@ function useFirstName(): string | null {
     };
   }, []);
   return name;
-}
-
-function localIsoDate(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /** Skeleton blocks the size of the final layout, so nothing jumps when the rows arrive. */
@@ -125,7 +121,7 @@ export default function PortfolioPage() {
   const date = `${parts.weekday} ${parts.day} ${parts.month}`;
   let hijri = "";
   try {
-    hijri = formatHijriDayMonth(localIsoDate(now), locale);
+    hijri = formatHijriDayMonth(localDay(now), locale);
   } catch {
     // outside the Hijri table: show the Gregorian date alone
   }

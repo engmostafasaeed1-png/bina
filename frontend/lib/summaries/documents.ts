@@ -1,4 +1,5 @@
 import type { DocumentKind, DocumentView } from "@/lib/api";
+import { localDay } from "@/lib/days";
 
 export const DOCUMENT_KINDS: readonly DocumentKind[] = [
   "contract",
@@ -46,9 +47,7 @@ export function summariseDocuments(rows: readonly DocumentView[]): DocumentsSumm
 /** The day of an upload (`YYYY-MM-DD`) in the browser's time zone; "" for an unreadable date. */
 export function uploadedDay(uploadedAt: string): string {
   const d = new Date(uploadedAt);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return Number.isNaN(d.getTime()) ? "" : localDay(d);
 }
 
 /**
