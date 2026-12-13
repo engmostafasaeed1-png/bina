@@ -21,6 +21,8 @@ DutyKind = Literal["notice_to_send", "claim", "reply_to_received"]
 Family = Literal["fidic_1999", "fidic_2017", "saudi_public_works"]
 
 CHECKLIST_DIR = Path(__file__).parent / "checklists"
+# A typical period for a duty the form says to perform at once (no number of days).
+IMMEDIATE_PERIOD = "immediately"
 FAMILIES: tuple[Family, ...] = get_args(Family)
 
 # Contract form -> checklist family. Form "other" has no checklist.
@@ -42,7 +44,8 @@ class ChecklistItem:
     title: str
     kind: DutyKind
     owed_by_party: PartyLabel  # who the clause says must act
-    typical_period: str | None  # "28 calendar_days", "1 months gregorian"
+    # "28 calendar_days", "24 hours", "1 months gregorian", or "immediately" (no number)
+    typical_period: str | None
     follow_on: tuple[str, ...]
     note: str | None
 
@@ -76,7 +79,7 @@ def _item(raw: dict[str, Any]) -> ChecklistItem:
     if party not in get_args(PartyLabel):
         raise ValueError(f"Checklist item {raw['key']!r} has no valid owed_by_party: {party!r}")
     period = raw.get("typical_period")
-    if period is not None:
+    if period is not None and period != IMMEDIATE_PERIOD:
         parse_typical_period(period)
     return ChecklistItem(
         key=str(raw["key"]),
