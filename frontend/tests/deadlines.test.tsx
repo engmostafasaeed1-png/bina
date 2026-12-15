@@ -138,6 +138,7 @@ const duty: DutyView = {
   period_value: 28,
   period_unit: "calendar_days",
   month_calendar: null,
+  immediate: false,
   awareness_rule: null,
   from_party: "Contractor",
   to_party: "Engineer",
@@ -504,6 +505,25 @@ describe("deadlines home", () => {
     expect(within(overdue).getByTestId("urgency").className).toContain("bg-on-red");
     expect(within(overdue).getByTestId("days-left")).toHaveTextContent("Overdue by 1 day");
   });
+
+  it.each([
+    ["en", en.deadlines.urgency.immediate],
+    ["ar", ar.deadlines.urgency.immediate],
+  ] as const)(
+    "a duty due immediately says so, counts no days and is never overdue (%s)",
+    async (locale, words) => {
+      signedInAs("viewer");
+      vi.spyOn(noticesApi, "listDirectoryUsers").mockResolvedValue([]);
+      const now = deadline(-5, { id: "know", days_left: null, urgency: "immediate" });
+      vi.spyOn(noticesApi, "listDeadlines").mockResolvedValue([now]);
+      wrap(<DeadlinesPage />, locale);
+      const row = await screen.findByTestId("deadline-know");
+      expect(within(row).getByTestId("urgency")).toHaveTextContent(words);
+      expect(within(row).queryByTestId("days-left")).toBeNull();
+      expect(within(row).queryByTestId("hazard-edge")).toBeNull();
+      expect(dueBand(now)).toBeNull();
+    },
+  );
 
   it("shows the dates and words in Arabic", async () => {
     signedInAs("viewer");

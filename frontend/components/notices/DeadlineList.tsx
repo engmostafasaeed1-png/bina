@@ -17,6 +17,8 @@ const URGENCY: Record<Urgency, { className: string; icon: string }> = {
   le7: { className: "border-coral bg-surface text-on-red", icon: "⚠" },
   le14: { className: "border-amber bg-amber text-ink", icon: "⏳" },
   later: { className: "border-line bg-surface text-muted", icon: "○" },
+  // Due at once from its event: no countdown, so never "overdue" by days.
+  immediate: { className: "border-on-red bg-surface text-on-red", icon: "⚡" },
 };
 
 const HAZARD =

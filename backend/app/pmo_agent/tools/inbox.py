@@ -105,7 +105,7 @@ async def _clocks(
         project_id = project_of.get(clock.contract_id)
         if project_id is None:
             continue
-        facts = clocks.facts(clock, on)
+        facts = clocks.facts(clock, on, immediate=duty.immediate)
 
         def make(
             clock: Any = clock, duty: Any = duty, project_id: uuid.UUID = project_id

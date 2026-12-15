@@ -265,12 +265,13 @@ def _is_ours(duty: NoticeDuty) -> bool:
     return (duty.owed_by or "us") == "us"
 
 
-def _our_running_days_left(clock: Clock, on: date) -> int | None:
-    """Days left of one of our clocks that is running and has a due date; None for any other.
-    The one definition of "our running deadline", for the counts and for ``_next_due``."""
+def _our_running_days_left(clock: Clock, duty: NoticeDuty, on: date) -> int | None:
+    """Days left of one of our clocks that is running and has a due date; None for any other
+    (an immediate duty counts no days). The one definition of "our running deadline", for the
+    counts and for ``_next_due``."""
     if clock.status != "running":
         return None
-    return clocks.facts(clock, on).days_left
+    return clocks.facts(clock, on, immediate=duty.immediate).days_left
 
 
 async def _clock_counts(session: AsyncSession, on: date) -> dict[uuid.UUID, _ClockCounts]:
@@ -280,7 +281,7 @@ async def _clock_counts(session: AsyncSession, on: date) -> dict[uuid.UUID, _Clo
     for clock, duty in await clocks.deadline_clocks(session, on):
         counts = found.setdefault(project_of[clock.contract_id], _ClockCounts())
         if _is_ours(duty):
-            days_left = _our_running_days_left(clock, on)
+            days_left = _our_running_days_left(clock, duty, on)
             if days_left is None or clock.due_date is None:  # no due date: no days left either
                 continue
             counts.earliest_due = min(clock.due_date, counts.earliest_due or clock.due_date)

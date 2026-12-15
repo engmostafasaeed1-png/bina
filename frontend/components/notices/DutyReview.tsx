@@ -44,6 +44,8 @@ export function DutyReview({ duty, onDecided }: Props) {
   const [unit, setUnit] = useState<PeriodUnit | null>(duty.period_unit);
   // The calendar of a months period is always chosen by the person confirming it.
   const [calendar, setCalendar] = useState<MonthCalendar | null>(null);
+  // Due at once (the contract says immediately): no number, so nothing to count.
+  const [immediate, setImmediate] = useState(duty.immediate);
   // Whose the duty is: sent only when the person corrects it (audited by the API).
   const extractedOwedBy: OwedBy = isTheirs(duty) ? "other_side" : "us";
   const [owedBy, setOwedBy] = useState<OwedBy>(extractedOwedBy);
@@ -52,7 +54,7 @@ export function DutyReview({ duty, onDecided }: Props) {
   const [error, setError] = useState<ErrorNotice | null>(null);
 
   const number = value.trim() === "" ? null : Number(value);
-  const problem = periodProblem(number, unit, calendar);
+  const problem = immediate ? null : periodProblem(number, unit, calendar);
 
   async function run(call: () => Promise<DutyView>) {
     setBusy(true);
@@ -133,13 +135,25 @@ export function DutyReview({ duty, onDecided }: Props) {
       className="flex min-w-56 flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (problem === null && number !== null && unit !== null) {
+        const owed = owedBy !== extractedOwedBy ? { owed_by: owedBy } : {};
+        if (immediate) {
+          void run(() =>
+            noticesApi.confirmDuty(duty.id, {
+              period_value: null,
+              period_unit: null,
+              month_calendar: null,
+              immediate: true,
+              ...owed,
+            }),
+          );
+        } else if (problem === null && number !== null && unit !== null) {
           void run(() =>
             noticesApi.confirmDuty(duty.id, {
               period_value: number,
               period_unit: unit,
               month_calendar: unit === "months" ? calendar : null,
-              ...(owedBy !== extractedOwedBy && { owed_by: owedBy }),
+              immediate: false,
+              ...owed,
             }),
           );
         }
@@ -147,42 +161,57 @@ export function DutyReview({ duty, onDecided }: Props) {
     >
       <fieldset className="flex flex-col gap-2">
         <legend className="text-sm font-medium">{t("form.legend")}</legend>
-        <div className="flex flex-wrap gap-2">
-          <label className="flex flex-col text-xs text-muted">
-            {t("form.value")}
-            <input
-              type="number"
-              inputMode="numeric"
-              min={1}
-              step={1}
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              aria-invalid={problem === "value"}
-              className={`${field} w-20 tabular-nums`}
-            />
-          </label>
-          <label className="flex flex-col text-xs text-muted">
-            {t("form.unit")}
-            <select
-              value={unit ?? ""}
-              onChange={(e) => {
-                const next = (e.target.value || null) as PeriodUnit | null;
-                setUnit(next);
-                if (next !== "months") setCalendar(null); // no calendar on day units
-              }}
-              className={field}
-            >
-              {unit === null && <option value="" />}
-              {PERIOD_UNITS.map((u) => (
-                <option key={u} value={u}>
-                  {t(`form.units.${u}`)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            data-testid="duty-immediate"
+            className="mt-1"
+            checked={immediate}
+            onChange={(e) => setImmediate(e.target.checked)}
+          />
+          <span className="flex flex-col">
+            {t("form.immediate")}
+            <span className="text-xs text-muted">{t("form.immediateHint")}</span>
+          </span>
+        </label>
+        {!immediate && (
+          <div className="flex flex-wrap gap-2">
+            <label className="flex flex-col text-xs text-muted">
+              {t("form.value")}
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                step={1}
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                aria-invalid={problem === "value"}
+                className={`${field} w-20 tabular-nums`}
+              />
+            </label>
+            <label className="flex flex-col text-xs text-muted">
+              {t("form.unit")}
+              <select
+                value={unit ?? ""}
+                onChange={(e) => {
+                  const next = (e.target.value || null) as PeriodUnit | null;
+                  setUnit(next);
+                  if (next !== "months") setCalendar(null); // no calendar on day units
+                }}
+                className={field}
+              >
+                {unit === null && <option value="" />}
+                {PERIOD_UNITS.map((u) => (
+                  <option key={u} value={u}>
+                    {t(`form.units.${u}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
         {problem === "value" && <p className="text-xs text-on-red">{t("form.valueInvalid")}</p>}
-        {unit === "months" && (
+        {!immediate && unit === "months" && (
           <fieldset className="flex flex-col gap-1">
             <legend className="text-xs text-muted">{t("form.calendar")}</legend>
             <div className="flex gap-3">

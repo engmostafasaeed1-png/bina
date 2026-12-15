@@ -425,7 +425,9 @@
       "working_days": "{count, plural, one {يوم عمل واحد} two {يوما عمل} few {# أيام عمل} other {# يوم عمل}}",
       "months": "{count, plural, one {شهر واحد} two {شهران} few {# أشهر} other {# شهراً}}",
       "withCalendar": "{period} ({calendar})",
-      "none": "غير محددة"
+      "none": "غير محددة",
+      "hours": "{count, plural, one {ساعة واحدة} two {ساعتان} few {# ساعات} other {# ساعة}}",
+      "immediate": "فوراً"
     },
     "calendars": {
       "hijri": "هجري",
@@ -461,9 +463,12 @@
       "units": {
         "calendar_days": "أيام تقويمية",
         "working_days": "أيام عمل",
-        "months": "أشهر"
+        "months": "أشهر",
+        "hours": "ساعات"
       },
-      "owedBy": "الجهة الملتزمة"
+      "owedBy": "الجهة الملتزمة",
+      "immediate": "مستحق فوراً (لا يحدد العقد عدداً)",
+      "immediateHint": "فقط عندما ينص العقد على التنفيذ فوراً أو في أقرب وقت ممكن. المدة التي يتركها العقد فارغة تحتاج إلى عدد."
     },
     "gaps": {
       "title": "بنود قائمة التحقق غير الموجودة",
@@ -487,7 +492,7 @@
       "register_in_progress": "تجري قراءة سجل هذا العقد الآن.",
       "already_decided": "تم البت في هذا الالتزام من قبل.",
       "stale_version": "يوجد إصدار أحدث من السجل؛ قرّر بشأن الالتزام هناك.",
-      "invalid_period": "أدخل عدداً صحيحاً لا يقل عن 1، واختر التقويم عندما تكون المدة بالأشهر."
+      "invalid_period": "أدخل عدداً صحيحاً لا يقل عن 1 (واختر التقويم عندما تكون المدة بالأشهر)، أو اجعل الالتزام مستحقاً فوراً عندما ينص العقد على التنفيذ فوراً."
     },
     "awareness": "يبدأ احتساب المدة:",
     "consequence": "عند التأخر:",
@@ -800,7 +805,8 @@
       "overdue": "متأخر",
       "le7": "يستحق خلال 7 أيام",
       "le14": "يستحق خلال 14 يومًا",
-      "later": "أكثر من 14 يومًا"
+      "later": "أكثر من 14 يومًا",
+      "immediate": "مستحق فوراً"
     },
     "daysLeft": "{count, plural, one {بقي يوم واحد} two {بقي يومان} few {بقيت # أيام} many {بقي # يومًا} other {بقي # يوم}}",
     "dueToday": "يستحق اليوم",
@@ -887,7 +893,9 @@
       "calendar_days": "{count, plural, one {يوم تقويمي واحد} two {يومان تقويميان} few {# أيام تقويمية} many {# يومًا تقويميًا} other {# يوم تقويمي}}",
       "working_days": "{count, plural, one {يوم عمل واحد} two {يوما عمل} few {# أيام عمل} many {# يوم عمل} other {# يوم عمل}}",
       "months_hijri": "{count, plural, one {شهر هجري واحد} two {شهران هجريان} few {# أشهر هجرية} many {# شهرًا هجريًا} other {# شهر هجري}}",
-      "months_gregorian": "{count, plural, one {شهر ميلادي واحد} two {شهران ميلاديان} few {# أشهر ميلادية} many {# شهرًا ميلاديًا} other {# شهر ميلادي}}"
+      "months_gregorian": "{count, plural, one {شهر ميلادي واحد} two {شهران ميلاديان} few {# أشهر ميلادية} many {# شهرًا ميلاديًا} other {# شهر ميلادي}}",
+      "hours": "{count, plural, one {ساعة واحدة} two {ساعتان} few {# ساعات} many {# ساعة} other {# ساعة}}",
+      "immediate": "فوراً"
     },
     "evidence": {
       "duty": "البند في العقد",

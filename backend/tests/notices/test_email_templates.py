@@ -117,6 +117,7 @@ def test_context_has_only_the_allowed_fields() -> None:
         "clause_ref",
         "due_date",
         "days_left",
+        "immediate",
         "owner_name",
         "public_app_url",
     }

@@ -1,136 +1,451 @@
-# Notice and claim duties of the Saudi government public works contract (the standard form used
-# under the Government Tenders and Procurement Law and its Implementing Regulations).
-# Written in Manara's own words as a list of what to look for. Article numbers and periods that
-# were not confirmed against the current official form carry "unverified — check" in the note.
-# Unverified until the owner's contracts/QS reviewer signs it off (set verified_by then).
+# Notice and claim duties of the Saudi government public works contract: the Ministry of
+# Finance model "Public Construction Contract" (نموذج عقد إنشاءات عامة), approved by Finance
+# Minister decision 3652 of 28/08/1441H and amended by later ministerial decisions. Written in
+# our own words as a list of what to look for; clause_ref is the article number as the form
+# numbers it, with its paragraph (أولاً, ثانياً, أ, ب ...) where the duty sits in one.
+#
+# The items were checked against the 1441H MoF form by software (text read from the official
+# PDF), not by a person: they stay unverified until the owner's contracts reviewer signs them
+# off (set verified_by then). Article 1 of the form defines a day (يوم) as a working day of the
+# government agency, so a period the form gives in days is written in working_days here. Where
+# the form leaves a period for the agency to fill in ("[أدخل المدة]"), typical_period is null
+# and the note says so. Items marked "not in the form — check" come from the procurement law,
+# not the form; their article and period are unverified.
 verified: false
 verified_by: null
 items:
-  - key: sp_extension_request
-    clause_ref: "Extension of the contract period"
-    title: Contractor's request to extend the time for completion
-    kind: claim
+  # --- General: dispute and force majeure ------------------------------------------------
+  - key: sp_force_majeure
+    clause_ref: "20 (ثانياً)"
+    title: Notice of a force majeure event by the affected party
+    kind: notice_to_send
+    owed_by_party: either
+    typical_period: immediately
+    follow_on: [sp_force_majeure_delay]
+    note: >-
+      The affected party tells the other as soon as possible after learning of the event;
+      without that notice the failure to perform is not excused. The agency may end the
+      contract by agreement if force majeure makes the work impossible for more than 60 days
+      (20 رابعاً, 73 ج).
+  - key: sp_force_majeure_delay
+    clause_ref: "20 (رابعاً)"
+    title: Contractor's notice of delay caused by force majeure
+    kind: notice_to_send
+    owed_by_party: contractor
+    typical_period: immediately
+    follow_on: [sp_extension_request]
+    note: >-
+      When force majeure delays the work the contractor notifies the agency as soon as
+      possible and does its best to limit the effect.
+  - key: sp_arbitrator_appointment
+    clause_ref: "18 (ثانياً)(هـ)"
+    title: Appointment of a party's arbitrator
+    kind: notice_to_send
+    owed_by_party: either
+    typical_period: "15 working_days"
+    follow_on: []
+    note: >-
+      Only where the signed contract keeps the optional arbitration article: each party names
+      its arbitrator within 15 days of the start of the arbitration; the two arbitrators name
+      the chair within 15 days.
+  # --- Site ------------------------------------------------------------------------------
+  - key: sp_access_denied_notice
+    clause_ref: "21"
+    title: Notice asking for more time when the agency does not give access to the site
+    kind: notice_to_send
+    owed_by_party: contractor
+    typical_period: null
+    follow_on: [sp_extension_request]
+    note: >-
+      The contractor asks for an extension equal to the delay. The form sets no period for
+      the notice.
+  - key: sp_site_conditions
+    clause_ref: "26"
+    title: Notice of unforeseeable physical difficulties on site, with the claim for cost
+    kind: notice_to_send
+    owed_by_party: contractor
+    typical_period: "10 working_days"
+    follow_on: [sp_site_conditions_report]
+    note: >-
+      Counted from discovery. Time bar: a contractor who does not notify and claim within the
+      10 days loses the right to compensation.
+  - key: sp_site_conditions_report
+    clause_ref: "26"
+    title: Agency representative's report on the site difficulties and their cost
+    kind: reply_to_received
+    owed_by_party: engineer
+    typical_period: null
+    follow_on: []
+    note: >-
+      After the contractor's notice the representative reports to the agency with an opinion
+      on the extra cost. The form sets no period for the report.
+  - key: sp_setting_out_approval
+    clause_ref: "28"
+    title: Agency representative's approval of the setting-out report
+    kind: reply_to_received
+    owed_by_party: engineer
+    typical_period: "10 working_days"
+    follow_on: []
+    note: >-
+      Counted from receipt of the surveyor's report; work does not resume until it is
+      approved. The 10 days are a default the agency may change in the signed contract.
+  - key: sp_setting_out_error
+    clause_ref: "28"
+    title: Notice of delay caused by wrong reference points given by the agency
+    kind: notice_to_send
+    owed_by_party: contractor
+    typical_period: "5 working_days"
+    follow_on: [sp_extension_request]
+    note: >-
+      Lets the agency correct the reference data. The form does not say what starts the 5
+      days; take the day the error is found.
+  - key: sp_hidden_defects
+    clause_ref: "29"
+    title: Notice of hidden defects found in the site
+    kind: notice_to_send
+    owed_by_party: contractor
+    typical_period: "10 working_days"
+    follow_on: []
+    note: >-
+      The contractor then reports, when asked, with proposals, time and cost. Time bar: the
+      agency does not answer for extra cost the contractor claims if it missed this period.
+  # --- Start and programme ---------------------------------------------------------------
+  - key: sp_take_over_site
+    clause_ref: "48 (ثانياً)"
+    title: Taking over the site after the agency's notice
+    kind: reply_to_received
+    owed_by_party: contractor
+    typical_period: "15 working_days"
+    follow_on: []
+    note: >-
+      If the contractor does not take over the site within 15 days of notice, the agency
+      records a deemed handover and warns it to start within a further 15 days; otherwise the
+      contract may be terminated (72).
+  - key: sp_site_obstacles_objection
+    clause_ref: "48 (ثالثاً)"
+    title: Written objection that obstacles prevent taking over the site
+    kind: notice_to_send
     owed_by_party: contractor
     typical_period: null
     follow_on: []
     note: >-
-      Request with reasons when the delay is not the contractor's fault (agency instructions,
-      additional work, suspension, force majeure, late site handover). Article number and any
-      deadline for the request: unverified — check.
-  - key: sp_additional_cost_claim
-    clause_ref: "Contractor's claims"
-    title: Claim for compensation or additional cost
+      The contractor may not refuse the handover; it states its reasons in writing and records
+      reservations in the handover minutes. No period in the form.
+  - key: sp_early_warning
+    clause_ref: "50 (رابعاً)"
+    title: Early warning of events that may delay the work or raise its cost
+    kind: notice_to_send
+    owed_by_party: contractor
+    typical_period: immediately
+    follow_on: []
+    note: >-
+      The representative may ask for estimates and proposals.
+  - key: sp_revised_programme
+    clause_ref: "50 (رابعاً)"
+    title: Revised programme after the representative's notice
+    kind: reply_to_received
+    owed_by_party: contractor
+    typical_period: "10 working_days"
+    follow_on: []
+    note: >-
+      Counted from the contractor's receipt of the notice that the programme no longer fits
+      the contract or progress. The first programme and the representative's comments on it
+      (50 أولاً, ثالثاً) have periods the agency fills in.
+  # --- Measurement, tests and technical disputes -----------------------------------------
+  - key: sp_measurement_disagreement
+    clause_ref: "55 (ثالثاً)"
+    title: Notice disagreeing with the measurement records
+    kind: notice_to_send
+    owed_by_party: contractor
+    typical_period: "14 working_days"
+    follow_on: []
+    note: >-
+      Counted from the invitation to examine the records; without it they are taken as
+      accepted and correct.
+  - key: sp_test_attendance_notice
+    clause_ref: "57 (ثالثاً)"
+    title: Representative's notice that it will attend tests
+    kind: notice_to_send
+    owed_by_party: engineer
+    typical_period: "24 hours"
+    follow_on: []
+    note: >-
+      At least 24 hours before the test. If the representative does not attend at the agreed
+      time and place the contractor may go on, and the tests count as witnessed.
+  - key: sp_test_delay_notice
+    clause_ref: "57 (رابعاً)"
+    title: Notice asking for more time after delay caused by test instructions
+    kind: notice_to_send
+    owed_by_party: contractor
+    typical_period: null
+    follow_on: [sp_extension_request]
+    note: >-
+      For delay from following the representative's test instructions or another cause the
+      agency answers for. No period in the form. Notice before tests on completion (57
+      سادساً) has a period the agency fills in.
+  - key: sp_technical_dispute_report
+    clause_ref: "59 (ثانياً)"
+    title: Position report to the technical dispute board
     kind: claim
+    owed_by_party: either
+    typical_period: null
+    follow_on: [sp_technical_dispute_decision]
+    note: >-
+      Technical disputes only. Amicable meetings come first, within 14 days (59 أولاً); then
+      each party reports its position with documents. No period for the report.
+  - key: sp_technical_dispute_decision
+    clause_ref: "59 (ثالثاً)"
+    title: Board decision on a technical dispute
+    kind: reply_to_received
+    owed_by_party: board
+    typical_period: "30 working_days"
+    follow_on: []
+    note: >-
+      Counted from the board's receipt of the report and documents. An objection to the
+      decision goes back to the board, which decides within 15 days (59 رابعاً); the form sets
+      no period for the objection.
+  # --- Instructions, changes, suspension and extension -----------------------------------
+  - key: sp_urgent_corrective_work
+    clause_ref: "60"
+    title: Carrying out the representative's corrective instructions
+    kind: reply_to_received
     owed_by_party: contractor
     typical_period: null
     follow_on: []
     note: >-
-      Written claim to the agency with supporting documents for costs the agency's actions
-      caused. Whether the form sets a time limit: unverified — check.
+      Within the period the instruction gives, and immediately for work needed urgently for
+      the safety of the works (60 ج). Otherwise the agency may have it done at the
+      contractor's cost (65).
+  - key: sp_change_limits_notice
+    clause_ref: "61 (ثالثاً)"
+    title: Notice that a change cannot be sourced or would pass the change limits
+    kind: notice_to_send
+    owed_by_party: contractor
+    typical_period: null
+    follow_on: []
+    note: >-
+      Change orders may add up to 10% or remove up to 20% of the contract value (63). On the
+      notice the agency amends or cancels the change request. No period in the form.
   - key: sp_variation_order
-    clause_ref: "Variations (increase or decrease of work)"
-    title: Written change order and the contractor's response
+    clause_ref: "61 (رابعاً)"
+    title: Contractor's change proposal in answer to the representative's request
     kind: reply_to_received
     owed_by_party: contractor
     typical_period: null
     follow_on: [sp_extension_request]
     note: >-
-      The agency may increase or reduce the work within a limit of the contract value by
-      written order; the contractor prices it and asks for any extra time. Limit percentage,
-      article number and response period: unverified — check.
-  - key: sp_site_handover_delay
-    clause_ref: "Site handover"
-    title: Notice of late site handover
+      Letter with the work, its effect on the programme and the price; the contractor keeps
+      working while it waits and starts the change only on a written order. The period for the
+      proposal, and for stating why a change cannot be done, is left for the agency to fill
+      in.
+  - key: sp_agency_suspension_notice
+    clause_ref: "62"
+    title: Agency's suspension letter and notice to resume
     kind: notice_to_send
-    owed_by_party: contractor
+    owed_by_party: employer
     typical_period: null
-    follow_on: [sp_extension_request]
+    follow_on: []
     note: >-
-      Record the handover date in writing and notify delay in handing over the site, as the
-      basis for extra time. Article number: unverified — check.
+      The suspension letter states when it starts; the agency notifies resumption once the
+      reasons end. A full suspension adds the same time, plus 3 days per 30 days of suspension
+      (at most 45 days).
   - key: sp_suspension_by_agency
-    clause_ref: "Suspension of work"
-    title: Suspension of the work by the agency
+    clause_ref: "73 (ب)"
+    title: Contractor's notice asking to resume after a long suspension
     kind: notice_to_send
     owed_by_party: contractor
     typical_period: null
-    follow_on: [sp_extension_request, sp_additional_cost_claim]
+    follow_on: [sp_resume_after_notice]
     note: >-
-      Record the suspension and its end in writing to support extra time and cost. Article
-      number and any notice period: unverified — check. Owner hand-off: the agency's own duties
-      (issuing the suspension and lifting orders, answering extension requests) are not
-      listed yet; the owner's QS should add them.
-  - key: sp_force_majeure
-    clause_ref: "Force majeure"
-    title: Notice of force majeure or emergency circumstances
-    kind: notice_to_send
-    owed_by_party: contractor
-    typical_period: null
-    follow_on: [sp_extension_request]
+      Possible once the agency has kept all work suspended, for reasons not the contractor's,
+      for more than 180 days from the suspension letter. No period for the notice itself.
+  - key: sp_resume_after_notice
+    clause_ref: "73 (ب)"
+    title: Agency lets the work resume after the contractor's notice
+    kind: reply_to_received
+    owed_by_party: employer
+    typical_period: "30 working_days"
+    follow_on: []
     note: >-
-      Prompt written notice of the event and its effect on the work. Article number and the
-      notice period: unverified — check.
-  - key: sp_price_adjustment
-    clause_ref: "Price changes"
-    title: Request for price adjustment after changes in material prices or fees
+      If the agency neither lets the work resume nor takes acceptable steps within 30 days of
+      the notice, the contract may be ended by agreement.
+  - key: sp_extension_request
+    clause_ref: "64 (ثانياً)(أ)"
+    title: Contractor's request to extend the contract period
     kind: claim
     owed_by_party: contractor
     typical_period: null
+    follow_on: [sp_extension_report]
+    note: >-
+      Grounds are listed in 64 أولاً (extra work, short funding, delay due to the agency or
+      emergencies, causes beyond the contractor's control, suspension). The form sets no
+      period for the request.
+  - key: sp_extension_report
+    clause_ref: "64 (ثانياً)(أ)"
+    title: Representative's technical report on an extension request
+    kind: reply_to_received
+    owed_by_party: engineer
+    typical_period: "21 working_days"
     follow_on: []
     note: >-
-      Request when prices of main materials, duties or fees change beyond the threshold the
-      regulations set. Threshold, article number and deadline: unverified — check.
+      Counted from receipt of the request. The bid evaluation committee then recommends within
+      30 days; after approval the programme is revised within 7 days
+      (64 ثانياً ب, ج).
+  # --- Completion and handover -----------------------------------------------------------
+  - key: sp_completion_notice
+    clause_ref: "66 (ثانياً)"
+    title: Notice that the work is complete, asking for provisional acceptance
+    kind: notice_to_send
+    owed_by_party: contractor
+    typical_period: null
+    follow_on: [sp_acceptance_committee]
+    note: >-
+      No period in the form.
+  - key: sp_acceptance_committee
+    clause_ref: "66 (ثانياً)"
+    title: Agency forms the committee and starts the acceptance inspection
+    kind: reply_to_received
+    owed_by_party: employer
+    typical_period: "15 working_days"
+    follow_on: []
+    note: >-
+      Counted from the contractor's completion notice. If the agency cannot accept for reasons
+      not the contractor's, the inspection minutes count as provisional acceptance.
+  # --- Default, withdrawal and termination -----------------------------------------------
+  - key: sp_partial_withdrawal_warning_reply
+    clause_ref: "65 (أولاً)"
+    title: Remedy after the agency's warning about part of the work
+    kind: reply_to_received
+    owed_by_party: contractor
+    typical_period: "15 working_days"
+    follow_on: []
+    note: >-
+      Otherwise the agency may have that part done at the contractor's cost.
+  - key: sp_default_warning_reply
+    clause_ref: "72 (ثانياً)(أ)"
+    title: Remedy after the agency's written warning before termination
+    kind: reply_to_received
+    owed_by_party: contractor
+    typical_period: "15 working_days"
+    follow_on: []
+    note: >-
+      For late start, slow progress or breach of any term; counted from the written notice.
+      Otherwise the agency may terminate and forfeit the final guarantee (72 رابعاً).
+  - key: sp_public_interest_termination
+    clause_ref: "72 (ثالثاً)"
+    title: Agency's notice of termination in the public interest
+    kind: notice_to_send
+    owed_by_party: employer
+    typical_period: "20 working_days"
+    follow_on: []
+    note: >-
+      The termination takes effect 20 working days after the notice. 75 (ثانياً)(ب) of the
+      same form says 30 days; the signed contract should settle which applies.
+  - key: sp_site_handover_delay
+    clause_ref: "73 (أ)"
+    title: Contractor's notice that the agency is late handing over the site
+    kind: notice_to_send
+    owed_by_party: contractor
+    typical_period: null
+    follow_on: [sp_handover_after_notice]
+    note: >-
+      Possible once the agency is later than the start period in 48 (أولاً). No period for
+      the notice itself; also the basis for extra time (64).
+  - key: sp_handover_after_notice
+    clause_ref: "73 (أ)"
+    title: Agency hands over the site after the contractor's notice
+    kind: reply_to_received
+    owed_by_party: employer
+    typical_period: "30 working_days"
+    follow_on: []
+    note: >-
+      If the agency neither hands over the site nor takes acceptable steps within 30 days of
+      the notice, the contract may be ended by agreement.
+  # --- Payment and compensation ----------------------------------------------------------
+  - key: sp_invoice_review
+    clause_ref: "77 (ب)"
+    title: Representative's inspection report on the contractor's invoice
+    kind: reply_to_received
+    owed_by_party: engineer
+    typical_period: "10 working_days"
+    follow_on: [sp_invoice_approval]
+    note: >-
+      Counted from receipt of the monthly or stage invoice (77 أ), which the contractor submits
+      with no fixed period.
+  - key: sp_invoice_approval
+    clause_ref: "77 (ج)"
+    title: Agency approves the invoice and sends the payment order to the Ministry of Finance
+    kind: reply_to_received
+    owed_by_party: employer
+    typical_period: "15 working_days"
+    follow_on: []
+    note: >-
+      Counted from receipt of the representative's report or the invoice. The Ministry of
+      Finance then pays within 45 days of the payment order (77 د).
   - key: sp_late_payment
-    clause_ref: "Payments"
-    title: Claim for late payment of certified amounts
-    kind: claim
-    owed_by_party: contractor
-    typical_period: null
+    clause_ref: "77 (هـ)"
+    title: Agency's decision on a payment item disputed with its representative
+    kind: reply_to_received
+    owed_by_party: employer
+    typical_period: "15 working_days"
     follow_on: []
     note: >-
-      Article number and any period after which a claim may be made: unverified — check. Owner
-      hand-off: the agency's duty to certify and pay within the form's period is not listed yet;
-      the owner's QS should add it.
+      The representative forwards the contractor's claim with its reservations within 10
+      working days; the agency decides within 15 working days of receiving it and pays the
+      undisputed amount meanwhile.
+  - key: sp_additional_cost_claim
+    clause_ref: "78 (ثالثاً)(أ)"
+    title: Claim for financial compensation
+    kind: claim
+    owed_by_party: contractor
+    typical_period: "60 working_days"
+    follow_on: [sp_compensation_claim_review]
+    note: >-
+      For the cases of article 68 of the procurement law (changes in officially priced
+      materials, tariffs, fees or taxes, and unforeseeable physical difficulties, 78 أولاً).
+      Counted from the event or when the contractor should have known of it, with documents,
+      to the representative. Compensation under this article is capped at 20% of the contract
+      value.
+  - key: sp_price_adjustment
+    clause_ref: "78 (ثانياً)(ب)"
+    title: Claim for a price adjustment after raw material prices rise
+    kind: claim
+    owed_by_party: contractor
+    typical_period: "60 working_days"
+    follow_on: [sp_compensation_claim_review]
+    note: >-
+      Cement, steel, asphalt, ready-mix concrete, timber, pipes, cables or other materials the
+      Ministry names; only beyond a 10% change per item on the official indices and a 3% rise
+      in the contract cost. Made under the procedure of 78 (ثالثاً)(أ).
+  - key: sp_compensation_claim_review
+    clause_ref: "78 (ثالثاً)(ب)"
+    title: Representative's study of a compensation claim
+    kind: reply_to_received
+    owed_by_party: engineer
+    typical_period: "21 working_days"
+    follow_on: []
+    note: >-
+      Counted from receipt of the complete claim. The agency's study and the committee's
+      recommendation follow within 45 days of the report (78 ثالثاً ج).
+  # --- From the law, not the form ---------------------------------------------------------
   - key: sp_delay_penalty_objection
-    clause_ref: "Delay penalties"
-    title: Objection to delay penalties
+    clause_ref: "17"
+    title: Objection to delay penalties or a performance evaluation
     kind: reply_to_received
     owed_by_party: contractor
     typical_period: null
     follow_on: [sp_grievance]
     note: >-
-      Answer the agency's notice of delay penalties with the reasons the delay is excusable.
-      Article number and response period: unverified — check.
-  - key: sp_default_warning_reply
-    clause_ref: "Withdrawal of work / termination"
-    title: Reply to the agency's warning before withdrawal of the work
-    kind: reply_to_received
-    owed_by_party: contractor
-    typical_period: "15 calendar_days"
-    follow_on: []
-    note: >-
-      The agency warns in writing before withdrawing the work or terminating; the contractor
-      must remedy or answer within the warning period. Period and article number: unverified —
-      check.
-  - key: sp_completion_notice
-    clause_ref: "Provisional handover"
-    title: Notice that the work is complete and request for provisional handover
+      Not in the form — check. The form refers grievances about performance evaluation and
+      price adjustment to the committee of article 86 of the procurement law; the period comes
+      from the law and its regulations.
+  - key: sp_grievance
+    clause_ref: "17"
+    title: Grievance against a committee or agency decision
     kind: notice_to_send
     owed_by_party: contractor
     typical_period: null
     follow_on: []
     note: >-
-      Article number and the agency's period to inspect: unverified — check. Owner hand-off:
-      the agency's duties to inspect and to take over or reject are not listed yet; the owner's
-      QS should add them.
-  - key: sp_grievance
-    clause_ref: "Grievances"
-    title: Grievance against an agency decision
-    kind: notice_to_send
-    owed_by_party: contractor
-    typical_period: "30 calendar_days"
-    follow_on: []
-    note: >-
-      Grievance to the competent committee against the agency's decision. The law sets a short
-      period counted from notification of the decision; the exact period and article number:
-      unverified — check.
+      Not in the form — check. The form lets the contractor take the decisions of the article
+      88 committee to the administrative court; the period comes from the law.

@@ -24,7 +24,7 @@ from app.audit import record_event
 from app.auth import CurrentUser
 from app.db import tenant_session
 from app.documents.models import Document
-from app.notices.calendar import MonthCalendar, Period, PeriodUnit
+from app.notices.calendar import MonthCalendar, Period, PeriodUnit, ascii_digits
 from app.notices.checklists import Checklist, DutyKind, checklist_for_form
 from app.notices.models import NoticeDuty, Register
 from app.notices.prompts import REGISTER_KEYS, register_instructions
@@ -225,8 +225,46 @@ def map_result(
             duties += _duties(tenant_id, register_id, loaded, checklist, record, citations)
         except _Invalid:
             invalid += 1
+    duties = drop_duplicates(duties)
     unstated = sum(d.owing_party is None for d in duties)
     return MappedDuties(duties, result.uncited_count + uncited, invalid, unstated)
+
+
+def _same_text(value: str | None) -> str:
+    return " ".join(ascii_digits(value or "").split()).casefold()
+
+
+def duplicate_key(duty: NoticeDuty) -> tuple[Any, ...]:
+    """What makes two proposed duties the same duty: the clause, kind, whose it is, the owing
+    party, title, trigger, period and checklist item. Spacing, case and the digits' script are
+    ignored."""
+    return (
+        _same_text(duty.clause_ref).replace(" ", ""),
+        duty.kind,
+        duty.owed_by,
+        duty.owing_party,
+        _same_text(duty.title),
+        _same_text(duty.trigger_text),
+        duty.period_value,
+        duty.period_unit,
+        duty.month_calendar,
+        bool(duty.immediate),
+        duty.checklist_key,
+    )
+
+
+def drop_duplicates(duties: list[NoticeDuty]) -> list[NoticeDuty]:
+    """``duties`` without the ones that repeat an earlier duty (``duplicate_key``); the kept
+    duty gains the citations the dropped one had and it did not. A model sometimes writes the
+    same record twice; the register should list it once."""
+    kept: dict[tuple[Any, ...], NoticeDuty] = {}
+    for duty in duties:
+        first = kept.setdefault(duplicate_key(duty), duty)
+        if first is not duty:
+            first.citations = first.citations + [
+                c for c in duty.citations if c not in first.citations
+            ]
+    return list(kept.values())
 
 
 def _blank(value: str | None) -> str | None:
@@ -310,6 +348,10 @@ def _duties(
     month_calendar = _choice(f.get("month_calendar"), get_args(MonthCalendar))
     if period_unit != "months":
         month_calendar = None
+    # "Immediately" stands for a period only when the clause sets no number.
+    # An unclear answer is "no": the duty then stays without a period for a person to settle.
+    said_immediate = (_blank(f.get("immediate")) or "").lower() in ("yes", "true")
+    immediate = period_value is None and said_immediate
     # Only a duty known through the checklist because the GC is absent is "standard only".
     said_standard = _choice(f.get("standard_only"), ("yes", "no")) == "yes"
     standard_only = said_standard and loaded.gc_missing
@@ -344,6 +386,7 @@ def _duties(
             period_value=period_value,
             period_unit=period_unit,
             month_calendar=month_calendar,
+            immediate=immediate,
             awareness_rule=_blank(f.get("awareness_rule")),
             from_party=_blank(f.get("from_party")),
             to_party=_blank(f.get("to_party")),
@@ -384,10 +427,11 @@ async def refresh_unmatched(session: AsyncSession, register: Register, form: str
 # --- deciding duties ---------------------------------------------------------------------
 
 INVALID_PERIOD_MESSAGE = (
-    "A confirmed duty needs a period: a whole number of calendar days, working days or months, "
-    "and a period in months needs its calendar (Gregorian or Hijri)."
+    "A confirmed duty needs a period: a whole number of calendar days, working days, months or "
+    "hours (a period in months needs its calendar, Gregorian or Hijri), or 'immediately' with "
+    "no number when the contract says to act at once."
 )
-PERIOD_FIELDS = ("period_value", "period_unit", "month_calendar")
+PERIOD_FIELDS = ("period_value", "period_unit", "month_calendar", "immediate")
 
 
 class DutyNotFoundError(Exception):
@@ -446,7 +490,8 @@ async def confirm_duty(
 
     ``period`` holds the period fields the person corrected (``period_value``, ``period_unit``,
     ``month_calendar``; a field left out keeps the extracted value, and a month calendar is kept
-    only for a period in months). ``owed_by`` corrects whose the duty is. Raises
+    only for a period in months) and ``immediate`` (due at once, with no period; entering a
+    period without it ends "immediately"). ``owed_by`` corrects whose the duty is. Raises
     ``DutyNotFoundError`` or ``DutyDecisionError``.
     """
     given = dict(period or {})
@@ -461,16 +506,28 @@ async def confirm_duty(
         calendar = given["month_calendar"]
     else:
         calendar = duty.month_calendar if unit == "months" else None
-    try:
-        Period(value, unit, calendar)  # type: ignore[arg-type]
-    except ValueError:
-        raise DutyDecisionError(422, "invalid_period", INVALID_PERIOD_MESSAGE) from None
-    corrected = (value, unit, calendar) != (
+    if "immediate" in given:
+        immediate = given["immediate"] is True
+    else:  # a period entered now replaces "immediately"
+        immediate = bool(duty.immediate) and value is None
+    if immediate:
+        # Due at once: no counted period may come with it. A period that is unknown or left
+        # blank in the contract is not "immediate" and still needs a person (invalid_period).
+        if (value, unit, calendar) != (None, None, None):
+            raise DutyDecisionError(422, "invalid_period", INVALID_PERIOD_MESSAGE)
+    else:
+        try:
+            Period(value, unit, calendar)  # type: ignore[arg-type]
+        except ValueError:
+            raise DutyDecisionError(422, "invalid_period", INVALID_PERIOD_MESSAGE) from None
+    corrected = (value, unit, calendar, immediate) != (
         duty.period_value,
         duty.period_unit,
         duty.month_calendar,
+        bool(duty.immediate),
     )
     duty.period_value, duty.period_unit, duty.month_calendar = value, unit, calendar
+    duty.immediate = immediate
     duty.status = "confirmed"
     duty.decided_by = user.user_id
     duty.decided_at = func.now()
@@ -480,6 +537,7 @@ async def confirm_duty(
         "period_value": value,
         "period_unit": unit,
         "month_calendar": calendar,
+        "immediate": immediate,
         "corrected": corrected,
     }
     if owed_by is not None:

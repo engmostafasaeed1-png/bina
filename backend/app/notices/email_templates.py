@@ -31,6 +31,7 @@ class ReminderContext:
     days_left: int  # negative once overdue
     owner_name: str
     public_app_url: str
+    immediate: bool = False  # the duty is due at once: no days are counted
 
 
 def link(ctx: ReminderContext, lang: Lang) -> str:
@@ -75,6 +76,8 @@ def days_phrase_ar(days_left: int) -> str:
     return f"متأخر منذ {_days_ar(-days_left, oblique=True)}"
 
 
+IMMEDIATE_EN = "due immediately"
+IMMEDIATE_AR = "مستحق فوراً"
 _KIND_EN = {"overdue": "Overdue", "new_deadline": "New deadline"}
 _KIND_AR = {"overdue": "متأخر", "new_deadline": "موعد نهائي جديد"}
 
@@ -86,7 +89,7 @@ def render_reminder(clock_summary: ReminderContext, lang: Lang) -> tuple[str, st
     duty = one_line(f"{ctx.clause_ref} {ctx.title}")
     if lang == "ar":
         kind = _KIND_AR.get(ctx.step, "تذكير")
-        days = days_phrase_ar(ctx.days_left)
+        days = IMMEDIATE_AR if ctx.immediate else days_phrase_ar(ctx.days_left)
         rows = [
             ("الإشعار", duty),
             ("تاريخ الاستحقاق", format_dual(ctx.due_date, "ar")),
@@ -101,7 +104,7 @@ def render_reminder(clock_summary: ReminderContext, lang: Lang) -> tuple[str, st
         direction = "rtl"
     else:
         kind = _KIND_EN.get(ctx.step, "Reminder")
-        days = days_phrase_en(ctx.days_left)
+        days = IMMEDIATE_EN if ctx.immediate else days_phrase_en(ctx.days_left)
         rows = [
             ("Notice", duty),
             ("Due", format_dual(ctx.due_date, "en")),

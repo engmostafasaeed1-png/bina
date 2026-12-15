@@ -7,6 +7,10 @@ Every deadline in the product is computed here. Rules:
   counts only if it is neither a weekend day nor a holiday.
 - months: the same day number in the target month, else that month's last day. Hijri months
   use Umm al-Qura month lengths (``hijridate``).
+- hours: counted on the clock from the trigger, whatever the day. Clocks keep dates, not
+  times, so the trigger is taken as the start date and the period ends on the day its last
+  hour falls in: start + ceil(n / 24) calendar days (24 hours from an event on the 1st end on
+  the 2nd).
 
 A due date on a weekend or holiday is flagged, never moved. Dates outside the Umm al-Qura
 table (1924-08-01 to 2077-11-16) raise ``ValueError``, because every due date is shown in both
@@ -18,12 +22,12 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Literal
+from typing import Literal, get_args
 
 from hijridate import Gregorian, Hijri
 from hijridate.ummalqura import GREGORIAN_RANGE, HIJRI_RANGE
 
-PeriodUnit = Literal["calendar_days", "working_days", "months"]
+PeriodUnit = Literal["calendar_days", "working_days", "months", "hours"]
 MonthCalendar = Literal["gregorian", "hijri"]
 Lang = Literal["en", "ar"]
 
@@ -71,7 +75,7 @@ class Period:
     def __post_init__(self) -> None:
         if isinstance(self.value, bool) or not isinstance(self.value, int) or self.value < 1:
             raise ValueError(f"Period value must be a positive whole number, got {self.value!r}")
-        if self.unit not in ("calendar_days", "working_days", "months"):
+        if self.unit not in get_args(PeriodUnit):
             raise ValueError(f"Unknown period unit {self.unit!r}")
         if self.unit == "months":
             if self.month_calendar not in ("gregorian", "hijri"):
@@ -176,11 +180,17 @@ def _add_hijri_months(start: date, n: int) -> date:
     return from_hijri(year, month0 + 1, min(h.day, month_length))
 
 
+def _add_calendar_days(start: date, days: int) -> date:
+    if days > (_MAX_DATE - start).days:
+        raise _out_of_range(f"Due date {start.isoformat()} + {days} days")
+    return start + timedelta(days=days)
+
+
 def _target(start: date, period: Period, work: WorkCalendar) -> date:
     if period.unit == "calendar_days":
-        if period.value > (_MAX_DATE - start).days:
-            raise _out_of_range(f"Due date {start.isoformat()} + {period.value} days")
-        return start + timedelta(days=period.value)
+        return _add_calendar_days(start, period.value)
+    if period.unit == "hours":
+        return _add_calendar_days(start, -(-period.value // 24))  # ceil(hours / 24)
     if period.unit == "working_days":
         return _add_working_days(start, period.value, work)
     if period.month_calendar == "gregorian":
@@ -191,6 +201,7 @@ def _target(start: date, period: Period, work: WorkCalendar) -> date:
 _UNIT_EN = {
     ("calendar_days", None): ("calendar day", "calendar days"),
     ("working_days", None): ("working day", "working days"),
+    ("hours", None): ("hour", "hours"),
     ("months", "gregorian"): ("Gregorian month", "Gregorian months"),
     ("months", "hijri"): ("Hijri month", "Hijri months"),
 }
@@ -199,6 +210,7 @@ _UNIT_EN = {
 _UNIT_AR = {
     ("calendar_days", None): ("يوم تقويمي", "يومان تقويميان", "أيام تقويمية", "يوماً تقويمياً"),
     ("working_days", None): ("يوم عمل", "يوما عمل", "أيام عمل", "يوم عمل"),
+    ("hours", None): ("ساعة", "ساعتان", "ساعات", "ساعة"),
     ("months", "gregorian"): ("شهر ميلادي", "شهران ميلاديان", "أشهر ميلادية", "شهراً ميلادياً"),
     ("months", "hijri"): ("شهر هجري", "شهران هجريان", "أشهر هجرية", "شهراً هجرياً"),
 }
@@ -233,6 +245,20 @@ def compute_due(start: date, period: Period, work: WorkCalendar) -> DueDate:
         falls_on_non_working_day=not work.is_working_day(due),
         explanation_en=f"Event {start_en} + {_unit_words_en(period)} = {due_en}",
         explanation_ar=f"الحدث {start_ar} + {_unit_words_ar(period)} = {due_ar}",
+    )
+
+
+def immediate_due(start: date, work: WorkCalendar) -> DueDate:
+    """The due date of a duty the contract says to perform immediately: the event day itself.
+
+    Nothing is counted; the explanation says the duty is due at once."""
+    _check_range(start)
+    start_en, start_ar = format_dual(start, "en"), format_dual(start, "ar")
+    return DueDate(
+        due=start,
+        falls_on_non_working_day=not work.is_working_day(start),
+        explanation_en=f"Event {start_en}: due immediately (the contract sets no period)",
+        explanation_ar=f"الحدث {start_ar}: مستحق فوراً (لا يحدد العقد مدة)",
     )
 
 

@@ -10,6 +10,7 @@ from app.notices.calendar import Period
 from app.notices.checklists import (
     CHECKLIST_DIR,
     FAMILIES,
+    IMMEDIATE_PERIOD,
     ChecklistItem,
     _item,
     checklist_for_form,
@@ -46,7 +47,7 @@ def test_checklists_load_and_are_unverified() -> None:
             assert item.kind in ("notice_to_send", "claim", "reply_to_received")
             assert item.title and item.clause_ref
             assert set(item.follow_on) <= set(keys), item.key
-            if item.typical_period is not None:
+            if item.typical_period not in (None, IMMEDIATE_PERIOD):
                 assert isinstance(parse_typical_period(item.typical_period), Period)
 
 
@@ -78,10 +79,16 @@ def test_fidic_1999_has_the_required_clauses() -> None:
     assert "14 calendar_days" in periods["19.2"]
 
 
-def test_saudi_unsure_items_are_flagged() -> None:
-    # No Saudi article number or period was confirmed against the official form (R10).
+def test_saudi_items_say_how_they_were_checked() -> None:
+    # Checked against the 1441H MoF form by software, pending the owner's reviewer: the header
+    # says so, and items taken from the law rather than the form are flagged one by one.
+    header = Path(CHECKLIST_DIR, "saudi_public_works.yaml").read_text(encoding="utf-8")
+    assert "checked against the 1441H MoF form by software" in " ".join(header.split())
     checklist = load_checklist("saudi_public_works")
-    assert all("unverified — check" in (item.note or "") for item in checklist.items)
+    assert checklist.verified is False and checklist.verified_by is None
+    assert all(item.note for item in checklist.items)
+    from_law = {i.key for i in checklist.items if "Not in the form — check" in (i.note or "")}
+    assert from_law == {"sp_delay_penalty_objection", "sp_grievance"}
 
 
 def test_forms_map_to_families() -> None:
@@ -92,8 +99,13 @@ def test_forms_map_to_families() -> None:
     assert checklist_for_form("other") is None
 
 
+def test_typical_period_in_hours() -> None:
+    assert parse_typical_period("24 hours") == Period(24, "hours")
+
+
 @pytest.mark.parametrize(
-    "bad", ["28", "28 weeks", "x calendar_days", "1 months", "0 calendar_days"]
+    "bad",
+    ["28", "28 weeks", "x calendar_days", "1 months", "0 calendar_days", "24 hours hijri"],
 )
 def test_bad_typical_period_rejected(bad: str) -> None:
     with pytest.raises(ValueError):
@@ -235,12 +247,53 @@ def test_existing_determination_and_response_items_gain_their_party() -> None:
     assert _item_of("saudi_public_works", "sp_suspension_by_agency").owed_by_party == "contractor"
 
 
-def test_saudi_adds_no_items_and_flags_owner_handoff() -> None:
-    checklist = load_checklist("saudi_public_works")
-    assert len(checklist.items) == 12
-    by_key = {i.key: i for i in checklist.items}
-    for key in ("sp_suspension_by_agency", "sp_late_payment", "sp_completion_notice"):
-        assert "owner hand-off" in (by_key[key].note or "").lower(), key
+@pytest.mark.parametrize(
+    ("key", "clause", "kind", "period", "party"),
+    [
+        ("sp_force_majeure", "20 (ثانياً)", "notice_to_send", "immediately", "either"),
+        ("sp_site_conditions", "26", "notice_to_send", "10 working_days", "contractor"),
+        ("sp_setting_out_error", "28", "notice_to_send", "5 working_days", "contractor"),
+        ("sp_hidden_defects", "29", "notice_to_send", "10 working_days", "contractor"),
+        ("sp_test_attendance_notice", "57 (ثالثاً)", "notice_to_send", "24 hours", "engineer"),
+        ("sp_extension_request", "64 (ثانياً)(أ)", "claim", None, "contractor"),
+        (
+            "sp_extension_report",
+            "64 (ثانياً)(أ)",
+            "reply_to_received",
+            "21 working_days",
+            "engineer",
+        ),
+        ("sp_site_handover_delay", "73 (أ)", "notice_to_send", None, "contractor"),
+        ("sp_suspension_by_agency", "73 (ب)", "notice_to_send", None, "contractor"),
+        (
+            "sp_default_warning_reply",
+            "72 (ثانياً)(أ)",
+            "reply_to_received",
+            "15 working_days",
+            "contractor",
+        ),
+        ("sp_additional_cost_claim", "78 (ثالثاً)(أ)", "claim", "60 working_days", "contractor"),
+    ],
+)
+def test_saudi_items_follow_the_mof_form(
+    key: str, clause: str, kind: str, period: str | None, party: str
+) -> None:
+    item = _item_of("saudi_public_works", key)
+    assert (item.clause_ref, item.kind, item.typical_period, item.owed_by_party) == (
+        clause,
+        kind,
+        period,
+        party,
+    )
+
+
+def test_saudi_lists_the_agency_side_too() -> None:
+    # The agency's own periods (and its representative's) are listed now, not handed off.
+    owed = checklist_owed_by("saudi_public_works", "contractor")
+    assert len(owed) >= 30
+    for key in ("sp_acceptance_committee", "sp_invoice_approval", "sp_handover_after_notice"):
+        assert owed[key] == "other_side", key
+    assert checklist_owed_by("saudi_public_works", "employer")["sp_invoice_approval"] == "us"
 
 
 def test_interim_certificate_does_not_chain_to_payment() -> None:

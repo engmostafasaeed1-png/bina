@@ -81,6 +81,9 @@ class NoticeDuty(Base):
     period_value: Mapped[int | None]
     period_unit: Mapped[str | None] = mapped_column(Text)
     month_calendar: Mapped[str | None] = mapped_column(Text)
+    # The contract says to act immediately ("فوراً", "as soon as possible"): no counted period,
+    # due at once when its event happens (migration 0046). Never together with a period.
+    immediate: Mapped[bool] = mapped_column(server_default=text("false"))
     awareness_rule: Mapped[str | None] = mapped_column(Text)
     from_party: Mapped[str | None] = mapped_column(Text)
     to_party: Mapped[str | None] = mapped_column(Text)
