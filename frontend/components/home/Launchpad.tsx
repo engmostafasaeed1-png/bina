@@ -61,6 +61,20 @@ export function Launchpad({
   const modules = useMemo(() => orderForRole(launchModules(ent), activeRole), [ent, activeRole]);
   const selected = modules.find((m) => m.module.key === chosen) ?? modules[0];
 
+  // Below the `lg` breakpoint the functions panel sits under every tile, far down the page, so a
+  // click there would seem to do nothing: bring the panel into view and move focus to it.
+  const pickModule = (key: string) => {
+    setChosen(key);
+    if (window.matchMedia?.("(min-width: 64rem)").matches) return;
+    requestAnimationFrame(() => {
+      const panel = document.getElementById(panelId);
+      if (!panel) return;
+      const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      panel.scrollIntoView?.({ behavior: still ? "auto" : "smooth", block: "start" });
+      panel.focus({ preventScroll: true });
+    });
+  };
+
   const pickRole = (next: JobRole | null) => {
     setRole(next);
     saveRole(next);
@@ -123,7 +137,7 @@ export function Launchpad({
                   aria-pressed={on}
                   aria-controls={panelId}
                   data-testid={`module-${m.key}`}
-                  onClick={() => setChosen(m.key)}
+                  onClick={() => pickModule(m.key)}
                   className={`group flex h-full w-full flex-col overflow-hidden rounded-[var(--radius-card)] border bg-surface text-start transition-shadow hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis ${
                     on ? "border-lapis ring-2 ring-lapis/30" : "border-line"
                   } ${access === "locked" ? "opacity-70" : ""}`}
@@ -178,6 +192,7 @@ export function Launchpad({
           <Card
             as="section"
             id={panelId}
+            tabIndex={-1}
             aria-labelledby={`${panelId}-title`}
             data-testid="module-functions"
             className="space-y-4 p-4 lg:sticky lg:top-4"
