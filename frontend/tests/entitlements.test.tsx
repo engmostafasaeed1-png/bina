@@ -465,6 +465,44 @@ describe("home", () => {
     expect(panel().queryByRole("link")).toBeNull();
   });
 
+  it("on a narrow screen a tile click brings its functions into view and focus", async () => {
+    const scrolled = vi.fn();
+    const origScroll = HTMLElement.prototype.scrollIntoView;
+    const origMatch = window.matchMedia;
+    HTMLElement.prototype.scrollIntoView = scrolled;
+    window.matchMedia = ((q: string) => ({ matches: false, media: q })) as typeof window.matchMedia;
+    try {
+      renderHome(entitlements());
+      await screen.findByTestId("launchpad");
+      fireEvent.click(tile("cost"));
+      await waitFor(() => expect(scrolled).toHaveBeenCalled());
+      expect(screen.getByTestId("module-functions")).toHaveFocus();
+      expect(screen.getByTestId("module-functions")).toHaveTextContent(en.home.modules.cost.name);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll;
+      window.matchMedia = origMatch;
+    }
+  });
+
+  it("on a wide screen a tile click leaves the page where it is", async () => {
+    const scrolled = vi.fn();
+    const origScroll = HTMLElement.prototype.scrollIntoView;
+    const origMatch = window.matchMedia;
+    HTMLElement.prototype.scrollIntoView = scrolled;
+    window.matchMedia = ((q: string) => ({ matches: true, media: q })) as typeof window.matchMedia;
+    try {
+      renderHome(entitlements());
+      await screen.findByTestId("launchpad");
+      fireEvent.click(tile("cost"));
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      expect(scrolled).not.toHaveBeenCalled();
+      expect(screen.getByTestId("module-functions")).toHaveTextContent(en.home.modules.cost.name);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll;
+      window.matchMedia = origMatch;
+    }
+  });
+
   it("lists a module's main functions, those of one project on the project opened last", async () => {
     window.localStorage.setItem("manara.recentProjects", JSON.stringify(["p-2"]));
     renderHome(entitlements(), [project, { ...project, id: "p-2", name: "Villas" }]);
