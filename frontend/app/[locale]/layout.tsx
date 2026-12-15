@@ -21,7 +21,7 @@ const display = Readex_Pro({
   display: "swap",
 });
 
-export const metadata: Metadata = { title: "QIYADAH AI" };
+export const metadata: Metadata = { title: "ProjectPulse 3D AI" };
 
 export function generateStaticParams() {
   return routing.locales.map((locale) => ({ locale }));

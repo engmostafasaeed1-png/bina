@@ -72,7 +72,7 @@ export function Launchpad({
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-card)] border border-line bg-white px-5 py-4">
         {/* eslint-disable-next-line @next/next/no-img-element -- a static SVG logo */}
         <img
-          src="/brand/qiyadah-logo.svg"
+          src="/brand/projectpulse-logo.svg"
           alt={t("logoAlt")}
           width={320}
           height={95}

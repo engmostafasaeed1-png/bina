@@ -203,18 +203,18 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
         <div className="relative mx-auto flex max-w-6xl items-center gap-3 px-4 py-3 sm:px-6">
           <a
             href="#top"
-            aria-label="QIYADAH AI"
+            aria-label="ProjectPulse 3D AI"
             className="flex shrink-0 items-center gap-2 rounded-[var(--radius-ctl)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lapis"
           >
             <Image
-              src="/brand/qiyadah-mark.svg"
+              src="/brand/projectpulse-mark.svg"
               alt=""
               width={40}
               height={40}
               className="brand-on-light"
             />
             <Image
-              src="/brand/qiyadah-mark-dark.svg"
+              src="/brand/projectpulse-mark-dark.svg"
               alt=""
               width={40}
               height={40}
@@ -224,7 +224,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
               className="hidden font-display text-lg font-bold tracking-wide whitespace-nowrap min-[440px]:inline"
               dir="ltr"
             >
-              QIYADAH <span className="text-[#FFB500]">AI</span>
+              ProjectPulse 3D <span className="text-[#FFB500]">AI</span>
             </span>
           </a>
           <nav aria-label={t("nav.label")} className="ms-4 hidden lg:block">
@@ -305,6 +305,12 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
               >
                 {t("hero.title")}
               </h1>
+              <p
+                data-testid="hero-slogan"
+                className="mt-4 font-display text-xl font-semibold tracking-tight text-[#FFB500] sm:text-2xl"
+              >
+                {t("hero.slogan")}
+              </p>
               <p className="mt-6 max-w-xl text-lg leading-relaxed text-navfg">
                 {t("hero.subtitle")}
               </p>
@@ -434,7 +440,7 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
                   />
                 </svg>
                 <div className="w-pulse mx-auto flex flex-col items-center gap-3 rounded-[var(--radius-card)] bg-nav px-5 py-6 text-center text-white">
-                  <Image src="/brand/qiyadah-mark-dark.svg" alt="" width={56} height={56} />
+                  <Image src="/brand/projectpulse-mark-dark.svg" alt="" width={56} height={56} />
                   <span className="font-display font-medium whitespace-nowrap" dir="ltr">
                     {t("problem.core")}
                   </span>
@@ -995,7 +1001,10 @@ export default async function WelcomePage({ params }: { params: Promise<{ locale
 
       <footer className="border-t border-line">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-8 text-sm text-muted sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <p>{t("footer.rights")}</p>
+          <p>
+            {t("footer.rights")} ·{" "}
+            <span className="font-medium text-text">{t("hero.slogan")}</span>
+          </p>
           <p>{t("footer.note")}</p>
         </div>
       </footer>
